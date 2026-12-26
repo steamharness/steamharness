@@ -193,8 +193,15 @@ function clearRunPorts() {
   workflowPorts.clear();
 }
 window.addEventListener('pagehide', clearRunPorts);
+const studioTrace = () => !document.body.dataset.remoteViewer && host.trace?.active === true;
+let traceRequest = 0;
+function openTrace(result: Message, target: Message, request: number): void {
+  if (request !== traceRequest || !connected) return;
+  const state = result.messages?.find((item: Message) => item.type === 'state');
+  if (!studioTrace() || !state || !host.trace?.openEntry(state, target)) throw new Error(t('The resource project is unavailable.'));
+}
 const themeRunViews = () => {
-  for (const { port } of workflowPorts.values()) port.postMessage({ type: 'theme', theme: document.documentElement.dataset.theme });
+  for (const { port } of workflowPorts.values()) port.postMessage({ type: 'theme', theme: document.documentElement.dataset.theme, trace: studioTrace() });
 };
 new MutationObserver(themeRunViews).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 // Consume only the reply to a proof-checked native click, never a message
@@ -224,6 +231,7 @@ function connectRunView(port: MessagePort, { proof, viewId, entryId }: Message, 
     if (!active && message.type !== 'ready') return;
     if (message.type === 'copy') { await copyText(String(message.text)); return; }
     if (['aggregate-ready', 'project-configurations-ready', 'trace-active', 'file-icons', 'drop-target'].includes(message.type)) return;
+    const trace = message.type === 'trace' ? ++traceRequest : undefined;
     try {
       const result = await sendNative({ type: 'kanban-workflow-native', proof, viewId, message });
       if (session !== methodSession) return close();
@@ -233,6 +241,10 @@ function connectRunView(port: MessagePort, { proof, viewId, entryId }: Message, 
         workflowPorts.set(viewId, { port, entryId, refresh });
         themeRunViews();
         port.postMessage({ type: 'connection', status: 'connected' });
+      }
+      if (trace !== undefined) {
+        if (workflowPorts.get(viewId)?.port === port) openTrace(result, message, trace);
+        return;
       }
       if (message.type === 'open-entry-card') {
         if (workflowPorts.get(viewId)?.port === port) openEntryCard(result, error => {
@@ -246,6 +258,7 @@ function connectRunView(port: MessagePort, { proof, viewId, entryId }: Message, 
       }
       for (const reply of result.messages) port.postMessage(nativeReply(reply));
     } catch (error) {
+      if (trace !== undefined && (trace !== traceRequest || workflowPorts.get(viewId)?.port !== port)) return;
       port.postMessage({ type: 'error', requestType: message.type, requestId: message.requestId, message: (error as Error).message });
       if (!active) close();
     }
@@ -260,6 +273,7 @@ function connectRunView(port: MessagePort, { proof, viewId, entryId }: Message, 
 }
 window.addEventListener('message', event => {
   const message: Message = event.data;
+  if (event.source === window.parent && message?.type === 'workflow-host' && message.traceVersion !== undefined) themeRunViews();
   if (message?.type === 'steamharness:board-connect' && event.ports[0] && event.source && event.source !== frame.contentWindow && event.source !== window.parent) {
     void boardPorts.connect(event.source as Window,event.ports[0],message); return;
   }
@@ -267,14 +281,24 @@ window.addEventListener('message', event => {
     connectRunView(event.ports[0], message, boardPorts.forNative(event.source as Window)); return;
   }
   if (message?.type === 'steamharness:bot-native' && event.source && event.source !== frame.contentWindow && event.source !== window.parent
-    && typeof message.proof === 'string' && typeof message.viewId === 'string' && ['resume', 'tool-policy', 'open-entry-card', 'preview-entry-card'].includes(message.message?.type)) {
+    && typeof message.proof === 'string' && typeof message.viewId === 'string' && ['resume', 'tool-policy', 'open-entry-card', 'preview-entry-card', 'trace'].includes(message.message?.type)) {
     const source = event.source as Window, generation = methodSession;
+    const trace = message.message.type === 'trace' ? ++traceRequest : undefined;
     const reply = (value: Message) => {
       if (generation === methodSession && !source.closed) source.postMessage({ type: 'steamharness:native-result', viewId: message.viewId, message: value }, '*');
     };
-    void boardPorts.forNative(source)({ type: 'kanban-native', viewId: message.viewId, proof: message.proof, message: message.message })
+    const hosted = trace !== undefined && studioTrace();
+    const input = trace === undefined ? message.message : { ...message.message, studioTrace: hosted };
+    void boardPorts.forNative(source)({ type: 'kanban-native', viewId: message.viewId, proof: message.proof, message: input })
       .then(result => {
         if (generation !== methodSession || source.closed) return;
+        if (trace !== undefined) {
+          if (trace !== traceRequest) return;
+          if (hosted) return openTrace(result, input, trace);
+          const preview = result.messages.find((item: Message) => item.type === 'preview');
+          if (preview) reply(preview);
+          return;
+        }
         if (message.message.type === 'open-entry-card') return openEntryCard(result,reply,async(requestId,check)=>{
           if(generation!==methodSession || source.closed) throw new Error(t('Connection changed.'));
           return (await boardPorts.forNative(source)({type:'kanban-native',viewId:message.viewId,proof:message.proof,
@@ -282,7 +306,10 @@ window.addEventListener('message', event => {
         });
         for (const item of result.messages) reply(nativeReply(item));
       })
-      .catch(error => reply({ type: 'error', message: error.message, requestType: message.message.type, requestId: message.message.requestId, sessionId: message.message.sessionId }));
+      .catch(error => {
+        if (trace !== undefined && trace !== traceRequest) return;
+        reply({ type: 'error', message: error.message, requestType: message.message.type, requestId: message.message.requestId, sessionId: message.message.sessionId });
+      });
     return;
   }
   if (event.source === frame.contentWindow) {

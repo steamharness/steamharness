@@ -46,6 +46,11 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const workflows=window.workflows=[],workflowRequests=window.workflowRequests=[],workflowPages=window.workflowPages=new Map();
   const boardPages=window.boardPages=new Map(),boardRequests=window.boardRequests=[];
   const commands={async executeCommand(id,owner,targets,ids){
+    if (id==='studio.createToolInstance') {
+      window.createdTools.push({kind:owner,...targets});
+      groupsService.getGroups()[targets.viewColumn-1].open({viewType:'studio.tool.'+owner});
+      return;
+    }
     if(id==='studio.internalResolveFolderBotUsage')return window.botSourceTarget;
     if (id==='studio.internalArchiveBotChats' || id==='studio.internalArchiveProjectRuns') {
       const group=(id==='studio.internalArchiveProjectRuns'?workflows:groups).find(g=>g.key===targets);
@@ -290,6 +295,9 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       }),
     });
     const orbit=project('file:///orbit',orbitManifest), helper=project('file:///helper',assistantManifest,true);
+    window.createdTools=[];
+    CommandsRegistry.registerCommand('studio.createToolInstance',()=>{});
+    window.openTrace=key=>CommandsRegistry.getCommand('studio.internalOpenLaunchpadTrace').handler({get:id=>services.get(id)},key);
     for(const p of [orbit,helper])for(const {type,entryId} of p.entries){
       if(type==='kanban')continue;
       const sessions=entryId==='pilot'?[{id:first,title:'调整 C-12 靠泊计划',updatedAt:12},{id:second,title:'航程复核',updatedAt:13,pinnedAt:10}]:[];
@@ -822,6 +830,17 @@ try {
       const main=page.locator('.lp-chat-surface:not([inert])[data-board="file:///orbit#main"]');
       await main.waitFor();
       await checkEntries(members);
+      const key='file:///orbit#entry=main';
+      assert.equal(await page.evaluate(()=>openTrace('file:///orbit#entry=pilot')),false);
+      assert.equal(await page.evaluate(key=>openTrace(key),key),true);
+      const traceDock=page.locator('.lp-tools-tab.active[data-tool=trace]');
+      await traceDock.waitFor();
+      assert.deepEqual(await page.evaluate(()=>createdTools),[{kind:'trace',projectUri:key,viewColumn:2}]);
+      await page.locator('.lp-tools-close:visible').click();
+      assert.equal(await page.evaluate(key=>openTrace(key),key),true);
+      await traceDock.waitFor();
+      assert.equal(await page.evaluate(()=>createdTools.length),1);
+      await page.locator('.lp-tools-close:visible').click();
       await rows.first().hover();
       const tip=page.locator('.lp-workbench-tip:popover-open');
       await tip.waitFor();

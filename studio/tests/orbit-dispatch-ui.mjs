@@ -16,6 +16,8 @@ const { projectAvatarDataUrl } = await import('../../shared/project-card-metadat
 const { projectFrameHtml } = await import('../extensions/studio-workstation/src/workflow-webview.ts');
 const hosted = process.argv.includes('--studio');
 const {entryNavigation,revealEntry}=await import('../extensions/studio-workstation/src/entry-navigation.ts');
+const { TraceStore } = await import('../extensions/studio-workstation/src/workflow-trace-store.ts');
+const { traceRows } = await import('../extensions/studio-workstation/webview/trace-model.ts');
 
 // Exercise both real wrappers, the extension's ready handshake and two live CLI pages.
 // The only adapter is the VS Code webview transport (no desktop window in daily CI).
@@ -101,9 +103,10 @@ try {
   if (hosted) {
     // Use Studio's real Webview wrapper. Only the editor API is a test double.
     const shell = new URL('/studio-test', app.origin).href;
-    const bootstrap = `<script nonce="orbit">window.opened=[];
+    const bootstrap = `<script nonce="orbit">window.opened=[];window.traces=[];
       window.acquireVsCodeApi=()=>({getState(){},setState(){},postMessage(message){
         if(message.type==='workflow-open-entry')window.opened.push(message);
+        if(message.type==='workflow-trace'&&message.kind==='entry')window.traces.push(message);
       }});</script>`;
     const html = projectFrameHtml(app.url, 'Orbit', projectDir, 'light', 'orbit', locale);
     await page.route(shell, route => route.fulfill({ contentType: 'text/html', body: html.replace('</head>', bootstrap + '</head>') }));
@@ -154,6 +157,11 @@ try {
   assert.match(calls[3].system, /70/);
   assert.match(calls[5].system, /Pilot · 12 \+ 4 t/);
   const native = board.frameLocator('#native iframe');
+  const trace = new TraceStore();
+  trace.update([app.project]);
+  const binding = trace.bind(app.project, 1, () => assert.fail('Embedded traces are read-only'));
+  let dock;
+  const traced = new Set();
   const opened = new Set();
   for (const id of ['kanban-kanban', 'kanban-workflow', 'workflow-kanban', 'workflow-workflow', 'workflow-bot', 'kanban-bot', 'bot-kanban', 'bot-workflow', 'bot-bot']) {
     await cell(id).click();
@@ -173,6 +181,32 @@ try {
       await native.locator('body').filter({ hasText: ref.result.prompt }).waitFor();
     }
     await snapshot(id);
+    if (id === 'workflow-bot' || id === 'bot-bot') {
+      const button = native.locator(from === 'bot' ? '.trace-message' : '#open-trace').last();
+      const dialog = native.locator('dialog[open] .web-preview');
+      if (hosted) {
+        await button.click();
+        await page.waitForFunction(n => window.traces.length > n, traced.size);
+        const event = await page.evaluate(() => window.traces.at(-1));
+        assert.equal(binding.receive(event), true);
+        dock ??= trace.fork(app.project.uri + '#entry=main');
+        dock.update([app.project], app.project);
+        const state = dock.state();
+        assert.equal(state.snapshot.project.entryId, ref.entry);
+        assert.equal(state.status, 'snapshot');
+        if (from === 'bot') {
+          assert.equal(state.selection.sessionId, ref.conversationId);
+          assert.equal(state.selection.messageId, ref.result.messageId);
+        } else assert.equal(state.selection.runId, ref.runId);
+        assert.ok(traceRows(state.snapshot, state.selection).some(row => row.lane === 'output'));
+        assert.equal(await dialog.count(), 0);
+        traced.add(from);
+      } else if (from === 'bot') {
+        await button.click();
+        await dialog.filter({ hasText: 'report' }).waitFor();
+        await native.locator('dialog[open] header button').click();
+      } else assert.equal(await button.isVisible(), false);
+    }
     if (from !== 'kanban') {
       const card = native.locator('.resource-card .resource-target');
       await card.waitFor();
@@ -317,6 +351,8 @@ try {
     assert.equal(await project.locator('#error:visible').count(), 0);
   }
   const { sources, targets, action } = inventory.embeddedEntryCards;
+  if (hosted) assert.deepEqual(traced, new Set(inventory.embeddedTrace.entries));
+  binding.dispose();
   assert.equal(action, 'open');
   assert.deepEqual(opened, new Set(sources.flatMap(from => targets.map(to => `${from}-${to}`))));
   assert.equal(calls.length, 6);
@@ -364,7 +400,7 @@ try {
   assert.equal(await board.locator('[data-route][data-status=idle]').count(), 7);
   assert.equal(calls.length, 7);
   assert.deepEqual(errors, []);
-  console.log('PASS', locale, hosted ? 'Studio Webview' : 'CLI Web', 'nine routes, six card links, native views, history, model access, retry and stop');
+  console.log('PASS', locale, hosted ? 'Studio Webview with native Bot and Workflow traces' : 'CLI Web with standalone trace preview', 'nine routes, six card links, native views, history, model access, retry and stop');
 } catch (error) {
   if (page && screenshot) await page.screenshot({ path: screenshot + '.error.png' }).catch(() => {});
   for (const frame of page?.frames() ?? []) {

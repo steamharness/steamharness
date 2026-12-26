@@ -2307,6 +2307,17 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
             const staleParams = () => [{ type: 'params', stale: true, sessionId: input.sessionId, projectUri: project.uri, requestId: input.requestId }];
             if (input.type === 'resolve' && input.sessionId !== undefined && input.sessionId !== id) return staleParams();
             const message = scopeConversationViewMessage(input, id, project.uri, clientId, layout === 'workspace', native);
+            if (native && input.type === 'trace' && input.studioTrace === true) {
+              // Return only the mounted conversation, not the workspace, credentials
+              // or a second JSON preview. Never trust a snapshot from the iframe.
+              const current = controller.sessions.find(item => item.id === id && !item.origin);
+              const answer = current?.messages.find(item => item.role === 'assistant' && item.id === input.messageId);
+              if (!layout || !current || input.sessionId !== id || !answer || !input.messageId ||
+                input.runId !== undefined && input.runId !== answer.runId) throw new Error(t('This resource no longer exists.'));
+              const { title, messages } = publicSession(current);
+              return [{ type: 'state', project: { id: project.id, entryId: project.entryId, name: project.name, projectType: project.projectType },
+                activeId: id, sessions: [{ id, title, messages }] }];
+            }
             if (['resolve', 'send', 'command'].includes(message.type) && message.params && typeof message.params === 'object') {
               // The project may choose model parameters, but not increase its host-granted permissions.
               const fields = projectParameters(project, message.entrypointId).fields;

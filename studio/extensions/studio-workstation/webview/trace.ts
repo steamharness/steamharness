@@ -29,7 +29,7 @@ const element = <T extends HTMLElement = HTMLElement>(id: string) => document.ge
 const select = (id: string) => element<HTMLSelectElement>(id);
 const scroll = element('trace-scroll');
 const labels: Record<TraceLane, string> = { input: t("Input"), model: t("Model"), tool: t("Tool"), node: t("Node"), output: t("Output"), log: t("Logs"), error: t('Errors') };
-const statuses: Record<string, string> = { connecting: t("Connecting"), connected: t("Connected"), reconnecting: t("Reconnecting"), offline: t("Offline"), expired: t("Connection expired"), closed: t("Project closed"),
+const statuses: Record<string, string> = { snapshot: t("Read-only"), connecting: t("Connecting"), connected: t("Connected"), reconnecting: t("Reconnecting"), offline: t("Offline"), expired: t("Connection expired"), closed: t("Project closed"),
   running: t("Running"), success: t("Completed"), failed: t("Failed"), aborted: t("Stopped"), stopped: t("Stopped"), waiting: t("Waiting for input"), waiting_for_input: t("Waiting for input"), timed_out: t("Timed out"), interrupted: t("Interrupted") };
 let state: TracePanelState | undefined;
 const saved = (host.getState() ?? {}) as { mode?: string; follow?: boolean; tab?: string; projectUri?: string };
@@ -95,7 +95,7 @@ function selectors(): void {
   element('trace-session').parentElement!.hidden = !conversation;
   options(select('trace-session'), [{ value: '', label: t('Current conversation') }, ...(snapshot?.sessions ?? []).map(session => ({ value: session.id, label: session.title }))], selection.sessionId ?? '');
   const session = snapshot?.sessions?.find(session => session.id === (selection.sessionId ?? snapshot.activeId));
-  element('trace-current').hidden = !conversation;
+  element('trace-current').hidden = !conversation || state.status === 'snapshot';
   element('trace-current').setAttribute('aria-pressed', String(!selection.sessionId));
   element('trace-run').parentElement!.hidden = snapshot?.durable === true && tab !== 'trace';
   if (conversation) {

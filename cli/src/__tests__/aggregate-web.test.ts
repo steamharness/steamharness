@@ -709,6 +709,11 @@ it('binds the native Workflow document to a page, one run and a one-use ticket',
   const state = (await (await native(ready)).json()).messages[0].messages[0];
   expect(state).toMatchObject({ run: { id: run.id }, runs: [], drafts: {} });
   expect(state.configurations).toBeUndefined(); expect(state.account).toBeUndefined();
+  expect((await native({ type: 'trace', runId: randomUUID() })).status).toBe(400);
+  expect((await native({ type: 'trace', runId: run.id }, { proof: randomUUID() })).status).toBe(400);
+  const trace = (await (await native({ type: 'trace', runId: run.id })).json()).messages[0].messages[0];
+  expect(trace).toMatchObject({ project: { entryId: 'workflow' }, run: { id: run.id } });
+  expect(Object.keys(trace).sort()).toEqual(['project', 'run', 'type']);
   await vi.waitFor(() => expect(f.active.has('workflow')).toBe(true));
   f.active.get('workflow')!.emit({ type: 'entry_presented', runId: run.id, requestId: run.id, card: {
     action: 'upsert', kind: 'bot', title: 'Pilot', conversationId: child, requestId, cardId: 'review',
@@ -793,6 +798,15 @@ it('resolves a native Bot click from the saved reply only and rejects project me
     type: 'kanban-native', clientId, viewId, proof: key, requestId: randomUUID(), message,
   });
   expect((await send(click)).ok).toBe(false);
+  const trace = { type: 'trace', studioTrace: true, sessionId, messageId: 'reply' };
+  expect((await native(trace, randomUUID())).status).toBe(400);
+  for (const change of [{ sessionId: randomUUID() }, { messageId: 'missing' }, { runId: randomUUID() }]) {
+    expect((await native({ ...trace, ...change })).status).toBe(400);
+  }
+  const snapshots = (await (await native(trace)).json()).messages[0].messages;
+  expect(snapshots).toMatchObject([{ type: 'state', project: { entryId: 'agent' }, activeId: sessionId,
+    sessions: [{ id: sessionId, messages: [{ id: 'reply', content: 'Route' }] }] }]);
+  expect(Object.keys(snapshots[0].sessions[0]).sort()).toEqual(['id', 'messages', 'title']);
   const result = await native({ ...click, target: { entryId: 'board' } });
   // A signed reference alone is not evidence that the record still exists.
   expect(result.status).toBe(400);
@@ -803,6 +817,7 @@ it('resolves a native Bot click from the saved reply only and rejects project me
   }
   await send({ type: 'view-unmount', mountId: 1 });
   expect((await native(click)).status).toBe(400);
+  expect((await native(trace)).status).toBe(400);
 });
 
 it('discovers local entries and embeds one existing controller without exposing other sessions or project configuration', async () => {

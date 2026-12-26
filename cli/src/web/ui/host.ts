@@ -22,6 +22,7 @@ import { prepareImageFiles } from './image-cropper';
 
 type Message = Record<string, any>;
 export interface Host {
+  readonly trace?: Pick<TraceBridge, 'active' | 'openEntry'>;
   requestBotSettings?(sessionId: string, collection: import('steamharness/runtime-storage').BotSettingCollection, input: object): Promise<import('steamharness/runtime-storage').BotSettingsResult>;
   postMessage(message: Message): void | Promise<void | boolean>;
   getState(): unknown;
@@ -474,6 +475,7 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
   });
   return {
     keyboard,
+    trace,
     async requestBotSettings(sessionId, collection, input) {
       const replies = await connection.request({ type: 'bot-settings', sessionId, collection, input });
       const response = replies.find(message => message.type === 'bot-settings-result');

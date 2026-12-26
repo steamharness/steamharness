@@ -73,6 +73,76 @@ test('a new trace instance starts at the default project without inheriting anot
   assert.deepEqual(store.selection, { projectUri: key(b), runId: 'historical', sessionId: 'old-session', messageId: 'old-message' });
 });
 
+test('the board dock follows the clicked child without overwriting a live entry or another trace tool', async () => {
+  const board = { ...project('orbit', 'kanban'), entries: [
+    { type: 'bot', entryId: 'captain', name: 'Captain' }, { type: 'workflow', entryId: 'planner', name: 'Planner' },
+  ] };
+  const bot = { ...project('orbit'), entryId: 'captain', name: 'Captain' };
+  const store = new TraceStore();
+  store.update([board, bot], board);
+  const live = store.bind(bot, 1, () => assert.fail('must not route a board command to the live Bot'));
+  send(live, snapshot(bot, { activeId: 'other-session' }));
+  const independent = store.fork();
+  independent.select(key(bot));
+  const noCommands = () => assert.fail('no commands or private model requests through a board');
+  const binding = store.bind(board, 1, noCommands, noCommands);
+  const session = { id: 's', title: 'Trip', messages: [
+    { role: 'user', content: 'Question' }, { role: 'assistant', id: 'answer', runId: 'run', content: 'Answer' },
+    { role: 'user', content: 'Other input' }, { role: 'assistant', id: 'another', content: 'Other reply' },
+  ] };
+  const target = { sessionId: 's', messageId: 'answer', runId: 'run' };
+  const data = snapshot(bot, { activeId: 's', sessions: [session] });
+  const event = { type: 'workflow-trace', version: 1, kind: 'entry', snapshot: data, target };
+  for (const update of [
+    { target: { ...target, messageId: 'another' } }, { target: { ...target, sessionId: 'foreign' } },
+    { snapshot: { ...data, project: { ...bot, id: 'different' } } },
+    { snapshot: { ...data, project: { ...bot, entryId: 'missing' } } },
+    { snapshot: { ...data, sessions: [{ ...session, origin: 'host' }] } },
+    { snapshot: { ...data, sessions: [session, session] } }, { kind: 'open' },
+  ]) assert.equal(binding.receive({ ...event, ...update }), false);
+  assert.equal(store.availableProjects().length, 1);
+  assert.equal(binding.receive(event), true);
+  const dock = store.fork(key(board));
+  dock.update([board, bot], board);
+  const first = dock.state();
+  assert.deepEqual(first.selection, { projectUri: key(board), ...target });
+  assert.equal(first.projects.find(item => item.uri === key(board)).name, 'orbit / Captain');
+  assert.equal(first.modelRequests, false);
+  assert.equal(first.status, 'snapshot');
+  assert.deepEqual(traceRows(first.snapshot, first.selection).map(row => row.preview), ['Question', 'Answer']);
+  assert.equal(await dock.readModelRequest({ sessionId: 's', messageId: 'answer', executionId: 'secret' }), undefined);
+  assert.equal(dock.action({ type: 'agent', sessionId: 's' }), false);
+  dock.select(key(board), { sessionId: 's', messageId: 'another' });
+  assert.equal(dock.state().selection.messageId, 'another');
+  const planner = { ...bot, projectType: 'workflow', entryId: 'planner' };
+  const next = { ...event, snapshot: snapshot(planner, { run: { id: 'flight', title: 'Flight' } }), target: { runId: 'flight' } };
+  assert.equal(binding.receive(next), true);
+  dock.update([board, bot], board);
+  assert.equal(dock.state().selection.runId, 'flight');
+  assert.equal(dock.state().snapshot.project.name, 'Planner');
+  assert.equal(dock.state().reveal, first.reveal + 1);
+  assert.equal(independent.state().snapshot.activeId, 'other-session');
+  assert.equal(independent.state().projects.length, 1);
+  binding.dispose();
+  assert.equal(binding.receive(event), false);
+  assert.equal(dock.state().snapshot, undefined);
+});
+
+test('the right-hand tool receives repeat direct Bot opens but a detached trace keeps its selection', () => {
+  const store = new TraceStore(), bot = project('assistant');
+  store.update([bot], bot);
+  const binding = store.bind(bot, 1, () => assert.fail('Bot turns do not query Workflow history'));
+  send(binding, snapshot(bot));
+  const open = messageId => binding.receive({ type: 'workflow-trace', version: 1, kind: 'open', target: { sessionId: 's', messageId, runId: 'r' } });
+  open('first');
+  const dock = store.fork(key(bot)), detached = store.fork();
+  detached.select(key(bot), { messageId: 'pinned' });
+  assert.equal(dock.state().selection.messageId, 'first');
+  open('second');
+  assert.equal(dock.state().selection.messageId, 'second');
+  assert.equal(detached.state().selection.messageId, 'pinned');
+});
+
 test('assistant frames create independent conversations and restore the last selection across new service ports', () => {
   const render = (mode, saved, port = 3000) => {
     const listeners = {}, child = { postMessage() {} }, frame = { contentWindow: child, addEventListener() {} };

@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { resolveProjectName } from '@steamharness/project-info';
 import { localizationHtml } from './localization-host';
 import { webviewContextMenu } from './webview-context-menu';
 import { TraceStore } from './workflow-trace-store';
@@ -14,24 +15,26 @@ export class TraceView {
   private available?: boolean;
   private timer?: ReturnType<typeof setTimeout>;
   constructor(private readonly context: vscode.ExtensionContext, private readonly openProject: (project: Project) => Promise<void>,
-    private readonly output: vscode.OutputChannel, source?: TraceView, subscriptions: vscode.Disposable[] = context.subscriptions) {
-    this.store = source ? source.store.fork() : new TraceStore();
+    private readonly output: vscode.OutputChannel, source?: TraceView, subscriptions: vscode.Disposable[] = context.subscriptions,
+    owner?: string) {
+    this.store = source ? source.store.fork(owner) : new TraceStore();
     subscriptions.push(this, ...(source ? [source.changes.event(() => this.publish())] : [vscode.window.registerWebviewViewProvider('studio.trace', {
       resolveWebviewView: view => this.resolve(view),
     }, { webviewOptions: { retainContextWhenHidden: true } })]));
   }
   update(projects: Project[], preferred?: Project): void { this.store.update(projects, preferred); this.publish(); }
   bind(project: Project, version: number | undefined, webview: vscode.Webview, readModelRequest?: (target: TraceModelRequestTarget) => Promise<unknown>) {
-    const binding = this.store.bind(project, version, message => void webview.postMessage(message), readModelRequest);
+    const source = project.projectType === 'kanban' ? { ...project, entries: project.entries.map(entry =>
+      entry.projectInfo ? { ...entry, name: resolveProjectName(entry.name, entry.projectInfo, vscode.env.language) } : entry) } : project;
+    const binding = this.store.bind(source, version, message => void webview.postMessage(message), readModelRequest);
     this.publish();
     return {
       receive: (message: Record<string, any>) => {
-        const open = binding.receive(message); this.schedule();
-        if (open) {
-          void Promise.resolve(vscode.commands.executeCommand<boolean>('studio.internalOpenLaunchpadTrace', projectWindowKey(project)))
-            .then(handled => { if (!handled) { return vscode.commands.executeCommand('studio.trace.focus'); } return undefined; },
-              () => vscode.commands.executeCommand('studio.trace.focus'));
-        }
+        if (!binding.receive(message)) { this.schedule(); return; }
+        this.publish();
+        void Promise.resolve(vscode.commands.executeCommand<boolean>('studio.internalOpenLaunchpadTrace', projectWindowKey(project)))
+          .then(handled => { if (!handled) { return vscode.commands.executeCommand('studio.trace.focus'); } return undefined; },
+            () => vscode.commands.executeCommand('studio.trace.focus'));
       },
       dispose: () => { binding.dispose(); this.publish(); },
     };

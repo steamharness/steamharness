@@ -1,0 +1,61 @@
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts b/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
+index fd38f459ddc3438b23f50375dc2fde45f9392dfe..c726e78d7990c5235ef809294df3daf8e04c19ec 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
+@@ -309,7 +309,7 @@ export class BotChatTools extends Disposable {
+ 		}
+ 	}
+ 
+-	private isToolAvailable(id: LaunchpadToolId): boolean {
++	private isToolAvailable(id: LaunchpadToolId, opening = false): boolean {
+ 		switch (id) {
+ 			case 'editor':
+ 			case 'settings':
+@@ -320,7 +320,9 @@ export class BotChatTools extends Disposable {
+ 			case 'assistant':
+ 				return !!CommandsRegistry.getCommand('studio.createToolInstance') && !!this.activeFolder()?.fsPath;
+ 			case 'trace':
+-				return (this.ctx.kind === 'bot' || this.ctx.kind === 'workflow') && !!CommandsRegistry.getCommand('studio.createToolInstance');
++				// Plain boards have no history. Only offer the tool after an embedded entry opened it.
++				return (this.ctx.kind === 'bot' || this.ctx.kind === 'workflow' || this.ctx.kind === 'kanban' && (opening || this.tools.has('trace')))
++					&& !!CommandsRegistry.getCommand('studio.createToolInstance');
+ 			case 'terminal':
+ 				return !!CommandsRegistry.getCommand('studio.internalCreateLaunchpadTerminal');
+ 			case 'project':
+@@ -601,7 +603,7 @@ export class BotChatTools extends Disposable {
+ 	}
+ 
+ 	async openTool(id: LaunchpadToolId, forceNew = false): Promise<void> {
+-		if (this._store.isDisposed || !this.isToolAvailable(id)) { return; }
++		if (this._store.isDisposed || !this.isToolAvailable(id, true)) { return; }
+ 		if (id === 'settings') {
+ 			await this.ctx.commands.executeCommand('studio.openSettings');
+ 			return;
+@@ -671,8 +673,8 @@ export class BotChatTools extends Disposable {
+ 		if (id === 'trace') {
+ 			const entry = this.ensurePart('trace');
+ 			await entry.part.whenReady;
+-			if (this._store.isDisposed) { return; }
+-			if (!forceNew && entry.part.activeGroup.editors.length) {
++			if (this._store.isDisposed || !this.visible) { return; }
++			if (!forceNew && (entry.part.activeGroup.editors.length || this.openingTool === 'trace')) {
+ 				this.paneOpen = true;
+ 				this.tools.add('trace');
+ 				this.active = 'trace';
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index df92678820cf21d059f936c9d78a5eef9aeb77c4..1d056d702a45e254a98c805aaf1b13b79ff03743 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -353,9 +353,11 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		this._register(CommandsRegistry.registerCommand('studio.internalOpenLaunchpadTrace', (accessor, projectKey?: string) => {
+ 			if (!this.contentVisible || !this.selected || !this.home.element.hidden) { return false; }
+ 			const frame = this.frames.get(this.selected);
+-			if (!(frame instanceof BotChatFrame) || (this.selected.kind !== 'bot' && this.selected.kind !== 'workflow')) { return false; }
++			if (!(frame instanceof BotChatFrame)) { return false; }
+ 			const group = this.groups.find(g => g.key === this.selected?.key);
+ 			const activeKey = group?.entryId ? `${this.selected.uri}#entry=${group.entryId}` : this.selected.uri;
++			// Embedded execution belongs to this board's dock, not the target's own workbench.
++			if (this.selected.kind === 'kanban' && (!group || projectKey !== activeKey)) { return false; }
+ 			if (projectKey && projectKey !== activeKey && projectKey !== this.selected.uri) { return false; }
+ 			void frame.openTool(accessor, this.area, 'trace');
+ 			return true;

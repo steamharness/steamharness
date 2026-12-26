@@ -74,6 +74,32 @@ describe('embedded execution trace bridge', () => {
     for (const value of ['secret', 'draft', 'draft-key', 'queued', 'private']) { expect(JSON.stringify(snapshot)).not.toContain(value); }
     expect(traceSnapshot({ project: { projectType: 'kanban' } })).toBeUndefined();
   });
+  it('sends a single scoped trace from a native board click, never controls or an unrelated session', () => {
+    const sent: any[] = [], bridge = new TraceBridge(message => sent.push(message));
+    const board = { id: 'project', projectType: 'kanban', entryId: 'main', entries: [
+      { type: 'bot', entryId: 'captain' }, { type: 'workflow', entryId: 'planner' },
+    ] };
+    bridge.receive({ type: 'state', project: board });
+    const child = { ...state, project: { ...project, entryId: 'captain' }, sessions: [
+      { ...state.sessions[0], agent: { ownerId: 'secret-owner' } }, { id: 'unrelated', messages: [] },
+    ] };
+    const target = { sessionId: 'session', messageId: 'answer' };
+    expect(bridge.openEntry(child, target)).toBe(false);
+    bridge.enable(1);
+    expect(bridge.openEntry({ ...child, project: { ...child.project, id: 'other' } }, target)).toBe(false);
+    expect(bridge.openEntry({ ...child, project: { ...child.project, entryId: 'planner' } }, target)).toBe(false);
+    expect(bridge.openEntry({ ...child, sessions: [{ ...child.sessions[0], origin: 'host' }] }, target)).toBe(false);
+    expect(bridge.openEntry(child, { ...target, messageId: 'other' })).toBe(false);
+    expect(bridge.openEntry(child, target)).toBe(true);
+    expect(sent.at(-1)).toMatchObject({ type: 'workflow-trace', version: 1, kind: 'entry', target,
+      snapshot: { project: { entryId: 'captain' }, sessions: [{ id: 'session' }] } });
+    expect(JSON.stringify(sent)).not.toMatch(/secret|draft|unrelated|privateField/);
+    const run = { project: { id: board.id, projectType: 'workflow', entryId: 'planner' }, run: { id: 'run' } };
+    expect(bridge.openEntry(run, { runId: 'other' })).toBe(false);
+    expect(bridge.openEntry(run, { runId: 'run' })).toBe(true);
+    expect(sent.filter(item => item.kind === 'entry')).toHaveLength(2);
+    expect(bridge.command({ type: 'run', runId: 'run' })).toBeUndefined();
+  });
   it('replays the initial state and connection status when the parent handshake follows SSE startup', () => {
     const sent: any[] = [], bridge = new TraceBridge(message => sent.push(message));
     bridge.receive(state); bridge.receive({ type: 'connection', status: 'connected' }); expect(sent).toEqual([]);

@@ -12,7 +12,7 @@ export interface WorkflowView {
 }
 export type OpenRunView = (source: { projectId: string; entryId: string; userId?: string; signal: AbortSignal }, target: WorkflowTarget) => Promise<WorkflowView>;
 
-const reads = new Set(['ready', 'workflow-output-page', 'workflow-history', 'workflow-select', 'open-entry-card', 'preview-entry-card']);
+const reads = new Set(['ready', 'workflow-output-page', 'workflow-history', 'workflow-select', 'open-entry-card', 'preview-entry-card', 'trace']);
 const writes = new Set(['workflow-run', 'workflow-stop', 'workflow-resume', 'workflow-rerun', 'workflow-draft',
   'workflow-rename', 'workflow-delete', 'workflow-pin', 'resolve', 'upload']);
 
@@ -54,6 +54,14 @@ export function createRunView(options: {
       if (!message || !reads.has(message.type) && !writes.has(message.type)) throw new Error('Unsupported Workflow view action.');
       const execute = async () => {
         check();
+        if (message.type === 'trace') {
+          if (!options.resolveEntryCard || !selected || selected !== message.runId) throw new Error('Workflow view target changed.');
+          // The ordinary view state deliberately omits events and paged output.
+          const run = await controller.materialize(selected);
+          check();
+          if (!run || selected !== message.runId || run.id !== selected) throw new Error('Workflow view target changed.');
+          return [options.publicState({ type: 'state', project: { id: project.id, entryId: project.entryId, name: project.name, projectType: project.projectType }, run })];
+        }
         if (message.type === 'open-entry-card' || message.type === 'preview-entry-card') {
           if (!options.resolveEntryCard || !selected || message.runId !== selected) throw new Error('Workflow view target changed.');
           const reply = await options.resolveEntryCard({ runId: selected, cardId: message.cardId }, message);
@@ -89,7 +97,7 @@ export function createRunView(options: {
 <body data-surface="editor" data-account-host="true"${options.resolveEntryCard ? '' : ' data-remote-viewer="true"'}><div id="app"></div><script nonce="__STEAMHARNESS_KANBAN_NONCE__">
 (()=>{const {port1,port2}=new MessageChannel();let saved;
 addEventListener('message',e=>{if(e.source!==null && !['steamharness:kanban-ready','steamharness:kanban-bridge-request'].includes(e.data?.type))e.stopImmediatePropagation()},true);
-port1.onmessage=({data})=>{if(data.type==='theme'){document.documentElement.dataset.theme=data.theme;return;}
+port1.onmessage=({data})=>{if(data.type==='theme'){document.documentElement.dataset.theme=data.theme;document.documentElement.toggleAttribute('data-studio-trace',data.trace===true);return;}
 dispatchEvent(new MessageEvent('message',{data}));};
 Object.defineProperty(globalThis,'acquireVsCodeApi',{value:()=>({getState:()=>saved,setState:value=>{saved=value},postMessage:message=>port1.postMessage(message)})});
 let hostWindow=parent.parent;for(let i=0;i<${depth};i++)hostWindow=hostWindow.parent;

@@ -45,7 +45,7 @@ export class ToolInstances implements vscode.Disposable {
   update(projects: Project[], preferred?: Project): void {
     this.projects = projects; this.preferred = preferred;
     for (const entry of this.panels.values()) {
-      void entry.tool.update(projects, projects.find(project => project.uri === entry.preferred));
+      void entry.tool.update(projects, projects.find(project => project.uri === entry.preferred || projectWindowKey(project) === entry.preferred));
     }
   }
 
