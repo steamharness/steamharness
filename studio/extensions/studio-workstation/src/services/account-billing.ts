@@ -118,7 +118,8 @@ export function accountBillingSections({ catalog, summary, orders, stale, failur
   for (const [index, entitlement] of (plans ?? []).entries()) {
     const plan = displayPlan(entitlement, zh, format);
     sections.push({
-      id: 'entitlement-' + index, title: plan.name, description: [plan.kind, plan.expiry, entitlement.product.models.join(', ')].join(' · '),
+      id: 'entitlement-' + index, title: plan.name, description: entitlement.product.models.join(', '),
+      plan: { kind: entitlement.product.kind, label: plan.kind, expiry: plan.expiry },
       warning: !!plan.warning, message: plan.warning, meters: plan.meters,
     });
   }

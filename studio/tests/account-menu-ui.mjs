@@ -276,6 +276,16 @@ try {
       await page.evaluate(() => { window.usage.balance = '$7.55'; });
       await refresh.click();
       assert.ok(await firstPlan.evaluate(node => node.isConnected), 'Identical refresh keeps the same rows');
+      await page.evaluate(() => {
+        window.usage.balance = '$9.973554';
+        window.usage.plans[0].meters[0].max = null;
+        window.usage.plans[0].meters[0].text = '—';
+        window.usage.plans[0].meters[0].detail = '';
+      });
+      await refresh.click();
+      await card.locator('.studio-usage-precision').waitFor();
+      assert.equal(await card.locator('.studio-usage-balance strong').textContent(), '$9.973554');
+      assert.equal(await card.locator('.studio-usage-uncapped progress').count(), 0);
       await page.evaluate(() => { window.usage = { unavailable: true }; });
       await refresh.click();
       await card.locator('.studio-usage-warning').waitFor();

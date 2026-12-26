@@ -133,6 +133,8 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
   const search = find<HTMLInputElement>('settings-search');
   const target = find<HTMLButtonElement>('settings-target');
   const main = find<HTMLElement>('settings-main');
+  const pageTitle = find('settings-title');
+  const titleHome = pageTitle.parentElement!;
   const sections = find<HTMLElement>('account-sections');
   const billing = find<HTMLElement>('billing-sections');
   const billingConnect = find<HTMLButtonElement>('billing-connect');
@@ -554,7 +556,13 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     status.querySelector('p')!.textContent = status.hidden ? '' : find('settings-sign-in').querySelector('p')!.textContent;
     billingConnect.hidden = providerAction.hidden;
     billingConnect.textContent = providerAction.textContent;
-    find('settings-title').textContent = searching ? t('Search results') : selected?.label ?? t('General');
+    const page = searching ? 'search' : activeSection;
+    if (main.dataset.page !== page) {
+      main.dataset.page = page;
+      models.showPageTitle(pageTitle, titleHome, page === 'models');
+    }
+    const title = searching ? t('Search results') : selected.label;
+    if (pageTitle.textContent !== title) pageTitle.textContent = title;
     find('settings-no-results').hidden = !searching || matches > 0;
     find('settings-scope').hidden = !searching && activeSection !== 'editor';
     for (const button of [...navigation.children] as HTMLElement[]) {

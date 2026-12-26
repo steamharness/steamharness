@@ -41,7 +41,7 @@ export class SettingsModels {
   private readonly list = node('div', undefined, 'settings-model-list');
   private readonly status = node('p', '', 'muted settings-model-status');
   private readonly error = node('p', '', 'setting-error');
-  private readonly add = node('button', undefined, 'primary settings-model-add');
+  private readonly add = node('button', undefined, 'settings-model-add');
   private readonly dialog = node('dialog', undefined, 'settings-model-dialog');
   private readonly form = node('form', undefined, 'settings-model-form');
   private readonly fields = node('div', undefined, 'settings-model-fields');
@@ -56,11 +56,15 @@ export class SettingsModels {
   private readonly selects = new Map<string, { button: HTMLButtonElement; dropdown: SettingsDropdown; row: HTMLElement }>();
   private readonly save = node('button', t('Save'), 'primary');
   private readonly cancel = node('button', t('Cancel'), 'secondary');
-  private readonly refresh = node('button', undefined, 'secondary');
+  private readonly refresh = node('button', undefined, 'secondary icon-button');
+  private readonly header = node('div', undefined, 'settings-model-header');
+  private readonly headerActions = node('div', undefined, 'settings-model-actions');
+  private readonly subtitle = node('h2', t('Your models'));
   private readonly catalogueStatus = node('p', '', 'muted');
-  private readonly account = node('button', undefined, 'secondary');
+  private readonly account = node('button', undefined, 'text-button settings-model-account');
   private readonly billing: SettingsModelBilling;
   private readonly collapsed = new Set<string>();
+  private readonly expandedModels = new Set<string>();
   private catalogRequest?: string;
   private importRequest?: string;
   private pending?: { id: string; action: string; trigger: HTMLButtonElement };
@@ -69,19 +73,24 @@ export class SettingsModels {
   private returnFocus?: HTMLElement;
   private returnModelId?: string;
   constructor(private readonly root: HTMLElement, private readonly post: (message: unknown) => void, private readonly changed: () => void) {
-    this.billing = new SettingsModelBilling(post);
-    const header = node('div', undefined, 'settings-model-header');
-    const copy = node('div');
-    copy.append(node('h2', t('Your models')), node('p', t('Models are shared across your projects. The first available model is the default.'), 'muted'));
+    this.billing = new SettingsModelBilling(post, () => {
+      this.expandedModels.clear();
+      for (const details of this.list.querySelectorAll<HTMLDetailsElement>('.settings-priced-details[open]')) {
+        details.open = false;
+      }
+    });
     this.add.append(icon('add'), node('span', t('Add model')));
     this.add.type = 'button'; this.add.addEventListener('click', () => this.edit(undefined, this.add));
-    this.refresh.type = this.account.type = 'button'; this.refresh.append(icon('refresh'), node('span', t('Refresh models and prices')));
+    this.refresh.type = this.account.type = 'button';
+    this.refresh.title = t('Refresh models and prices');
+    this.refresh.setAttribute('aria-label', this.refresh.title);
+    this.refresh.append(icon('refresh'));
     this.refresh.addEventListener('click', () => this.loadCatalog());
     this.account.title = t('Manage AI account');
-    this.account.append(icon('credit-card'), node('span', t('Balance and plans')));
+    this.account.append(node('span', t('Balance and plans')), icon('chevron-right'));
     this.account.addEventListener('click', () => this.post({ type: 'settings-models-account' }));
-    const headerActions = node('div', undefined, 'settings-model-actions'); headerActions.append(this.account, this.refresh, this.add);
-    header.append(copy, headerActions);
+    this.headerActions.append(this.account, this.refresh, this.add);
+    this.header.append(this.subtitle, this.headerActions);
     this.status.setAttribute('role', 'status'); this.status.setAttribute('aria-live', 'polite');
     this.error.setAttribute('role', 'alert'); this.error.hidden = true;
     this.title.id = 'user-model-dialog-title'; this.description.id = 'user-model-dialog-description';
@@ -120,10 +129,19 @@ export class SettingsModels {
     }, true);
     this.form.addEventListener('submit', event => { event.preventDefault(); this.submit(); });
     this.dialog.addEventListener('cancel', event => { event.preventDefault(); if (!this.pending) this.dismiss(); });
-    root.append(header, this.status, this.error, catalogActions, this.billing.element, this.list, this.dialog, this.billing.dialog);
+    root.append(this.header, this.status, this.error, catalogActions, this.billing.element, this.list, this.dialog, this.billing.dialog);
     // Don't paint a temporary "No models" card before the host's first snapshot.
     this.refresh.hidden = this.account.hidden = true;
     this.root.setAttribute('aria-busy', 'true');
+  }
+  showPageTitle(title: HTMLElement, home: HTMLElement, selected: boolean): void {
+    // The toolbar belongs on the title line. In search results the page keeps
+    // its own heading and this section uses the smaller heading instead.
+    const target = selected ? this.header : home;
+    this.subtitle.hidden = selected;
+    if (title.parentElement === target) return;
+    if (selected) target.prepend(title);
+    else target.append(title);
   }
   private input(key: string, label: string, type = 'text'): HTMLInputElement {
     const row = node('div', undefined, `settings-model-field settings-model-field-${key}`); const caption = node('label', label);
@@ -320,49 +338,95 @@ export class SettingsModels {
     group.append(header);
     if (expanded && !listed.length) group.append(node('p', t('No built-in models available.'), 'muted'));
     const numbers = new Intl.NumberFormat(locale());
-    if (expanded) for (const model of listed) {
+    const rows = node('div', undefined, 'settings-priced-rows');
+    const showFactors = listed.some(model => model.price && model.price.multiplier !== 1);
+    rows.classList.toggle('with-factors', showFactors);
+    if (expanded && listed.length) {
+      const labels = node('div', undefined, 'settings-priced-labels');
+      labels.setAttribute('aria-hidden', 'true');
+      const rates = node('div', undefined, 'settings-rate-labels');
+      for (const label of [t('Input'), t('Output'), t('Cache read'), t('Cache write')]) rates.append(node('span', label));
+      labels.append(node('span', t('Model')), rates);
+      if (showFactors) labels.append(node('span', t('Multiplier'), 'settings-factor-label'));
+      labels.append(node('span', t('Use balance'), 'settings-billing-label'));
+      rows.append(labels);
+      group.append(rows);
+    }
+    for (const [index, model] of (expanded ? listed : []).entries()) {
       const match = this.state.entries.find(entry => entry.source === 'system' && entry.model === model.id);
       const available = model.available && !!match;
       const card = node('article', undefined, 'settings-priced-model');
+      const line = node('div', undefined, 'settings-priced-line');
+      const identity = node('div', undefined, 'settings-priced-identity');
+      const logo = node('span', undefined, 'settings-priced-logo');
+      logo.append(modelIcon(model.id, 'sparkle'));
       const top = node('div', undefined, 'settings-priced-title');
-      top.append(modelIcon(model.id, 'sparkle'), node('strong', model.name));
-      if (model.id !== model.name) top.append(node('code', model.id, 'muted'));
-      if (model.price) {
-        const multiplier = node('span', model.price.multiplier + '×', 'settings-model-factor');
-        multiplier.title = t('The prices shown already include this multiplier.');
-        top.append(multiplier);
-      }
+      const name = node('strong', model.name);
+      name.id = `settings-listed-model-${index}`;
+      card.setAttribute('aria-labelledby', name.id);
+      top.append(name);
       if (available && match) {
         card.dataset.modelId = match.id;
-        if (match.id === this.state.entries[0]?.id) top.append(node('span', t('Default model'), 'settings-model-default'));
-        else {
-          const makeDefault = node('button', t('Set as default'), 'text-button');
+        if (match.id === this.state.entries[0]?.id) {
+          card.classList.add('is-default');
+          const badge = node('span', undefined, 'settings-model-default');
+          badge.title = t('Default model');
+          badge.append(icon('star-full'), node('span', t('Default')));
+          top.append(badge);
+        } else {
+          const makeDefault = node('button', undefined, 'icon-button settings-priced-star');
           makeDefault.type = 'button'; makeDefault.dataset.modelFocus = match.id + ':default';
+          makeDefault.title = t('Set as default');
+          makeDefault.setAttribute('aria-label', makeDefault.title);
+          makeDefault.append(icon('star-empty'));
           makeDefault.addEventListener('click', () => this.request('default', { id: match.id }, makeDefault));
           top.append(makeDefault);
         }
       }
-      const meta = node('div', undefined, 'settings-priced-meta muted');
-      const badges = modelCapabilities(model.details);
-      if (badges.childElementCount) meta.append(badges);
-      if (model.details?.contextWindow) meta.append(node('span', t('Context window') + ' ' + numbers.format(model.details.contextWindow)));
-      if (model.details?.maxTokens) meta.append(node('span', t('Max output') + ' ' + numbers.format(model.details.maxTokens)));
       const source = model.balance ? t('Account balance') : model.source;
       const statusText = available ? (source ? t('Billed to: {0}', source) : t('Available'))
         : model.temporarilyUnavailable || model.available ? t('Temporarily unavailable') : t('No available quota');
       const status = node('span', statusText, 'settings-priced-status');
-      status.prepend(icon(available ? 'check' : 'circle-outline'));
-      meta.append(status);
+      status.classList.toggle('unavailable', !available);
       const plans = model.plansUrl && this.planLink(t('Find plans'), model.plansUrl);
-      if (plans) {
-        plans.setAttribute('aria-label', t('Find plans for {0}', model.name));
-        meta.append(plans);
+      if (plans) plans.setAttribute('aria-label', t('Find plans for {0}', model.name));
+      const byline = node('div', undefined, 'settings-priced-source muted');
+      byline.append(status);
+      if (!available && plans) byline.append(plans);
+      identity.append(logo, top, byline);
+      line.append(identity, modelPriceLine(model));
+      if (showFactors) {
+        const factor = node('span', undefined, 'settings-model-factor');
+        factor.classList.toggle('standard', !model.price || model.price.multiplier === 1);
+        factor.title = t('The prices shown already include this multiplier.');
+        factor.append(node('span', t('Multiplier')), model.price ? model.price.multiplier + '×' : '—');
+        line.append(factor);
       }
-      card.append(top, meta, this.billing.addRow(model.id, model.name), modelPriceLine(model));
-      group.append(card);
+      line.append(this.billing.addRow(model.id, model.name));
+
+      // Cache details by model, not by position, so a price refresh or a new
+      // default cannot accidentally open a different model's specifications.
+      const details = node('details', undefined, 'settings-priced-details');
+      const summary = node('summary');
+      summary.title = t('Model details for {0}', model.name);
+      summary.setAttribute('aria-label', summary.title);
+      summary.dataset.modelFocus = 'details:' + model.id;
+      summary.append(icon('chevron-down'));
+      const meta = node('div', undefined, 'settings-priced-meta muted');
+      meta.append(node('code', model.id));
+      const badges = modelCapabilities(model.details);
+      if (badges.childElementCount) meta.append(badges);
+      if (model.details?.contextWindow) meta.append(node('span', t('Context window') + ' ' + numbers.format(model.details.contextWindow)));
+      if (model.details?.maxTokens) meta.append(node('span', t('Max output') + ' ' + numbers.format(model.details.maxTokens)));
+      if (model.price && !showFactors) meta.append(node('span', t('Price multiplier: {0}×', model.price.multiplier)));
+      if (available && plans) meta.append(plans);
+      details.append(summary, meta);
+      details.dataset.model = model.id;
+      details.open = this.expandedModels.has(model.id);
+      card.append(line, details);
+      rows.append(card);
     }
     this.list.append(group);
-    this.renderPlans(this.list);
   }
 
   private applyState(state: UserModelsState): void {
@@ -386,12 +450,19 @@ export class SettingsModels {
     const focused = this.list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.modelFocus : undefined;
     const previousScroll = this.list.querySelector('.settings-model-table-viewport')?.scrollLeft ?? 0;
     this.refresh.hidden = !this.state.systemAvailable;
+    this.billing.setDefaultModel(this.state.entries[0]?.name);
     const listed = this.state.systemAvailable ? this.state.configuredModels : undefined;
     const hasBuiltIns = !!listed || this.state.entries.some(entry => entry.source === 'system');
     this.catalogueStatus.textContent = hasBuiltIns ? this.state.catalogError ?? '' : '';
     this.catalogueStatus.classList.toggle('setting-error', !!this.state.catalogError);
     this.account.hidden = !this.state.systemAvailable || (hasBuiltIns && !listed);
     this.catalogueStatus.parentElement!.hidden = !this.catalogueStatus.textContent;
+    // The native toggle event is queued. Read the actual disclosure state
+    // before repainting, even when fresh prices arrive in the same task.
+    for (const details of this.list.querySelectorAll<HTMLDetailsElement>('.settings-priced-details')) {
+      if (details.open) this.expandedModels.add(details.dataset.model!);
+      else this.expandedModels.delete(details.dataset.model!);
+    }
     this.billing.clearRows();
     this.list.replaceChildren();
     if (this.state.catalogLoading && !this.state.entries.length) {
@@ -408,14 +479,18 @@ export class SettingsModels {
       if (!this.state.entries.some(entry => entry.source === 'third-party')) {
         const custom = node('section', undefined, 'settings-custom-empty');
         custom.dataset.modelGroup = 'third-party';
-        custom.append(node('h3', t('Custom models')), node('p', t('No custom models configured.'), 'muted'));
+        const title = node('h3', t('Custom models'));
+        title.prepend(icon('plug'));
+        custom.append(title, node('p', t('Add a model to connect your own API key.'), 'muted'));
         this.list.append(custom);
+        this.renderPlans(this.list);
         this.busy();
         this.restoreFocus(focused);
         return;
       }
     }
     const viewport = node('div', undefined, 'settings-card settings-model-table-viewport'); viewport.tabIndex = 0;
+    if (listed) viewport.classList.add('settings-model-custom-list');
     viewport.setAttribute('role', 'region'); viewport.setAttribute('aria-label', t('Your models'));
     const table = node('table', undefined, 'settings-model-table'); table.setAttribute('aria-label', t('Your models'));
     const head = node('thead'), headings = node('tr');
@@ -476,6 +551,7 @@ export class SettingsModels {
         };
         const capabilities = node('td');
         const badges = modelCapabilities(details);
+        capabilities.dataset.label = t('Capabilities');
         capabilities.append(badges.childElementCount ? badges : node('span', '—', 'muted'));
         identity.append(modelIcon(entry.model, entry.source === 'system' ? 'sparkle' : 'plug'), copy); name.append(identity);
         const source = node('td'); const provider = node('div', undefined, 'settings-model-provider');
@@ -505,12 +581,15 @@ export class SettingsModels {
           if (this.confirmation === entry.id) { deletion.append(node('span', t('Confirm delete'))); deletion.classList.add('settings-model-confirm'); }
         }
         controls.append(actions); row.append(name, capabilities, source);
-        for (const limit of [details?.contextWindow, details?.maxTokens]) {
-          row.append(limit === undefined ? node('td', t('Not provided'), 'muted') : node('td', numbers.format(limit), 'settings-model-token-limit'));
+        for (const [index, limit] of [details?.contextWindow, details?.maxTokens].entries()) {
+          const value = limit === undefined ? node('td', t('Not provided'), 'muted') : node('td', numbers.format(limit), 'settings-model-token-limit');
+          value.dataset.label = index === 0 ? t('Context window') : t('Max output');
+          row.append(value);
         }
         row.append(controls); body.append(row);
       }
     }
+    if (listed) this.renderPlans(this.list);
     viewport.scrollLeft = previousScroll;
     this.busy();
     this.restoreFocus(focused);
@@ -520,7 +599,11 @@ export class SettingsModels {
       .find(button => button.dataset.modelFocus === focused)?.focus({ preventScroll: true });
   }
   handle(message: any): boolean {
-    if (this.billing.handle(message)) return true;
+    if (this.billing.handle(message)) {
+      const target = this.billing.element.hidden ? this.headerActions : this.billing.actions;
+      if (this.account.parentElement !== target) target.prepend(this.account);
+      return true;
+    }
     if (message.type === 'settings-models') {
       this.applyState(message.state);
       if (this.state.error) this.fail(this.state.error);

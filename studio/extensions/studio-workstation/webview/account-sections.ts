@@ -1,3 +1,4 @@
+import { renderBalanceAmount } from './balance-amount';
 import { t, locale } from './localization';
 import type { AccountSection, AccountSectionState } from '../src/account-section-types';
 
@@ -59,7 +60,7 @@ export function renderAccountSections(root: HTMLElement, states: AccountSectionS
       const active = document.activeElement;
       const focusedAction = active instanceof HTMLButtonElement && node?.contains(active) ? active.dataset.sectionAction : undefined;
       const selection = [oldInput?.selectionStart ?? 0, oldInput?.selectionEnd ?? 0];
-      const next = renderSection(section, action => postMessage({ type: 'section-action', providerId: state.id, action }), filter);
+      const next = renderSection(section, state.id === 'system-ai', action => postMessage({ type: 'section-action', providerId: state.id, action }), filter);
       next.dataset.section = section.id; next.dataset.signature = signature;
       if (node) { node.replaceWith(next); } else { content.insertBefore(next, content.children[index] ?? null); }
       node = next;
@@ -72,9 +73,22 @@ export function renderAccountSections(root: HTMLElement, states: AccountSectionS
   }
 }
 
-function renderSection(section: AccountSection, onAction: (id: string) => void, filter: string): HTMLElement {
+function renderSection(section: AccountSection, billing: boolean, onAction: (id: string) => void, filter: string): HTMLElement {
   const node = element('section', 'extension-section');
-  const heading = element('div', 'section-heading'); heading.append(element('h3', '', section.title));
+  const heading = element('div', 'section-heading');
+  const title = element('h3', '', section.title);
+  const overview = billing && section.id === 'overview' && section.actions?.some(action => action.id === 'plans');
+  if (overview) node.setAttribute('aria-label', section.title);
+  else heading.append(title);
+  if (section.plan) {
+    const { kind, label, expiry } = section.plan;
+    const icon = element('span', 'codicon codicon-' + (kind === 'pack' ? 'package' : 'calendar'));
+    icon.setAttribute('aria-hidden', 'true');
+    node.dataset.kind = kind;
+    title.prepend(icon);
+    title.append(element('span', 'section-plan-kind muted', label));
+    heading.append(element('span', 'section-expiry muted', expiry));
+  }
   if (section.actions?.length) {
     const actions = element('div', 'section-actions');
     for (const action of section.actions) {
@@ -89,9 +103,13 @@ function renderSection(section: AccountSection, onAction: (id: string) => void, 
   if (section.message) { node.append(element('p', section.warning ? 'section-message warning' : 'section-message muted', section.message)); }
   if (section.metrics?.length) {
     const stats = element('dl', 'metrics');
-    for (const metric of section.metrics) {
-      const item = element('div'); item.append(element('dt', '', metric.label), element('dd', 'metric-value', metric.value));
-      if (metric.detail) { item.append(element('div', 'muted metric-detail', metric.detail)); }
+    for (const [index, metric] of section.metrics.entries()) {
+      const item = element('div');
+      const value = element('dd', 'metric-value');
+      if (billing && section.id === 'overview' && index === 0) renderBalanceAmount(value, metric.value);
+      else value.textContent = metric.value;
+      item.append(element('dt', '', metric.label), value);
+      if (metric.detail) item.append(element('dd', 'muted metric-detail', metric.detail));
       stats.append(item);
     }
     node.append(stats);
@@ -105,7 +123,9 @@ function renderSection(section: AccountSection, onAction: (id: string) => void, 
     const meters = element('div', 'meters');
     for (const meter of section.meters) {
       const item = element('div', 'quota');
-      item.append(element('div', 'muted', meter.label), element('div', 'quota-value', meter.text));
+      const reading = element('div', 'quota-value', meter.text);
+      if (meter.max === null) reading.classList.add('muted');
+      item.append(element('div', 'muted', meter.label), reading);
       if (meter.max !== null) {
         const progress = element('progress'); progress.max = 100;
         progress.value = meter.max <= 0 ? 100 : Math.min(100, Math.max(0, meter.value / meter.max * 100));
@@ -113,7 +133,8 @@ function renderSection(section: AccountSection, onAction: (id: string) => void, 
         if (progress.value >= 90) { item.classList.add('warning'); }
         item.append(progress);
       }
-      item.append(element('div', 'muted quota-detail', meter.detail)); meters.append(item);
+      if (meter.detail) item.append(element('div', 'muted quota-detail', meter.detail));
+      meters.append(item);
     }
     node.append(meters);
   }

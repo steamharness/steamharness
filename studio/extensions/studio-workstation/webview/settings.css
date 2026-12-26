@@ -54,9 +54,12 @@
 @media (max-width: 520px) { .archive-controls { justify-content: start; } .archive-list li { flex-wrap: wrap; } }
 .settings-sidebar-footer { margin: auto 12px 0; padding-top: 24px; font-size: 10px; color: var(--vscode-descriptionForeground); }
 .settings-main { min-width: 0; min-height: 0; padding: 42px max(36px, calc((100% - 820px) / 2)); overflow: auto; scroll-behavior: auto; }
+.settings-main[data-page="models"] .settings-page-header { display: none; }
+.settings-main[data-page="account"] .settings-eyebrow { display: none; }
+.settings-main[data-page="account"] .settings-page-header { min-height: auto; margin-bottom: 16px; }
 .settings-page-header { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 12px; min-height: 54px; margin-bottom: 30px; }
 .settings-eyebrow { font-size: 11px; letter-spacing: .03em; color: var(--vscode-descriptionForeground); margin-bottom: 4px; }
-.settings-page-header h1 { font-size: 26px; font-weight: 600; line-height: 1.4; }
+#settings-title { font-size: 26px; font-weight: 600; line-height: 1.4; }
 #settings-save-status { font-size: 11px; overflow-wrap: anywhere; }
 .settings-panel { min-width: 0; }
 .settings-sidebar-heading { justify-content: space-between; margin-bottom: 10px; }
@@ -200,7 +203,15 @@
 .settings-empty { padding: 24px; color: var(--vscode-descriptionForeground); }
 .settings-empty p + p, .settings-empty button { margin-top: 12px; }
 #settings-account-body .page-header { margin-bottom: 12px; }
-#settings-account #profile { padding: 24px; border: 1px solid var(--vscode-panel-border); border-radius: 12px; background: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
+#settings-account #profile { padding: 0 0 16px; border-bottom: 1px solid var(--vscode-panel-border); }
+#settings-account #profile .account-details { padding: 12px 0 0; border: none; }
+#settings-account #profile .identity { padding-bottom: 0; }
+#settings-account #profile .identity-text h2 { font-size: 17px; }
+#settings-account #profile .account-session > div { display: flex; gap: 2px 10px; align-items: baseline; flex-wrap: wrap; }
+#settings-account #profile .account-session h3 { font-size: 12px; }
+#settings-account #profile .account-actions .text-button { font-size: 12px; }
+#settings-account #profile #edit-profile { border: 1px solid var(--vscode-panel-border); border-radius: 6px; }
+#settings-account #profile #edit-profile:not(:hover) { background: transparent; color: inherit; }
 #settings-account #account-sign-in { max-width: 460px; }
 #settings-provider .account-extension { margin: 0; padding: 0; border: 0; }
 #settings-provider .account-extension > .section-heading { justify-content: flex-end; margin-bottom: 16px; }
@@ -231,18 +242,20 @@
   .settings-sidebar-footer { display: none; }
   .settings-main { padding: 24px 16px 32px; }
   .settings-page-header { margin-bottom: 24px; min-height: 0; }
-  .settings-page-header h1 { font-size: 23px; }
+  #settings-title { font-size: 23px; }
   .setting-row { padding: 16px; }
-  #settings-account #profile, #settings-account #account-sign-in, #settings-provider .extension-section { padding: 16px; }
+  #settings-account #account-sign-in, #settings-provider .extension-section { padding: 16px; }
   .settings-about { padding: 24px 20px; }
   .settings-about dl { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .settings-about dd { margin-bottom: 10px; }
 }
 
-.settings-model-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
-.settings-model-header h2 { margin: 0 0 6px; }
-.settings-model-header p { margin: 0; line-height: 1.6; }
-.settings-model-add.primary { flex-shrink: 0; margin: 0; min-height: 34px; }
+.settings-model-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 18px; }
+.settings-model-add {
+  min-height: 34px; margin: 0; border-radius: 6px; padding: 6px 12px;
+  color: var(--vscode-foreground); border-color: var(--vscode-input-border, var(--vscode-panel-border)); background: var(--vscode-editor-background);
+}
+.settings-model-add:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground); }
 .settings-model-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Keep the original button dimensions, including icon-only and wrapped actions. */
 #settings-models button[aria-busy="true"]:not(.refreshing) { position: relative; }
@@ -283,16 +296,12 @@
 .settings-model-table td[colspan] { padding: 8px 12px; text-align: left; }
 /* The empty group fits the viewport even when populated model columns need to scroll. */
 .settings-model-built-in-empty { position: sticky; inset-inline-start: 12px; max-width: calc(100cqi - 24px); font-family: var(--vscode-font-family, sans-serif); }
-.settings-model-plans { display: grid; gap: 6px; margin-top: 12px; }
-.settings-model-plans header, .settings-model-plan-title, .settings-model-plan-feedback { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px; }
-.settings-model-plans h3 { font-size: 12px; }
-.settings-model-plans ul { list-style: none; padding: 0; margin: 0; }
-.settings-model-plans li { padding: 7px 0; border-top: 1px solid var(--vscode-panel-border); }
-.settings-model-plans li > p { font-size: 11px; margin-top: 2px; }
-.settings-model-plans a { color: var(--vscode-textLink-foreground); overflow-wrap: anywhere; }
+.settings-model-plans { display: grid; gap: 12px; margin-top: 24px; }
+.settings-model-plans header, .settings-model-plan-feedback { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px; }
+.settings-model-plans header > a { color: var(--vscode-textLink-foreground); font-size: 12px; text-decoration: none; }
+.settings-model-plans header > a:hover { text-decoration: underline; }
 .settings-model-plans a .codicon { font-size: 11px; margin-inline-start: 4px; }
 .settings-model-plans a:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
-.settings-model-plan-title > span { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .settings-model-identity { display: flex; align-items: center; gap: 8px; min-height: 28px; }
 .settings-model-identity > .codicon { flex-shrink: 0; color: var(--vscode-descriptionForeground); }
 .settings-model-name { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 18px; }

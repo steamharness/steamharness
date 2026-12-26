@@ -123,30 +123,74 @@ td:first-child { font-family: var(--vscode-editor-font-family, monospace); }
   .metric-value { font-size: 18px; }
 }
 
-/* Account identity, sign-in devices and billing share one settings surface. */
-#settings-account-billing { container: billing / inline-size; margin-top: 24px; }
+/* Keep the profile and financial overview distinct from individual purchases. */
+.balance-precision { font-size: .78em; font-weight: 450; }
+#settings-account-billing { container: billing / inline-size; margin-top: 22px; }
 #billing-sections .account-extension { margin: 0; border: 0; padding: 0; }
-#billing-sections .section-content { display: grid; gap: 12px; margin-top: 12px; }
-#billing-sections .extension-section {
-  margin: 0; padding: 16px 18px; border: 1px solid var(--vscode-panel-border); border-radius: 10px;
-  background: var(--vscode-sideBar-background, var(--vscode-editor-background));
-}
-#billing-sections [data-section="plans"] { padding: 6px 0 0; border: 0; background: none; }
-#billing-sections .section-heading h3 { flex: 1 1 auto; min-width: 0; }
-#billing-sections .section-actions { gap: 4px; }
+#billing-sections .section-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 10px; }
+#billing-sections .extension-section { margin: 0; padding: 0; min-width: 0; border: none; }
+#billing-sections .section-heading h3 { flex: 1 1 auto; min-width: 0; font-size: 14px; }
+#billing-sections .section-actions { gap: 4px; font-size: 12px; }
+#billing-sections .section-actions .codicon { font-size: 14px; }
 #billing-sections .section-message { padding-top: 6px; }
-#billing-sections .metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px), 1fr)); }
-#billing-sections .metrics dd { font-size: 20px; font-weight: 550; }
-#billing-sections .meters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); }
-#billing-sections .quota { min-width: 0; }
-#billing-sections .table-viewport { margin-top: 10px; max-height: none; }
-#billing-sections .table-viewport td:first-child { font-family: inherit; }
-#billing-sections .table-viewport td { font-variant-numeric: tabular-nums; }
+#billing-sections .metrics {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  align-items: start; gap: 14px; margin: 12px 0 0;
+}
+#billing-sections .metrics > div { min-width: 0; }
+#billing-sections .metric-value { font-weight: 550; font-size: 18px; line-height: 1.35; margin-top: 4px; }
+#billing-sections .metric-detail { margin-top: 2px; font-size: 12px; }
+#billing-sections [data-section="overview"] {
+  display: flex; flex-direction: column; padding: 16px 18px; gap: 14px;
+  background: var(--vscode-sideBar-background, var(--vscode-list-hoverBackground));
+  border: 1px solid var(--vscode-panel-border); border-radius: 10px;
+}
+#billing-sections [data-section="overview"] .metrics { grid-template-columns: 1.55fr repeat(3, minmax(0, 1fr)); margin: 0; }
+#billing-sections [data-section="overview"] .metrics > div + div { padding-inline-start: 18px; border-inline-start: 1px solid var(--vscode-panel-border); }
+#billing-sections [data-section="overview"] .metrics > div:first-child .metric-value { font-size: 22px; font-weight: 600; }
+#billing-sections [data-section="overview"][aria-label] .section-heading { order: 1; }
+#billing-sections [data-section="overview"] .section-actions { width: 100%; gap: 6px 10px; }
+#billing-sections [data-section-action="balance"], #billing-sections [data-section-action="plans"] {
+  padding-inline: 12px; color: var(--vscode-foreground); background: var(--vscode-editor-background);
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 6px;
+}
+#billing-sections [data-section-action="plans"]:hover { background: var(--vscode-toolbar-hoverBackground); }
+#billing-sections [data-section-action="balance"] { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border-color: transparent; }
+#billing-sections [data-section-action="balance"]:hover { background: var(--vscode-button-hoverBackground); }
+#billing-sections [data-section-action="ai"] { margin-inline-start: auto; }
+#billing-sections :is([data-section="plans"],[data-section="orders"],[data-section="usage"]) { margin-top: 10px; }
+#billing-sections [data-kind] { padding: 16px 18px; border: 1px solid var(--vscode-panel-border); border-radius: 10px; }
+#billing-sections [data-kind] h3 { flex-wrap: wrap; gap: 5px 8px; }
+#billing-sections [data-kind] h3 .codicon { color: var(--vscode-textLink-foreground); }
+#billing-sections [data-kind="pack"] h3 .codicon { color: var(--vscode-testing-iconPassed); }
+.section-plan-kind { background: var(--vscode-toolbar-hoverBackground); padding: 1px 7px; border-radius: 4px; font-weight: normal; font-size: 11px; }
+.section-expiry { font-size: 12px; }
+#billing-sections .meters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); gap: 18px 24px; }
+#billing-sections .quota { min-width: 0; font-size: 12px; }
+#billing-sections .quota-value { font-size: 14px; font-weight: 550; margin-top: 2px; }
+#billing-sections .quota-value.muted { font-size: 12px; font-weight: normal; }
+#billing-sections .quota-detail { font-size: 12px; overflow-wrap: anywhere; }
+#billing-sections .quota progress { border-radius: 6px; height: 6px; overflow: hidden; }
+#billing-sections .quota progress::-webkit-progress-value { border-radius: 6px; }
+#billing-sections .table-viewport { margin-top: 10px; max-height: none; border-radius: 8px; }
+#billing-sections .table-viewport td:first-child { font-family: inherit; font-weight: 500; }
+#billing-sections .table-viewport td { font-variant-numeric: tabular-nums; padding: 10px 12px; }
+#billing-sections .table-viewport th { padding: 8px 12px; background: var(--vscode-sideBar-background, var(--vscode-list-hoverBackground)); }
+#billing-sections [data-section="usage"] .metrics { margin-top: 8px; padding: 14px 0 0; border-top: 1px solid var(--vscode-panel-border); }
+@container billing (max-width: 578px) {
+  #billing-sections .section-content [data-section="overview"] .metrics { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px; }
+  #billing-sections [data-section="overview"] .metrics > div + div { padding: 0; border: none; }
+  #billing-sections .meters { grid-template-columns: minmax(0,1fr); gap: 14px; }
+  #billing-sections .quota:has(.quota-value.muted) { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  #billing-sections .section-heading { gap: 6px 10px; }
+}
 @container billing (max-width: 440px) {
-  #billing-sections .extension-section:not([data-section="plans"]) { padding: 12px; }
+  #billing-sections .section-content :is([data-section="overview"],[data-kind]) { padding: 12px; }
   #billing-sections .metrics { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
-  #billing-sections .metrics dd { font-size: 16px; }
-  #billing-sections .meters { grid-template-columns: minmax(0,1fr); }
-  #billing-sections .section-actions { gap: 4px 8px; font-size: 12px; }
+  #billing-sections .metrics .metric-value { font-size: 16px; }
+  #billing-sections [data-section-action="ai"] { margin-inline-start: 0; }
+  #billing-sections [data-section="overview"] .section-actions { gap: 6px; }
+  #billing-sections [data-section-action="balance"], #billing-sections [data-section-action="plans"] { padding-inline: 8px; }
   #billing-sections .table-viewport tbody tr { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #billing-sections .table-viewport td { padding: 5px 8px; }
 }

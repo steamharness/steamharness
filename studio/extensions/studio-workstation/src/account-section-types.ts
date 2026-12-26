@@ -9,6 +9,7 @@ export interface AccountSection {
   id: string;
   title: string;
   description?: string;
+  plan?: { kind: 'pack' | 'subscription'; label: string; expiry: string };
   message?: string;
   warning?: boolean;
   metrics?: { label: string; value: string; detail?: string }[];

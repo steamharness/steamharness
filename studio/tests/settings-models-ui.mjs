@@ -189,6 +189,13 @@ try {
       const link = document.querySelector('.settings-model-plans li a');
       return [main.scrollTop, main.scrollHeight, card.getBoundingClientRect().top, link.getBoundingClientRect().top];
     });
+    assert.equal(await pane.locator('.settings-model-custom-list').evaluate(view => view.scrollWidth <= view.clientWidth), true,
+      'Custom models use the same available width as the price comparison');
+    const disclosure = listed.first().locator('.settings-priced-details summary');
+    await disclosure.focus();
+    await disclosure.press('Enter');
+    assert.equal(await listed.first().locator('code').innerText(), builtins[0].model);
+    assert.ok(await listed.first().locator('.settings-priced-meta').isVisible(), 'Keyboard users can inspect the model ID, capabilities and multiplier');
     const firstOffer = pane.locator('.settings-model-plans li a').first();
     await firstOffer.focus();
     await page.locator('#settings-main').evaluate(main => { main.scrollTop = 64; });
@@ -218,6 +225,7 @@ try {
       ({ ...model, price: { ...model.price, input: 1.25 } })) };
     await send({ type: 'settings-models', state: updated });
     assert.equal(await listed.first().locator('dd').first().textContent(), '$1.25');
+    assert.ok(await listed.first().locator('.settings-priced-meta').isVisible(), 'Price updates preserve expanded specifications');
     assert.deepEqual(await checkLayout(), beforeFocus);
     assert.ok(await firstOffer.evaluate(el => el === document.activeElement));
     await page.locator('#settings-main').evaluate(main => { main.scrollTop = 0; });
@@ -238,8 +246,22 @@ try {
       const lastBilling = () => page.evaluate(() => window.messages.filter(message =>
         ['settings-model-billing-action', 'settings-model-billing-update'].includes(message.type)).at(-1));
       const saveBilling = (requestId, error) => send({ type: 'settings-model-billing-result', requestId, error });
+      await publishBilling({ ...billing, snapshot: { ...billing.snapshot, balance: 9.973554 } });
+      assert.equal(await pane.locator('.settings-billing-amount').textContent(), '$9.973554');
+      assert.equal(await pane.locator('.settings-billing-amount .balance-precision').textContent(), '3554');
       await publishBilling(billing);
       assert.equal(await pane.locator('.settings-billing-amount').textContent(), '$26.75');
+      assert.equal(await pane.locator('.settings-billing-model').textContent(), builtins[0].name);
+      assert.equal(await pane.locator('.settings-priced-model.is-default').count(), 1);
+      if (width === 1280) {
+        const offsets = await pane.locator('.settings-priced-model').evaluateAll(rows =>
+          rows.map(row => [...row.querySelectorAll('.settings-model-rates dd')].map(dd => dd.getBoundingClientRect().left)));
+        assert.deepEqual(offsets[0], offsets[1], 'Compare the same rate in the same column');
+        assert.deepEqual(await pane.locator('.settings-rate-labels span').evaluateAll(labels =>
+          labels.map(label => label.getBoundingClientRect().left)), offsets[0], 'Rate labels line up with each price');
+        assert.ok(await pane.locator('.settings-priced-labels').evaluate(header =>
+          [...header.querySelectorAll('span')].every(label => label.offsetHeight <= 22)), 'Use a single row of column labels');
+      }
       await pane.getByRole('button', { name: zh ? '充值' : 'Top up', exact: true }).click();
       assert.equal((await lastBilling()).action, 'recharge');
       const toggle = listed.last().getByRole('switch');
@@ -297,6 +319,7 @@ try {
       await settings.click();
       await publishBilling({ scope: 'next-account', loading: true });
       assert.equal(await editor.isVisible(), false, 'Account changes close a stale billing form');
+      assert.equal(await listed.first().locator('.settings-priced-meta').isVisible(), false, 'Expanded rows belong to the previous account');
       assert.equal(await pane.locator('.settings-billing-amount').textContent(), '—');
       await publishBilling({});
     }

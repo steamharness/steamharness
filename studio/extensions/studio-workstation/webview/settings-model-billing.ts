@@ -1,3 +1,4 @@
+import { renderBalanceAmount } from './balance-amount';
 import { locale, t } from './localization';
 import type { ModelBillingChange, ModelBillingPreference, ModelBillingState } from '../src/model-billing-types';
 import './settings-model-billing.css';
@@ -29,11 +30,13 @@ function setText(node: HTMLElement, text: string): void {
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 8 });
 
 export class SettingsModelBilling {
-  readonly element = element('section', 'settings-card settings-model-billing');
+  readonly element = element('section', 'settings-model-billing');
+  readonly actions = element('div', 'settings-billing-actions');
   readonly dialog = element('dialog', 'settings-model-dialog settings-billing-dialog');
+  private readonly defaultModel = element('strong', 'settings-billing-model', '—');
   private readonly amount = element('strong', 'settings-billing-amount', '—');
-  private readonly detail = element('span', 'muted');
-  private readonly topUp = button(t('Top up'), 'secondary', () => this.action('recharge'));
+  private readonly detail = element('span', 'settings-billing-detail muted');
+  private readonly topUp = button(t('Top up'), 'secondary settings-billing-topup', () => this.action('recharge'));
   private readonly retry = button(t('Retry'), 'secondary', () => this.action('refresh'));
   private readonly status = element('p', 'settings-billing-status muted');
   private readonly title = element('h2');
@@ -52,17 +55,27 @@ export class SettingsModelBilling {
   private readonly controls = new Map<string, { row: HTMLElement; toggle: HTMLButtonElement; settings: HTMLButtonElement }>();
   private draft?: { model: ModelBillingPreference; order: string[]; trigger: HTMLButtonElement };
 
-  constructor(private readonly post: (message: unknown) => void) {
+  constructor(
+    private readonly post: (message: unknown) => void,
+    private readonly resetDetails: () => void,
+  ) {
     this.element.hidden = true;
     const title = element('span', '', t('Account balance'));
     title.id = 'settings-model-balance-label';
-    this.element.setAttribute('aria-labelledby', title.id);
+    this.element.setAttribute('aria-label', t('Default model and billing'));
+    const defaultSummary = element('div', 'settings-billing-current');
+    const defaultCopy = element('div', 'settings-billing-value');
+    defaultCopy.append(element('span', '', t('Studio default')), this.defaultModel);
+    defaultSummary.append(icon('star-full'), defaultCopy);
     const identity = element('div', 'settings-billing-balance');
-    identity.append(icon('credit-card'), title, this.amount, this.detail);
-    this.topUp.prepend(icon('link-external'));
+    const value = element('div', 'settings-billing-value');
+    value.append(title, this.amount);
+    identity.append(icon('credit-card'), value, this.detail);
+    this.topUp.append(icon('link-external'));
     this.topUp.title = t('Open the top-up form in your browser');
     this.status.setAttribute('role', 'status');
-    this.element.append(identity, this.topUp, this.retry, this.status);
+    this.actions.append(this.topUp, this.retry);
+    this.element.append(defaultSummary, identity, this.actions, this.status);
 
     this.title.id = 'settings-model-billing-title';
     this.dialog.setAttribute('aria-labelledby', this.title.id);
@@ -71,10 +84,15 @@ export class SettingsModelBilling {
     const body = element('div', 'settings-model-fields settings-billing-fields');
     const defaultLabel = element('label', 'settings-billing-default');
     this.accountDefault.type = 'checkbox';
-    defaultLabel.append(this.accountDefault, element('span', '', t('AI account default model')));
+    const label = element('span');
+    label.append(element('strong', '', t('AI account default model')),
+      element('small', 'muted', t('Use this model by default for the AI account. Your Studio default is set in the model list.')));
+    defaultLabel.append(this.accountDefault, label);
     this.accountDefault.addEventListener('change', () => this.updateSave());
     const priorities = element('section', 'settings-billing-order');
-    priorities.append(element('h3', '', t('Plan billing priority')), this.priority, this.reset);
+    const orderHeader = element('div', 'settings-billing-order-header');
+    orderHeader.append(element('h3', '', t('Plan billing priority')), this.reset);
+    priorities.append(orderHeader, element('p', 'muted', t('Plans are tried from top to bottom. Balance is used last, only when enabled.')), this.priority);
     body.append(defaultLabel, priorities);
     this.save.type = 'submit';
     this.error.setAttribute('role', 'alert');
@@ -101,6 +119,11 @@ export class SettingsModelBilling {
     this.dialog.append(form);
   }
 
+  setDefaultModel(name?: string): void {
+    setText(this.defaultModel, name || '—');
+    this.defaultModel.title = name || '';
+  }
+
   setBillingAccount(name?: string): void {
     this.billingAccount = name;
     this.paint();
@@ -110,7 +133,7 @@ export class SettingsModelBilling {
 
   addRow(model: string, name: string): HTMLElement {
     const row = element('div', 'settings-billing-controls');
-    const toggle = button(t('Use balance when out of quota'), 'settings-balance-switch', () => {
+    const toggle = button('', 'settings-balance-switch', () => {
       const preference = this.preference(model);
       if (!preference || toggle.getAttribute('aria-disabled') === 'true') return;
       this.submit(model, { balance: !preference.balance }, false);
@@ -118,11 +141,12 @@ export class SettingsModelBilling {
     toggle.dataset.modelFocus = `billing:${model}:balance`;
     toggle.setAttribute('role', 'switch');
     toggle.setAttribute('aria-label', t('Use balance when {0} runs out of quota', name));
-    toggle.append(element('span', 'settings-balance-switch-track'));
-    const settings = button(t('Billing settings'), 'text-button', () => this.openEditor(model, name, settings));
-    settings.setAttribute('aria-label', t('Billing settings for {0}', name));
+    toggle.append(element('span', 'settings-switch-caption', t('Use balance')), element('span', 'settings-balance-switch-track'));
+    const settings = button('', 'icon-button', () => this.openEditor(model, name, settings));
+    settings.title = t('Billing settings for {0}', name);
+    settings.setAttribute('aria-label', settings.title);
     settings.dataset.modelFocus = `billing:${model}:settings`;
-    settings.prepend(icon('settings-gear'));
+    settings.append(icon('settings-gear'), element('span', '', t('Billing settings')));
     row.append(toggle, settings);
     this.controls.set(model, { row, toggle, settings });
     this.paintRow(model);
@@ -161,7 +185,8 @@ export class SettingsModelBilling {
     toggle.setAttribute('aria-checked', String(preference.balance));
     toggle.setAttribute('aria-disabled', String(busy || unavailable));
     toggle.setAttribute('aria-busy', String(saving === model && !this.pending?.dialog));
-    toggle.title = unavailable ? t('Balance billing is unavailable for this model.') : '';
+    toggle.title = unavailable ? t('Balance billing is unavailable for this model.') : t('Use balance when out of quota');
+    toggle.setAttribute('aria-description', toggle.title);
     settings.setAttribute('aria-disabled', String(busy));
   }
 
@@ -169,18 +194,20 @@ export class SettingsModelBilling {
     const { scope, snapshot, loading, failed } = this.state;
     this.element.hidden = !scope;
     this.element.setAttribute('aria-busy', String(!!loading));
-    setText(this.amount, snapshot ? dollars.format(snapshot.balance) : '—');
+    renderBalanceAmount(this.amount, snapshot ? dollars.format(snapshot.balance) : '—');
     const cents = snapshot?.balanceCreditCnyCents;
     const conversion = cents ? t('$1 in credits = {0}', new Intl.NumberFormat(locale(), { style: 'currency', currency: 'CNY' }).format(cents / 100)) : '';
     const owner = this.billingAccount && t('Billing account: {0}', this.billingAccount);
     setText(this.detail, [owner, conversion].filter(Boolean).join(' · '));
+    this.detail.hidden = !this.detail.textContent;
     this.topUp.hidden = !snapshot?.canRecharge;
     this.retry.hidden = !failed;
     this.retry.disabled = !!loading;
+    this.status.classList.toggle('setting-error', !!(failed || this.notice));
     setText(this.status, this.notice || (failed
       ? snapshot ? t('Unable to refresh AI billing. Showing previous data.') : t('Unable to load AI billing.')
       : snapshot && !snapshot.editable ? t('Billing settings are available on the Server website.')
-      : t('Models with balance enabled can use it after their plan quota runs out.')));
+      : t('Plans are used first. Balance billing only applies to models you enable.')));
     for (const model of this.controls.keys()) this.paintRow(model);
     this.updateSave();
   }
@@ -218,7 +245,8 @@ export class SettingsModelBilling {
     const dates = new Intl.DateTimeFormat(locale(), { dateStyle: 'medium' });
     let nextFocus: HTMLButtonElement | undefined;
     this.priority.replaceChildren();
-    if (!order.length) this.priority.append(element('li', 'muted', t('No plans for this model.')));
+    this.reset.hidden = order.length < 2 && !draft.order.length;
+    if (!order.length) this.priority.append(element('li', 'settings-billing-empty muted', t('No plans for this model.')));
     for (const [index, id] of order.entries()) {
       const plan = byId.get(id)!;
       const item = element('li');
@@ -226,8 +254,8 @@ export class SettingsModelBilling {
       const expiry = plan.expiresAt && Number.isFinite(Date.parse(plan.expiresAt))
         ? t('Expires {0}', dates.format(new Date(plan.expiresAt))) : t('No expiry');
       description.append(element('strong', '', plan.name), element('small', 'muted', expiry));
-      item.append(description);
-      for (const step of [-1, 1]) {
+      item.append(element('span', 'settings-billing-position', String(index + 1)), description);
+      for (const step of order.length > 1 ? [-1, 1] : []) {
         const direction = step < 0 ? 'arrow-up' : 'arrow-down';
         const label = step < 0 ? t('Move {0} up', plan.name) : t('Move {0} down', plan.name);
         const control = button('', 'icon-button', () => {
@@ -248,6 +276,7 @@ export class SettingsModelBilling {
     }
     this.updateSave();
     nextFocus?.focus({ preventScroll: true });
+    nextFocus?.scrollIntoView({ block: 'nearest' });
   }
 
   closeEditor(restoreFocus = false): void {
@@ -261,6 +290,7 @@ export class SettingsModelBilling {
   handle(message: { type: string; state?: ModelBillingState; requestId?: string; error?: string }): boolean {
     if (message.type === 'settings-model-billing' && message.state) {
       if (message.state.scope !== this.state.scope) {
+        if (this.state.scope) this.resetDetails();
         this.pending = undefined;
         this.notice = '';
         this.closeEditor();
