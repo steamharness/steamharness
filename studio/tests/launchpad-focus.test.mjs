@@ -19,6 +19,7 @@ function fixture(t, isStudioLaunchpad) {
   window.vscode = { process: { platform: 'darwin', type: 'renderer', env: {}, versions: {} } };
   Object.assign(window.performance, { mark() {}, clearMarks() {}, getEntriesByType: () => [] });
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  window.ResizeObserver = class { observe() {} disconnect() {} };
   const studio = window.eval(`${outputFiles[0].text}\nstudio;`);
   studio.ensureCodeWindow(chat, 2);
   const registration = studio.registerWindow(chat);
@@ -43,7 +44,9 @@ test('a recent group chat update restores the row without raising the desktop la
   const { window, chat, hostService, requests, LaunchpadPicker, LaunchpadProfile } = fixture(t, true);
   const label = en => en;
   const opened = [];
-  const profile = new LaunchpadProfile(label, { inbox(id) { opened.push(id); hostService.focus(chat); } }, () => {}, new LaunchpadPicker(label));
+  const inline = { element: window.document.createElement('div'), onDidSearchHistory: () => ({ dispose() {} }), onDidNavigate: () => ({ dispose() {} }), onDidOpen: () => ({ dispose() {} }), hide() {}, reset() {},
+    open({ conversation }) { opened.push(conversation); } };
+  const profile = new LaunchpadProfile(label, { chat: inline }, () => {}, new LaunchpadPicker(label), () => {});
   t.after(() => profile.dispose());
   window.document.body.append(profile.element);
   const row = () => profile.element.querySelector('[data-key="chat:group-demo"]');
@@ -55,6 +58,8 @@ test('a recent group chat update restores the row without raising the desktop la
   const first = row();
   first.focus();
   first.click();
+  assert.deepEqual(requests, [], 'an inline chat does not raise another native window');
+  hostService.focus(chat);
   await Promise.resolve().then(() => update(0));
 
   assert.deepEqual(opened, [group.id]);

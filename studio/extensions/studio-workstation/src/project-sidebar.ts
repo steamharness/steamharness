@@ -135,7 +135,7 @@ export class ProjectSidebar implements vscode.Disposable {
     if (!await vscode.commands.executeCommand('studio.internalShowLaunchpadApp', key, requestId, { id: target.id, title,
       ...(target.titlebarOverlay === true && { titlebarOverlay: true }),
       html: hostedSidebarHtml(vscode.env.language, title, preview, target.route, target.titlebarOverlay === true,
-        !!this.builtin.get(id)?.hosted?.resolveProjectLink) })) {
+        !!this.builtin.get(id)?.hosted?.resolveProjectLink, target.hostHistory) })) {
       throw new Error(t('The built-in project files are unavailable.'));
     }
   }

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { inboxKey, monitorImInbox, postIm, readImDirectory, readRecentImChats, verifyImSession, type UnreadSample } from './im-inbox.ts';
+import { inboxKey, monitorImInbox, postIm, readImDirectory, readRecentImChats, searchImInbox, verifyImSession, type ImSearchSection, type RecentConversations, type RecentPage, type UnreadSample } from './im-inbox.ts';
 import { reconcileImNotifications } from './im-notification-state.ts';
 import { imBackoff } from './im-retry.ts';
 import { ImBotHost } from './im-bot-host.ts';
@@ -39,20 +39,32 @@ const reasons = {
   unknown: ['无法连接 IM。', 'Could not connect to IM.'],
 } as const;
 type Status = keyof typeof reasons;
-type Chats = Awaited<ReturnType<typeof readRecentImChats>>;
+const previewStorage = 'studio.im.recent.v1';
+type ChatPreview = { owner: string; key: string; saved: number; items: RecentPage['items']; conversations: RecentConversations };
+type Chats = RecentPage & { cached?: boolean };
 type Directory = Awaited<ReturnType<typeof readImDirectory>>;
 type Cached<T> = { result: Promise<T>; expires: number };
 type ImNotice = { id: string; count: number; sample: UnreadSample; hosted?: Promise<string>; reading?: Promise<boolean> };
 type Scope = { connection: ProjectConnection; abort: AbortController; ready?: Promise<void>; session?: StudioImSession; refresh?: () => void; bots?: ImBotHost; resident?: boolean;
-  recent?: Cached<Chats>; directory?: Cached<Directory>; latestUnreadNotice?: UnreadSample['latestNotice']; unreadChangedAt?: number;
+  recent?: Cached<Chats>; preview?: ChatPreview; receivedPage?: boolean; directory?: Cached<Directory>; latestUnreadNotice?: UnreadSample['latestNotice']; unreadChangedAt?: number;
   trayUnread?: Pick<UnreadSample, 'total' | 'previews'>; clearingUnread?: boolean;
+  searches?: Map<ImSearchSection, AbortController>;
   localSocial?: LocalImSocial; pendingNotice?: ImNotice };
 const sameConnection = (a?: ProjectConnection, b?: ProjectConnection) => a?.serverUrl === b?.serverUrl && a?.accessToken === b?.accessToken;
 const validConversation = (id: unknown): id is string => typeof id === 'string' && id.length > 0 && id.length <= 256 && !/^(user|action):/.test(id);
 const settings = { pin: 'pinned', star: 'is_star', mute: 'mute', read: 'unread_count', hide: 'hidden' } as const;
 
-export function launchpadImTarget(owner: string, conversation: unknown, user: unknown, action: unknown, title: unknown) {
+export function launchpadImTarget(owner: string, conversation: unknown, user: unknown, action: unknown, title: unknown, history?: unknown) {
   const windowTitle = typeof title === 'string' ? title.slice(0, 120) : undefined;
+  if (action === 'home') return { id: action, route: '/home', title: 'IM' };
+  if (action === 'search-history') {
+    const { keyword, scoped } = imRecord(history);
+    const params = new URLSearchParams({ history: '1' });
+    if (scoped === true && !validConversation(conversation)) return;
+    if (validConversation(conversation)) params.set(scoped === true ? 'conversation_id' : 'selected', conversation);
+    if (typeof keyword === 'string') params.set('keyword', keyword.trim().slice(0, 100));
+    return { id: action, route: '/search?' + params, title: windowTitle };
+  }
   if (action === 'add-contact' || action === 'create-group') return { id: action, route: '/' + action, title: windowTitle };
   const peer = typeof user === 'string' && /^[\w.-]{1,100}$/.test(user) ? user : undefined;
   if (!peer && !validConversation(conversation)) return undefined;
@@ -61,13 +73,13 @@ export function launchpadImTarget(owner: string, conversation: unknown, user: un
   return { id, route: '/chat?' + query, title: windowTitle, titlebarOverlay: true };
 }
 
-/** Resolve a Web tab's title using the current account, not text carried in the URL. */
-async function readWebChatTitle(session: StudioImSession, conversation: string, peer: string | null, signal: AbortSignal) {
+/** Resolve Web links and restored targets outside the recent page against the current account. */
+async function readChatTitle(session: StudioImSession, conversation: string, peer: string | null, signal: AbortSignal, restoring: boolean) {
   const { data } = await (peer ? postIm(session, '/im/users/list', { ids: [peer], limit: 1 }, signal)
     : postIm(session, '/im/conversations/list', { conversation_id: conversation, limit: 1, refreshProfiles: false }, signal));
   const rows = Array.isArray(data) ? data.map(imRecord) : [];
   const row = rows.find(item => peer ? item._id === peer : item.id === conversation);
-  if (!row) return undefined;
+  if (!row || (restoring && row.hidden)) return undefined;
   const name = peer ? row.nickname : row.group_id ? imRecord(row.group_info).name : imRecord(row.user_info).nickname;
   return typeof name === 'string' && name.trim() ? name.trim().slice(0, 120) : 'IM';
 }
@@ -132,13 +144,60 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
   const notifySocial = (candidate: Scope) => {
     if (current(candidate)) void Promise.resolve(commands.executeCommand('studio.internalStudioSocialChanged')).catch(() => undefined);
   };
+  const refreshInbox = (candidate: Scope) => {
+    candidate.recent = undefined;
+    candidate.directory = undefined;
+    notifyLaunchpad(false);
+    candidate.refresh?.();
+  };
+
+  function restorePreview(): ChatPreview | undefined {
+    const saved = context.globalState?.get<ChatPreview>(previewStorage);
+    if (!saved || !matchesStudioAccountScope(account, saved.owner) || !Number.isFinite(saved.saved) || saved.saved > Date.now() || Date.now() - saved.saved > 24 * 60 * 60_000 ||
+        !Array.isArray(saved.items) || !saved.items.length || saved.items.length > 30 ||
+        !saved.items.every(item => validConversation(item?.id) && typeof item.name === 'string' && typeof item.preview === 'string') ||
+        !Array.isArray(saved.conversations) || saved.conversations.length > 30) return;
+    return saved;
+  }
+
+  function seedChatView(session: StudioImSession, conversations: RecentConversations) {
+    const bootstrap = { ...imRecord(session.binding.bootstrap), recentConversations: conversations };
+    // Leave headroom for the other fields of the bounded hosted application binding.
+    if (JSON.stringify(bootstrap).length < 120_000) session.binding.bootstrap = bootstrap;
+  }
 
   function readChats(candidate: Scope, session: StudioImSession): Promise<Chats> {
     if (candidate.recent && performance.now() < candidate.recent.expires) return candidate.recent.result;
-    const result = readRecentImChats(session, AbortSignal.any([candidate.abort.signal, AbortSignal.timeout(10_000)]), local(['会话', 'Chat']), local);
-    candidate.recent = { result, expires: performance.now() + 15_000 };
-    void result.catch(() => { if (candidate.recent?.result === result) candidate.recent = undefined; });
-    return result;
+    const first = !candidate.receivedPage;
+    const early = Promise.withResolvers<Chats>();
+    const key = inboxKey(candidate.connection.serverUrl, session.binding.apiBaseUrl, session.userId);
+    const result = readRecentImChats(session, AbortSignal.any([candidate.abort.signal, AbortSignal.timeout(10_000)]), local(['会话', 'Chat']), local,
+      (page, conversations) => {
+        if (!current(candidate) || candidate.recent !== request) return;
+        candidate.receivedPage = true;
+        candidate.preview = undefined;
+        seedChatView(session, conversations);
+        if (first) {
+          early.resolve(page);
+          notifyLaunchpad(false);
+        }
+        const owner = account?.getAccountScopeKey?.();
+        if (owner && context.globalState && (candidate.resident || browser)) {
+          const preview: ChatPreview = { owner, key, saved: Date.now(), items: page.items, conversations };
+          void Promise.resolve(context.globalState.update(previewStorage, preview)).catch(() => undefined);
+        }
+      }, !first);
+    const request: Cached<Chats> = candidate.recent = { result: first ? Promise.race([early.promise, result]) : result, expires: performance.now() + 15_000 };
+    void result.then(page => {
+      if (!current(candidate) || candidate.recent !== request) return;
+      request.result = Promise.resolve(page);
+      if (first && page.items.some(item => item.avatarUrl)) notifyLaunchpad(false);
+    }, () => {
+      if (candidate.recent !== request) return;
+      candidate.recent = undefined;
+      candidate.preview = undefined;
+    });
+    return request.result;
   }
 
   function dismiss() {
@@ -221,11 +280,16 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
     if (resetDelay || !sameConnection(lastConnection, connection)) sessionBackoff.reset();
     lastConnection = connection;
     clearScope();
-    const candidate = scope = { connection, abort: new AbortController() } as Scope;
+    const candidate = scope = { connection, abort: new AbortController(), preview: restorePreview() } as Scope;
     setStatus('connecting');
     candidate.ready = Promise.resolve().then(() => openStudioImSession(connection, candidate.abort.signal)).then(async session => {
       if (!current(candidate)) { void session.dispose(); return; }
       candidate.session = session;
+      // A shared QR code must use the IM space, never the window's loopback preview lease.
+      session.binding.bootstrap = { ...imRecord(session.binding.bootstrap), publicEntry: new URL('./', session.binding.apiBaseUrl).href };
+      const key = inboxKey(connection.serverUrl, session.binding.apiBaseUrl, session.userId);
+      if (candidate.preview?.key === key) seedChatView(session, candidate.preview.conversations);
+      else candidate.preview = undefined;
       candidate.localSocial = createLocalImSocial(session, candidate.abort.signal, () => notifySocial(candidate));
       const resident = !browser && await launchpadWindow;
       if (!current(candidate)) return;
@@ -238,7 +302,6 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
         void readChats(candidate, session).catch(() => undefined); // Retry a failed prewarm on explicit open.
       }
       const boundAt = performance.now();
-      const key = inboxKey(connection.serverUrl, session.binding.apiBaseUrl, session.userId);
       let firstSample = true;
       candidate.refresh = monitorImInbox({
         session, signal: candidate.abort.signal, onUnread: sample => {
@@ -417,19 +480,23 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
         return current(candidate);
       } finally {
         candidate.clearingUnread = false;
-        if (current(candidate)) {
-          candidate.recent = undefined; candidate.directory = undefined;
-          notifyLaunchpad(false);
-          candidate.refresh?.();
-        }
+        if (current(candidate)) refreshInbox(candidate);
       }
     }),
     commands.registerCommand('studio.getLaunchpadInbox', async () => {
       const candidate = scope;
+      if (candidate?.preview && current(candidate) && status === 'connecting' && !candidate.session) {
+        return { connection: 'connecting', cached: true, items: candidate.preview.items };
+      }
       if (disposed || !candidate?.session || !current(candidate)) return { items: [], message: local(reasons[status]),
         connection: status === 'signed-out' || status === 'account-unavailable' ? 'guest' : status === 'connecting' ? 'connecting' : 'offline' };
       try {
-        const { items, latestNotice: recentNotice } = await readChats(candidate, candidate.session);
+        const pending = readChats(candidate, candidate.session);
+        if (candidate.preview) {
+          void pending.catch(() => { if (current(candidate)) notifyLaunchpad(false); });
+          return { connection: 'connected', cached: true, items: candidate.preview.items };
+        }
+        const { items, latestNotice: recentNotice } = await pending;
         if (!current(candidate)) return { items: [] };
         // The unread sample can include newer messages outside the pinned/sorted recent page.
         // For rows on the recent page, use their current read/mute status instead of an older sample.
@@ -442,6 +509,26 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
         return { connection: 'offline', items: [], message: current(candidate) ? local(reasons['service-unavailable']) : undefined };
       }
     }),
+    commands.registerCommand('studio.searchLaunchpadInbox', async raw => {
+      const candidate = scope;
+      const { kind, keyword, skip } = imRecord(raw);
+      if (!candidate?.session || !current(candidate) || (kind !== 'users' && kind !== 'groups' && kind !== 'history' && kind !== 'favorites') ||
+          typeof keyword !== 'string' || !keyword.trim() || keyword.length > 100 || typeof skip !== 'number' || !Number.isSafeInteger(skip) || skip < 0) return;
+      const requests = candidate.searches ??= new Map<ImSearchSection, AbortController>();
+      requests.get(kind)?.abort();
+      const request = new AbortController();
+      requests.set(kind, request);
+      try {
+        const signal = AbortSignal.any([request.signal, candidate.abort.signal, AbortSignal.timeout(15_000)]);
+        const result = await searchImInbox(candidate.session, signal, kind, keyword.trim(), skip);
+        if (current(candidate) && !signal.aborted) return result;
+      } catch {
+        // The search surface keeps successful sections and offers an individual retry.
+        return undefined;
+      } finally {
+        if (requests.get(kind) === request) requests.delete(kind);
+      }
+    }),
     commands.registerCommand('studio.getLaunchpadDirectory', async () => {
       const candidate = scope;
       if (!candidate?.session || !current(candidate)) return;
@@ -452,6 +539,10 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
       }
       const result = await candidate.directory.result;
       if (current(candidate)) return result;
+    }),
+    commands.registerCommand('studio.refreshLaunchpadInbox', () => {
+      const candidate = scope;
+      if (candidate?.session && current(candidate)) refreshInbox(candidate);
     }),
     commands.registerCommand('studio.changeLaunchpadConversation', async raw => {
       const candidate = scope;
@@ -466,38 +557,42 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
         candidate.unreadChangedAt = Date.now();
         if (value && candidate.latestUnreadNotice?.conversation === id) candidate.latestUnreadNotice = undefined;
       }
-      candidate.recent = undefined; candidate.directory = undefined;
-      notifyLaunchpad(false);
-      candidate.refresh?.();
+      refreshInbox(candidate);
     }),
-    commands.registerCommand('studio.openLaunchpadInbox', async (requestId, conversation, user, action, title) => {
+    commands.registerCommand('studio.openLaunchpadInbox', async (requestId, conversation, user, action, title, verifyTarget, history, hostHistory) => {
       if (!scope && status === 'connecting') await restore();
       const candidate = scope;
       if (candidate && !candidate.session) await candidate.ready;
       if (disposed || !candidate?.session || !current(candidate) || typeof requestId !== 'string') return local(reasons[status]);
-      const target = launchpadImTarget(candidate.session.userId, conversation, user, action, title);
+      const target = launchpadImTarget(candidate.session.userId, conversation, user, action, title, history);
       if (!target) return local(['请先选择一个会话。', 'Select a conversation first.']);
       const unavailable = assetStatus();
       if (unavailable) return unavailable;
       // Confirm service and identity without loading another copy of the chat list on every click.
       try {
         const signal = AbortSignal.any([candidate.abort.signal, AbortSignal.timeout(10_000)]);
-        await verifyImSession(candidate.session, signal);
-        if (browser) {
-          if (target.id === 'add-contact') target.title = local(['添加好友', 'Add friend']);
-          else if (target.id === 'create-group') target.title = local(['发起群聊', 'Start a group chat']);
-          else {
-            const peer = new URLSearchParams(target.route.slice('/chat?'.length)).get('user_id');
-            target.title = await readWebChatTitle(candidate.session, target.id, peer, signal);
-            if (!target.title) return local(['当前账号无法打开此会话。', 'This conversation is unavailable to the current account.']);
-          }
+        const checkTarget = browser || verifyTarget === true;
+        if (checkTarget && target.route.startsWith('/chat?')) {
+          const peer = new URLSearchParams(target.route.slice('/chat?'.length)).get('user_id');
+          const [, name] = await Promise.all([
+            verifyImSession(candidate.session, signal),
+            readChatTitle(candidate.session, target.id, peer, signal, verifyTarget === true),
+          ]);
+          if (!name) return local(['当前账号无法打开此会话。', 'This conversation is unavailable to the current account.']);
+          target.title = name;
+        } else {
+          await verifyImSession(candidate.session, signal);
+          if (checkTarget && target.id === 'add-contact') target.title = local(['添加朋友', 'Add friend']);
+          if (checkTarget && target.id === 'create-group') target.title = local(['发起群聊', 'Start a group chat']);
         }
       } catch (error) {
         if (current(candidate) && imRecord(error).reason === 'account-unavailable') { clearScope(); setStatus('service-unavailable'); schedule(sync); }
         return local(reasons['service-unavailable']);
       }
       if (!current(candidate)) return local(reasons[status]);
-      try { await sidebar.showHostedInLaunchpad(hostedId, requestId, candidate.abort.signal, target); return true; }
+      try { await sidebar.showHostedInLaunchpad(hostedId, requestId, candidate.abort.signal, {
+        ...target, ...(hostHistory === true && target.route.startsWith('/chat?') && { hostHistory: true }),
+      }); return true; }
       catch { return local(['无法加载内置 IM 页面。', 'The built-in IM page could not be loaded.']); }
     }),
     commands.registerCommand(actionCommand, id => {

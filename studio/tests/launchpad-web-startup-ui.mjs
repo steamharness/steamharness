@@ -37,7 +37,7 @@ const files={async stat(){return {isDirectory:true};}};
 const host={async openWindow(entries){window.openedAt=performance.now();window.opened=entries[0].folderUri.path;}};
 const notify={error(e){throw e;}}, hover={setupDelayedHover:()=>({dispose(){}})};
 window.previous=${!!previous};
-const ui=new StudioWebLaunchpad(authority,notices,start,{mainContainer:document.querySelector('main')},commands,host,{}, {},files,history,{getUriLabel:u=>u.path},notify,...(window.previous ? [{}] : []), {}, {},hover,{}, {}, {}, {},new InMemoryStorageService(), {});
+const ui=new StudioWebLaunchpad(authority,notices,start,{mainContainer:document.querySelector('main')},commands,host,{}, {},files,history,{getUriLabel:u=>u.path},notify, {}, {}, {},hover,{}, {}, {}, {},new InMemoryStorageService(), {});
 if(!window.previous)document.querySelector('#lp-tab-library').click();
 window.stop=()=>ui.dispose();
 ` }, tsconfig: `${kernel}src/tsconfig.json`, bundle:true, write:false, platform:'browser', format:'iife', loader:{'.css':'empty'},

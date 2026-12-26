@@ -54,7 +54,6 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import { TestThemeService } from './src/vs/platform/theme/test/common/testThemeService.ts';
   import { QuickInputService } from './src/vs/workbench/services/quickinput/browser/quickInputService.ts';
   import { OverlayWebview } from './src/vs/workbench/contrib/webview/browser/overlayWebview.ts';
-  import { BrowserAuxiliaryWindowService } from './src/vs/workbench/services/auxiliaryWindow/browser/auxiliaryWindowService.ts';
   import { WebviewViewService } from './src/vs/workbench/contrib/webviewView/browser/webviewViewService.ts';
   import { Sash, Orientation } from './src/vs/base/browser/ui/sash/sash.ts';
   import './src/vs/base/browser/ui/splitview/splitview.css';
@@ -278,6 +277,12 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       await kernelCommand('ShowLaunchpadSettings',zh?'设置':'Settings');
     }
     if (id === 'studio.getLaunchpadInbox') return window.guest || account.scopeKey !== 'a'.repeat(64) ? {items:[],message:'Signed out',connection:'guest'} : structuredClone(chats);
+    if (id === 'studio.searchLaunchpadInbox') {
+      const { kind, keyword } = args[0];
+      const items = chats.items.filter(row => kind === 'users' && row.name.toLowerCase().includes(keyword.toLowerCase()) ||
+        kind === 'history' && row.preview?.toLowerCase().includes(keyword.toLowerCase()));
+      return { items, next: items.length, more: false };
+    }
     if (id === 'studio.getLaunchpadDirectory') {
       if (window.directoryFailure) throw new Error('Group directory unavailable');
       if (window.socialFailure) return;
@@ -503,7 +508,6 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const changed = () => window.events['vscode:studioProjectWindowsChanged']();
   window.startLaunchpad = () => {
     root.classList.add('studio-launchpad-window');
-    const auxiliary = new BrowserAuxiliaryWindowService(layout, dialogs, {getValue:()=>undefined}, {publicLog2(){}}, {onDidChangeFullScreen:Event.None,focus(){}}, {}, {});
     const noticeStorage = window.homeStorage ?? new InMemoryStorageService();
     if (window.testHome && !window.homeStorage) {
       window.homeStorage = noticeStorage;
@@ -627,6 +631,15 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       }
     };
     root.addEventListener('keydown', dispatchQuickInputKey);
+    const auxiliaryWindows = { async open(options) {
+      window.actions.push(['auxiliaryWindow', options]);
+      const popup = window.open('about:blank', '_blank', 'popup,width=1100,height=760');
+      popup.vscodeWindowId = 42;
+      const unload = new Emitter();
+      popup.addEventListener('pagehide', () => unload.fire(), { once:true });
+      return { window: popup, container: popup.document.body, onUnload: unload.event,
+        dispose() { unload.dispose(); popup.close(); } };
+    } };
     const trust = {onDidChangeTrustedFolders:Event.None,onDidChangeTrust:Event.None};
     const controller = new StudioLaunchpad(notices,start,native,{userHome},{getRecentlyOpened:async()=>{
       window.projectReads.history++;
@@ -640,8 +653,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       recent.workspaces=[...entries,...recent.workspaces.filter(row=>!paths.has((row.folderUri??row.workspace.configPath).path))]; historyChange.fire();
     },removeRecentlyOpened:async ([uri])=>{
       window.actions.push(['forget',uri.path]); recent.workspaces=recent.workspaces.filter(row=>(row.folderUri??row.workspace.configPath).path!==uri.path); historyChange.fire();
-    }},layout,commands,dialogs,{error:e=>{if(window.builtinErrors && /built-in project release|内置项目的发行文件/.test(e.message)) window.builtinErrors.push(e.message); else throw e;}},opener,webviews,contextKeys,trust,files,storage,webviewViews,auxiliary,menus,hover,{writeText:async text=>window.actions.push(['copy',text])},
-    {profiles: [{ globalStorageHome: profileStorage.with({ scheme: 'vscode-userdata' }) }]}, noticeStorage, {}, undefined, quickInput, {createInstance:()=>({ready:Promise.resolve(),layout(){},dispose(){}})});
+    }},layout,commands,dialogs,{error:e=>{if(window.builtinErrors && /built-in project release|内置项目的发行文件/.test(e.message)) window.builtinErrors.push(e.message); else throw e;}},opener,webviews,contextKeys,trust,files,storage,webviewViews,menus,hover,{writeText:async text=>window.actions.push(['copy',text])},
+    {profiles: [{ globalStorageHome: profileStorage.with({ scheme: 'vscode-userdata' }) }]}, noticeStorage, {}, undefined, quickInput, {createInstance:()=>({ready:Promise.resolve(),layout(){},dispose(){}})}, auxiliaryWindows);
     window.addSearchProject=()=>{
       window.testSearch=[{id:crypto.randomUUID(),title:zh?'开发计划':'Development plan',updatedAt:Date.now()-90000},
         {id:crypto.randomUUID(),title:zh?'每周报告':'Weekly report',updatedAt:Date.now()-300000}];
@@ -658,7 +671,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       root.removeEventListener('keydown', dispatchQuickInputKey);
       projectCenter?.dispose();projectCenter?.element.remove();projectLabels.forEach(label=>label.dispose());menuService.dispose();
       controller.dispose();quickInput.dispose();root.querySelector('.quick-input-widget')?.remove();
-      instantiation.dispose();lists.dispose();quickKeys.dispose();hover.dispose();menus.dispose();contextView.dispose();auxiliary.dispose();notices.dispose();projectNotices.dispose();
+      instantiation.dispose();lists.dispose();quickKeys.dispose();hover.dispose();menus.dispose();contextView.dispose();notices.dispose();projectNotices.dispose();
       for (const notifications of [launchpadNotifications,projectNotifications]) {
         for (const item of [...notifications.model.notifications]) item.close();
         notifications.dispose();
@@ -1365,6 +1378,17 @@ try {
       page.setDefaultTimeout(6000);
       const home = page.locator('#lp-page-home'), brand = page.locator('#lp-tab-home');
       const workbench = page.locator('#lp-page-workbench');
+      const restartAt = async expected => {
+        const firstPage = await page.evaluate(() => {
+          window.stopLaunchpad();
+          // Simulate a fresh desktop window, with only the profile surviving the restart.
+          window.sessionStorage.removeItem('studio.launchpad.lastPage');
+          window.startLaunchpad();
+          return document.querySelector('.studio-launchpad').dataset.page;
+        });
+        assert.equal(firstPage, expected, 'the first frame should already be on the saved page');
+        await page.locator('#lp-page-' + expected).waitFor();
+      };
       const breadcrumb = page.locator('.lp-location .lp-current-page');
       const projectTitle = page.locator('.lp-location .lp-current-project');
       const titleMenu = page.locator('.studio-workbench-menu.monaco-menu-container');
@@ -1463,6 +1487,10 @@ try {
       await breadcrumb.click();
       await page.locator('.lp-workbench-home').waitFor();
       assert.ok(await projectTitle.isHidden());
+      await restartAt('workbench');
+      await page.locator('.lp-workbench-home').waitFor();
+      await page.locator('.lp-workbench-home .lp-workbench-project').nth(2).waitFor();
+      assert.ok(await projectTitle.isHidden());
       await brand.click();
       await home.locator('.lp-home-workbench').click();
       const landing = page.locator('.lp-workbench-home');
@@ -1517,17 +1545,18 @@ try {
         await folderRow('Research').waitFor();
         assert.equal(await prompt.count(), 0, 'reimporting an existing folder does not prompt again');
       }
-      await brand.click();
-      await page.evaluate(()=>{window.stopLaunchpad();window.startLaunchpad();});
-      await workbench.waitFor();
+      await restartAt('workbench');
       assert.ok(await home.isHidden());
       await page.locator('.lp-current-project',{hasText:'Notes'}).waitFor();
       assert.equal(await prompt.count(), 0, 'a restart does not prompt again after Escape');
       await brand.click(); await home.waitFor();
+      await restartAt('home');
+      await checkStudioHome();
       await page.locator('#lp-tab-workbench').click(); await workbench.waitFor();
+      await restartAt('workbench');
+      await landing.getByRole('heading', {name:language==='zh-cn'?'新建任务':'New task'}).waitFor();
       if (hasAccountService) {
         await page.evaluate(()=>{window.cancelFolderBot=true;});
-        await landing.getByRole('heading', {name:language==='zh-cn'?'新建任务':'New task'}).waitFor();
         await page.screenshot({path:fileURLToPath(new URL(stem+'-workbench-new-task.png',proof))});
         await project('Research').click();
         await prompt.getByRole('heading', {name:/Research/}).waitFor();
@@ -1615,8 +1644,15 @@ try {
         assert.equal(await branch.locator('.lp-index-row').count(),2);
         assert.equal(await branch.locator('.lp-chat-link').count(),2);
       }
+      for (const id of ['store', 'downloads', 'community', 'profile', 'library']) {
+        await page.locator('#lp-tab-' + id).click();
+        await restartAt(id);
+        await page.locator('.lp-chat-tree .lp-index-row').first().waitFor();
+        assert.equal(await page.locator('#lp-tab-' + id).getAttribute('aria-current'), 'page');
+        assert.ok(await workbench.isHidden(), 'loading the project list must preserve the restored page');
+      }
       await page.evaluate(()=>window.cleanup()); assert.deepEqual(errors,[]); await page.close();
-      console.log(`${stem}: first launch, home actions, compact layout and return to Workbench passed`);
+      console.log(`${stem}: first launch, home actions, compact layout and last page restoration passed`);
       continue;
     }
     assert.ok(await page.locator('#lp-page-workbench').isVisible());
