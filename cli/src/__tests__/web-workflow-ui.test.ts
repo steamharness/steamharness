@@ -9,7 +9,7 @@ vi.mock('../web/ui/host', () => ({ acquireProjectHost: () => host }));
 vi.mock('../web/ui/workflow-fields', () => ({ Fields: class { constructor(_root: unknown, _actions: unknown, options: { pasteFile(name: string): void }) { fileOptions.current = options; } close() {} render() {} update() {} } }));
 const follow = vi.hoisted(() => ({ setScope: vi.fn(), resume: vi.fn(), dispose: vi.fn() }));
 vi.mock('../web/ui/output-follow', () => ({ OutputFollow: class { setScope = follow.setScope; resume = follow.resume; dispose = follow.dispose; } }));
-vi.mock('../web/ui/conversation-output', () => ({ ConversationOutput: class { update() {} } }));
+vi.mock('../web/ui/conversation-output', () => ({ ConversationOutput: class { update() {} setConnected() {} } }));
 vi.mock('../web/ui/conversation-tools', () => ({ ConversationTools: class { closeUsage() {} close() {} skillsResult() {} } }));
 vi.mock('../web/ui/project-configurations', () => ({ projectConfigurationsButton: () => '', mountProjectConfigurations: () => {} }));
 

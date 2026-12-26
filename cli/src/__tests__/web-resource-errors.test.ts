@@ -38,12 +38,22 @@ it('keeps preview failures in their card through later messages and conversation
     await vi.advanceTimersByTimeAsync(1);
   };
   await render([answer]);
-  const request = host.postMessage.mock.calls.map(([message]) => message).find(message => message.type === 'resource');
+  const reads = () => host.postMessage.mock.calls.map(([message]) => message).filter(message => message.type === 'resource');
+  const first = reads()[0];
+  emit({ type: 'connection', status: 'reconnecting' });
+  emit({ type: 'error', requestType: 'resource', requestId: first.requestId, connectionError: true, message: 'Connection interrupted.' });
+  expect(document.querySelector('.resource-inline[role="alert"]')).toBeNull();
+  emit({ type: 'connection', status: 'connected' });
+  expect(reads()).toHaveLength(2);
+  const request = reads()[1];
+  expect(request.requestId).not.toBe(first.requestId);
   expect(request).toMatchObject({ action: 'inline', cardId: 'map', messageId: 'answer', sessionId: 'session' });
   const error = { type: 'error', requestType: 'resource', requestId: request.requestId, sessionId: 'session', messageId: 'answer',
     message: 'This project does not provide a Kanban preview.' };
   const globalError = document.querySelector<HTMLElement>('#error')!;
   emit(error);
+  emit({ type: 'connection', status: 'reconnecting' }); emit({ type: 'connection', status: 'connected' });
+  expect(reads()).toHaveLength(2);
   expect(document.querySelector('.resource-inline[role="alert"]')?.textContent).toBe(error.message);
   expect(globalError.hidden).toBe(true);
 
