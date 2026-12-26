@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "8ce45304698d214ca6a147da2b23da811baae614",
+  "commit": "950a91474db736a2f331d951650f914ab5fdeb9f",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -293,6 +293,7 @@
     "0296-studio-workbench-folder-links.patch": "131e70b4907b83403eb9a06ccba3a31e223fb49e450f2771815f8cdb2821a373",
     "0297-studio-entry-preview-navigation.patch": "809431a9ef1c00d07e8f6b30a93e83f4a1a7abe213cc9c84dfb8b4ce4d54947e",
     "0298-studio-flat-joined-workbench-entries.patch": "000ca75d642814cb2c53174e05c8f6d1c3cf93647505209c712533ce7a68c6f6",
-    "0299-studio-flat-folder-bot-rows.patch": "2b4a4a32eb35aac16617801b27fd113daf29dfdf057f88609d15a649baffb66a"
+    "0299-studio-flat-folder-bot-rows.patch": "2b4a4a32eb35aac16617801b27fd113daf29dfdf057f88609d15a649baffb66a",
+    "0300-studio-workbench-identity-trail.patch": "0be48ae677b69f12d7375c6877a8fbb7888c22e45030e011f383d0605521665f"
   }
 }
