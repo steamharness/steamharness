@@ -129,7 +129,7 @@ h1 { font-size: 14px; font-weight: 600; margin: 0; min-width: 0; overflow: hidde
 .parameter-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .parameter-status { display: flex; gap: 6px; align-items: center; padding-bottom: 8px; color: var(--muted); font-size: 11px; }
 .stop-feedback { padding-bottom: 8px; color: var(--muted); font-size: 12px; }
-.parameter-status .codicon, .refreshing .codicon, .pending > .codicon-loading, .send-button > .codicon-loading { animation: spin 1.2s linear infinite; }
+.parameter-status .codicon, .pending > .codicon-loading, .send-button > .codicon-loading { animation: spin 1.2s linear infinite; }
 .parameter-error { flex: 1 1 220px; min-width: 0; font-size: 13px; line-height: 1.6; margin-bottom: 8px; color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
 .no-history { padding: 16px 18px; color: var(--muted); font-size: 12px; }
 summary::-webkit-details-marker { display: none; }
@@ -204,9 +204,6 @@ html:has(#app[data-conversation-presentation=composer]),body:has(#app[data-conve
 .configure-model-message, .conversation-takeover, .conversation-fork { display: inline-flex; align-items: center; justify-content: center; gap: 6px; max-width: 100%; min-height: 30px; padding: 5px 10px; border: 1px solid var(--vscode-button-border, var(--border)); border-radius: 4px; background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); font-size: 12px; line-height: 1.5; }
 .configure-model-message > .codicon { flex: none; }
 .configure-model-message:hover:not(:disabled), .conversation-takeover:hover:not(:disabled), .conversation-fork:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground, var(--vscode-toolbar-hoverBackground)); }
-.message-connection { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; min-width: 0; margin: 8px 0; font-size: 12px; line-height: 1.6; color: var(--muted); }
-.message-connection-status { min-width: 0; overflow-wrap: anywhere; }
-.message-connection .connection-retry { width: auto; min-height: 28px; }
 .message-content { line-height: 1.85; font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
 /* Keep the text baseline while letting an oversized inline fraction scroll independently. */
 :not(.katex-display) > .katex { display: inline-flex; max-width: 100%; }
@@ -362,9 +359,8 @@ html:has(#app[data-conversation-presentation=composer]),body:has(#app[data-conve
 .plan-button[aria-expanded=true] .plan-chevron { transform: rotate(90deg); }
 .plan-panel { border: 1px solid var(--border); border-radius: 8px; margin: 2px 0 12px; min-width: 0; background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); }
 .plan-header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 12px; }
-.plan-status, .plan-connection { margin: 0; color: var(--muted); font-size: 12px; }
+.plan-status { margin: 0; color: var(--muted); font-size: 12px; }
 .plan-header progress { flex: 1; min-width: 48px; max-width: 160px; height: 5px; accent-color: var(--vscode-progressBar-background); }
-.plan-connection { margin: 0 12px 8px; }
 .plan-list { max-height: min(400px, 50vh); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; list-style: none; margin: 0; padding: 0 12px 4px; }
 .plan-list:focus-visible { outline: 1px solid var(--focus); outline-offset: -2px; }
 .plan-item { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; gap: 8px; padding: 9px 0; font-size: 12px; line-height: 1.6; }
@@ -381,7 +377,6 @@ html:has(#app[data-conversation-presentation=composer]),body:has(#app[data-conve
 .subagents-button > span:not(:last-child) { overflow-wrap: anywhere; }
 .subagents-button[aria-expanded=true] > span:last-child { transform: rotate(90deg); }
 .subagents-panel { border: 1px solid var(--border); border-radius: 8px; margin: 2px 0 12px; min-width: 0; background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); }
-.subagents-connection { margin: 10px 12px; color: var(--muted); font-size: 12px; }
 .subagents-list { max-height: min(400px, 50vh); overflow: auto; overscroll-behavior: contain; padding: 4px 10px; }
 .subagent-task + .subagent-task { border-top: 1px solid var(--border); }
 .subagent-task > summary { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 7px 2px; cursor: pointer; list-style: none; }

@@ -95,7 +95,8 @@ it('shows one live entry on the latest response and routes child navigation thro
   expect(banner.hidden).toBe(false); expect(banner.dataset.state).toBe('needs_review');
   expect(banner.textContent).toContain('Awaiting verification'); expect(banner.textContent).toContain('0/3 completed');
   expect(document.querySelector('#transcript')!.textContent).toContain('Draft saved; ready=false');
-  emit({ type: 'connection', status: 'offline' }); expect(banner.textContent).toContain('Connection lost');
+  const receipt = banner.textContent;
+  emit({ type: 'connection', status: 'offline' }); expect(banner.textContent).toBe(receipt);
   emit({ type: 'connection', status: 'connected' });
   job.status = 'completed'; job.progress = { completed: 3, total: 3, phase: 'ready' }; job.details = {};
   await show(child); expect(banner.dataset.state).toBe('completed'); expect(banner.textContent).toContain('3/3 completed');

@@ -65,7 +65,7 @@ export class BrowserConnection {
   private heartbeatTimer?: ReturnType<typeof setTimeout>;
   private snapshotTimer?: ReturnType<typeof setTimeout>;
   private bannerShowTimer?: ReturnType<typeof setTimeout>;
-  private bannerHideTimer?: ReturnType<typeof setTimeout>;
+  private hasConnected = false;
   private status: ConnectionState = 'connecting';
   private attempts = 0;
   private closed = false;
@@ -107,7 +107,7 @@ export class BrowserConnection {
     addEventListener('pagehide', () => {
       if (this.conversationPage) this.presence('leave');
       this.closed = true; this.abortRequests(true); this.disconnect();
-      clearTimeout(this.bannerShowTimer); clearTimeout(this.bannerHideTimer); this.bannerShowTimer = this.bannerHideTimer = undefined; if (this.banner) this.banner.hidden = true;
+      clearTimeout(this.bannerShowTimer); this.bannerShowTimer = undefined; if (this.banner) this.banner.hidden = true;
     });
     addEventListener('pageshow', event => {
       if (!event.persisted) return;
@@ -140,31 +140,30 @@ export class BrowserConnection {
     this.status = status;
     this.emit({ type: 'connection', status, manual: this.manual, retryFailed: this.retryFailed });
     if (!this.banner) { return; }
-    if (status === 'connected') {
+    if (status === 'connected') this.hasConnected = true;
+    // Keep controls and Trace up to date, but don't announce automatic stream recovery.
+    const connecting = status === 'connecting' || status === 'reconnecting';
+    if (status === 'connected' || connecting && this.hasConnected && !this.manual && !this.retryFailed) {
       clearTimeout(this.bannerShowTimer); this.bannerShowTimer = undefined;
-      if (!this.banner.hidden && !this.bannerHideTimer) {
-        this.banner.querySelector('button')!.disabled = true;
-        // Keep one notification through brief recoveries instead of flashing on every retry.
-        this.bannerHideTimer = setTimeout(() => { this.bannerHideTimer = undefined; if (this.status === 'connected') this.banner!.hidden = true; }, 1_000);
-      }
+      this.banner.hidden = true;
       return;
     }
-    clearTimeout(this.bannerHideTimer); this.bannerHideTimer = undefined;
-    if (status === 'offline' || status === 'expired' || this.manual) {
+    if (status === 'expired' || this.manual || this.retryFailed) {
       clearTimeout(this.bannerShowTimer); this.bannerShowTimer = undefined; this.banner.hidden = false;
     } else if (this.banner.hidden && !this.bannerShowTimer) {
       this.bannerShowTimer = setTimeout(() => { this.bannerShowTimer = undefined; if (!this.closed && this.status !== 'connected') this.banner!.hidden = false; }, 750);
     }
     this.banner.dataset.status = status;
-    const retrying = status === 'connecting' || status === 'reconnecting';
-    this.banner.querySelector('.connection-icon')!.innerHTML = iconHtml(retrying ? 'loading' : status === 'expired' ? 'warning' : 'debug-disconnect');
-    this.banner.querySelector('strong')!.textContent = status === 'connecting' ? t("Connecting to project") : status === 'expired' ? t("Project connection expired") : t("Connection interrupted");
-    this.banner.querySelector('.connection-copy > span')!.textContent = status === 'offline' ? t("Reconnection will start when the network is available.") : status === 'expired' ? t("Reopen using the project's run URL.")
-      : this.retryFailed ? t("Reconnection failed. Retrying automatically; you can retry now.") : status === 'reconnecting' ? t("Reconnecting...") : '';
+    this.banner.querySelector('.connection-icon')!.innerHTML = iconHtml(connecting ? 'loading' : status === 'expired' ? 'warning' : 'debug-disconnect');
+    this.banner.querySelector('strong')!.textContent = status === 'expired' ? t("Project connection expired")
+      : status === 'offline' ? t("Reconnection will start when the network is available.")
+      : this.retryFailed ? t("Reconnection failed. Retrying automatically; you can retry now.")
+      : this.manual ? t("Reconnecting...") : t("Connecting to project");
+    this.banner.querySelector('.connection-copy > span')!.textContent = status === 'expired' ? t("Reopen using the project's run URL.") : '';
     const retry = this.banner.querySelector('button')!;
-    retry.disabled = status === 'offline' || status === 'expired' || this.manual;
+    retry.hidden = !connecting;
+    retry.disabled = !connecting || this.manual;
     retry.setAttribute('aria-busy', String(this.manual));
-    retry.querySelector('span:last-child')!.textContent = this.manual ? t("Reconnecting...") : t("Reconnect");
   }
 
   private disconnect(): void {

@@ -169,7 +169,7 @@ it('keeps progress while confirming, recovering, stopping or disconnected and re
   const view = mount(); view.render(); view.button().click();
   const row = view.root.querySelector('[data-plan-id="research"]');
   view.output.setConnected(false); expect(view.panel().dataset.state).toBe('paused');
-  expect(view.panel().querySelector<HTMLElement>('.plan-connection')!.hidden).toBe(false);
+  expect(view.panel().querySelector('.plan-connection')).toBeNull();
   expect(view.panel().querySelector('.codicon-loading')).toBeNull();
   view.output.setConnected(true); expect(view.panel().dataset.state).toBe('running');
   expect(view.root.querySelector('[data-plan-id="research"]')).toBe(row); expect(view.panel().hidden).toBe(false);
