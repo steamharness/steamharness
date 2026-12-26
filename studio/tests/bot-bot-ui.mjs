@@ -47,9 +47,9 @@ try {
   const send = async text => {const input = page.locator('#message');await input.fill(text);await input.press('Enter');};
   const cards = page.locator('.resource-card[data-card-id^="bot:"]');
   const id = index => cards.nth(index).getAttribute('data-card-id');
-  const open = async index => {
+  const open = async (index, readySelector = '#message') => {
     const tab=await openPresentedEntry(page,cards.nth(index));
-    await tab.locator('#message').waitFor();
+    await tab.locator(readySelector).waitFor();
     const url = new URL(tab.url());
     assert.equal(url.pathname,'/entries/reviewer/');
     assert.equal(url.searchParams.get('conversationId'),(await id(index)).split(':')[1]);
@@ -82,8 +82,7 @@ try {
   assert.match(results.at(-1),/waiting_for_input/);
   assert.equal(await cards.last().locator('.resource-title').textContent(),'确认定稿：周五上午开放报名。');
   assert.equal(context.pages().length,1);
-  const review = await open(4);
-  await review.locator('.prompt-primary:visible').waitFor();
+  const review = await open(4, '.prompt-primary:visible');
   if (screenshot) {await page.screenshot({path:screenshot+'.png'});await review.screenshot({path:screenshot+'.review.png'});}
   await review.locator('.prompt-primary:visible').click();
   await review.getByText('定稿已确认。',{exact:true}).first().waitFor();

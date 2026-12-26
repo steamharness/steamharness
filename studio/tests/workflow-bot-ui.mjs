@@ -48,9 +48,9 @@ try {
     await operation.waitFor();
     if(!await operation.evaluate(el=>el.open))await operation.locator('summary').click();
   };
-  const open=async()=>{
+  const open=async(readySelector = '#message')=>{
     const tab=await openPresentedEntry(page,card);
-    await tab.locator('#message').waitFor();
+    await tab.locator(readySelector).waitFor();
     const target=new URL(tab.url());
     assert.equal(target.pathname,'/entries/reviewer/');
     assert.equal(target.searchParams.get('conversationId'),(await card.getAttribute('data-card-id')).split(':')[1]);
@@ -79,8 +79,7 @@ try {
   assert.notEqual(pending,first);
   assert.equal(await page.locator('#run-prompt .prompt-primary').count(),0);
   if(screenshot)await page.screenshot({path:screenshot+'.png'});
-  const review=await open();
-  await review.locator('.prompt-primary:visible').waitFor();
+  const review=await open('.prompt-primary:visible');
   if(screenshot)await review.screenshot({path:screenshot+'.review.png'});
   await review.locator('.prompt-primary:visible').click();
   await review.getByText('Final copy confirmed.',{exact:true}).first().waitFor();
