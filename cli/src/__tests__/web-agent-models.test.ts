@@ -105,11 +105,21 @@ it('keeps the saved list on invalid input and exposes no write controls for lock
   expect(document.body.textContent).toContain('HTTP or HTTPS'); click('Cancel'); expect(control.read()).toEqual([third]);
   document.body.replaceChildren(); mount([third], true); expect([...document.querySelectorAll<HTMLButtonElement>('button')].every(button => button.disabled)).toBe(true);
 });
-it('ignores a stale catalogue after switching sources and explains an empty subscription', async () => {
+it('ignores a stale catalogue after switching sources and explains both billing options', async () => {
   let complete!: (value: any) => void; const load = vi.fn(() => new Promise<any>(resolve => { complete = resolve; })); mount([], false, load);
   click('Add model'); click('Third-party AI'); complete({ entries: [] }); await Promise.resolve(); expect(document.querySelector('input[type=password]')).toBeTruthy();
-  click('System AI'); complete({ entries: [] }); await vi.waitFor(() => expect(document.body.textContent).toContain('No subscribed AI models'));
+  click('System AI'); complete({ entries: [] }); await vi.waitFor(() => expect(document.body.textContent).toContain('Enable balance billing or choose a plan'));
+  expect(document.querySelectorAll('dialog label:not([hidden])')).toHaveLength(0);
 });
+it('offers a single full-width picker and follows the selected model credential', async () => {
+  const load = vi.fn(async () => ({ entries: ['a', 'b'].map(id => ({ id, name: id, models: [{ id: 'model-' + id, name: 'Name ' + id }] })) }));
+  const control = mount([], false, load); click('Add model');
+  await vi.waitFor(() => expect(document.querySelectorAll('dialog label:not([hidden])')).toHaveLength(1));
+  const model = document.querySelector<HTMLSelectElement>('dialog label.configuration-ai-wide select')!;
+  model.value = 'model-b'; model.dispatchEvent(new Event('change')); click('Apply model');
+  expect(control.read()[0]).toMatchObject({ name: 'Name b', model: 'model-b', credentialId: 'b' });
+});
+
 it('uses the independent AI identity and returns only model display metadata', async () => {
   const fetcher = vi.fn(async () => Response.json({ errCode: 0, data: { credentials: [{ id: 'subscription', name: 'Plan', providerType: 'anthropic', models: ['model'], credentialToken: 'must-not-leak', apiKey: 'must-not-leak' }] } })); vi.stubGlobal('fetch', fetcher);
   const result = await loadAgentModelCatalog({ serverUrl: 'https://project.example', accessToken: 'project-token', aiServerUrl: 'https://ai.example', aiAccessToken: 'ai-token' } as any);

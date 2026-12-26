@@ -48,6 +48,7 @@ export function createAgentModelsControl(options: {
   body.append(sources, form, formNotice);
   const footer = document.createElement('footer'); footer.className = 'configuration-footer configuration-ai-form-actions';
   const apply = button('Apply model', () => {
+    if (apply.getAttribute('aria-disabled') === 'true') return;
     try {
       const saved = models.find(entry => entry.id === editingId);
       const modelName = catalog?.entries.find(entry => entry.id === credential?.value)?.models.find(entry => entry.id === model.value)?.name;
@@ -78,7 +79,10 @@ export function createAgentModelsControl(options: {
   async function load(refresh = false) {
     const request = ++generation, saved = models.find(entry => entry.id === editingId);
     const status = document.createElement('div'); status.className = 'configuration-ai-catalog'; status.role = 'status';
+    status.setAttribute('aria-busy', 'true');
     status.textContent = t('Loading system AI models...'); form.append(status);
+    // The parent form owns the native disabled state while applying its draft.
+    apply.setAttribute('aria-disabled', 'true');
     try {
       const result = await (refresh || !catalog ? options.loadCatalog() : catalog);
       if (request !== generation || !element.isConnected || !dialog.open || source !== 'system') return;
@@ -93,34 +97,44 @@ export function createAgentModelsControl(options: {
       const unified = entries.length > 0 && entries.every(item => item.models.length === 1) &&
         new Set(entries.map(item => item.models[0]!.id)).size === entries.length &&
         (!selectedCredential || entries.some(item => item.id === selectedCredential && item.models[0]!.id === selectedModel));
-      credential.parentElement!.hidden = unified;
+      const focusedProvider = document.activeElement === credential;
+      credential.parentElement!.hidden = unified || (!entries.length && !selectedCredential);
+      model.parentElement!.hidden = !entries.length && !selectedModel;
+      model.parentElement!.classList.toggle('configuration-ai-wide', unified);
+      credential.onchange = null;
       if (unified) {
         const picker = model as HTMLSelectElement;
         picker.replaceChildren(...entries.map(item => new Option(item.models[0]!.name, item.models[0]!.id)));
         if (selectedModel) picker.value = selectedModel;
         const select = () => { credential.value = entries.find(item => item.models[0]!.id === picker.value)?.id ?? ''; };
         select(); picker.onchange = () => { select(); edited(); };
+        if (focusedProvider) picker.focus({ preventScroll: true });
       } else {
-      model.onchange = edited;
-      const updateModels = (selected?: string) => {
-        model.replaceChildren();
-        for (const entry of entries.find(entry => entry.id === credential.value)?.models ?? []) (model as HTMLSelectElement).add(new Option(entry.name, entry.id));
-        if (selected && ![...(model as HTMLSelectElement).options].some(option => option.value === selected)) (model as HTMLSelectElement).add(new Option(selected, selected));
-        if (selected) model.value = selected;
-      };
-      updateModels(selectedModel); credential.onchange = () => { updateModels(); edited(); };
+        model.onchange = edited;
+        const updateModels = (selected?: string) => {
+          model.replaceChildren();
+          for (const entry of entries.find(entry => entry.id === credential.value)?.models ?? []) (model as HTMLSelectElement).add(new Option(entry.name, entry.id));
+          if (selected && ![...(model as HTMLSelectElement).options].some(option => option.value === selected)) (model as HTMLSelectElement).add(new Option(selected, selected));
+          if (selected) model.value = selected;
+        };
+        updateModels(selectedModel); credential.onchange = () => { updateModels(); apply.setAttribute('aria-disabled', String(!model.value)); edited(); };
       }
       if (!entries.length) {
-        status.textContent = t(result.unavailable ? systemOnly ? 'Sign in and configure system AI.' : 'Sign in and configure system AI, or use a third-party model.' : 'No subscribed AI models. Subscribe to system AI to add a model.');
-        if (result.subscriptionUrl) { const link = document.createElement('a'); link.href = result.subscriptionUrl; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = t('Manage subscriptions'); status.append(' ', link); }
+        status.textContent = t(result.unavailable ? systemOnly ? 'Sign in and configure system AI.' : 'Sign in and configure system AI, or use a third-party model.' : 'No models available. Enable balance billing or choose a plan.');
+        if (result.subscriptionUrl) { const link = document.createElement('a'); link.href = result.subscriptionUrl; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = t('Manage AI billing'); status.append(' ', link); }
       }
     } catch (error) {
       if (request === generation && dialog.open) status.textContent = t((error as Error).message);
     }
-    if (request === generation && dialog.open) { const retry = iconButton('refresh', t('Refresh system AI models'), () => { status.remove(); void load(true); }); status.append(retry); }
+    if (request === generation && dialog.open) {
+      status.setAttribute('aria-busy', 'false');
+      apply.setAttribute('aria-disabled', String(!credential.value || !model.value));
+      const retry = iconButton('refresh', t('Refresh system AI models'), () => { status.remove(); void load(true); });
+      status.append(retry);
+    }
   }
   function renderForm() {
-    ++generation; form.replaceChildren(); formNotice.textContent = '';
+    ++generation; form.replaceChildren(); formNotice.textContent = ''; apply.removeAttribute('aria-disabled');
     const entry = models.find(entry => entry.id === editingId && entry.source === source);
     sourceButtons.forEach((control, index) => { const active = index === (source === 'system' ? 0 : 1); control.setAttribute('aria-checked', String(active)); control.tabIndex = active ? 0 : -1; });
     if (source === 'system') {

@@ -3,9 +3,9 @@ import { projectBotAction, projectBotManagementLabel, projectDetailActionGroup, 
 import { ProjectUsageView } from '@steamharness/project-info/local-usage';
 import type { Parameters, ToolPolicies, Project } from '../workflow-types';
 import type { SystemAiUsage } from '../workflow-auth-client';
-import { iconButton, markdownFor, iconHtml, escapeHtml } from './ui';
+import { iconButton, markdownFor, iconHtml } from './ui';
 import { projectInformation } from './project-information';
-import { usageAmount, usagePeriods } from './ai-usage';
+import { accountUsage } from './ai-usage';
 import { imagePreview } from './image-preview';
 import { toolsAndSkills } from './tools-and-skills';
 import { SkillGuides, type SkillGuidesLoader } from './skill-guides';
@@ -253,7 +253,7 @@ export class ConversationTools {
       const toolbar = document.createElement('div'); toolbar.className = 'project-settings-actions';
       const refresh = this.refresh = iconButton('refresh', t('Refresh usage'), () => this.loadUsage(usage.load));
       toolbar.append(refresh); this.usageBody = document.createElement('div'); container.append(toolbar, this.usageBody);
-      add('usage', t('AI usage'), 'graph', t('Account balance and current subscription usage.'), container, () => { this.usageOpen = true; this.loadUsage(usage.load); });
+      add('usage', t('AI usage'), 'graph', t('Balance, plans and billing by model.'), container, () => { this.usageOpen = true; this.loadUsage(usage.load); });
     }
     this.selectSection = id => {
       const selected = tabs.find(item => item.id === id) ?? tabs[0]; if (!selected) return;
@@ -280,50 +280,38 @@ export class ConversationTools {
   }
   private loadUsage(load: (requestId: string) => void): void {
     if (!this.usageBody) return;
-    this.usageBody.innerHTML = `<div class="usage-status" role="status">${iconHtml('loading')}<span>${t("Loading usage...")}</span></div>`;
-    this.usageBody.setAttribute('aria-busy', 'true'); if (this.refresh) this.refresh.disabled = true;
+    if (!this.usageBody.querySelector('.usage-balance')) {
+      this.usageBody.innerHTML = `<div class="usage-status" role="status">${iconHtml('loading')}<span>${t("Loading usage...")}</span></div>`;
+    }
+    this.usageBody.setAttribute('aria-busy', 'true');
+    if (this.refresh) {
+      this.refresh.setAttribute('aria-busy', 'true');
+      this.refresh.disabled = true;
+    }
     this.usageRequestId = crypto.randomUUID();
     clearTimeout(this.usageTimer);
     this.usageTimer = setTimeout(() => this.usageResult(this.usageRequestId, undefined, t('The request timed out. Check the current status.')), 20_000);
     try { load(this.usageRequestId); } catch (error) { this.usageResult(this.usageRequestId, undefined, String(error)); }
   }
   usageResult(requestId: string | undefined, data?: SystemAiUsage, error?: string): void {
-    if (!this.usageOpen || !this.usageBody || requestId !== this.usageRequestId) { return; }
+    if (!requestId || !this.usageOpen || !this.usageBody || requestId !== this.usageRequestId) { return; }
     clearTimeout(this.usageTimer); this.usageTimer = undefined;
-    const body = this.usageBody; body.replaceChildren();
-    body.setAttribute('aria-busy', 'false'); if (this.refresh) { this.refresh.disabled = false; }
+    const body = this.usageBody;
+    this.usageRequestId = undefined;
+    body.setAttribute('aria-busy', 'false');
+    if (this.refresh) {
+      this.refresh.disabled = false;
+      this.refresh.setAttribute('aria-busy', 'false');
+    }
     if (error || !data) {
-      const status = document.createElement('p'); status.className = error ? 'error usage-status' : 'usage-status'; status.setAttribute('role', error ? 'alert' : 'status'); status.textContent = error || t("Usage unavailable"); body.append(status); return;
+      const status = document.createElement('p');
+      status.className = error ? 'error usage-status' : 'usage-status';
+      status.setAttribute('role', error ? 'alert' : 'status');
+      status.textContent = error || t('Usage unavailable');
+      // Never keep another account's amounts after an authentication failure.
+      body.replaceChildren(status);
+      return;
     }
-    const balance = document.createElement('div'); balance.className = 'usage-balance';
-    balance.innerHTML = `<span>${t("Account balance")}</span><strong>${escapeHtml(usageAmount(data.balance))}</strong><small>USD</small>`; body.append(balance);
-    const plans = data.groups.filter((group) => group.subscriptionType === 'subscription' && group.subscription?.status === 'active');
-    for (const source of data.sources ?? []) {
-      const row = document.createElement('p');
-      row.textContent = `${source.model} · ${source.balance ? t('Account balance') : source.name ?? t('No available quota')}`;
-      body.append(row);
-    }
-    for (const pack of data.packs ?? []) {
-      const row = document.createElement('p');
-      row.textContent = `${pack.name} · ${t('{0} remaining', usageAmount(pack.remainingUsd))} · ${pack.expiresAt ? new Date(pack.expiresAt).toLocaleString() : t('No expiry')}`;
-      body.append(row);
-    }
-    if (!plans.length && !data.packs?.length) { const empty = document.createElement('p'); empty.className = 'usage-status'; empty.textContent = t("No active subscriptions"); body.append(empty); }
-    for (const plan of plans) {
-      const section = document.createElement('section'); section.className = 'usage-plan'; const title = document.createElement('h3'); title.textContent = plan.name; section.append(title);
-      for (const period of usagePeriods(plan.subscription!)) {
-        const row = document.createElement('div'); row.className = 'usage-period'; row.dataset.status = period.status;
-        const used = period.used === undefined ? t("Not available") : usageAmount(period.used);
-        const limit = period.limit === null ? t("Unlimited") : period.limit === undefined ? t("Not available") : usageAmount(period.limit);
-        row.innerHTML = `<div class="usage-period-heading"><span>${period.label}</span><strong>${period.ratio === undefined ? escapeHtml(limit) : `${Math.round(period.ratio * 100)}%`}</strong></div><div class="usage-period-amount"><strong>${escapeHtml(used)}</strong><span>/ ${escapeHtml(limit)}</span></div>`;
-        if (period.ratio !== undefined) {
-          const progress = document.createElement('progress'); progress.max = 1; progress.value = Math.min(1, period.ratio); progress.ariaLabel = t("{0} usage", period.label); row.append(progress);
-        }
-        const remaining = document.createElement('span'); remaining.className = 'usage-period-remaining';
-        remaining.textContent = period.status === 'exhausted' ? t("Limit reached") : period.remaining === undefined ? t("Used") : t("{0} remaining", usageAmount(period.remaining)); row.append(remaining);
-        section.append(row);
-      }
-      body.append(section);
-    }
+    body.replaceChildren(accountUsage(data));
   }
 }
