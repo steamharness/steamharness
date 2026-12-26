@@ -45,6 +45,35 @@ async function openDialog(page, trigger, create, t) {
   return { dialog, frame };
 }
 
+async function checkListScrollbar(page, list) {
+  const viewport = page.viewportSize();
+  const bounds = () => list.evaluate(el => {
+    const edges = selector => {
+      const { left, right } = el.querySelector(selector).getBoundingClientRect();
+      return { left, right };
+    };
+    return { search: edges('.lp-recent-tools .lp-search-field'), row: edges('.lp-profile-entry') };
+  });
+  const before = await bounds();
+  assert.ok(await list.evaluate(el => el.scrollHeight <= el.clientHeight));
+  await page.setViewportSize({ ...viewport, height: 280 });
+  await list.hover();
+  const thumb = page.locator('.lp-profile-scroll > .scrollbar.vertical.visible .slider');
+  const box = await thumb.boundingBox();
+  assert.ok(box && box.x >= before.row.right, 'the scrollbar fits in the existing row inset');
+  assert.deepEqual(await bounds(), before, 'overflow and hover keep the search field and rows aligned');
+  await thumb.hover();
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 24, { steps: 4 });
+  await page.mouse.up();
+  assert.ok(await list.evaluate(el => el.scrollTop > 0), 'dragging the thumb scrolls the list');
+  await page.mouse.move(0, 0);
+  await thumb.waitFor({ state: 'hidden' });
+  assert.deepEqual(await bounds(), before);
+  await page.setViewportSize(viewport);
+  assert.deepEqual(await bounds(), before);
+}
+
 async function checkRecentToolbar({ page, panel, names, t, screenshot }) {
   const create = panel.getByRole('button', { name: t('Add', '添加'), exact: true });
   const input = panel.getByRole('searchbox', { name: t('Search users, groups, messages and favorites', '搜索用户、群聊、聊天记录和收藏') });
@@ -536,6 +565,7 @@ export async function checkProfileRowInteractions({ page, profile, t, hasAccount
   assert.ok(await groupBadge.evaluate(el => el.classList.contains('codicon-comment-discussion')));
   const resize = panel.getByRole('separator', { name: t('Resize list', '调整列表宽度') });
   const list = panel.locator('.lp-profile-list');
+  await checkListScrollbar(page, list);
   const initial = (await list.boundingBox()).width;
   const box = await resize.boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + 50);
