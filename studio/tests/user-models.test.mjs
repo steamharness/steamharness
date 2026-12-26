@@ -57,6 +57,22 @@ test('user model secrets persist across workspaces without entering webview stat
 
 const catalog = (models = [{ id: system.model, name: 'Subscribed model' }]) => ({ entries: [{ id: system.credentialId, name: 'My account', models }] });
 
+test('switching accounts never publishes a successful empty catalogue before the first read', async t => {
+  const snapshots = [];
+  const store = new UserModels({ get: async () => undefined }, () => snapshots.push(store.state()));
+  t.after(() => store.dispose());
+  store.registerCatalogProvider({ load: async () => catalog() });
+  await store.refreshCatalog();
+  assert.equal(store.state().entries.length, 1);
+  snapshots.length = 0;
+  store.setConnection({ serverUrl: 'https://server.test', accessToken: 'another' });
+  assert.ok(snapshots.length > 0);
+  assert.ok(snapshots.every(state => state.catalogLoading && !state.entries.length));
+  await store.refreshCatalog();
+  assert.equal(store.state().catalogLoading, false);
+  assert.equal(store.state().entries.length, 1);
+});
+
 test('custom model attributes survive reload and imports only fill a local draft', async t => {
   const f = fixture(); t.after(() => f.store.dispose());
   let reply;
@@ -353,4 +369,91 @@ test('model write locks exclude another process and release after that host cras
   await assert.rejects(withUserModelWriteLock(directory, async () => assert.fail('Another host owns the lock')), /another window/);
   const exited = once(child, 'exit'); child.kill('SIGKILL'); await exited;
   assert.equal(await withUserModelWriteLock(directory, async () => 'saved'), 'saved');
+});
+
+test('configured models are listed with rates without granting access, including when another model is callable', async t => {
+  const f = fixture(); t.after(() => f.store.dispose());
+  const configuredModels = [
+    { id: system.model, name: 'Subscribed', available: true, source: 'Starter' },
+    { id: 'listed', name: 'Listed only', available: false, price: { input: 1, output: 2, cacheRead: 0, cacheWrite: 3, multiplier: 0.5 } },
+  ];
+  f.store.registerCatalogProvider({
+    load: async () => ({...catalog(), configuredModels}),
+    loadPlans: async () => ({url:'https://store.test/',offers:[{name:'Starter',price:'¥39',url:'https://store.test/offer'}]}),
+  });
+  f.store.setConnection({ serverUrl: 'https://server.test', accessToken: 'test-only' });
+  await f.store.refreshCatalog();
+  await f.store.refreshPlans();
+  const state=f.store.state();
+  assert.equal(state.configuredModels.length,2);
+  assert.equal(state.configuredModels[1].price.input,1);
+  assert.equal(state.plans.catalog.offers.length,1);
+  assert.equal(f.store.models().length,1);
+  assert.equal(f.store.models()[0].model,system.model);
+  assert.equal((await f.store.catalog(signal())).configuredModels, undefined, 'Project consumers never get a billing snapshot');
+  await assert.rejects(f.update({action:'default',id:'listed'}));
+  state.configuredModels[1].price.input = 999;
+  assert.equal(f.store.state().configuredModels[1].price.input,1);
+  f.store.setConnection(undefined);
+  assert.equal(f.store.state().configuredModels,undefined);
+  assert.equal(f.store.state().plans,undefined);
+});
+
+test('focus checks keep a priced catalogue and its offers stable, even after a transient read failure', async t => {
+  const f = fixture();
+  t.after(() => f.store.dispose());
+  let reject;
+  let offline = false;
+  const model = { id: system.model, name: 'Listed', available: true };
+  const plans = { url: 'https://store.test/', offers: [{ name: 'Plan', price: '¥8', url: 'https://store.test/1' }] };
+  f.store.setConnection({ serverUrl: 'https://server.test', accessToken: 'one' });
+  f.store.registerCatalogProvider({
+    load: async () => offline ? new Promise((_, fail) => { reject = fail; }) : { ...catalog(), configuredModels: [model] },
+    loadPlans: async () => plans,
+  });
+  await f.store.refreshCatalog();
+  await f.store.refreshPlans();
+  const before = f.store.state();
+  offline = true;
+  const pending = f.store.refreshCatalog(true);
+  assert.deepEqual(f.store.state(), before);
+  reject(new Error('offline'));
+  await assert.rejects(pending, /offline/);
+  assert.deepEqual(f.store.state().plans, before.plans);
+  assert.equal(f.store.state().catalogError, 'offline');
+  assert.equal(f.store.state().catalogLoading, false);
+  offline = false;
+  await f.store.refreshCatalog(true);
+  await f.store.refreshPlans();
+  assert.deepEqual(f.store.state(), before);
+  f.store.setConnection(undefined);
+  assert.equal(f.store.state().plans, undefined);
+  assert.equal(f.store.state().configuredModels, undefined);
+});
+
+test('an exhausted reference is removed from execution, restored on balance fallback, and keeps the same ID', async t => {
+  const f = fixture();
+  t.after(() => f.store.dispose());
+  let active = true, balance = false;
+  f.store.registerCatalogProvider({
+    load: async () => ({
+      ...catalog(),
+      configuredModels: [
+        { id: system.model, name: 'Listed', available: active, balance },
+        { id: 'ungranted', name: 'No reference', available: true },
+      ],
+    }),
+  });
+  await f.store.refreshCatalog();
+  const id = f.store.models()[0].id;
+  active = false;
+  assert.equal((await f.store.refreshCatalog()).entries.length, 0);
+  assert.equal(f.store.models().length, 0);
+  assert.equal(f.store.state().configuredModels.length, 2);
+  await assert.rejects(f.update({ action: 'default', id }), /no longer available/);
+  active = balance = true;
+  await f.store.refreshCatalog();
+  assert.equal(f.store.models().length, 1);
+  assert.equal(f.store.models()[0].id, id);
+  assert.equal(f.store.state().configuredModels[0].balance, true);
 });

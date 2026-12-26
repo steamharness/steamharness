@@ -11,14 +11,13 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
-import { register } from 'tsx/esm/api';
+import { checkUsageCard, usageCatalog } from './account-usage-fixture.mjs';
 import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
 import { ROOT, assertUpstream } from '../scripts/distribution.mjs';
 import { webConfig } from '../scripts/web/config.mjs';
 import { listen } from '../scripts/web/gateway.mjs';
 import { runManagedWeb, webBuiltins } from '../scripts/web/launcher.mjs';
 
-register();
 const { ProjectProcessManager } = await import('../extensions/studio-workstation/src/workflow-process-client.ts');
 
 const temp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'studio-account-workspace-ui-')));
@@ -36,6 +35,7 @@ const popup = async (page, click) => (await Promise.all([page.waitForEvent('popu
 let origin, browser, desktop, runner, startupError, selectedUser = 'A';
 let managedRuns;
 const logins = new Map(), credentials = new Map();
+const billingReads = [];
 const profile = userId => ({ userId, displayName: `Fixture ${userId}`, email: null });
 let serverOrigin;
 const issuer = http.createServer((request, response) => {
@@ -62,6 +62,10 @@ const issuer = http.createServer((request, response) => {
   }
   const token = String(request.headers.authorization ?? '').replace(/^Bearer /, ''), user = credentials.get(token);
   if (!user) return json({ errCode: 401 }, 401);
+  if (pathname === '/api/ai/usage' && request.method === 'GET') {
+    billingReads.push(user);
+    return ok(user === 'A' ? usageCatalog('en') : { balance: 3.25, entitlements: [] });
+  }
   if (pathname === '/api/auth/me') return ok({ profile: profile(user), principal: { apiKeyId: token } });
   if (pathname === '/api/auth/logout') { credentials.delete(token); return ok({ revoked: true }); }
   return json({ errCode: 404 }, 404);
@@ -140,14 +144,14 @@ try {
     const context = await browser.newContext({ locale: 'en-US' });
     await context.route(/^https:\/\/[^/]+\.vscode-cdn\.net\//u, route => route.abort());
     const page = await context.newPage(); await page.goto(origin, { waitUntil: 'domcontentloaded' });
-    await page.locator('.studio-launchpad').getByRole('tab', { name: 'Library', exact: true }).waitFor({ timeout: 60_000 });
+    await page.locator('.studio-launchpad #lp-tab-library').waitFor({ timeout: 60_000 });
     return page;
   };
   const launchpad = page => page.locator('.studio-launchpad');
   const card = page => launchpad(page).locator('.lp-library-card').filter({ hasText: 'Shared Workflow' }).first();
   const login = async (page, user) => {
     selectedUser = user;
-    await launchpad(page).getByRole('button', { name: 'Studio account', exact: true }).click();
+    await launchpad(page).locator('#lp-tab-profile').click();
     const view = launchpad(page).locator('#lp-page-profile');
     const approval = await popup(page, () => view.getByRole('button', { name: 'Sign in', exact: true }).click());
     await approval.getByRole('button', { name: 'Approve fixture' }).click();
@@ -156,6 +160,11 @@ try {
   };
   const page = await open();
   const view = await login(page, 'A');
+  const footer = launchpad(page).locator('.lp-account');
+  const preview = await checkUsageCard(page, footer, true, 'en');
+  await page.mouse.move(520, 180);
+  await preview.waitFor({ state: 'detached', timeout: 2500 });
+  assert.deepEqual(billingReads, ['A']);
   await view.getByRole('tab', { name: 'Notifications', exact: true }).click();
   const row = view.getByRole('button', { name: /Desktop run receipt/ }).first();
   await row.click();
@@ -164,7 +173,7 @@ try {
   await row.waitFor({ state: 'detached', timeout: 20_000 });
   console.log('[OK] The Web inbox reads, acknowledges and observes deletion of a desktop notice.');
   await page.keyboard.press('Escape');
-  await launchpad(page).getByRole('tab', { name: 'Library', exact: true }).click();
+  await launchpad(page).locator('#lp-tab-library').click();
   await card(page).click();
   const details = launchpad(page).locator('.lp-project-details');
   const tab = await popup(page, () => details.getByRole('button', { name: 'Run project (IDE)', exact: true }).click());
@@ -179,7 +188,25 @@ try {
   const echo = frame.locator('.workflow-entry[data-entrypoint="echo"]');
   if (!await echo.isVisible()) await frame.locator('.workflow-group').filter({ has: echo }).locator('summary').first().click();
   await echo.locator('summary').click();
-  await echo.locator('input[type="text"]').fill('From Web');
+  const draft = echo.locator('input[type="text"]');
+  await draft.fill('From Web');
+  const avatar = tab.locator('.studio-project-account .studio-profile-item:visible');
+  const usage = await checkUsageCard(tab, avatar, false, 'en');
+  const input = await draft.boundingBox();
+  assert.ok(input);
+  const overDraft = () => tab.mouse.move(input.x + 20, input.y + input.height / 2);
+  // Jump directly from each hover target into the real cross-origin CLI Web frame.
+  await overDraft();
+  await usage.waitFor({ state: 'detached', timeout: 2500 });
+  await avatar.hover();
+  await usage.hover({ timeout: 3500 });
+  await overDraft();
+  await usage.waitFor({ state: 'detached', timeout: 2500 });
+  assert.equal(await draft.inputValue(), 'From Web');
+  assert.ok(await draft.evaluate(el => el === document.activeElement && document.hasFocus()));
+  assert.deepEqual(await draft.boundingBox(), input);
+  assert.deepEqual(billingReads, ['A', 'A'], 'Re-entering the same account uses the short-lived preview cache');
+  console.log('[OK] Both native account previews read the signed-in usage and release the CLI Web frame without losing draft focus.');
   await frame.locator('#run').click();
   await frame.getByRole('heading', { name: 'From Web' }).waitFor();
   const runs = await until(async () => {
@@ -205,9 +232,16 @@ try {
   console.log('[OK] Reloading the workbench reattaches to the same running Workflow; it finishes once.');
   store.inbox({ kind: 'add', notice: { ...notice, id: `${Date.now()}-${randomUUID()}` } });
   const other = await open(); const otherView = await login(other, 'B');
+  await launchpad(other).locator('.lp-account').hover();
+  const otherUsage = other.locator('.studio-account-usage');
+  await otherUsage.getByText('$3.25', { exact: true }).waitFor({ timeout: 3500 });
+  assert.equal(await otherUsage.locator('.studio-usage-plan').count(), 0);
+  assert.equal(billingReads.at(-1), 'B');
+  await other.mouse.move(520, 180);
+  await otherUsage.waitFor({ state: 'detached', timeout: 2500 });
   await otherView.getByRole('tab', { name: 'Notifications', exact: true }).click();
   assert.equal(await otherView.getByText('Desktop run receipt', { exact: true }).count(), 0);
-  await launchpad(other).getByRole('tab', { name: 'Library', exact: true }).click();
+  await launchpad(other).locator('#lp-tab-library').click();
   await launchpad(other).locator('.lp-library-loading').waitFor({ state: 'hidden' });
   assert.equal(await card(other).count(), 0);
   console.log('[OK] A separate account cannot see the shared project or notification.');

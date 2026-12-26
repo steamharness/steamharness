@@ -41,7 +41,29 @@ interface StoreViewHost {
 const viewType = "studio.launchpadStore";
 const imageTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
 const maxImageBytes = 5 * 1024 * 1024;
-const requestTypes = ["store-request", "store-sign-in", "store-install", "store-install-extension", "store-save-package", "store-copy-share-link", "store-open-publisher"];
+const requestTypes = ["store-request", "store-sign-in", "store-install", "store-install-extension", "store-save-package", "store-copy-share-link", "store-open-publisher", "store-open-account"];
+
+// Only allow public catalogue reads. Account actions open the selected Server
+// in the browser; neither cookies nor financial writes go through the webview.
+function planRead(target: URL) {
+  if (target.pathname === '/api/store/ai-plans') {
+    return [...target.searchParams.keys()].every(key =>
+      ['q', 'kind', 'model', 'page', 'pageSize'].includes(key) && target.searchParams.getAll(key).length === 1);
+  }
+  return !target.search && /^\/api\/store\/ai-plans\/[1-9]\d{0,9}$/.test(target.pathname);
+}
+
+function accountDestination(server: string, data: Record<string, unknown>) {
+  const { page, planId, revision } = data;
+  const base = new URL(server);
+  if (!['https:', 'http:'].includes(base.protocol) || base.username || base.password) return;
+  const positiveId = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 2147483647;
+  if (page === 'checkout' && positiveId(planId) && positiveId(revision)) {
+    return new URL(`/settings/orders/checkout/${planId}/${revision}`, base).href;
+  }
+  if (page === 'owned') return new URL('/settings/ai#ai-owned', base).href;
+  if (page === 'orders' || page === 'payments') return new URL('/settings/' + page, base).href;
+}
 
 /** The Store page uses this transport to browse and install releases from its selected Server. */
 export function registerStoreView({ context, vscode, account, install, getServer, storeUrl, openExternal }: StoreViewHost) {
@@ -104,6 +126,12 @@ export function registerStoreView({ context, vscode, account, install, getServer
         if (!lifetime.signal.aborted && frame === frameRevision) void webview.postMessage({ type: "store-response", requestId: id, ...response });
       };
       try {
+        if (data.type === 'store-open-account') {
+          const destination = accountDestination(server, data);
+          if (!view.visible || !destination) throw new StudioHttpError(403);
+          post(json(200, { opened: await openExternal(destination) }));
+          return;
+        }
         if (data.type === "store-copy-share-link") {
           if (!view.visible || !vscode.env.clipboard) throw new StudioHttpError(403);
           if (typeof data.entryId !== "string" || !storeId.test(data.entryId) || typeof data.version !== "string" || !/^\d+\.\d+\.\d+$/.test(data.version)) throw new StudioHttpError(400);
@@ -144,7 +172,7 @@ export function registerStoreView({ context, vscode, account, install, getServer
         const expectedPath = `/api/store/${prefix}/${entry}${technical ? "/technical" : ""}`;
         if (target.origin !== server || target.hash || target.username || target.password || !data.path.startsWith("/api/store/")
           || target.pathname + target.search !== data.path
-          || (!isCatalog && (!storeId.test(entry ?? "") || target.pathname !== expectedPath || (!extension && (target.search || !(isEntry || isImage)))))) {
+          || (!isCatalog && !planRead(target) && (!storeId.test(entry ?? "") || target.pathname !== expectedPath || (!extension && (target.search || !(isEntry || isImage)))))) {
           throw new StudioHttpError(403);
         }
         if (technical && (!connection || new URL(connection.serverUrl).origin !== server)) throw new StudioHttpError(401);
@@ -225,7 +253,7 @@ export function storeWebviewHtml(rawUrl: string, language: string) {
       const api = acquireVsCodeApi();
       const frame = document.getElementById('store');
       const origin = ${JSON.stringify(url.origin)};
-      const appearance = () => frame.contentWindow?.postMessage({type: 'store-appearance', shareClipboard: true, theme: document.body.classList.contains('vscode-light') || document.body.classList.contains('vscode-high-contrast-light') ? 'light' : 'dark'}, origin);
+      const appearance = () => frame.contentWindow?.postMessage({type: 'store-appearance', shareClipboard: true, accountLinks: true, theme: document.body.classList.contains('vscode-light') || document.body.classList.contains('vscode-high-contrast-light') ? 'light' : 'dark'}, origin);
       new MutationObserver(appearance).observe(document.body, {attributes: true, attributeFilter: ['class']});
       window.addEventListener('message', event => {
         const data = event.data;

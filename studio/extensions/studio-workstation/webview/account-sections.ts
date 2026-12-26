@@ -1,3 +1,4 @@
+import { renderBalanceAmount } from './balance-amount';
 import { t, locale } from './localization';
 import type { AccountSection, AccountSectionState } from '../src/account-section-types';
 
@@ -28,8 +29,8 @@ export function renderAccountSections(root: HTMLElement, states: AccountSectionS
     if (!provider) {
       provider = element('section', 'account-extension'); provider.dataset.provider = state.id;
       const header = element('header', 'section-heading');
-      header.append(element('h2', '', state.title), element('span', 'section-updated muted'));
-      header.append(button(t("Refresh"), 'refresh', () => postMessage({ type: 'refresh-sections' }), true));
+      header.append(element('h2', '', state.id === 'system-ai' ? t('Balance and plans') : state.title), element('span', 'section-updated muted'));
+      header.append(button(t("Refresh"), 'refresh', () => postMessage({ type: 'refresh-sections', providerId: state.id }), true));
       const message = element('div', 'section-message'); message.setAttribute('role', 'status');
       provider.append(header, message, element('div', 'section-content'));
       root.append(provider);
@@ -37,40 +38,64 @@ export function renderAccountSections(root: HTMLElement, states: AccountSectionS
     provider.setAttribute('aria-busy', String(state.loading));
     const refresh = provider.querySelector<HTMLButtonElement>('header button')!;
     refresh.disabled = state.loading;
+    refresh.setAttribute('aria-busy', String(state.loading));
     refresh.classList.toggle('refreshing', state.loading);
-    provider.querySelector('.section-updated')!.textContent = state.updatedAt ? t("Updated {0}", new Date(state.updatedAt).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })) : '';
+    const updated = provider.querySelector('.section-updated')!;
+    const stamp = state.updatedAt ? t("Updated {0}", new Date(state.updatedAt).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })) : '';
+    if (updated.textContent !== stamp) updated.textContent = stamp;
     const message = provider.querySelector<HTMLElement>('.section-message')!;
-    message.textContent = state.failed ? t("Unable to refresh this section. Try again.") : state.loading && !state.sections.length ? t("Loading...") : '';
+    message.textContent = state.failed ? t("Unable to refresh this section. Try again.") : '';
     message.hidden = !message.textContent;
     message.classList.toggle('warning', state.failed);
     const content = provider.querySelector<HTMLElement>('.section-content')!;
     const sectionIds = new Set(state.sections.map(section => section.id));
     for (const child of [...content.children] as HTMLElement[]) { if (!sectionIds.has(child.dataset.section!)) { child.remove(); } }
-    for (const section of state.sections) {
+    for (const [index, section] of state.sections.entries()) {
       let node = [...content.children].find(child => (child as HTMLElement).dataset.section === section.id) as HTMLElement | undefined;
       const signature = JSON.stringify(section);
+      if (node && content.children[index] !== node) content.insertBefore(node, content.children[index] ?? null);
       if (node?.dataset.signature === signature) { continue; }
       const oldInput = node?.querySelector('input');
       const filter = oldInput?.value ?? '';
-      const focused = oldInput === document.activeElement;
+      const active = document.activeElement;
+      const focusedAction = active instanceof HTMLButtonElement && node?.contains(active) ? active.dataset.sectionAction : undefined;
       const selection = [oldInput?.selectionStart ?? 0, oldInput?.selectionEnd ?? 0];
-      const next = renderSection(section, action => postMessage({ type: 'section-action', providerId: state.id, action }), filter);
+      const next = renderSection(section, state.id === 'system-ai', action => postMessage({ type: 'section-action', providerId: state.id, action }), filter);
       next.dataset.section = section.id; next.dataset.signature = signature;
-      if (node) { node.replaceWith(next); } else { content.append(next); }
+      if (node) { node.replaceWith(next); } else { content.insertBefore(next, content.children[index] ?? null); }
       node = next;
-      if (focused) {
-        const input = node.querySelector('input'); input?.focus(); input?.setSelectionRange(selection[0], selection[1]);
+      if (oldInput && oldInput === active) {
+        const input = node.querySelector('input'); input?.focus({ preventScroll: true }); input?.setSelectionRange(selection[0], selection[1]);
+      } else if (focusedAction) {
+        Array.from(node.querySelectorAll('button')).find(item => item.dataset.sectionAction === focusedAction)?.focus({ preventScroll: true });
       }
     }
   }
 }
 
-function renderSection(section: AccountSection, onAction: (id: string) => void, filter: string): HTMLElement {
+function renderSection(section: AccountSection, billing: boolean, onAction: (id: string) => void, filter: string): HTMLElement {
   const node = element('section', 'extension-section');
-  const heading = element('div', 'section-heading'); heading.append(element('h3', '', section.title));
+  const heading = element('div', 'section-heading');
+  const title = element('h3', '', section.title);
+  const overview = billing && section.id === 'overview' && section.actions?.some(action => action.id === 'plans');
+  if (overview) node.setAttribute('aria-label', section.title);
+  else heading.append(title);
+  if (section.plan) {
+    const { kind, label, expiry } = section.plan;
+    const icon = element('span', 'codicon codicon-' + (kind === 'pack' ? 'package' : 'calendar'));
+    icon.setAttribute('aria-hidden', 'true');
+    node.dataset.kind = kind;
+    title.prepend(icon);
+    title.append(element('span', 'section-plan-kind muted', label));
+    heading.append(element('span', 'section-expiry muted', expiry));
+  }
   if (section.actions?.length) {
     const actions = element('div', 'section-actions');
-    for (const action of section.actions) { actions.append(button(action.label, action.icon ?? 'link-external', () => onAction(action.id))); }
+    for (const action of section.actions) {
+      const control = button(action.label, action.icon ?? 'link-external', () => onAction(action.id));
+      control.dataset.sectionAction = action.id;
+      actions.append(control);
+    }
     heading.append(actions);
   }
   node.append(heading);
@@ -78,9 +103,13 @@ function renderSection(section: AccountSection, onAction: (id: string) => void, 
   if (section.message) { node.append(element('p', section.warning ? 'section-message warning' : 'section-message muted', section.message)); }
   if (section.metrics?.length) {
     const stats = element('dl', 'metrics');
-    for (const metric of section.metrics) {
-      const item = element('div'); item.append(element('dt', '', metric.label), element('dd', 'metric-value', metric.value));
-      if (metric.detail) { item.append(element('div', 'muted metric-detail', metric.detail)); }
+    for (const [index, metric] of section.metrics.entries()) {
+      const item = element('div');
+      const value = element('dd', 'metric-value');
+      if (billing && section.id === 'overview' && index === 0) renderBalanceAmount(value, metric.value);
+      else value.textContent = metric.value;
+      item.append(element('dt', '', metric.label), value);
+      if (metric.detail) item.append(element('dd', 'muted metric-detail', metric.detail));
       stats.append(item);
     }
     node.append(stats);
@@ -94,7 +123,9 @@ function renderSection(section: AccountSection, onAction: (id: string) => void, 
     const meters = element('div', 'meters');
     for (const meter of section.meters) {
       const item = element('div', 'quota');
-      item.append(element('div', 'muted', meter.label), element('div', 'quota-value', meter.text));
+      const reading = element('div', 'quota-value', meter.text);
+      if (meter.max === null) reading.classList.add('muted');
+      item.append(element('div', 'muted', meter.label), reading);
       if (meter.max !== null) {
         const progress = element('progress'); progress.max = 100;
         progress.value = meter.max <= 0 ? 100 : Math.min(100, Math.max(0, meter.value / meter.max * 100));
@@ -102,7 +133,8 @@ function renderSection(section: AccountSection, onAction: (id: string) => void, 
         if (progress.value >= 90) { item.classList.add('warning'); }
         item.append(progress);
       }
-      item.append(element('div', 'muted quota-detail', meter.detail)); meters.append(item);
+      if (meter.detail) item.append(element('div', 'muted quota-detail', meter.detail));
+      meters.append(item);
     }
     node.append(meters);
   }
@@ -128,7 +160,8 @@ function renderSection(section: AccountSection, onAction: (id: string) => void, 
       empty.textContent = data.rows.length ? t("No matching results") : data.emptyMessage; empty.hidden = rows.length > 0;
     };
     input.addEventListener('input', renderRows); renderRows();
-    node.append(input, viewport, empty);
+    if (data.filterLabel) node.append(input);
+    node.append(viewport, empty);
   }
   return node;
 }

@@ -110,6 +110,21 @@ test('revoked model bearers cannot ask again or become usable when a fresh grant
   valid=true; assert.equal((await send(third)).status,403); assert.equal(calls,2);
 });
 
+test('model protocols share a scoped grant and are checked again before each request',async t=>{
+  const f=fixture(t);f.select('Always allow');
+  const issued={id:'model:one',providerType:'openai-responses',models:['one'],protocols:['openai-responses','openai-completion','anthropic'],proxyPath:'/api/ai/proxy/v1',credentialToken:'private'};
+  const calls=[];
+  const relay=await projectAccess({...f,target,current:async()=>true,fetcher:async(url,options)=>{
+    if (options.method!=='POST') return Response.json({errCode:0,data:{credentials:[issued]}});
+    calls.push(String(url));return new Response('ok');
+  }});
+  const [,ai]=relay.auth(undefined,connection);
+  const [entry]=(await (await request(ai.serverUrl+'/api/ai/catalog',ai.accessToken)).json()).data.credentials;
+  const send=path=>request(ai.serverUrl+entry.proxyPath+path,entry.credentialToken,'one');
+  for(const path of ['/messages','/responses','/chat/completions'])assert.equal((await send(path)).status,200);
+  issued.protocols.pop();assert.equal((await send('/messages')).status,403);
+  assert.equal(calls.length,3);
+});
 test('revoking System AI while looking up a credential aborts the turn and rotates both proxy tokens',async t=>{
   const f=fixture(t);f.select('Always allow');
   const issued={id:'plan',providerType:'openai-responses',models:['one'],proxyPath:'/api/ai/proxy/v1',credentialToken:'private'};

@@ -7,7 +7,7 @@
 .project-configurations button:not(.icon-button):not(.session-action) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
 .project-configurations button:not(.icon-button):not(.session-action):hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground, var(--vscode-toolbar-hoverBackground)); }
 .project-configurations .icon-button { color: inherit; }
-.project-configurations button:disabled { opacity: .5; cursor: default; }
+.project-configurations button:disabled, .project-configurations button[aria-disabled="true"] { opacity: .5; cursor: default; }
 .project-configurations button:focus-visible, .project-configurations input:focus-visible, .project-configurations textarea:focus-visible, .project-configurations select:focus-visible { outline: 1px solid var(--focus); outline-offset: 2px; }
 .configuration-profiles { display:flex; align-items:center; gap:8px; padding:14px 16px; border-bottom:1px solid var(--border); }
 .configuration-profiles:not(.configuration-list-toolbar) { flex-wrap:wrap; }
@@ -130,11 +130,14 @@
 .project-configurations .configuration-ai-sources > button[role=radio][aria-checked=true],
 .project-configurations .configuration-ai-sources > button[role=radio][aria-checked=true]:hover { background:var(--segment-surface); color:var(--focus); border-color:var(--border); box-shadow:0 1px 3px #0002; }
 .configuration-ai-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
-.configuration-ai-form > label { display:flex; flex-direction:column; gap:6px; }
+.configuration-ai-form > label:not([hidden]) { display:flex; min-width:0; flex-direction:column; gap:6px; }
 .configuration-ai-form :is(input,select) { width:100%; box-sizing:border-box; }
 .configuration-ai-catalog, .configuration-ai-wide { grid-column:1/-1; }
 .configuration-ai-form-actions { justify-content:flex-end; }
-.configuration-ai-catalog { display:flex; flex-wrap:wrap; align-items:center; gap:6px; color:var(--muted); font-size:13px; }
+.configuration-ai-catalog { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; min-height:32px; color:var(--muted); font-size:13px; overflow-wrap:anywhere; }
+.configuration-ai-catalog button { margin-inline-start:auto; }
+.configuration-ai-catalog a { color:var(--vscode-textLink-foreground); }
+.configuration-ai-catalog:has(a) { padding:12px 14px; background:var(--vscode-sideBar-background); border-radius:8px; }
 .configuration-ai-list { list-style:none; padding:0; margin:0; border:1px solid var(--border); border-radius:5px; overflow:hidden; }
 .configuration-ai-list > li { display:flex; align-items:center; gap:10px; padding:10px 12px; border-bottom:1px solid var(--border); }
 .configuration-ai-list > li:last-child { border-bottom:0; }

@@ -14,8 +14,7 @@ const app = settings.accountRoot;
 const icon = (name: string): string => `<span class="codicon codicon-${name}" aria-hidden="true"></span>`;
 const copyButton = (field: string, label: string): string => `<button type="button" class="icon-button copy-button" data-copy="${field}" title="${label}" aria-label="${label}">${icon('copy')}</button>`;
 app.innerHTML = `
-  <header class="page-header"><p class="muted">${t('Manage your account.')}</p><button id="verify-login" class="icon-button" title="${t("Refresh account")}" aria-label="${t("Refresh account")}" hidden>${icon('refresh')}</button></header>
-  <div id="account-status" role="status"></div>
+  <header class="page-header"><div id="account-status" role="status"></div><button id="verify-login" class="icon-button" title="${t("Refresh account")}" aria-label="${t("Refresh account")}" hidden>${icon('refresh')}</button></header>
   <section id="account-sign-in" class="settings-card account-sign-in">
     <span class="codicon codicon-account" aria-hidden="true"></span><h2>${t('Sign in to SteamHarness')}</h2>
     <p class="muted">${t('Connect your account to access projects and services.')}</p>
@@ -26,9 +25,15 @@ app.innerHTML = `
       <button id="edit-profile" class="secondary">${icon('edit')}<span>${t("Edit profile")}</span></button>
     </div>
     <div class="account-details">
-      <section><h3>${icon('shield')}${t("Session")}</h3><dl><dt>${t("Validity")}</dt><dd><span id="profile-expiry"></span><div id="profile-remaining" class="muted"></div></dd></dl><button id="manage-sessions" class="text-button">${icon('link-external')}<span>${t("Manage sessions")}</span></button></section>
+      <div class="account-session"><h3>${icon('shield')}${t("Session")}</h3>
+        <div><span id="profile-expiry"></span><div id="profile-remaining" class="muted"></div></div>
+      </div>
+      <div class="account-actions">
+        <button id="manage-sessions" class="text-button">${icon('link-external')}<span>${t("Manage sessions")}</span></button>
+        <button id="logout" class="text-button">${icon('sign-out')}<span>${t("Sign out")}</span></button>
+        <span id="copy-status" class="muted" role="status"></span>
+      </div>
     </div>
-    <div class="account-actions"><button id="logout" class="text-button">${icon('sign-out')}<span>${t("Sign out")}</span></button><span id="copy-status" class="muted" role="status"></span></div>
   </section>
   <div id="account-error" role="alert" hidden></div>`;
 

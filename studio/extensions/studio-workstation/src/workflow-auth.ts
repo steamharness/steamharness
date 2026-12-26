@@ -6,7 +6,7 @@ import { localizationHtml } from './localization-host';
 import { webviewContextMenu } from './webview-context-menu';
 import * as vscode from 'vscode';
 import { registerProjectConnectionStatus } from './workflow-connection-status';
-import { AccountSections } from './account-sections';
+import { AccountSections, type AccountRefresh } from './account-sections';
 import type { AccountSectionProvider } from './account-section-types';
 import { accountMenuState, accountScopeKey } from './account-menu-state';
 import { readStudioRuntimeVersions, settingsState, settingsViewState, updateSetting } from './settings';
@@ -14,6 +14,7 @@ import type { SettingsOpenOptions, SettingsState, SettingsStudioUpdate, Settings
 import type { ProjectSidebar } from './project-sidebar';
 import type { DependencyManager } from './project-dependencies';
 import { UserModels, USER_MODELS_SECRET, type UserModelStorage } from './user-models';
+import { ModelBillingSettings } from './model-billing';
 import { ProjectGrants, type GrantStorage } from './project-grants';
 import type { BackgroundProject, BackgroundSelection } from './services/background-models';
 import type { UserModelCatalogProvider, UserModelWriteLock } from './user-model-types';
@@ -62,6 +63,7 @@ export class AccountController implements vscode.Disposable {
   private productInfo?: StudioProductInfo;
   private runtimeVersions?: StudioRuntimeVersions;
   private settingsTimer?: ReturnType<typeof setTimeout>;
+  private billingFocusTimer?: ReturnType<typeof setTimeout>;
   private sidebar?: ProjectSidebar;
   private dependencies?: DependencyManager;
   private dependencyEpoch = 0;
@@ -72,6 +74,9 @@ export class AccountController implements vscode.Disposable {
   private readonly disposables: vscode.Disposable[] = [];
   private readonly sections = new AccountSections(states => {
     void this.panel?.webview.postMessage({ type: 'account-sections', states });
+  });
+  private readonly modelBilling = new ModelBillingSettings(state => {
+    void this.panel?.webview.postMessage({ type: 'settings-model-billing', state });
   });
 
   private onlineOpened = false;
@@ -96,8 +101,10 @@ export class AccountController implements vscode.Disposable {
     private readonly nativeDevice?: (server: string) => Promise<DeviceIdentity>, modelStorage: UserModelStorage = context.secrets,
     grantStorage?: GrantStorage) {
     const localModels = modelStorage !== context.secrets;
-    this.userModels = new UserModels(modelStorage, () => { this.modelChanges.fire(); this.publishSettings(); },
-      modelWriteLock, localModels ? context.secrets : undefined);
+    this.userModels = new UserModels(modelStorage, kind => {
+      if (kind === 'models') this.modelChanges.fire();
+      this.publishModels();
+    }, modelWriteLock, localModels ? context.secrets : undefined);
     this.account = new Account(this.configuredServer(), {
       get: async () => {
         const current = await this.sessions.get(SECRET_KEY);
@@ -195,6 +202,16 @@ export class AccountController implements vscode.Disposable {
       vscode.commands.registerCommand('studio.disconnectSystemAi', () => this.disconnectAi()),
       ] : []),
       vscode.commands.registerCommand('studio.internalGetAccountMenuState', () => this.menuState()),
+      vscode.commands.registerCommand('studio.internalGetAccountBilling', async (scope: string, refresh?: boolean) => {
+        if (!scope || this.billingScope() !== scope) return;
+        try {
+          const preview = await this.sections.billingPreview(scope, refresh === true);
+          if (preview && this.billingScope() === scope) return { ...preview, separateAccount: !!this.getState().billingAccount };
+        } catch {
+          // Never forward credentials, response bodies or provider error text to the renderer.
+          if (this.billingScope() === scope) return { unavailable: true };
+        }
+      }),
       vscode.commands.registerCommand('studio.openLaunchpadResource', async (resource: string) => {
         const server = this.getState().serverUrl;
         if (resource === 'docs') {
@@ -238,7 +255,19 @@ export class AccountController implements vscode.Disposable {
     );
     if (vscode.window.onDidChangeWindowState) {
       this.disposables.push(vscode.window.onDidChangeWindowState(state => {
-        if (!state.focused) return;
+        clearTimeout(this.billingFocusTimer);
+        if (!state.focused) {
+          this.sections.invalidateBillingPreview();
+          return;
+        }
+        // A browser purchase or preference change can make a listed model usable.
+        // Only re-read the visible account/model settings after focus has settled.
+        const section = this.viewState.section, panel = this.panel;
+        if (panel?.visible && (section === 'models' || section === 'account') && this.getAiConnection()) {
+          this.billingFocusTimer = setTimeout(() => {
+            if (this.panel === panel && this.viewState.section === section && this.getAiConnection()) this.loadSettingsAi('focus');
+          }, 300);
+        }
         if (localModels && this.userModelsLoad) void this.userModels.reload();
         if (this.viewState.section === 'notifications' || this.viewState.section === 'project-dependencies') this.scheduleSettings();
         const { status, user } = this.account.getState();
@@ -303,7 +332,11 @@ export class AccountController implements vscode.Disposable {
   }
   private menuState() {
     const workspaceOwner = this.workspace()?.owner;
-    return { ...accountMenuState(this.getState(), this.platform, this.digest), workspaceOwner };
+    return { ...accountMenuState(this.getState(), this.platform, this.digest), workspaceOwner, billingScope: this.billingScope() };
+  }
+  private billingScope(): string | undefined {
+    return this.platform && !this.pendingLogout && this.account.getState().status === 'authenticated'
+      ? this.sections.billingScope(this.getAiConnection()) : undefined;
   }
   waitForWorkspaceAccount(): Promise<unknown> | undefined { return this.initialWorkspaceAccount; }
   get sharesWorkspace(): boolean { return !!this.workspaceFactory; }
@@ -357,7 +390,10 @@ export class AccountController implements vscode.Disposable {
   }
   getState(): AccountState {
     const state = this.account.getState();
-    return { ...state, aiServerUrl: this.aiSession?.serverUrl, aiConfigured: !!this.getAiConnection(),
+    const connection = this.getAiConnection();
+    const owner = this.aiSession && connection?.accessToken === this.aiSession.accessToken ? this.aiSession.user : undefined;
+    return { ...state, aiServerUrl: this.aiSession?.serverUrl, aiConfigured: !!connection,
+      ...(owner && owner.userId !== state.user?.userId && { billingAccount: owner.email || owner.displayName }),
       aiRestoring: !!(this.aiRestore || this.aiLogin), aiRestoreFailed: this.aiRestoreFailed };
   }
   getAccountScopeKey(): string | undefined {
@@ -523,6 +559,7 @@ export class AccountController implements vscode.Disposable {
   private publishAiSession(session?: LoginSession): void {
     this.aiSession = session;
     this.syncPlatformConnection();
+    void vscode.commands.executeCommand('studio.internalUpdateAccountMenuState', this.menuState()).then(undefined, () => undefined);
     this.change.fire(this.getState());
     void this.panel?.webview.postMessage({ type: 'account', state: this.getState() });
   }
@@ -533,12 +570,18 @@ export class AccountController implements vscode.Disposable {
       this.grants.reset();
     }
     const connection = this.getAiConnection();
+    const billingChanged = this.modelBilling.setConnection(connection);
     this.userModels.setConnection(connection);
     this.sections.setConnection(connection);
-    if (connection && this.hasVisibleProviderSettings()) void this.sections.refresh();
+    if (billingChanged && connection && this.panel?.visible && this.viewState.section === 'models') {
+      void this.modelBilling.refresh('auto');
+    }
+    const provider = this.visibleSettingsProvider();
+    if (connection && provider) void this.sections.refresh('auto', provider);
   }
   private expirePlatformConnection(): void {
     this.cancelAiRestore();
+    this.modelBilling.setConnection(undefined);
     this.userModels.setConnection(undefined);
     this.sections.setConnection(undefined);
   }
@@ -557,9 +600,15 @@ export class AccountController implements vscode.Disposable {
   }
   registerSectionProvider(provider: AccountSectionProvider): vscode.Disposable {
     const disposable = this.sections.register(provider);
-    this.publishSettings();
+    const publish = () => {
+      if (provider.id === 'system-ai') {
+        void vscode.commands.executeCommand('studio.internalUpdateAccountMenuState', this.menuState()).then(undefined, () => undefined);
+      }
+      this.publishSettings();
+    };
+    publish();
     this.loadSettingsAi();
-    return { dispose: () => { disposable.dispose(); this.publishSettings(); } };
+    return { dispose: () => { disposable.dispose(); publish(); } };
   }
   invalidate(connection: Connection): Promise<void> { this.expirePlatformConnection(); return this.account.invalidate(connection); }
   async verifyConnection(connection: Connection): Promise<void> {
@@ -597,16 +646,28 @@ export class AccountController implements vscode.Disposable {
     void panel.webview.postMessage({ type: 'settings-navigate', state: this.viewState });
   }
 
-  private hasVisibleProviderSettings(): boolean {
-    return !!(this.platform && this.panel?.visible && this.sections.getProviders().some(({ id }) => this.viewState.section === `provider:${id}`));
+  private visibleSettingsProvider(): string | undefined {
+    if (!this.platform || !this.panel?.visible) return;
+    return this.sections.getProviders().find(({ id }) =>
+      this.viewState.section === (id === 'system-ai' ? 'account' : `provider:${id}`))?.id;
   }
 
-  private loadSettingsAi(force = false): void {
+  private loadSettingsAi(mode: AccountRefresh = 'auto'): void {
     if (!this.platform || !this.panel?.visible) return;
-    const provider = this.hasVisibleProviderSettings();
-    if (!provider && !(this.viewState.section === 'models' && this.userModels.state().systemAvailable)) return;
-    if (this.getAiConnection()) { if (provider) void this.sections.refresh(force); }
-    else if (!this.aiLogin) void this.restoreAiConnection();
+    const provider = this.visibleSettingsProvider();
+    const models = this.viewState.section === 'models';
+    if (!provider && !models) return;
+    const connection = this.getAiConnection();
+    this.modelBilling.setConnection(connection);
+    if (connection) {
+      if (provider) void this.sections.refresh(mode, provider);
+      if (models) void this.modelBilling.refresh(mode);
+      const force = mode !== 'auto';
+      if ((models && this.userModels.state().systemAvailable) || force && this.viewState.section === 'account') {
+        const result = force ? this.userModels.refreshCatalog(true) : this.userModels.catalog(this.lifetime.signal);
+        void result.catch(() => undefined); // UserModels publishes the localized error.
+      }
+    } else if (!this.aiLogin) void this.restoreAiConnection();
   }
 
   private openLogin(): void {
@@ -743,7 +804,10 @@ export class AccountController implements vscode.Disposable {
     const visible = panel.visible && this.viewState.section === 'models';
     if (visible) void this.loadUserModels();
     const plans = visible ? this.userModels.refreshPlans(forcePlans) : undefined;
-    const post = () => { void this.panel?.webview.postMessage({ type: 'settings-models', state: this.userModels.state() }); };
+    const post = () => {
+      if (this.panel === panel) void panel.webview.postMessage({ type: 'settings-models', state: this.userModels.state() });
+    };
+    if (visible && this.platform) void panel.webview.postMessage({ type: 'settings-model-billing', state: this.modelBilling.state() });
     post();
     if (plans) void plans.then(post);
   }
@@ -964,19 +1028,55 @@ export class AccountController implements vscode.Disposable {
         return;
       }
       if (this.platform && message.type === 'settings-models-account') {
-        this.open({ section: 'provider:system-ai', target: 'user' });
+        this.open({ section: 'account', target: 'user' });
         return;
       }
-      if (this.platform && message.type === 'connect-system-ai' && this.hasVisibleProviderSettings()) {
+      if (this.platform && message.type === 'connect-system-ai' && this.visibleSettingsProvider()) {
         try {
-          if (await this.connectAi()) await this.sections.refresh();
+          if (await this.connectAi()) this.loadSettingsAi();
         }
         catch (error) { void vscode.window.showErrorMessage(error instanceof Error ? error.message : t('Sign-in failed.')); }
         return;
       }
-      if (message.type === 'retry-system-ai' && this.hasVisibleProviderSettings()) { this.loadSettingsAi(true); return; }
+      if (message.type === 'retry-system-ai' && this.visibleSettingsProvider()) { this.loadSettingsAi('manual'); return; }
       if (message.type === 'retry-model-plans' && this.platform && panel.visible && this.viewState.section === 'models') {
         this.publishModels(true); return;
+      }
+      if (this.platform && panel.visible && this.viewState.section === 'models' && message.type === 'settings-model-billing-action') {
+        const connection = this.getAiConnection();
+        this.modelBilling.setConnection(connection);
+        if (!connection || this.pendingLogout || message.scope !== this.modelBilling.state().scope) return;
+        if (message.action === 'refresh') {
+          await this.modelBilling.refresh('manual');
+        } else if (message.action === 'recharge' && this.modelBilling.canRecharge(message.scope)) {
+          const url = new ServerClient(connection.serverUrl).serverUrl + '/settings/ai#ai-balance';
+          try {
+            if (!await vscode.env.openExternal(vscode.Uri.parse(url))) throw new Error();
+          } catch {
+            void vscode.window.showErrorMessage(t('Unable to open the top-up form.'));
+          }
+        }
+        return;
+      }
+      if (this.platform && panel.visible && this.viewState.section === 'models' && message.type === 'settings-model-billing-update' &&
+          typeof message.requestId === 'string' && message.requestId.length <= 100) {
+        const generation = pageGeneration;
+        this.modelBilling.setConnection(this.getAiConnection());
+        let error: string | undefined;
+        try {
+          if (this.pendingLogout || !await this.modelBilling.update(message.scope, message.model, message.change)) {
+            error = t('Refresh AI billing and try again.');
+          } else {
+            this.sections.invalidateBillingPreview();
+            void this.userModels.refreshAfterBillingChange().catch(() => undefined);
+          }
+        } catch (failure) {
+          error = failure instanceof Error ? failure.message : t('Unable to save billing settings. Refresh and try again.');
+        }
+        if (this.panel === panel && generation === pageGeneration && message.scope === this.modelBilling.state().scope) {
+          await panel.webview.postMessage({ type: 'settings-model-billing-result', requestId: message.requestId, error });
+        }
+        return;
       }
       if (message.type === 'settings-models' && typeof message.requestId === 'string' && message.requestId.length <= 100) {
         const generation = pageGeneration, signal = modelsAbort.signal;
@@ -998,6 +1098,7 @@ export class AccountController implements vscode.Disposable {
           await this.loadUserModels();
           if (message.action === 'catalog') {
             if (this.platform) await this.restoreAiConnection();
+            if (this.platform && this.viewState.section === 'models') void this.modelBilling.refresh('manual');
             const catalog = await this.userModels.refreshCatalog(true);
             if (this.panel === panel && generation === pageGeneration && !signal.aborted) await panel.webview.postMessage({ type: 'settings-model-catalog', requestId: message.requestId, catalog });
           } else {
@@ -1087,14 +1188,20 @@ export class AccountController implements vscode.Disposable {
       if (exclusive && busy) { return; }
       if (exclusive) { busy = true; }
       try {
-        if (message.type === 'verify') { await this.connect(); }
+        if (message.type === 'verify') {
+          await this.connect();
+          const provider = this.visibleSettingsProvider();
+          if (provider) await this.sections.refresh('manual', provider);
+        }
         else if (message.type === 'logout') { await this.logout(); }
-        else if (message.type === 'refresh-sections') { await this.sections.refresh(true); }
+        else if (message.type === 'refresh-sections') {
+          await this.sections.refresh('manual', typeof message.providerId === 'string' ? message.providerId : this.visibleSettingsProvider());
+        }
         else if (message.type === 'section-action' && typeof message.providerId === 'string' && typeof message.action === 'string') {
           try { await this.sections.runAction(message.providerId, message.action); }
           catch { throw new Error(t("Unable to complete account action.")); }
         } else if (message.type === 'open-profile' || message.type === 'open-sessions') {
-          const route = message.type === 'open-profile' ? '/settings/profile' : '/settings/api-keys';
+          const route = message.type === 'open-profile' ? '/settings/profile' : '/settings/devices';
           await vscode.env.openExternal(vscode.Uri.parse(`${this.getState().serverUrl}${route}`));
         } else if (message.type === 'copy' && ['userId', 'email'].includes(message.field)) {
           const state = this.getState();
@@ -1131,6 +1238,7 @@ export class AccountController implements vscode.Disposable {
     this.lifetime.abort();
     this.cancelLogin();
     clearTimeout(this.settingsTimer);
+    clearTimeout(this.billingFocusTimer);
     void vscode.commands.executeCommand('setContext', 'studio.accountAvailable', false);
     void vscode.commands.executeCommand('setContext', 'studio.platformAvailable', false);
     if (this.panel) {
@@ -1139,6 +1247,7 @@ export class AccountController implements vscode.Disposable {
     }
     this.loginPanel?.dispose();
     this.sections.dispose();
+    this.modelBilling.dispose();
     for (const disposable of this.disposables) { disposable.dispose(); }
   }
 }

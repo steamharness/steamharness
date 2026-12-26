@@ -248,6 +248,25 @@ it('keeps usage responses inside their section and rejects stale refresh and clo
   expect(panel('usage').textContent).toContain('Loading usage'); expect(panel('usage').textContent).not.toContain('$99.00');
 });
 
+it('groups billing sources and pack balances without losing the previous snapshot on refresh', () => {
+  dialogs.projectInfo(project, 'usage');
+  const first = host.postMessage.mock.calls.at(-1)![0].requestId;
+  dialogs.usageResult(first, { balance: 9.973554, groups: [], balanceCreditCnyCents: 100,
+    sources: [{ model: 'demo-model', name: null, balance: true }, { model: 'second-model', name: 'Basic', balance: false }],
+    packs: [{ name: '<b>Starter</b>', id: 'private-id', remainingUsd: 0.0001, expiresAt: null }] });
+  const usage = panel('usage');
+  const balance = usage.querySelector('.usage-balance')!;
+  expect(balance.textContent).toContain('$9.973554');
+  expect(usage.querySelectorAll('.usage-row')).toHaveLength(3);
+  expect(usage.querySelector('.usage-credit')!.textContent).toContain('$0.0001');
+  expect(usage.textContent).toContain('<b>Starter</b>');
+  expect(usage.innerHTML).not.toContain('private-id');
+  click('Refresh usage');
+  expect(usage.querySelector('.usage-balance')).toBe(balance);
+  dialogs.usageResult(host.postMessage.mock.calls.at(-1)![0].requestId, { balance: 7, groups: [] });
+  expect(usage.textContent).not.toContain('demo-model');
+});
+
 it('allows retry after a usage timeout and clears account details on authentication changes', async () => {
   dialogs.projectInfo(project, 'usage'); await vi.advanceTimersByTimeAsync(20_000);
   expect(panel('usage').querySelector('[role=alert]')?.textContent).toContain('request timed out');

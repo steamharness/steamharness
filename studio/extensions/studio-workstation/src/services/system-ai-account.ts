@@ -1,4 +1,6 @@
+import { accountBillingPreview, accountBillingSections, type OrderOverview, type PlanEntitlement } from './account-billing.ts';
 import { createHash } from "node:crypto";
+import { planStoreLink } from './store.ts';
 import { readModelDisplay } from './model-display.ts';
 import type { AccountSection, AccountSectionConnection, AccountSectionProvider } from "../account-section-types.ts";
 import type { VscodeLike } from "./vscode-types.ts";
@@ -10,6 +12,10 @@ interface ModelCatalog {
 
 export interface SystemAiCatalog {
   balance: number;
+  balanceCreditCnyCents?: number;
+  entitlements?: PlanEntitlement[];
+  packs?: { id: string; name: string; remainingUsd: number; expiresAt: string | null }[];
+  sources?: { model: string; name: string | null; balance: boolean; balanceAvailable?: boolean }[];
   groups: {
     groupId: number; name: string; platform: string; status: string; subscriptionType: string;
     effectiveDefaultModelId?: string | null;
@@ -36,38 +42,55 @@ export function createSystemAiAccountProvider(vscode: { env: VscodeLike["env"]; 
   const actions = {
     ai: { id: "ai", label: copy.manageAi, icon: "settings-gear" },
     usage: { id: "usage", label: copy.usageDetails, icon: "link-external" },
+    plans: { id: "plans", label: zh ? "选购套餐" : "Browse AI plans", icon: "link-external" },
     orders: { id: "orders", label: copy.orders, icon: "link-external" },
+    payments: { id: "payments", label: zh ? "支付记录" : "Payment history", icon: "link-external" },
   };
-  let cached: { key: string; catalog?: SystemAiCatalog; summary?: UsagePage["summary"]; models?: ModelCatalog } | undefined;
+  let cached: { key: string; orders?: OrderOverview; catalog?: SystemAiCatalog; summary?: UsagePage["summary"]; models?: ModelCatalog } | undefined;
   return {
     id: "system-ai",
     title: copy.title,
     icon: "sparkle",
+    async loadBillingPreview(connection, signal) {
+      const catalog = await request<SystemAiCatalog>(connection, '/api/ai/usage', signal, language, fetcher);
+      signal.throwIfAborted();
+      return accountBillingPreview(catalog, zh);
+    },
     async load(connection, signal) {
       const base = serverUrl(connection.serverUrl);
       const key = createHash("sha256").update(connection.serverUrl).update("\0").update(connection.accessToken).digest("hex");
       const previous = cached?.key === key ? cached : undefined;
-      const [catalogResult, usageResult, modelsResult] = await Promise.allSettled([
+      const [catalogResult, usageResult, orderResult] = await Promise.allSettled([
         request<SystemAiCatalog>(connection, "/api/ai/usage", signal, language, fetcher),
         request<UsagePage>(connection, "/api/ai/summary", signal, language, fetcher),
-        readModelDisplay(base, requestOptions(connection, signal, language), fetcher),
+        request<OrderOverview>(connection, "/api/ai/account-overview", signal, language, fetcher),
       ]);
-      if (signal.aborted || [catalogResult, usageResult, modelsResult].every(result => result.status === "rejected")) {
+      const currentOrders = orderResult.status === 'fulfilled' && Array.isArray(orderResult.value.recent)
+        ? orderResult.value : undefined;
+      const orders = currentOrders ?? previous?.orders;
+      if (signal.aborted || (!currentOrders && catalogResult.status === 'rejected' && usageResult.status === 'rejected')) {
         throw new Error(copy.unavailable);
       }
       const catalog = catalogResult.status === "fulfilled" ? catalogResult.value : previous?.catalog;
       const summary = usageResult.status === "fulfilled" ? usageResult.value.summary : previous?.summary;
+      const failures = [
+        catalogResult.status === "rejected" && (catalog ? copy.balanceStale : copy.balanceUnavailable),
+        usageResult.status === "rejected" && (summary ? copy.usageStale : copy.usageUnavailable),
+      ].filter((message): message is string => !!message);
+      if (Array.isArray(catalog?.entitlements) || orders) {
+        cached = { key, catalog, summary, orders };
+        return accountBillingSections({ catalog, summary, orders, stale: !currentOrders, failures }, zh);
+      }
+      // Older Servers only describe plans by group and lack the new model page.
+      const [modelsResult] = await Promise.allSettled([readModelDisplay(base, requestOptions(connection, signal, language), fetcher)]);
+      if (signal.aborted) throw new Error(copy.unavailable);
       const models: ModelCatalog | undefined = modelsResult.status === "fulfilled" ? {
         credentials: modelsResult.value.credentials.map(({ name, platform, models, defaultModelId }) => ({ name, platform, models, defaultModelId })),
         warnings: modelsResult.value.warnings.map(({ name, code }) => ({ name, code })),
       } : previous?.models;
       cached = { key, catalog, summary, models };
-      const failures = [
-        catalogResult.status === "rejected" && (catalog ? copy.balanceStale : copy.balanceUnavailable),
-        usageResult.status === "rejected" && (summary ? copy.usageStale : copy.usageUnavailable),
-      ].filter(Boolean);
       const sections: AccountSection[] = [{
-        id: "overview", title: copy.overview, actions: [actions.ai, actions.usage, actions.orders],
+        id: "overview", title: copy.overview, actions: [actions.ai, actions.usage, actions.plans, actions.orders, actions.payments],
         message: failures.join(" ") || undefined, warning: failures.length > 0,
         metrics: [
           { label: copy.balance, value: catalog ? money(catalog.balance) : copy.unavailable, detail: "USD" },
@@ -77,8 +100,16 @@ export function createSystemAiAccountProvider(vscode: { env: VscodeLike["env"]; 
         ],
       }];
       if (catalog) {
+        if (catalog.sources?.length) sections.push({
+          id: 'sources', title: zh ? '预计扣费来源' : 'Expected billing source',
+          rows: catalog.sources.map(source => ({ label: source.model, value: source.balance ? copy.balance : source.name ?? (zh ? '暂无可用额度' : 'No available quota') })),
+        });
+        for (const pack of catalog.packs ?? []) sections.push({
+          id: `pack-${pack.id}`, title: pack.name, description: copy.remaining(money(pack.remainingUsd)),
+          rows: [{ label: copy.expires, value: pack.expiresAt ? new Date(pack.expiresAt).toLocaleString(language) : copy.noExpiry }],
+        });
         const subscriptions = catalog.groups.filter(group => group.subscriptionType === "subscription" && group.subscription);
-        if (!subscriptions.length) { sections.push({ id: "plans", title: copy.plans, message: copy.noPlans }); }
+        if (!subscriptions.length && !catalog.packs?.length) { sections.push({ id: "plans", title: copy.plans, message: copy.noPlans }); }
         for (const group of subscriptions) {
           const plan = group.subscription!;
           const quota = (label: string, value: number, max: number | null, remaining: number | null): NonNullable<AccountSection["meters"]>[number] => ({
@@ -123,7 +154,11 @@ export function createSystemAiAccountProvider(vscode: { env: VscodeLike["env"]; 
       return sections;
     },
     async onAction(action, connection) {
-      const paths: Record<string, string> = { ai: "/settings/ai", usage: "/settings/usage", orders: "/settings/orders" };
+      if (action === "plans") {
+        await vscode.env.openExternal(vscode.Uri.parse(planStoreLink(serverUrl(connection.serverUrl))));
+        return;
+      }
+      const paths: Record<string, string> = { ai: "/settings/ai", balance: "/settings/ai#ai-balance", owned: "/settings/ai#ai-owned", usage: "/settings/usage", orders: "/settings/orders", payments: "/settings/payments" };
       if (Object.hasOwn(paths, action)) { await vscode.env.openExternal(vscode.Uri.parse(`${serverUrl(connection.serverUrl)}${paths[action]}`)); }
     },
   };
@@ -154,7 +189,7 @@ async function request<T>(connection: AccountSectionConnection, path: string, si
 
 function aiCopy(zh: boolean) {
   return zh ? {
-    title: "系统 AI", overview: "用量概览", manageAi: "管理 AI 与套餐", usageDetails: "用量明细", orders: "订单记录",
+    title: "系统 AI", overview: "用量概览", manageAi: "管理模型", usageDetails: "用量明细", orders: "我的订单",
     balance: "可用余额", requests: "请求数", tokens: "Token 数", cost: "实际费用", last30Days: "近 30 天",
     unavailable: "暂不可用", balanceUnavailable: "余额与套餐信息暂不可用。", usageUnavailable: "用量统计暂不可用。",
     balanceStale: "余额与套餐刷新失败，保留上次数据。", usageStale: "用量统计刷新失败，保留上次数据。", modelsStale: "模型目录刷新失败，保留上次数据。",
@@ -167,7 +202,7 @@ function aiCopy(zh: boolean) {
     filterModels: "筛选模型、服务组或平台", noModels: "暂无可用模型。", modelsUnavailable: "模型目录暂不可用。",
     modelWarnings: (names: string) => `部分服务组的模型目录暂不可用：${names}`,
   } : {
-    title: "System AI", overview: "Usage overview", manageAi: "Manage AI & plans", usageDetails: "Usage details", orders: "Orders",
+    title: "System AI", overview: "Usage overview", manageAi: "Manage models", usageDetails: "Usage details", orders: "My orders",
     balance: "Available balance", requests: "Requests", tokens: "Tokens", cost: "Actual cost", last30Days: "Last 30 days",
     unavailable: "Unavailable", balanceUnavailable: "Balance and plans are unavailable.", usageUnavailable: "Usage statistics are unavailable.",
     balanceStale: "Balance and plan refresh failed. Showing previous data.", usageStale: "Usage refresh failed. Showing previous data.", modelsStale: "Model catalogue refresh failed. Showing previous data.",

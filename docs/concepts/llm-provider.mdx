@@ -11,6 +11,8 @@ LLM Provider 把模型调用接入工作流。项目可以配置自己的服务�
 
 ## 系统 AI 目录
 
+在目录中按模型 ID 选择模型，不需要为同一模型的不同套餐分别创建 Provider。`credential.protocols` 列出可用协议。调用 `credential.createProvider({ model, protocol })` 或 `credential.startLLMProxyBridge({ protocol })` 时可指定 `openai-responses`、`openai-completion`（Chat Completions）或 `anthropic`（Messages）。省略 `protocol` 时使用 `credential.providerType`。切换协议不会切换模型或重置额度。
+
 通过 `getServerLLMCredentials({ signal })` 取得当前账号可用目录。目录按服务地址和账号在进程内复用 30 秒，并合并并发刷新。
 
 | 情况 | 行为 |

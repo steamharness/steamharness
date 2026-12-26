@@ -2,7 +2,9 @@ import { locale, t } from './localization';
 import { SettingsDropdown } from './settings-dropdown';
 import { ModelAttributesEditor } from './settings-model-attributes';
 import { modelIcon } from './model-icons';
-import type { UserModelCapability, UserModelDetails } from '../src/user-model-catalog-types';
+import { modelPriceLine, renderPlanOffer } from './settings-model-prices';
+import { SettingsModelBilling } from './settings-model-billing';
+import type { ListedModel, UserModelCapability, UserModelDetails } from '../src/user-model-catalog-types';
 import type { AgentModelAttributes, UserModelEntry, UserModelsState } from '../src/user-model-types';
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className = ''): HTMLElementTagNameMap[K] {
@@ -35,10 +37,11 @@ const protocols = [
 /** Secrets live solely in a transient password input. */
 export class SettingsModels {
   private state: UserModelsState = { revision: 0, entries: [], systemAvailable: false };
+  private listSignature?: string;
   private readonly list = node('div', undefined, 'settings-model-list');
   private readonly status = node('p', '', 'muted settings-model-status');
   private readonly error = node('p', '', 'setting-error');
-  private readonly add = node('button', undefined, 'primary settings-model-add');
+  private readonly add = node('button', undefined, 'settings-model-add');
   private readonly dialog = node('dialog', undefined, 'settings-model-dialog');
   private readonly form = node('form', undefined, 'settings-model-form');
   private readonly fields = node('div', undefined, 'settings-model-fields');
@@ -53,28 +56,41 @@ export class SettingsModels {
   private readonly selects = new Map<string, { button: HTMLButtonElement; dropdown: SettingsDropdown; row: HTMLElement }>();
   private readonly save = node('button', t('Save'), 'primary');
   private readonly cancel = node('button', t('Cancel'), 'secondary');
-  private readonly refresh = node('button', undefined, 'secondary');
+  private readonly refresh = node('button', undefined, 'secondary icon-button');
+  private readonly header = node('div', undefined, 'settings-model-header');
+  private readonly headerActions = node('div', undefined, 'settings-model-actions');
+  private readonly subtitle = node('h2', t('Your models'));
   private readonly catalogueStatus = node('p', '', 'muted');
-  private readonly account = node('button', t('Manage AI account'), 'secondary');
+  private readonly account = node('button', undefined, 'text-button settings-model-account');
+  private readonly billing: SettingsModelBilling;
   private readonly collapsed = new Set<string>();
+  private readonly expandedModels = new Set<string>();
   private catalogRequest?: string;
   private importRequest?: string;
-  private pending?: { id: string; action: string };
+  private pending?: { id: string; action: string; trigger: HTMLButtonElement };
   private editing?: { id: string; revision: number };
   private confirmation?: string;
   private returnFocus?: HTMLElement;
   private returnModelId?: string;
   constructor(private readonly root: HTMLElement, private readonly post: (message: unknown) => void, private readonly changed: () => void) {
-    const header = node('div', undefined, 'settings-model-header');
-    const copy = node('div');
-    copy.append(node('h2', t('Your models')), node('p', t('Models are shared across your projects. The first available model is the default.'), 'muted'));
+    this.billing = new SettingsModelBilling(post, () => {
+      this.expandedModels.clear();
+      for (const details of this.list.querySelectorAll<HTMLDetailsElement>('.settings-priced-details[open]')) {
+        details.open = false;
+      }
+    });
     this.add.append(icon('add'), node('span', t('Add model')));
     this.add.type = 'button'; this.add.addEventListener('click', () => this.edit(undefined, this.add));
-    this.refresh.type = this.account.type = 'button'; this.refresh.append(icon('refresh'), node('span', t('Refresh built-in models')));
+    this.refresh.type = this.account.type = 'button';
+    this.refresh.title = t('Refresh models and prices');
+    this.refresh.setAttribute('aria-label', this.refresh.title);
+    this.refresh.append(icon('refresh'));
     this.refresh.addEventListener('click', () => this.loadCatalog());
+    this.account.title = t('Manage AI account');
+    this.account.append(node('span', t('Balance and plans')), icon('chevron-right'));
     this.account.addEventListener('click', () => this.post({ type: 'settings-models-account' }));
-    const headerActions = node('div', undefined, 'settings-model-actions'); headerActions.append(this.refresh, this.add);
-    header.append(copy, headerActions);
+    this.headerActions.append(this.account, this.refresh, this.add);
+    this.header.append(this.subtitle, this.headerActions);
     this.status.setAttribute('role', 'status'); this.status.setAttribute('aria-live', 'polite');
     this.error.setAttribute('role', 'alert'); this.error.hidden = true;
     this.title.id = 'user-model-dialog-title'; this.description.id = 'user-model-dialog-description';
@@ -86,8 +102,9 @@ export class SettingsModels {
     dialogHeader.append(heading, this.close);
     this.input('name', t('Name'));
     const catalogActions = node('div', undefined, 'settings-model-catalog');
+    catalogActions.hidden = true;
     this.catalogueStatus.setAttribute('role', 'status');
-    catalogActions.append(this.catalogueStatus, this.account);
+    catalogActions.append(this.catalogueStatus);
     this.select('apiKind', t('API protocol'), () => undefined);
     this.input('baseUrl', t('Base URL'), 'url');
     const modelId = this.input('model', t('Model ID'));
@@ -112,8 +129,19 @@ export class SettingsModels {
     }, true);
     this.form.addEventListener('submit', event => { event.preventDefault(); this.submit(); });
     this.dialog.addEventListener('cancel', event => { event.preventDefault(); if (!this.pending) this.dismiss(); });
-    root.append(header, this.status, this.error, catalogActions, this.list, this.dialog);
-    this.render();
+    root.append(this.header, this.status, this.error, catalogActions, this.billing.element, this.list, this.dialog, this.billing.dialog);
+    // Don't paint a temporary "No models" card before the host's first snapshot.
+    this.refresh.hidden = this.account.hidden = true;
+    this.root.setAttribute('aria-busy', 'true');
+  }
+  showPageTitle(title: HTMLElement, home: HTMLElement, selected: boolean): void {
+    // The toolbar belongs on the title line. In search results the page keeps
+    // its own heading and this section uses the smaller heading instead.
+    const target = selected ? this.header : home;
+    this.subtitle.hidden = selected;
+    if (title.parentElement === target) return;
+    if (selected) target.prepend(title);
+    else target.append(title);
   }
   private input(key: string, label: string, type = 'text'): HTMLInputElement {
     const row = node('div', undefined, `settings-model-field settings-model-field-${key}`); const caption = node('label', label);
@@ -135,9 +163,14 @@ export class SettingsModels {
     return this.selects.get(key)!.button.value;
   }
   closeDropdowns(): void { for (const { dropdown } of this.selects.values()) dropdown.close(); }
-  closeEditor(): void { this.dismiss(false); }
+  closeEditor(): void { this.dismiss(false); this.billing.closeEditor(); }
+  setBillingAccount(name?: string): void { this.billing.setBillingAccount(name); }
+  get awaitingContent(): boolean {
+    return !this.listSignature || !!this.state.catalogLoading || !!(this.state.plans?.loading && !this.state.plans.catalog);
+  }
   matches(query: string): boolean {
-    return this.state.entries.some(entry => [entry.name, entry.model,
+    return !!this.state.configuredModels?.some(entry => [entry.name, entry.id, entry.source].join(' ').toLocaleLowerCase().includes(query))
+      || this.state.entries.some(entry => [entry.name, entry.model,
       entry.source === 'system' ? this.state.providerNames?.[entry.id] : `${entry.apiKind} ${entry.baseUrl}`]
       .join(' ').toLocaleLowerCase().includes(query));
   }
@@ -167,7 +200,8 @@ export class SettingsModels {
   }
   private loadCatalog(): void {
     if (this.catalogRequest) return;
-    this.catalogRequest = crypto.randomUUID(); this.catalogueStatus.textContent = t('Loading...'); this.refresh.disabled = true;
+    this.catalogRequest = crypto.randomUUID();
+    this.busy();
     this.post({ type: 'settings-models', action: 'catalog', requestId: this.catalogRequest });
   }
   private submit(): void {
@@ -181,7 +215,7 @@ export class SettingsModels {
     }
     const model = { id: this.editing.id, name: this.inputs.get('name')!.value.trim(), source: 'third-party',
       apiKind: this.value('apiKind'), baseUrl: this.inputs.get('baseUrl')!.value.trim(), model: this.inputs.get('model')!.value.trim(), apiKey: this.inputs.get('apiKey')!.value };
-    this.request('save', { model, attributes, revision: this.editing.revision });
+    this.request('save', { model, attributes, revision: this.editing.revision }, this.save);
     this.inputs.get('apiKey')!.value = '';
   }
   private importAttributes(): void {
@@ -189,7 +223,7 @@ export class SettingsModels {
     if (!modelId || !this.editing || this.importRequest || this.pending) return;
     this.importRequest = crypto.randomUUID();
     this.formError.hidden = true;
-    this.formStatus.textContent = t('Loading...');
+    this.formStatus.textContent = '';
     this.closeDropdowns();
     this.busy();
     this.post({ type: 'settings-models', action: 'import-attributes', modelId, requestId: this.importRequest });
@@ -197,8 +231,14 @@ export class SettingsModels {
   private fail(message: string): void {
     const error = this.dialog.open ? this.formError : this.error; error.textContent = message; error.hidden = false;
   }
-  private request(action: string, data: object): void {
-    const requestId = crypto.randomUUID(); this.pending = { id: requestId, action }; this.status.textContent = t('Saving...'); this.formStatus.textContent = t('Saving...'); this.error.hidden = this.formError.hidden = true;
+  private request(action: string, data: object, trigger: HTMLButtonElement): void {
+    if (this.pending) return;
+    const requestId = crypto.randomUUID();
+    this.pending = { id: requestId, action, trigger };
+    trigger.setAttribute('aria-busy', 'true');
+    this.status.textContent = t('Saving...');
+    this.formStatus.textContent = '';
+    this.error.hidden = this.formError.hidden = true;
     this.closeDropdowns();
     this.post({ type: 'settings-models', action, requestId, revision: this.state.revision, ...data }); this.busy();
   }
@@ -210,10 +250,20 @@ export class SettingsModels {
       control.disabled = !!this.pending || (!!this.importRequest && !isDismissControl) || !!control.closest('[hidden]');
     }
     if (!this.inputs.get('model')?.value.trim()) this.importSettings.disabled = true;
-    this.refresh.disabled = !!this.pending || !!this.catalogRequest || !!this.state.catalogLoading;
+    this.importSettings.setAttribute('aria-busy', String(!!this.importRequest));
+    const refreshing = !!this.catalogRequest || !!this.state.catalogLoading;
+    this.refresh.disabled = !!this.pending || refreshing;
+    this.refresh.classList.toggle('refreshing', refreshing);
+    this.refresh.setAttribute('aria-busy', String(refreshing));
+    this.list.querySelector('.settings-model-plans')?.setAttribute('aria-busy', String(!!this.state.plans?.loading));
     this.form.setAttribute('aria-busy', String(!!this.pending || !!this.importRequest));
-    for (const button of this.list.querySelectorAll('button')) button.disabled = !!this.pending || button.dataset.modelFocus === 'plans:retry' && !!this.state.plans?.loading;
-    this.root.setAttribute('aria-busy', String(!!this.pending));
+    for (const button of this.list.querySelectorAll<HTMLButtonElement>('button')) {
+      if (button.closest('.settings-billing-controls')) continue;
+      const retry = button.dataset.modelFocus === 'plans:retry';
+      if (retry) button.setAttribute('aria-busy', String(!!this.state.plans?.loading));
+      button.disabled = !!this.pending || retry && !!this.state.plans?.loading;
+    }
+    this.root.setAttribute('aria-busy', String(!!this.pending || refreshing));
   }
   private planLink(label: string, href: string): HTMLAnchorElement | undefined {
     const url = URL.parse(href);
@@ -226,31 +276,37 @@ export class SettingsModels {
   private renderBuiltInEmpty(cell: HTMLTableCellElement): void {
     const content = node('div', undefined, 'settings-model-built-in-empty');
     const plans = this.state.plans;
-    const message = node('p', this.state.catalogError ?? (this.state.catalogLoading && !plans?.catalog ? t('Loading...')
-      : plans ? t('No built-in models available.') : t('No system AI models available. Check your signed-in account and AI subscription.')),
+    const message = node('p', this.state.catalogError ?? (plans
+      ? t('No built-in models available.') : t('No system AI models available. Check your signed-in account and AI subscription.')),
     this.state.catalogError ? 'setting-error' : 'muted');
     message.setAttribute('role', 'status'); content.append(message); cell.append(content);
+    this.renderPlans(content);
+  }
+
+  private renderPlans(content: HTMLElement): void {
+    const plans = this.state.plans;
     if (!plans) return;
     const section = node('section', undefined, 'settings-model-plans');
     const heading = node('h3', t('Available AI plans')); heading.id = 'settings-model-plans-title';
     section.setAttribute('aria-labelledby', heading.id);
-    section.setAttribute('aria-busy', String(plans.loading));
     const header = node('header'); header.append(heading);
     const all = plans.catalog && this.planLink(t('View all plans'), plans.catalog.url);
     if (all) header.append(all);
     section.append(header); content.append(section);
+    if (plans.loading && !plans.catalog && !plans.failed) {
+      heading.classList.add('refreshing');
+      heading.append(icon('loading'));
+      return;
+    }
     const offers = node('ul');
     for (const plan of plans.catalog?.offers ?? []) {
       const link = this.planLink(plan.name, plan.url);
       if (!link) continue;
-      const item = node('li'), title = node('div', undefined, 'settings-model-plan-title');
-      title.append(link, node('span', plan.price)); item.append(title);
-      if (plan.description) item.append(node('p', plan.description, 'muted'));
-      offers.append(item);
+      offers.append(renderPlanOffer(plan, link));
     }
     const hasOffers = !!offers.childElementCount;
     if (plans.failed || !hasOffers) {
-      const status = node('p', plans.loading ? t('Loading...') : plans.failed
+      const status = node('p', plans.failed
         ? hasOffers ? t('Unable to refresh AI plans. Showing previous results.') : t('Unable to load AI plans.')
         : t('No AI plans are currently available.'), 'muted');
       status.setAttribute('role', 'status');
@@ -262,23 +318,179 @@ export class SettingsModels {
     }
     if (hasOffers) section.append(offers);
   }
+  // A public listing has no authority to select a model. Only the separate
+  // runtime entry can supply the local ID for a default-model operation.
+  private renderConfigured(listed: ListedModel[]): void {
+    const group = node('section', undefined, 'settings-priced-models');
+    group.dataset.modelGroup = 'system';
+    const header = node('header');
+    const toggle = node('button');
+    toggle.type = 'button';
+    const expanded = !this.collapsed.has('system');
+    toggle.dataset.modelFocus = 'group:system';
+    toggle.setAttribute('aria-expanded', String(expanded));
+    toggle.append(icon(expanded ? 'chevron-down' : 'chevron-right'), node('span', t('Built-in models')), node('small', String(listed.length), 'muted'));
+    toggle.addEventListener('click', () => {
+      if (expanded) this.collapsed.add('system'); else this.collapsed.delete('system');
+      this.render();
+    });
+    header.append(toggle, node('span', t('Effective prices per 1M tokens'), 'muted'));
+    group.append(header);
+    if (expanded && !listed.length) group.append(node('p', t('No built-in models available.'), 'muted'));
+    const numbers = new Intl.NumberFormat(locale());
+    const rows = node('div', undefined, 'settings-priced-rows');
+    const showFactors = listed.some(model => model.price && model.price.multiplier !== 1);
+    rows.classList.toggle('with-factors', showFactors);
+    if (expanded && listed.length) {
+      const labels = node('div', undefined, 'settings-priced-labels');
+      labels.setAttribute('aria-hidden', 'true');
+      const rates = node('div', undefined, 'settings-rate-labels');
+      for (const label of [t('Input'), t('Output'), t('Cache read'), t('Cache write')]) rates.append(node('span', label));
+      labels.append(node('span', t('Model')), rates);
+      if (showFactors) labels.append(node('span', t('Multiplier'), 'settings-factor-label'));
+      labels.append(node('span', t('Use balance'), 'settings-billing-label'));
+      rows.append(labels);
+      group.append(rows);
+    }
+    for (const [index, model] of (expanded ? listed : []).entries()) {
+      const match = this.state.entries.find(entry => entry.source === 'system' && entry.model === model.id);
+      const available = model.available && !!match;
+      const card = node('article', undefined, 'settings-priced-model');
+      const line = node('div', undefined, 'settings-priced-line');
+      const identity = node('div', undefined, 'settings-priced-identity');
+      const logo = node('span', undefined, 'settings-priced-logo');
+      logo.append(modelIcon(model.id, 'sparkle'));
+      const top = node('div', undefined, 'settings-priced-title');
+      const name = node('strong', model.name);
+      name.id = `settings-listed-model-${index}`;
+      card.setAttribute('aria-labelledby', name.id);
+      top.append(name);
+      if (available && match) {
+        card.dataset.modelId = match.id;
+        if (match.id === this.state.entries[0]?.id) {
+          card.classList.add('is-default');
+          const badge = node('span', undefined, 'settings-model-default');
+          badge.title = t('Default model');
+          badge.append(icon('star-full'), node('span', t('Default')));
+          top.append(badge);
+        } else {
+          const makeDefault = node('button', undefined, 'icon-button settings-priced-star');
+          makeDefault.type = 'button'; makeDefault.dataset.modelFocus = match.id + ':default';
+          makeDefault.title = t('Set as default');
+          makeDefault.setAttribute('aria-label', makeDefault.title);
+          makeDefault.append(icon('star-empty'));
+          makeDefault.addEventListener('click', () => this.request('default', { id: match.id }, makeDefault));
+          top.append(makeDefault);
+        }
+      }
+      const source = model.balance ? t('Account balance') : model.source;
+      const statusText = available ? (source ? t('Billed to: {0}', source) : t('Available'))
+        : model.temporarilyUnavailable || model.available ? t('Temporarily unavailable') : t('No available quota');
+      const status = node('span', statusText, 'settings-priced-status');
+      status.classList.toggle('unavailable', !available);
+      const plans = model.plansUrl && this.planLink(t('Find plans'), model.plansUrl);
+      if (plans) plans.setAttribute('aria-label', t('Find plans for {0}', model.name));
+      const byline = node('div', undefined, 'settings-priced-source muted');
+      byline.append(status);
+      if (!available && plans) byline.append(plans);
+      identity.append(logo, top, byline);
+      line.append(identity, modelPriceLine(model));
+      if (showFactors) {
+        const factor = node('span', undefined, 'settings-model-factor');
+        factor.classList.toggle('standard', !model.price || model.price.multiplier === 1);
+        factor.title = t('The prices shown already include this multiplier.');
+        factor.append(node('span', t('Multiplier')), model.price ? model.price.multiplier + '×' : '—');
+        line.append(factor);
+      }
+      line.append(this.billing.addRow(model.id, model.name));
+
+      // Cache details by model, not by position, so a price refresh or a new
+      // default cannot accidentally open a different model's specifications.
+      const details = node('details', undefined, 'settings-priced-details');
+      const summary = node('summary');
+      summary.title = t('Model details for {0}', model.name);
+      summary.setAttribute('aria-label', summary.title);
+      summary.dataset.modelFocus = 'details:' + model.id;
+      summary.append(icon('chevron-down'));
+      const meta = node('div', undefined, 'settings-priced-meta muted');
+      meta.append(node('code', model.id));
+      const badges = modelCapabilities(model.details);
+      if (badges.childElementCount) meta.append(badges);
+      if (model.details?.contextWindow) meta.append(node('span', t('Context window') + ' ' + numbers.format(model.details.contextWindow)));
+      if (model.details?.maxTokens) meta.append(node('span', t('Max output') + ' ' + numbers.format(model.details.maxTokens)));
+      if (model.price && !showFactors) meta.append(node('span', t('Price multiplier: {0}×', model.price.multiplier)));
+      if (available && plans) meta.append(plans);
+      details.append(summary, meta);
+      details.dataset.model = model.id;
+      details.open = this.expandedModels.has(model.id);
+      card.append(line, details);
+      rows.append(card);
+    }
+    this.list.append(group);
+  }
+
+  private applyState(state: UserModelsState): void {
+    // A focus check can send both the model and plan snapshots. Keep the
+    // existing controls, text selection and scroll anchors until data changes.
+    const { catalogLoading, plans, ...content } = state;
+    const initialLoad = !!catalogLoading && !state.configuredModels &&
+      !state.entries.some(entry => entry.source === 'system') && !plans?.catalog;
+    const signature = JSON.stringify([content, initialLoad, plans?.catalog ? { ...plans, loading: false } : plans]);
+    this.state = { ...state, catalogLoading: initialLoad };
+    if (signature === this.listSignature) {
+      this.busy();
+      return;
+    }
+    this.listSignature = signature;
+    this.render();
+    this.changed();
+  }
+
   private render(): void {
     const focused = this.list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.modelFocus : undefined;
     const previousScroll = this.list.querySelector('.settings-model-table-viewport')?.scrollLeft ?? 0;
     this.refresh.hidden = !this.state.systemAvailable;
-    this.catalogueStatus.parentElement!.hidden = !this.state.systemAvailable;
-    const hasBuiltIns = this.state.entries.some(entry => entry.source === 'system');
-    this.catalogueStatus.textContent = hasBuiltIns ? this.state.catalogError ?? (this.state.catalogLoading ? t('Loading...') : '') : '';
+    this.billing.setDefaultModel(this.state.entries[0]?.name);
+    const listed = this.state.systemAvailable ? this.state.configuredModels : undefined;
+    const hasBuiltIns = !!listed || this.state.entries.some(entry => entry.source === 'system');
+    this.catalogueStatus.textContent = hasBuiltIns ? this.state.catalogError ?? '' : '';
     this.catalogueStatus.classList.toggle('setting-error', !!this.state.catalogError);
-    this.account.hidden = hasBuiltIns;
+    this.account.hidden = !this.state.systemAvailable || (hasBuiltIns && !listed);
+    this.catalogueStatus.parentElement!.hidden = !this.catalogueStatus.textContent;
+    // The native toggle event is queued. Read the actual disclosure state
+    // before repainting, even when fresh prices arrive in the same task.
+    for (const details of this.list.querySelectorAll<HTMLDetailsElement>('.settings-priced-details')) {
+      if (details.open) this.expandedModels.add(details.dataset.model!);
+      else this.expandedModels.delete(details.dataset.model!);
+    }
+    this.billing.clearRows();
     this.list.replaceChildren();
+    if (this.state.catalogLoading && !this.state.entries.length) {
+      this.busy(); return;
+    }
     if (!this.state.entries.length && !this.state.systemAvailable) {
       const empty = node('div', undefined, 'settings-card settings-model-empty');
       empty.append(icon('server'), node('h3', t('No models yet')), node('p', t('No models configured. Add a model to start using the Agent.'), 'muted'));
       this.list.append(empty);
       this.busy(); return;
     }
+    if (listed) {
+      this.renderConfigured(listed);
+      if (!this.state.entries.some(entry => entry.source === 'third-party')) {
+        const custom = node('section', undefined, 'settings-custom-empty');
+        custom.dataset.modelGroup = 'third-party';
+        const title = node('h3', t('Custom models'));
+        title.prepend(icon('plug'));
+        custom.append(title, node('p', t('Add a model to connect your own API key.'), 'muted'));
+        this.list.append(custom);
+        this.renderPlans(this.list);
+        this.busy();
+        this.restoreFocus(focused);
+        return;
+      }
+    }
     const viewport = node('div', undefined, 'settings-card settings-model-table-viewport'); viewport.tabIndex = 0;
+    if (listed) viewport.classList.add('settings-model-custom-list');
     viewport.setAttribute('role', 'region'); viewport.setAttribute('aria-label', t('Your models'));
     const table = node('table', undefined, 'settings-model-table'); table.setAttribute('aria-label', t('Your models'));
     const head = node('thead'), headings = node('tr');
@@ -298,7 +510,7 @@ export class SettingsModels {
     }
     head.append(headings); table.append(head); viewport.append(table); this.list.append(viewport);
     const defaultId = this.state.entries[0]?.id;
-    for (const sourceKind of this.state.systemAvailable ? ['system', 'third-party'] : ['third-party']) {
+    for (const sourceKind of this.state.systemAvailable && !listed && !this.state.catalogLoading ? ['system', 'third-party'] : ['third-party']) {
       const body = node('tbody'); body.dataset.modelGroup = sourceKind;
       const group = node('tr', undefined, 'settings-model-group'); const heading = node('th'); heading.colSpan = columns.length; heading.scope = 'rowgroup';
       const label = sourceKind === 'system' ? t('Built-in models') : t('Custom models');
@@ -339,6 +551,7 @@ export class SettingsModels {
         };
         const capabilities = node('td');
         const badges = modelCapabilities(details);
+        capabilities.dataset.label = t('Capabilities');
         capabilities.append(badges.childElementCount ? badges : node('span', '—', 'muted'));
         identity.append(modelIcon(entry.model, entry.source === 'system' ? 'sparkle' : 'plug'), copy); name.append(identity);
         const source = node('td'); const provider = node('div', undefined, 'settings-model-provider');
@@ -358,32 +571,43 @@ export class SettingsModels {
           result.dataset.modelFocus = `${entry.id}:${glyph}`;
           result.addEventListener('click', () => action(result)); actions.append(result); return result;
         };
-        if (entry.id !== defaultId) button(t('Set as default'), 'star-empty', () => this.request('default', { id: entry.id }));
+        if (entry.id !== defaultId) button(t('Set as default'), 'star-empty', trigger => this.request('default', { id: entry.id }, trigger));
         if (entry.source === 'third-party') {
           button(t('Edit'), 'edit', trigger => this.edit(entry, trigger));
-          const deletion = button(this.confirmation === entry.id ? t('Confirm delete') : t('Delete'), 'trash', () => {
-            if (this.confirmation === entry.id) this.request('delete', { id: entry.id });
+          const deletion = button(this.confirmation === entry.id ? t('Confirm delete') : t('Delete'), 'trash', trigger => {
+            if (this.confirmation === entry.id) this.request('delete', { id: entry.id }, trigger);
             else { this.confirmation = entry.id; this.render(); this.list.querySelector<HTMLButtonElement>(`[data-model-id="${CSS.escape(entry.id)}"] .settings-model-delete`)?.focus(); }
           }, true);
           if (this.confirmation === entry.id) { deletion.append(node('span', t('Confirm delete'))); deletion.classList.add('settings-model-confirm'); }
         }
         controls.append(actions); row.append(name, capabilities, source);
-        for (const limit of [details?.contextWindow, details?.maxTokens]) {
-          row.append(limit === undefined ? node('td', t('Not provided'), 'muted') : node('td', numbers.format(limit), 'settings-model-token-limit'));
+        for (const [index, limit] of [details?.contextWindow, details?.maxTokens].entries()) {
+          const value = limit === undefined ? node('td', t('Not provided'), 'muted') : node('td', numbers.format(limit), 'settings-model-token-limit');
+          value.dataset.label = index === 0 ? t('Context window') : t('Max output');
+          row.append(value);
         }
         row.append(controls); body.append(row);
       }
     }
+    if (listed) this.renderPlans(this.list);
     viewport.scrollLeft = previousScroll;
     this.busy();
+    this.restoreFocus(focused);
+  }
+  private restoreFocus(focused?: string): void {
     if (focused) Array.from(this.list.querySelectorAll<HTMLElement>('[data-model-focus]:not(:disabled)'))
       .find(button => button.dataset.modelFocus === focused)?.focus({ preventScroll: true });
   }
   handle(message: any): boolean {
+    if (this.billing.handle(message)) {
+      const target = this.billing.element.hidden ? this.headerActions : this.billing.actions;
+      if (this.account.parentElement !== target) target.prepend(this.account);
+      return true;
+    }
     if (message.type === 'settings-models') {
-      this.state = message.state; this.render();
+      this.applyState(message.state);
       if (this.state.error) this.fail(this.state.error);
-      this.changed(); return true;
+      return true;
     }
     if (message.type === 'settings-model-attributes' && this.importRequest && message.requestId === this.importRequest) {
       this.importRequest = undefined;
@@ -400,19 +624,22 @@ export class SettingsModels {
       return true;
     }
     if (message.type === 'settings-models-result' && message.requestId === this.pending?.id) {
-      const action = this.pending!.action; this.pending = undefined;
-      if (message.state) this.state = message.state;
-      this.render();
-      if (message.message) { this.fail(message.message); this.status.textContent = this.formStatus.textContent = t('Unable to save model.'); }
+      const { action, trigger } = this.pending!;
+      trigger.setAttribute('aria-busy', 'false');
+      this.pending = undefined;
+      this.applyState(message.state ?? this.state);
+      if (message.message) { this.fail(message.message); this.status.textContent = t('Unable to save model.'); }
       else { this.status.textContent = t('Saved'); if (action === 'save' || action === 'delete') this.dismiss(); }
-      this.changed(); return true;
+      return true;
     }
     if (message.type === 'settings-model-catalog' && message.requestId === this.catalogRequest) {
       this.catalogRequest = undefined;
-      if (message.state) this.state = message.state;
-      this.render();
-      if (message.message && !this.state.catalogError) this.catalogueStatus.textContent = message.message;
-      this.changed();
+      this.applyState(message.state ?? this.state);
+      if (!this.state.catalogError) {
+        this.catalogueStatus.textContent = message.message ?? '';
+        this.catalogueStatus.classList.toggle('setting-error', !!message.message);
+        this.catalogueStatus.parentElement!.hidden = !message.message;
+      }
       return true;
     }
     return false;

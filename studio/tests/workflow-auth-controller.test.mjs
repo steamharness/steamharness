@@ -110,7 +110,7 @@ async function fixture(t, { signedIn = true, sessionCookie, platform = true, con
   const module = { exports: {} };
   runInNewContext(compiled.outputFiles[0].text, {
     __STEAMHARNESS_SERVICE_CHANNEL__: buildChannel,
-    module, exports: module.exports, require: id => id === 'vscode' ? vscode : require(id), URL, URLSearchParams, btoa, Error, AbortSignal, AbortController, structuredClone, crypto: globalThis.crypto, setTimeout, clearTimeout,
+    module, exports: module.exports, require: id => id === 'vscode' ? vscode : require(id), URL, URLSearchParams, TextEncoder, btoa, Error, AbortSignal, AbortController, structuredClone, crypto: globalThis.crypto, setTimeout, clearTimeout,
     process: { platform: process.platform, getuid: process.getuid },
     fetch: async (url, options) => {
       f.requests++;
@@ -277,9 +277,104 @@ test('selecting Models loads current plan offers when the built-in model catalog
   assert.equal(modelReads, reads);
   finish({ url, offers });
   await until(() => latest()?.catalog && !latest().loading);
-  assert.ok(f.requestUrls.every(url => url.endsWith('/api/auth/me')));
+  assert.deepEqual(new Set(f.requestUrls.map(url => new URL(url).pathname)), new Set(['/api/auth/me', '/api/ai/preferences']));
   assert.equal(f.opened.length, 0);
   assert.ok(!JSON.stringify(panel.webview.messages).includes('test-token'));
+});
+
+test('model billing uses the scoped host account, refreshes available models after saving and clears on sign-out', async t => {
+  const f = await fixture(t);
+  const model = 'balance-model';
+  let enabled = false, reads = 0, writes = 0, complete;
+  const response = data => Response.json({ errCode: 0, data });
+  f.fetch = (url, options) => {
+    assert.equal(options.headers.Authorization, 'Bearer test-token');
+    if (!url.endsWith('/api/ai/preferences')) return;
+    const preference = { model, balance: enabled, balanceAvailable: true, plans: [], order: [], defaultOrder: [], isDefault: false };
+    if (options.method === 'GET') {
+      reads++;
+      return response({ balance: 12.34, canRecharge: true, balanceCreditCnyCents: 100,
+        preferences: [preference], upstreamKey: 'private-gateway-test', unrelatedBalance: 90 });
+    }
+    assert.equal(options.method, 'PATCH');
+    assert.equal(options.credentials, 'omit');
+    assert.deepEqual(JSON.parse(options.body), { model, balance: !enabled });
+    writes++;
+    return new Promise(resolve => {
+      complete = () => {
+        enabled = !enabled;
+        resolve(response({ ...preference, balance: enabled }));
+      };
+    });
+  };
+  f.controller.registerModelCatalogProvider({ load: async () => ({ entries: enabled
+    ? [{ id: 'system', name: 'System', models: [{ id: model, name: 'Balance model' }] }] : [] }) });
+  f.controller.open({ section: 'models' });
+  await f.message({ type: 'ready' });
+  const current = () => f.messages.filter(message => message.type === 'settings-model-billing').at(-1)?.state;
+  await until(() => current()?.snapshot);
+  assert.equal(current().snapshot.balance, 12.34);
+  assert.equal(reads, 1);
+  const scope = current().scope;
+  await f.message({ type: 'settings-model-billing-action', action: 'recharge', scope });
+  assert.deepEqual(f.opened, ['http://127.0.0.1:7126/settings/ai#ai-balance']);
+  const update = (scope, balance, requestId) =>
+    f.message({ type: 'settings-model-billing-update', scope, model, change: { balance }, requestId });
+  await update('stale', true, 'stale');
+  assert.equal(writes, 0);
+  const pending = update(scope, true, 'enable');
+  await until(() => complete);
+  assert.equal(current().snapshot.preferences[0].balance, false);
+  assert.equal(current().saving, model);
+  await update(scope, true, 'repeat');
+  assert.equal(writes, 1);
+  complete();
+  await pending;
+  await until(() => f.controller.getUserAgentModels().some(entry => entry.model === model));
+  assert.equal(current().snapshot.preferences[0].balance, true);
+  assert.doesNotMatch(JSON.stringify(f.messages), /test-token|private-gateway-test|unrelatedBalance/);
+  const late = update(scope, false, 'late');
+  await until(() => writes === 2);
+  await f.commands.get('studio.logout')();
+  complete();
+  await late;
+  assert.equal(current().snapshot, undefined);
+  assert.equal(f.messages.some(message => message.type === 'settings-model-billing-result' && message.requestId === 'late'), false);
+});
+
+test('returning from checkout refreshes only visible settings and coalesces focus changes', async t => {
+  const f = await fixture(t);
+  let reads = 0, available = false;
+  f.controller.registerModelCatalogProvider({ load: async () => {
+    ++reads;
+    return {
+      configuredModels: [{ id: 'one', name: 'One', available }],
+      entries: [{ id: 'model-one', name: 'Test', models: [{ id: 'one', name: 'One' }] }],
+    };
+  } });
+  f.controller.open({ section: 'models' });
+  await f.message({ type: 'ready' });
+  await f.controller.getSystemModelCatalog(new AbortController().signal);
+  assert.equal(f.controller.getUserAgentModels().length, 0);
+  const before = reads;
+  let runtimeChanges = 0;
+  f.controller.onDidChangeUserModels(() => { ++runtimeChanges; });
+  available = true;
+  f.focus(false); f.focus(true); f.focus(false); f.focus(true);
+  await delay(400);
+  assert.equal(reads, before + 1);
+  assert.equal(f.controller.getUserAgentModels()[0].model, 'one');
+  assert.equal(runtimeChanges, 1, 'Only the newly available model should notify the runtime');
+  const previous = f.messages.length;
+  f.focus(false); f.focus(true);
+  await delay(400);
+  assert.equal(reads, before + 2, 'Recheck eligibility on return even after a recent read');
+  assert.equal(runtimeChanges, 1, 'A background check does not invalidate project settings');
+  assert.ok(!f.messages.slice(previous).some(m => m.type === 'settings' || m.state?.catalogLoading));
+  f.focus(false); f.focus(true);
+  await f.message({ type: 'settings-view-state', state: { section: 'general' } });
+  await delay(400);
+  assert.equal(reads, before + 2);
 });
 
 test('desktop settings expose IM notifications when account services are available', async t => {
@@ -1042,7 +1137,7 @@ test('account actions use fixed Server routes and copy account fields selected b
   await f.message({ type: 'copy', field: 'userId', value: 'test-token' });
   await f.message({ type: 'copy', field: 'accessToken' });
   await f.message({ type: 'copy', field: 'serverUrl' });
-  assert.deepEqual(f.opened, ['http://127.0.0.1:7126/settings/profile', 'http://127.0.0.1:7126/settings/api-keys']);
+  assert.deepEqual(f.opened, ['http://127.0.0.1:7126/settings/profile', 'http://127.0.0.1:7126/settings/devices']);
   assert.deepEqual(f.copied, ['user']);
   f.controller.dispose();
   await f.message({ type: 'copy', field: 'email' });
@@ -1106,9 +1201,98 @@ test('an explicit System AI request shares the cold Studio session restore', asy
   assert.equal(f.opened.length, 0);
 });
 
+test('account hover reads only the verified billing provider, without opening settings or republishing menu state', async t => {
+  const f = await fixture(t);
+  const menu = f.commands.get('studio.internalGetAccountMenuState');
+  const read = f.commands.get('studio.internalGetAccountBilling');
+  assert.equal(menu().billingScope, undefined);
+  const snapshot = { balance: '$7.25', plans: [] };
+  let calls = 0, release;
+  const provider = f.controller.registerSectionProvider({
+    id: 'system-ai', title: 'AI', load: async () => assert.fail('Hover should not request the whole account page'),
+    async loadBillingPreview(connection, signal) {
+      assert.equal(connection.accessToken, 'test-token');
+      assert.equal(signal.aborted, false);
+      if (++calls === 1) await new Promise(resolve => { release = resolve; });
+      if (calls === 3) throw new Error('private provider body');
+      return snapshot;
+    },
+  });
+  const scope = menu().billingScope;
+  assert.ok(scope);
+  assert.equal(await read('different'), undefined);
+  assert.equal(await read(), undefined);
+  assert.equal(calls, 0);
+  const before = f.executed.length;
+  const first = read(scope), second = read(scope);
+  assert.equal(calls, 1);
+  release();
+  for (const result of await Promise.all([first, second, read(scope)])) {
+    assert.equal(result.balance, snapshot.balance);
+    assert.equal(result.separateAccount, false);
+  }
+  assert.equal((await read(scope)).balance, snapshot.balance);
+  assert.equal(calls, 1);
+  await read(scope, true);
+  assert.equal(calls, 2);
+  assert.equal(JSON.stringify(await read(scope, true)), '{"unavailable":true}');
+  assert.equal((await read(scope)).balance, snapshot.balance);
+  assert.equal(calls, 4);
+  assert.equal(f.executed.length, before);
+  assert.equal(f.panels.length, 0);
+  f.focus(false); f.focus(true);
+  assert.equal(calls, 4, 'Focus alone does not fetch billing');
+  await read(scope);
+  assert.equal(calls, 5, 'After a purchase the next hover reads a fresh snapshot');
+  assert.doesNotMatch(JSON.stringify(menu()), /7\.25|test-token|private provider/);
+  provider.dispose();
+  assert.equal(await read(scope), undefined);
+  assert.equal(menu().billingScope, undefined);
+});
+
+test('sign-out cancels a late usage hover and never returns old balance data', async t => {
+  const f = await fixture(t);
+  let release, signal;
+  f.controller.registerSectionProvider({
+    id: 'system-ai', title: 'AI', load: async () => [],
+    loadBillingPreview: async (_, abort) => {
+      signal = abort;
+      await new Promise(resolve => { release = resolve; });
+      return { balance: '$99.99', plans: [] };
+    },
+  });
+  const menu = f.commands.get('studio.internalGetAccountMenuState');
+  const read = f.commands.get('studio.internalGetAccountBilling');
+  const scope = menu().billingScope;
+  const pending = read(scope);
+  await f.commands.get('studio.logout')();
+  assert.ok(signal.aborted);
+  release();
+  assert.equal(await pending, undefined);
+  assert.equal(menu().billingScope, undefined);
+  assert.equal(await read(scope), undefined);
+});
+
+test('the account tab loads billing without sending a session to unrelated settings providers', async t => {
+  const f = await fixture(t);
+  const reads = [];
+  for (const id of ['plugin', 'system-ai']) {
+    f.controller.registerSectionProvider({ id, title: id, load: async () => { reads.push(id); return []; } });
+  }
+  f.controller.open({ section: 'account' });
+  await f.message({ type: 'ready' });
+  await until(() => reads.length);
+  assert.deepEqual(reads, ['system-ai']);
+  await f.message({ type: 'refresh-sections', providerId: 'system-ai' });
+  assert.deepEqual(reads, ['system-ai', 'system-ai']);
+  await f.message({ type: 'settings-view-state', state: { section: 'provider:plugin' } });
+  await until(() => reads.includes('plugin'));
+  assert.deepEqual(reads, ['system-ai', 'system-ai', 'plugin']);
+});
+
 test('Manage AI account only opens settings when there is no saved login', async t => {
   const f = await fixture(t, { signedIn: false });
-  const section = 'provider:system-ai';
+  const section = 'account';
   f.controller.registerSectionProvider({ id: 'system-ai', title: 'System AI', load: async () => [] });
   f.controller.open({ section: 'models' }); await f.message({ type: 'ready' });
   await f.message({ type: 'settings-models-account' });
@@ -1126,7 +1310,7 @@ for (const entry of ['select', 'open', 'restore']) {
       assert.equal(connection.accessToken, 'test-token');
       return [{ id: 'usage', title: 'Usage' }];
     } });
-    const section = 'provider:system-ai';
+    const section = entry === 'restore' ? 'provider:system-ai' : 'account';
     if (entry === 'restore') {
       const panel = f.vscode.window.createWebviewPanel('studio.settings', 'Settings', 1, {});
       await f.serializer.deserializeWebviewPanel(panel, { section });
@@ -1281,6 +1465,8 @@ test('an explicit cached System AI session is validated before it replaces the a
   const key = 'studio.system-ai.dev.' + encodeURIComponent('http://127.0.0.1:7126');
   f.saved.set(key, JSON.stringify({ serverUrl: 'http://127.0.0.1:7126', accessToken: 'explicit-ai-token' }));
   assert.equal((await f.controller.connectAi()).accessToken, 'explicit-ai-token');
+  assert.equal(f.controller.getState().billingAccount, f.profile.email);
+  assert.doesNotMatch(JSON.stringify(f.controller.getState()), /explicit-ai-token/);
   assert.equal(f.opened.length, 0);
   assert.ok(requests.every(url => url.endsWith('/api/auth/me')));
 });

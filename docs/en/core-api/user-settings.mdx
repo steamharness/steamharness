@@ -90,11 +90,13 @@ Change the example to `mode: "default"` to allow project overrides. Core project
 
 ## User models and Agents without connection configuration
 
-Use **Settings → Models** to add, edit, delete, and set a default model across workspaces. The host supplies each model's name, protocol, Base URL, model ID, and API key to execution. Third-party keys live in Studio SecretStorage and are excluded from project configuration, page state, ordinary conversation history, and exports. An empty key when editing keeps the saved key.
+Manage models across workspaces in **Settings → Models**. Custom models support OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages. Keys stay in local storage, outside project configuration, page state, ordinary conversation history, and exports. Leave the key blank when editing to keep the saved value.
 
-Studio loads built-in models available to your account. Custom models support OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages. Studio checks [project permissions](/en/guides/studio/models#project-permissions) and proxies model requests without sharing account tokens or saved model keys with projects. Server checks System AI access and quota at execution time.
+Studio lists built-in models and effective prices above the custom model table. Select **Refresh models and prices** to update the catalogue. You can’t manually add, edit, or delete built-in models. Use the dialog to add or edit custom models. You can set any available model as the default across windows.
 
-Studio groups built-in models above custom models in one table. Built-in names come from the catalogue; **Refresh built-in models** updates them. Built-in models cannot be manually added, edited or deleted. Custom models use a centered add/edit dialog. Any available model can be the default, whose reference is saved across windows. Account changes clear the previous catalogue; ordinary refresh failures preserve the current list with a retry message.
+Models without available credit don’t appear in the project’s model picker. Studio checks [project permissions](/en/guides/studio/models#project-permissions) and proxies requests without sharing account tokens or saved model keys with projects. The Server checks access and quota at execution time.
+
+Switching accounts clears the old catalogue. If a regular refresh fails, Studio keeps the current list and offers a retry.
 
 After connecting your System AI account, enter the model ID in the custom model dialog and select **Import System AI settings**. Studio fills in the name and parameters from the catalogue. Under **Model parameters**, you can edit capabilities, input modalities, context window, maximum output, costs, and thinking levels before saving. Runs use the custom model's Base URL and API key.
 

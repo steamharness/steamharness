@@ -11,6 +11,8 @@ Built-in providers use pi-ai with OpenAI Responses, Chat Completions, or Anthrop
 
 ## System AI catalogue
 
+Select a model by ID. You don't need a separate provider for each plan that covers the same model. Check `credential.protocols` before passing `protocol` to `credential.createProvider({ model, protocol })` or `credential.startLLMProxyBridge({ protocol })`. Supported values are `openai-responses`, `openai-completion` (Chat Completions), and `anthropic` (Messages). The default is `credential.providerType`. Changing protocols keeps the same model and quota.
+
 Call `getServerLLMCredentials({ signal })` to obtain the catalogue available to the current account. Catalogues are reused for 30 seconds in the process, scoped to service URL and account; concurrent refreshes are merged.
 
 | Situation | Behavior |

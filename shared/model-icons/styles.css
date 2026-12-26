@@ -1,5 +1,12 @@
 /* Lobe Icons, MIT: ./LICENSE. Bundled locally; no external requests are needed at runtime. */
-.model-brand { display: inline-block; flex: 0 0 16px; width: 16px; height: 16px; background-color: currentColor; mask: center / contain no-repeat; }
+.model-brand {
+  display: inline-block;
+  flex: none;
+  width: var(--model-icon-size, 16px);
+  height: var(--model-icon-size, 16px);
+  background-color: currentColor;
+  mask: center / contain no-repeat;
+}
 .model-brand-openai { mask-image: url('./resources/model-icons/openai.svg'); }
 .model-brand-claude { mask-image: url('./resources/model-icons/claude.svg'); }
 .model-brand-gemini { mask-image: url('./resources/model-icons/gemini.svg'); }

@@ -1,0 +1,507 @@
+diff --git a/src/vs/workbench/browser/media/studioAccountUsage.css b/src/vs/workbench/browser/media/studioAccountUsage.css
+new file mode 100644
+index 0000000000..34faaa66a7
+--- /dev/null
++++ b/src/vs/workbench/browser/media/studioAccountUsage.css
+@@ -0,0 +1,78 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++/* Chromium can skip pointerleave on a direct jump to an out-of-process project frame.
++ * Keep the boundary crossing in the host only while the pointer is on the anchor or
++ * card. The frame receives input again immediately, not after the dismissal delay. */
++.monaco-workbench.studio-usage-hovered iframe { pointer-events: none !important; }
++.lp-account.studio-usage-pending .lp-avatar, .studio-profile-item.studio-usage-pending .accounts-avatar {
++	outline: 2px solid var(--vscode-progressBar-background, var(--vscode-focusBorder)); outline-offset: 1px;
++}
++.studio-account-usage {
++	position: fixed; inset: auto; box-sizing: border-box; margin: 0; padding: 0;
++	width: min(336px, calc(100vw - 16px)); max-height: min(490px, calc(100vh - 16px));
++	pointer-events: auto; -webkit-app-region: no-drag; -webkit-user-select: text; user-select: text;
++	font-family: inherit; font-size: var(--vscode-fontSize-body1, 13px); line-height: 1.45; font-variant-numeric: tabular-nums; letter-spacing: normal;
++	color: var(--vscode-menu-foreground, var(--vscode-foreground));
++	background: var(--vscode-menu-background, var(--vscode-editorWidget-background, var(--vscode-editor-background, Canvas)));
++	border: 1px solid var(--vscode-contrastBorder, var(--vscode-widget-border, var(--vscode-panel-border, #8883)));
++	border-radius: var(--vscode-cornerRadius-xLarge, 12px); overflow: hidden;
++	box-shadow: 0 5px 22px var(--vscode-widget-shadow, #0002); overflow-wrap: anywhere;
++}
++.studio-account-usage:popover-open { display: flex; flex-direction: column; }
++.studio-usage-header, .studio-usage-row, .studio-account-usage button {
++	display: flex; align-items: center; gap: 8px;
++}
++.studio-usage-header { padding: 10px 10px 6px 16px; }
++.studio-usage-header > .codicon { color: var(--vscode-textLink-foreground); }
++.studio-account-usage strong { font-weight: var(--vscode-fontWeight-semiBold, 600); }
++.studio-account-usage button {
++	flex: none; padding: 0; border: none; background: transparent; color: inherit; font: inherit;
++	cursor: pointer; justify-content: center; border-radius: var(--vscode-cornerRadius-medium, 6px);
++}
++.studio-account-usage button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -2px; }
++.studio-account-usage button:hover { background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground)); }
++.studio-account-usage button[aria-disabled="true"] { cursor: default; opacity: .7; }
++.studio-account-usage .studio-usage-refresh { width: 28px; height: 28px; margin-inline-start: auto; color: var(--vscode-descriptionForeground); }
++.studio-account-usage .studio-usage-account {
++	padding: 10px 16px; border-top: 1px solid var(--vscode-menu-separatorBackground, var(--vscode-panel-border, #8883)); border-radius: 0;
++	flex-direction: row-reverse; justify-content: space-between; font-size: var(--vscode-fontSize-label1, 12px);
++}
++.studio-usage-content {
++	overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: transparent transparent;
++	max-height: 400px; padding-inline: 16px;
++}
++.studio-usage-content:hover { scrollbar-color: var(--vscode-scrollbarSlider-background) transparent; }
++.studio-usage-content p { margin: 6px 0 16px; }
++.studio-usage-balance {
++	display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px;
++	padding: 8px 12px; margin: 2px 0 12px; border-radius: var(--vscode-cornerRadius-large, 8px);
++	background: color-mix(in srgb, var(--vscode-textLink-foreground, var(--vscode-focusBorder)) 8%, transparent);
++}
++.studio-usage-balance > strong { font-size: 21px; line-height: 1.25; grid-column: 1; grid-row: 2; }
++.studio-usage-balance > span { font-size: var(--vscode-fontSize-label1, 12px); color: var(--vscode-descriptionForeground); }
++.studio-usage-balance > span:first-child { grid-column: 1 / -1; }
++.studio-usage-balance > .studio-usage-detail { grid-column: 2; grid-row: 2; font-size: var(--vscode-fontSize-label2, 11px); text-align: right; }
++.studio-usage-plan { padding-bottom: 12px; }
++.studio-usage-plan + .studio-usage-plan { border-top: 1px solid var(--vscode-menu-separatorBackground, var(--vscode-panel-border, #8883)); padding-top: 12px; }
++.studio-usage-row { justify-content: space-between; }
++.studio-usage-kind {
++	flex: none; padding: 2px 6px; border-radius: var(--vscode-cornerRadius-medium, 6px); font-size: var(--vscode-fontSize-label2, 11px); color: var(--vscode-textLink-foreground);
++	background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
++}
++.studio-usage-detail, .studio-usage-warning { font-size: var(--vscode-fontSize-label2, 11px); color: var(--vscode-descriptionForeground); }
++.studio-usage-meter { margin-top: 8px; font-size: var(--vscode-fontSize-label1, 12px); }
++.studio-usage-amount { text-align: end; font-weight: var(--vscode-fontWeight-semiBold, 600); }
++.studio-usage-warning { color: var(--vscode-editorWarning-foreground); }
++.studio-usage-meter progress {
++	display: block; width: 100%; height: 5px; margin: 4px 0; appearance: none; border: none;
++	border-radius: var(--vscode-cornerRadius-small, 4px); overflow: hidden; color: var(--vscode-progressBar-background, var(--vscode-focusBorder));
++}
++.studio-usage-meter progress.studio-usage-warning { color: var(--vscode-editorWarning-foreground); }
++.studio-usage-meter progress::-webkit-progress-bar { background: color-mix(in srgb, var(--vscode-foreground, var(--vscode-menu-foreground)) 12%, transparent); }
++.studio-usage-meter progress::-webkit-progress-value { background: currentColor; border-radius: inherit; }
++@media (max-width: 320px) {
++	.studio-usage-balance { display: flex; flex-direction: column; align-items: start; }
++}
+diff --git a/src/vs/workbench/browser/parts/compositeBarActions.ts b/src/vs/workbench/browser/parts/compositeBarActions.ts
+index 14ebc4a6b3..47d8b41f98 100644
+--- a/src/vs/workbench/browser/parts/compositeBarActions.ts
++++ b/src/vs/workbench/browser/parts/compositeBarActions.ts
+@@ -264,7 +264,7 @@ export class CompositeBarActionViewItem extends BaseActionViewItem {
+ 		}));
+ 
+ 		this._register(this.hoverService.setupDelayedHover(this.container, () => ({
+-			content: this.computeTitle(),
++			content: this.computeHoverTitle(),
+ 			style: HoverStyle.Pointer,
+ 			position: {
+ 				hoverPosition: this.options.hoverOptions.position(),
+@@ -432,6 +432,10 @@ export class CompositeBarActionViewItem extends BaseActionViewItem {
+ 		});
+ 	}
+ 
++	protected computeHoverTitle(): string {
++		return this.computeTitle();
++	}
++
+ 	protected computeTitle(): string {
+ 		this.keybindingLabel = this.computeKeybindingLabel();
+ 		let title = this.keybindingLabel ? localize('titleKeybinding', "{0} ({1})", this.compositeBarActionItem.name, this.keybindingLabel) : this.compositeBarActionItem.name;
+diff --git a/src/vs/workbench/browser/parts/globalCompositeBar.ts b/src/vs/workbench/browser/parts/globalCompositeBar.ts
+index 7547c4ca4c..500589370e 100644
+--- a/src/vs/workbench/browser/parts/globalCompositeBar.ts
++++ b/src/vs/workbench/browser/parts/globalCompositeBar.ts
+@@ -53,6 +53,7 @@ import { IDefaultAccountService } from '../../../platform/defaultAccount/common/
+ import { WORKBENCH_MENU_MOTION_CLASS, workbenchMenuCloseAnimation } from '../actions/menuMotion.js';
+ import { createCodexAccountMenuActions, ICodexAccountService, shouldShowCodexAccount } from '../../services/agentHost/browser/codexAccountService.js';
+ import { StudioAccountMenu } from './studioAccountMenu.js';
++import { StudioAccountUsage } from '../studioAccountUsage.js';
+ 
+ export class GlobalCompositeBar extends Disposable {
+ 
+@@ -294,6 +295,7 @@ export class AccountsActivityActionViewItem extends AbstractGlobalActivityAction
+ 	private sessionFromEmbedder = new Lazy<Promise<AuthenticationSessionInfo | undefined>>(() => getCurrentAuthenticationSessionInfo(this.secretStorageService, this.productService));
+ 	private avatarImg: HTMLImageElement | undefined;
+ 	private readonly studioAccountMenu: StudioAccountMenu;
++	private usageHover?: StudioAccountUsage;
+ 
+ 	constructor(
+ 		contextMenuActionsProvider: () => IAction[],
+@@ -420,6 +422,7 @@ export class AccountsActivityActionViewItem extends AbstractGlobalActivityAction
+ 		};
+ 		append(this.label, this.avatarImg);
+ 		container.classList.add('studio-profile-item');
++		this.usageHover = this._register(new StudioAccountUsage(container, this.commandService, language));
+ 		this._register(this.studioAccountMenu.onDidChangeIdentity(() => this.updateAvatar()));
+ 
+ 		this.updateAvatar();
+@@ -432,6 +435,7 @@ export class AccountsActivityActionViewItem extends AbstractGlobalActivityAction
+ 
+ 		let avatarIcon: URI | undefined;
+ 		const identity = this.studioAccountMenu.identity;
++		this.usageHover?.update(identity?.hasAccount && identity.status === 'authenticated' ? identity.billingScope : undefined);
+ 		if (identity) {
+ 			if (identity.hasAccount && identity.avatarUrl) { avatarIcon = URI.parse(identity.avatarUrl); }
+ 		} else if (this.configurationService.getValue<boolean>(ACCOUNTS_AVATAR_SETTING)) {
+@@ -475,8 +479,13 @@ export class AccountsActivityActionViewItem extends AbstractGlobalActivityAction
+ 
+ 	//#region overrides
+ 
++	protected override computeHoverTitle(): string {
++		return this.usageHover?.enabled ? '' : super.computeHoverTitle();
++	}
++
+ 	protected override async run(): Promise<void> {
+ 		if (this.studioAccountMenu.isAvailable) {
++			this.usageHover?.hide();
+ 			await this.studioAccountMenu.toggle(this.container, this.contextMenuAlignmentOptions());
+ 			return;
+ 		}
+diff --git a/src/vs/workbench/browser/parts/studioAccountMenu.ts b/src/vs/workbench/browser/parts/studioAccountMenu.ts
+index ee9c798f2a..678f147f0c 100644
+--- a/src/vs/workbench/browser/parts/studioAccountMenu.ts
++++ b/src/vs/workbench/browser/parts/studioAccountMenu.ts
+@@ -19,6 +19,7 @@ import { IContextViewService, IOpenContextView } from '../../../platform/context
+ import { INotificationService } from '../../../platform/notification/common/notification.js';
+ 
+ interface AccountMenuState {
++	billingScope?: string;
+ 	status: 'signed-out' | 'checking' | 'authenticated' | 'expired' | 'error';
+ 	statusLabel: string;
+ 	name: string;
+diff --git a/src/vs/workbench/browser/studioAccountUsage.ts b/src/vs/workbench/browser/studioAccountUsage.ts
+new file mode 100644
+index 0000000000..4f5fc178da
+--- /dev/null
++++ b/src/vs/workbench/browser/studioAccountUsage.ts
+@@ -0,0 +1,257 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import './media/studioAccountUsage.css';
++import { addDisposableListener, getWindow, isHTMLElement } from '../../base/browser/dom.js';
++import { RunOnceScheduler } from '../../base/common/async.js';
++import { Disposable, DisposableStore } from '../../base/common/lifecycle.js';
++import { generateUuid } from '../../base/common/uuid.js';
++import type { ICommandService } from '../../platform/commands/common/commands.js';
++import { setActionLoading } from './studioLoading.js';
++import { button, element, icon, type StudioLabel } from './studioUiElements.js';
++
++interface BillingPreview {
++	unavailable?: false;
++	balance: string;
++	conversion?: string;
++	separateAccount?: boolean;
++	empty?: string;
++	plans: {
++		name: string;
++		kind: string;
++		expiry: string;
++		warning?: string;
++		meters: { label: string; value: number; max: number | null; text: string; detail: string }[];
++	}[];
++}
++
++function planRow(plan: BillingPreview['plans'][number]): HTMLElement {
++	const section = element('section', 'studio-usage-plan');
++	const title = element('div', 'studio-usage-row');
++	title.append(element('strong', '', plan.name), element('span', 'studio-usage-kind', plan.kind));
++	section.append(title, element('div', 'studio-usage-detail', plan.expiry));
++	if (plan.warning) {
++		section.append(element('div', 'studio-usage-warning', plan.warning));
++	}
++	for (const meter of plan.meters) {
++		const item = element('div', 'studio-usage-meter');
++		const row = element('div', 'studio-usage-row');
++		row.append(element('span', '', meter.label), element('span', 'studio-usage-amount', meter.text));
++		item.append(row);
++		if (meter.max !== null) {
++			const progress = element('progress');
++			progress.max = 100;
++			progress.value = meter.max <= 0 ? 100 : Math.min(100, Math.max(0, meter.value / meter.max * 100));
++			progress.setAttribute('aria-label', meter.label);
++			progress.setAttribute('aria-valuetext', meter.text);
++			if (progress.value >= 90) { progress.classList.add('studio-usage-warning'); }
++			item.append(progress);
++		}
++		if (meter.detail) { item.append(element('div', 'studio-usage-detail', meter.detail)); }
++		section.append(item);
++	}
++	return section;
++}
++
++/** Both the launchpad footer and the native project avatar stay outside the project frame. */
++export class StudioAccountUsage extends Disposable {
++	private readonly card = element('section', 'studio-account-usage');
++	private readonly content = element('div', 'studio-usage-content');
++	private readonly refresh: HTMLButtonElement;
++	private readonly show = this._register(new RunOnceScheduler(() => void this.read(false), 320));
++	private readonly dismiss = this._register(new RunOnceScheduler(() => this.hide(), 190));
++	private readonly indicate = this._register(new RunOnceScheduler(() => this.anchor.classList.add('studio-usage-pending'), 150));
++	private readonly visible = this._register(new DisposableStore());
++	private scope?: string;
++	private pointerHost?: Element;
++	private generation = 0;
++	private pending = false;
++	private displayed?: string;
++	private readonly t: StudioLabel;
++
++	constructor(private readonly anchor: HTMLElement, private readonly commands: ICommandService, language: string) {
++		super();
++		const zh = language.toLowerCase().startsWith('zh');
++		const t = this.t = (en, cn) => zh ? cn : en;
++		const label = t('Balance and plans', '余额与套餐');
++		this.card.id = 'studio-usage-' + generateUuid();
++		this.card.popover = 'manual';
++		this.card.ariaLabel = label;
++		const header = element('header', 'studio-usage-header');
++		this.refresh = button('', 'refresh', () => void this.read(true), 'studio-usage-refresh');
++		this.refresh.ariaLabel = this.refresh.title = t('Refresh usage', '刷新用量');
++		const account = button(t('Account details', '账户详情'), 'arrow-right', () => {
++			this.hide();
++			void this.commands.executeCommand('studio.openAccount');
++		}, 'studio-usage-account');
++		header.append(icon('credit-card'), element('strong', '', label), this.refresh);
++		this.content.setAttribute('role', 'status');
++		this.card.append(header, this.content, account);
++		for (const target of [anchor, this.card]) {
++			this._register(addDisposableListener(target, 'pointerenter', event => {
++				if (!this.enabled || event.pointerType === 'touch' || event.buttons || anchor.ariaExpanded === 'true') { return; }
++				this.pointerHost = anchor.closest('.monaco-workbench') ?? undefined;
++				this.pointerHost?.classList.add('studio-usage-hovered');
++				this.schedule();
++			}));
++			this._register(addDisposableListener(target, 'pointerleave', () => {
++				this.releasePointer();
++				if (!this.card.isConnected) { this.hide(); }
++				else if (!this.card.contains(anchor.ownerDocument.activeElement)) { this.dismiss.schedule(); }
++			}));
++			this._register(addDisposableListener(target, 'pointercancel', () => this.hide()));
++		}
++		this._register(addDisposableListener(anchor, 'focus', event => {
++			// Only keyboard traversal should open the card. Restoring focus after
++			// dismissing a menu or reactivating the window is not a new hover.
++			if (anchor.matches(':focus-visible') && isHTMLElement(event.relatedTarget) && !event.relatedTarget.closest('[role="dialog"]')) {
++				this.schedule();
++			}
++		}));
++		// Clicking an action should not pull focus away from an editor or a chat draft.
++		this._register(addDisposableListener(this.card, 'mousedown', event => {
++			if ((event.target as Element).closest('button')) { event.preventDefault(); }
++		}));
++		this._register(addDisposableListener(anchor, 'blur', () => {
++			if (!this.card.contains(anchor.ownerDocument.activeElement)) { this.show.cancel(); this.dismiss.schedule(); }
++		}));
++		this._register(addDisposableListener(anchor, 'click', () => this.hide(), true));
++		this._register(addDisposableListener(anchor, 'pointerdown', () => this.hide(), true));
++	}
++
++	get enabled(): boolean { return !!this.scope; }
++
++	update(scope: string | undefined): void {
++		if (scope === this.scope) { return; }
++		this.hide();
++		this.scope = scope;
++	}
++
++	private schedule(): void {
++		this.dismiss.cancel();
++		if (this.enabled && !this.pending && !this.card.isConnected && this.anchor.ariaExpanded !== 'true') {
++			this.visible.clear();
++			this.watch();
++			this.show.schedule();
++		}
++	}
++
++	private async read(refresh: boolean): Promise<void> {
++		const { scope, anchor } = this;
++		if (this.pending) { return; }
++		if (!scope || !anchor.isConnected || !anchor.getClientRects().length || anchor.ariaExpanded === 'true') { this.hide(); return; }
++		const generation = ++this.generation;
++		this.pending = true;
++		if (refresh) {
++			setActionLoading(this.refresh, true);
++			this.refresh.ariaDisabled = 'true';
++			this.content.ariaBusy = 'true';
++		} else {
++			anchor.ariaBusy = 'true';
++			this.indicate.schedule();
++		}
++		const data = await this.commands.executeCommand<BillingPreview | { unavailable: true } | undefined>(
++			'studio.internalGetAccountBilling', scope, refresh
++		).catch(() => ({ unavailable: true } as const));
++		if (this.generation !== generation) { return; }
++		this.stopLoading();
++		if (!data || !anchor.isConnected || !anchor.getClientRects().length) { this.hide(); return; }
++		const signature = JSON.stringify(data);
++		if (signature === this.displayed) { return; }
++		this.displayed = signature;
++		const scroll = refresh ? this.content.scrollTop : 0;
++		if (data.unavailable) {
++			this.content.replaceChildren(element('p', 'studio-usage-warning', this.t('Usage unavailable. Try refreshing.', '暂时无法读取用量，请刷新重试。')));
++		} else {
++			const balance = element('div', 'studio-usage-balance');
++			const label = data.separateAccount ? this.t('Separate AI account balance', '独立 AI 账户余额') : this.t('Account balance', '账户余额');
++			balance.append(element('span', '', label), element('strong', '', data.balance));
++			if (data.conversion) { balance.append(element('span', 'studio-usage-detail', data.conversion)); }
++			this.content.replaceChildren(balance, ...data.plans.map(planRow));
++			if (data.empty) { this.content.append(element('p', 'studio-usage-detail', data.empty)); }
++		}
++		if (!this.card.isConnected) {
++			(anchor.closest('.monaco-workbench') ?? anchor.ownerDocument.body).append(this.card);
++			this.card.showPopover();
++			anchor.setAttribute('aria-controls', this.card.id);
++		}
++		this.layout();
++		this.content.scrollTop = scroll;
++	}
++
++	private stopLoading(): void {
++		this.pending = false;
++		this.indicate.cancel();
++		this.anchor.classList.remove('studio-usage-pending');
++		this.anchor.removeAttribute('aria-busy');
++		setActionLoading(this.refresh, false);
++		this.refresh.removeAttribute('aria-disabled');
++		this.content.ariaBusy = 'false';
++	}
++
++	private watch(): void {
++		const doc = this.anchor.ownerDocument;
++		const win = getWindow(this.anchor);
++		this.visible.add(addDisposableListener(win, 'blur', () => this.hide()));
++		this.visible.add(addDisposableListener(win, 'resize', () => this.hide()));
++		this.visible.add(addDisposableListener(doc, 'visibilitychange', () => this.hide()));
++		this.visible.add(addDisposableListener(doc, 'pointerdown', event => {
++			if (!this.card.contains(event.target as Node)) { this.hide(); }
++		}, true));
++		this.visible.add(addDisposableListener(doc, 'focusin', event => {
++			if (this.card.contains(event.target as Node)) { this.dismiss.cancel(); }
++			else if (event.target !== this.anchor) { this.hide(); }
++		}));
++		this.visible.add(addDisposableListener(doc, 'keydown', event => {
++			if (event.key === 'Escape') {
++				const open = this.card.isConnected;
++				if (this.card.contains(doc.activeElement)) { this.anchor.focus({ preventScroll: true }); }
++				this.hide();
++				if (open) { event.preventDefault(); event.stopPropagation(); }
++			} else if (event.key === 'Tab' && !event.shiftKey && doc.activeElement === this.anchor && this.card.isConnected) {
++				event.preventDefault(); this.refresh.focus({ preventScroll: true });
++			} else if (event.key === 'Tab' && event.shiftKey && doc.activeElement === this.refresh) {
++				event.preventDefault(); this.anchor.focus({ preventScroll: true });
++			} else if (event.target === this.anchor && (event.key === 'Enter' || event.key === ' ')) {
++				this.hide();
++			}
++		}, true));
++	}
++
++	private layout(): void {
++		const rect = this.anchor.getBoundingClientRect();
++		const viewport = this.anchor.ownerDocument.documentElement;
++		const above = rect.top > viewport.clientHeight - rect.bottom;
++		const offset = above ? viewport.clientHeight - rect.top : rect.bottom;
++		this.card.style.maxHeight = Math.max(0, viewport.clientHeight - offset - 14) + 'px';
++		this.card.style.top = above ? 'auto' : offset + 6 + 'px';
++		this.card.style.bottom = above ? offset + 6 + 'px' : 'auto';
++		this.card.style.left = Math.max(8, Math.min(rect.left, viewport.clientWidth - this.card.offsetWidth - 8)) + 'px';
++	}
++
++	private releasePointer(): void {
++		this.pointerHost?.classList.remove('studio-usage-hovered');
++		this.pointerHost = undefined;
++	}
++
++	hide(): void {
++		this.generation++;
++		this.displayed = undefined;
++		this.stopLoading();
++		this.releasePointer();
++		this.show.cancel();
++		this.dismiss.cancel();
++		this.visible.clear();
++		if (this.anchor.getAttribute('aria-controls') === this.card.id) { this.anchor.removeAttribute('aria-controls'); }
++		if (this.card.matches(':popover-open')) { this.card.hidePopover(); }
++		this.card.remove();
++		this.content.replaceChildren();
++	}
++
++	override dispose(): void {
++		this.hide();
++		super.dispose();
++	}
++}
+diff --git a/src/vs/workbench/browser/studioLaunchpadProfile.ts b/src/vs/workbench/browser/studioLaunchpadProfile.ts
+index 2abc8ff4d1..aa912f6cd0 100644
+--- a/src/vs/workbench/browser/studioLaunchpadProfile.ts
++++ b/src/vs/workbench/browser/studioLaunchpadProfile.ts
+@@ -16,6 +16,7 @@ import { button, element, icon, LaunchpadLabel, LaunchpadOption, LaunchpadPicker
+ const botBadgeMask = studioProjectGlyphMask('bot');
+ 
+ export interface LaunchpadMenuAccount {
++	billingScope?: string;
+ 	name: string; email?: string | null; avatarUrl?: string; scopeKey?: string; workspaceOwner?: string; storeScopeKey?: string;
+ 	status: 'signed-out' | 'checking' | 'authenticated' | 'expired' | 'error'; statusLabel?: string; hasAccount: boolean;
+ }
+@@ -26,6 +27,7 @@ export function launchpadAccount(state: LaunchpadMenuAccount | undefined): Launc
+ 	const { workspaceOwner, storeScopeKey, status, statusLabel } = state;
+ 	const hasAccount = state.hasAccount && status !== 'signed-out' && status !== 'expired';
+ 	return {
++		billingScope: hasAccount && status === 'authenticated' ? state.billingScope : undefined,
+ 		name: hasAccount ? state.name : '', email: hasAccount ? state.email : undefined, avatarUrl: hasAccount ? state.avatarUrl : undefined,
+ 		scopeKey: hasAccount ? state.scopeKey : undefined, workspaceOwner, storeScopeKey, status, statusLabel, hasAccount, signedIn: status === 'authenticated' && hasAccount,
+ 	};
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index cce850c319..7fb371650b 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -25,6 +25,7 @@ import { avatar, InboxAction, LaunchpadAccount, LaunchpadInbox, LaunchpadProfile
+ import { LaunchpadStore, StoreActions } from './studioLaunchpadStore.js';
+ import { StudioLaunchpadStoreFrame } from './studioLaunchpadStoreFrame.js';
+ import { StudioLaunchpadUpdate, type LaunchpadVersion } from './studioLaunchpadUpdate.js';
++import { StudioAccountUsage } from './studioAccountUsage.js';
+ import { projectAvatarSource } from './studioProjectDetails.js';
+ import type { LibraryAppearance } from './studioPublishedProjects.js';
+ 
+@@ -67,6 +68,7 @@ export class StudioLaunchpadView extends Disposable {
+ 	private readonly panels = element('main', 'lp-panels');
+ 	private readonly commandCenter: HTMLButtonElement;
+ 	private readonly settingsButton: HTMLButtonElement;
++	private readonly accountUsage: StudioAccountUsage;
+ 	private readonly accountName = element('span', 'lp-account-name');
+ 	private readonly sidebar = element('aside', 'lp-sidebar');
+ 	private readonly toggle: HTMLButtonElement;
+@@ -159,6 +161,7 @@ export class StudioLaunchpadView extends Disposable {
+ 		this.bell.hidden = !actions.profile;
+ 		this.settingsButton = button('', '', actions.settings, 'lp-account');
+ 		this.settingsButton.title = this.settingsButton.ariaLabel = t('Account and settings', '账号与设置');
++		this.accountUsage = this._register(new StudioAccountUsage(this.settingsButton, commands, language));
+ 		const utilities = element('div', 'lp-utilities');
+ 		utilities.append(this.commandCenter, this.bell);
+ 		this.tabs.setAttribute('aria-label', t('Launchpad navigation', '启动台导航'));
+@@ -370,6 +373,7 @@ export class StudioLaunchpadView extends Disposable {
+ 	}
+ 
+ 	private setCollapsed(value: boolean): void {
++		if (value) { this.accountUsage.hide(); }
+ 		this.collapsed = value;
+ 		this.saveSplashWidth();
+ 		this.sidebar.hidden = value;
+@@ -467,7 +471,7 @@ export class StudioLaunchpadView extends Disposable {
+ 	get canDropProject(): boolean { return !this.element.hidden && !this.state?.libraryLoading && !this.state?.libraryPreview && !this.picker.dialog.open && !this.search.isOpen && !this.library.hasBotModal; }
+ 	setProjectDropActive(active: boolean): void { this.drop.hidden = !active; }
+ 	setVisible(visible: boolean): void {
+-		if (!visible) { this.library.closeBotModal(); }
++		if (!visible) { this.accountUsage.hide(); this.library.closeBotModal(); }
+ 		this.element.hidden = !visible;
+ 		this.drop.hidden = true;
+ 		this.updateLibraryVisibility();
+@@ -583,6 +587,8 @@ export class StudioLaunchpadView extends Disposable {
+ 		if (state.libraryLoading || state.libraryPreview) { this.setProjectDropActive(false); }
+ 		// The preview avatar's name is only an initial, not the account's display name.
+ 		const accountLabel = !state.toolbar || state.toolbar.key === state.account?.scopeKey ? state.account?.name : undefined;
++		this.accountUsage.update(state.platform && accountLabel && state.account?.signedIn ? state.account.billingScope : undefined);
++		this.settingsButton.title = this.accountUsage.enabled ? '' : this.settingsButton.ariaLabel!;
+ 		this.accountName.textContent = accountLabel || this.t('Settings', '设置');
+ 		if (previous?.account?.scopeKey !== state.account?.scopeKey || previous?.account?.workspaceOwner !== state.account?.workspaceOwner || previous?.account?.signedIn !== state.account?.signedIn) { this.closePicker(); }
+ 		const toolbar = state.toolbar ?? { key: state.account?.scopeKey, avatar: state.account, unread: state.notificationUnread };
