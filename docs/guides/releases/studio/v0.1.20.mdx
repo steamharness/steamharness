@@ -1,0 +1,26 @@
+---
+title: "Studio v0.1.20"
+---
+
+# Studio v0.1.20
+
+#### 新特性
+
+- Bot、Workflow 和看板可以互相调用。点击结果卡片可打开原对话、运行记录或指定看板。源码中的星港调度台（Orbit Dispatch）示例 演示了九种调用组合。 {/* note: studio-entry-composition */}
+- 在 **设置 → 项目依赖** 中，可按路径和版本选择要授权的项目副本。新增权限需要重新确认，读取其他本地历史须单独授权，IM 会话始终排除。 {/* note: studio-dependency-grants */}
+- 在启动台的协作页可以搜索联系人、收藏和聊天记录，按日期或发件人筛选消息。打开完整 IM 窗口时，原会话的草稿会保留。 {/* note: studio-im-search */}
+- 在聊天侧栏可查看群成员。有管理权限时，可以直接改群名和头像、编辑群公告或管理会话中的 Bot。 {/* note: studio-im-group-controls */}
+- 在 **设置 → 模型** 中比较系统模型的实际单价，为每个模型排列套餐扣费顺序，并单独决定是否允许使用余额。 {/* note: studio-model-pricing */}
+- 在 **设置 → 账户** 查看余额、套餐剩余额度、到期日、近期订单和用量。商店可以按模型筛选套餐，购买与充值入口取决于服务端是否开放支付。 {/* note: studio-account-usage */}
+- 同一工作流可以同时运行多次，在侧栏中可分别查看进度和停止单次运行。 {/* note: studio-concurrent-runs */}
+
+#### 变更
+
+- 工作台并排显示项目和入口图标。结果卡片上的标题和预览会标明目标入口，方便区分同一项目中的多个任务。 {/* note: studio-entry-identities */}
+- 安装包随附 [Core v0.2.24](/guides/releases/core/v0.2.24/) 和 [CLI v0.2.24](/guides/releases/cli/v0.2.24/)。 {/* note: studio-runtime-0-2-24 */}
+
+#### 修复
+
+- 从看板内的 Bot 或 Workflow 打开执行记录时，Trace 会定位到当前看板的对应记录。更换项目后，旧看板延迟返回的消息不会覆盖新记录。 {/* note: studio-trace-board-owner */}
+- 从设置返回或刷新模型时，当前看板和打开的记录会保留。工作台切换窗口后，项目请求会交给当前窗口处理。 {/* note: studio-preserve-active-tab */}
+- 修复 macOS 重启后丢失已保存的项目授权、文件夹 Bot 使用错误工作目录的问题。 {/* note: studio-project-access-persistence */}

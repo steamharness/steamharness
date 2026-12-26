@@ -1,0 +1,20 @@
+---
+title: "CLI v0.2.24"
+---
+
+# CLI v0.2.24
+
+#### New Features
+
+- Preview a local project dependency and its requested permissions with `steamharness deps bind`. Add `--yes` to save the binding. CLI grants are separate from Studio grants. Use `deps unbind` to remove a binding. {/* note: cli-project-dependencies */}
+- Use `task start` to run a Workflow or `task send` to message a Bot. Once you have a receipt, you can close the terminal and later use `task wait`, `task result`, or `task stop`. {/* note: cli-local-tasks */}
+- CLI Web can run multiple Workflows concurrently in one project. Track or stop each run independently. Select a result card to open the matching conversation, run, or board. {/* note: cli-live-entry-cards */}
+
+#### Changed
+
+- Scroll to the end of the Bot sidebar to load older conversations. The model picker groups protocols by model, and account usage is broken down by funding source. {/* note: cli-conversation-scroll */}
+
+#### Fixed
+
+- After a brief disconnect, CLI Web resumes read-only previews and output streams without adding reconnect messages to the conversation or resending start or stop requests. {/* note: cli-quiet-recovery */}
+- Saved cards in embedded Bots and Workflows open the original record. If a record cannot open, the error appears on the card you selected. {/* note: cli-entry-navigation */}

@@ -1,0 +1,16 @@
+---
+title: "Core v0.2.24"
+---
+
+# Core v0.2.24
+
+#### 新增
+
+- Bot 和 Workflow 可以用 `context.entries` 调用同一项目的其他入口。用 `call()` 直接取回结果，用 `start()` 保留独立的 Workflow 运行记录，或用 `ask()` 等待 Bot 回复。 {/* note: core-entry-clients */}
+- 看板可声明业务方法和页面方法。查询数据时可以不打开页面，操作界面时必须明确选择一个已打开的实例。 {/* note: core-kanban-targets */}
+- 用 `context.ui.present()` 在父任务中展示子任务的进度和结果。保存运行 ID 后可重新连接，取消等待会保留正在执行的任务。 {/* note: core-entry-receipts */}
+- 独立项目可以在根 `steamharness.json` 中用 `imports` 和 `exports` 声明入口和允许的操作。本机绑定和用户授权留在运行设备上。 {/* note: core-imports-exports */}
+
+#### 修复
+
+- Workflow 从用户输入处恢复后，用相同请求 ID 和参数重新提交子任务会返回原运行，避免重复执行。 {/* note: core-workflow-start-replay */}

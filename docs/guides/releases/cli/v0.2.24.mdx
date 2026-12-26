@@ -1,0 +1,20 @@
+---
+title: "CLI v0.2.24"
+---
+
+# CLI v0.2.24
+
+#### 新特性
+
+- 用 `steamharness deps bind` 预览本机项目的依赖和所需权限，确认后加 `--yes` 保存。命令行授权与 Studio 分开管理，`deps unbind` 可解除绑定。 {/* note: cli-project-dependencies */}
+- 用 `task start` 启动 Workflow，或用 `task send` 给 Bot 发消息。取得回执后可以关闭终端，稍后用 `task wait`、`task result` 或 `task stop` 继续处理。 {/* note: cli-local-tasks */}
+- CLI Web 可在同一项目中并行运行多个 Workflow，分别查看进度或停止其中一次运行。点击结果卡片可打开对应的对话、运行记录或看板。 {/* note: cli-live-entry-cards */}
+
+#### 变更
+
+- Bot 侧栏滚动到列表末尾时加载更早的对话。模型菜单按模型展示可选协议，账户用量按扣费来源分列。 {/* note: cli-conversation-scroll */}
+
+#### 修复
+
+- 短暂断线后，CLI Web 会恢复只读预览和输出流，不再把重连提示写进对话，也不会重发启动或停止请求。 {/* note: cli-quiet-recovery */}
+- 在嵌入的 Bot 和 Workflow 中打开已保存的卡片时会定位到原记录。打开失败时，提示留在发起操作的卡片上。 {/* note: cli-entry-navigation */}

@@ -1,0 +1,26 @@
+---
+title: "Studio v0.1.20"
+---
+
+# Studio v0.1.20
+
+#### New Features
+
+- Bots, Workflows, and boards can call one another. Select a result card to open the original conversation, run, or board. The Orbit Dispatch example in the source repository demonstrates all nine combinations. {/* note: studio-entry-composition */}
+- In **Settings → Project dependencies**, choose a project copy by path and version. New permissions require confirmation. Reading other local history requires a separate grant and always excludes IM conversations. {/* note: studio-dependency-grants */}
+- Search contacts, favorites, and chat history in Collaboration on the Launchpad. Filter messages by date or sender. Opening the full IM window keeps your draft in the original chat. {/* note: studio-im-search */}
+- View members in the chat sidebar. With the corresponding permissions, you can rename the group, change its avatar, edit announcements, or manage conversation bots. {/* note: studio-im-group-controls */}
+- Compare effective rates for built-in models in **Settings → Models**. Choose the order in which each model uses plans and decide separately whether it can use your balance. {/* note: studio-model-pricing */}
+- Open **Settings → Account** to see your balance, remaining allowances, expiration dates, recent orders, and usage. Filter Store plans by model. Purchase and top-up options depend on whether the server accepts payments. {/* note: studio-account-usage */}
+- Start multiple runs of the same Workflow and use the sidebar to track or stop each one independently. {/* note: studio-concurrent-runs */}
+
+#### Changed
+
+- The workbench shows project and entry icons side by side. Result card titles and previews identify the target entry so you can distinguish tasks in the same project. {/* note: studio-entry-identities */}
+- The installers include [Core v0.2.24](/en/guides/releases/core/v0.2.24/) and [CLI v0.2.24](/en/guides/releases/cli/v0.2.24/). {/* note: studio-runtime-0-2-24 */}
+
+#### Fixed
+
+- Opening an execution from an embedded Bot or Workflow selects the matching record in that board’s Trace panel. Late messages from a previous board can no longer overwrite records after a project switch. {/* note: studio-trace-board-owner */}
+- Returning from Settings or refreshing models preserves the board and open record. Project requests follow the focused workbench window. {/* note: studio-preserve-active-tab */}
+- Fixed saved project grants disappearing after a restart on macOS and Folder Bots using the wrong working directory. {/* note: studio-project-access-persistence */}

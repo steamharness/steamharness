@@ -1,0 +1,16 @@
+---
+title: "Core v0.2.24"
+---
+
+# Core v0.2.24
+
+#### Added
+
+- Bots and Workflows can use `context.entries` to call other entries in the same project. Use `call()` for a direct result, `start()` for a separate Workflow run, or `ask()` to wait for a Bot reply. {/* note: core-entry-clients */}
+- Kanban entries can expose business methods and page methods. Query data without opening a page, or select a specific open instance to interact with its UI. {/* note: core-kanban-targets */}
+- Use `context.ui.present()` to show child progress and results in the parent task. Save the run ID to reconnect later. Cancelling a wait leaves the task running. {/* note: core-entry-receipts */}
+- Separate projects can declare entries and allowed operations in `imports` and `exports` in the root `steamharness.json`. Bindings and user grants stay on the device. {/* note: core-imports-exports */}
+
+#### Fixed
+
+- When a Workflow resumes after a prompt, submitting the same child request ID and arguments returns the existing run and avoids duplicate work. {/* note: core-workflow-start-replay */}
