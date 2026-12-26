@@ -329,8 +329,11 @@ export async function checkProfileAccountConnection({ page, profile, t, hasAccou
     window.updateAccount({ status, statusLabel: undefined, hasAccount, scopeKey: hasAccount ? 'a'.repeat(64) : undefined });
   }, [status, hasAccount]);
   await profile.getByRole('tab', { name: t('Recent chats', '最近会话'), exact: true }).click();
-  await setStatus('checking');
-  await status.getByText(t('Checking account…', '正在检查账号…')).waitFor();
+  await setStatus('checking', false);
+  const transition = profile.locator(':scope > .studio-loading');
+  await transition.getByText(t('Checking account…', '正在检查账号…')).waitFor();
+  assert.ok(await profile.locator('.lp-profile-content').isHidden());
+  assert.ok(await profile.locator('.lp-profile-rail').isHidden());
   assert.equal(await status.getByRole('button').count(), 0);
 
   await setStatus('error');
@@ -404,7 +407,7 @@ export async function checkProfileRowInteractions({ page, profile, t, hasAccount
   assert.equal(await row('Old request').locator('time').count(), 0, 'a notice without a timestamp does not acquire a fake one');
   assert.equal(await direct.getByRole('button').count(), 1);
   assert.equal(await summary.getByRole('button').count(), 1);
-  assert.deepEqual(capabilities.launchpadCollaboration, { inlineChat: true, resizableList: true, restoreLastChat: true, messageContextMenu: true, contactInfo: true, groupInfo: true, favoritePreview: true });
+  assert.deepEqual(capabilities.launchpadCollaboration, { inlineChat: true, resizableList: true, restoreLastChat: true, cachedStartup: true, reuseChatView: true, messageContextMenu: true, contactInfo: true, groupInfo: true, favoritePreview: true });
   const back = page.locator('.lp-back-home');
   await direct.getByRole('button').click();
   await expectChat(profile, 'solo', t);
@@ -537,5 +540,6 @@ export async function checkProfileRowInteractions({ page, profile, t, hasAccount
   await expectChat(profile, 'group-team', t);
   await page.evaluate(() => window.updateAccount({ scopeKey: 'b'.repeat(64) }));
   await profile.locator('.lp-inline-chat-frame').first().waitFor({ state: 'detached' });
-  assert.equal(await profile.locator('.lp-profile-placeholder').isVisible(), true);
+  assert.ok(await profile.locator('.lp-profile-rows').getByText('Team', { exact: true }).isHidden());
+  await profile.locator('.lp-profile-placeholder').waitFor();
 }

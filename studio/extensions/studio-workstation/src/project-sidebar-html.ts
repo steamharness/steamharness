@@ -44,7 +44,8 @@ window.addEventListener('message',event=>{
       }
     }` : ''}
     ${route !== undefined ? `
-    if(event.data.type==='steamharness:web-app-ready')host.postMessage({type:'studio-launchpad-ready'});
+    if(event.data.type==='steamharness:web-app-ready')host.postMessage({type:'studio-launchpad-ready',
+      ...(event.data.switchChat===true?{switchChat:true}:{}),...(validRequestId(event.data.requestId)?{requestId:event.data.requestId}:{})});
     if(event.data.type==='steamharness:web-app-close')host.postMessage({type:'studio-launchpad-close'});
     if(event.data.type==='steamharness:web-app-open-conversation'){
       const {conversation,user}=event.data;
@@ -73,8 +74,18 @@ window.addEventListener('message',event=>{
       frame.contentWindow?.postMessage({type:'steamharness:web-app-titlebar',nonce,left,height},origin);
     }
   }` : ''}
-  ${route !== undefined ? `if(event.source===window.parent&&event.origin===window.origin&&validRequestId(event.data?.requestId)){
+  ${route !== undefined ? `// The webview preload replaces window.parent with window before running this script.
+  const switchChat=event.data?.type==='studio-launchpad-switch-chat'&&window.parent===window&&event.source!==window&&event.source!==frame.contentWindow;
+  if((event.source===window.parent||switchChat)&&event.origin===window.origin&&validRequestId(event.data?.requestId)){
     const {type,requestId,ok,command}=event.data;
+    if(type==='studio-launchpad-switch-chat'){
+      const {conversation,user,title}=event.data;
+      if(typeof conversation==='string'&&conversation.length>0&&conversation.length<=256){
+        frame.contentWindow?.postMessage({type:'steamharness:web-app-switch-chat',version:1,nonce,requestId,conversation,
+          ...(typeof user==='string'&&user.length>0&&user.length<=100?{user}:{}),
+          ...(typeof title==='string'?{title:title.slice(0,120)}:{})},origin);
+      }
+    }
     if(type==='studio-web-app-clipboard-result'&&typeof ok==='boolean')frame.contentWindow?.postMessage({type:'steamharness:web-app-clipboard-result',version:1,nonce,requestId,ok},origin);
     ${projectLinks ? `if(type==='studio-web-app-project-link-result'&&typeof ok==='boolean')frame.contentWindow?.postMessage({type:'steamharness:web-app-project-link-result',version:1,nonce,requestId,ok},origin);` : ''}
     if(type==='studio-web-app-contextmenu-action'&&['copy','paste'].includes(command))frame.contentWindow?.postMessage({type:'steamharness:web-app-contextmenu-action',version:1,nonce,requestId,command},origin);

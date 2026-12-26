@@ -257,12 +257,50 @@ export async function readImDirectory(session: StudioImSession, signal: AbortSig
   }] : []) };
 }
 
+export interface RecentPage {
+  items: (ReturnType<typeof conversationState> & { id: string; group: boolean; name: string; preview: string; badge?: string; avatarUrl?: string })[];
+  latestNotice?: ImMessageNotice;
+}
+export type RecentConversations = ReturnType<typeof recentConversations>;
+
+// Keep a small, contiguous tail for first paint. Attachments, file URLs, profile
+// records, and credentials never enter the persisted preview.
+export function recentConversations(data: Record<string, unknown>[], owner: string) {
+  let remaining = 64_000;
+  return data.slice(0, 30).flatMap(row => {
+    if (row.hidden || !listId(row.id) || row.user_id !== owner) return [];
+    const group = listId(row.group_id) ? row.group_id : '';
+    const peer = !group && listId(row.friend_uid) ? row.friend_uid : '';
+    if (!group && !peer) return [];
+    const name = conversationTitle(row);
+    const state = conversationState(row);
+    const msgList = [];
+    for (const raw of Array.isArray(row.msgList) ? row.msgList.slice(-10).reverse() : []) {
+      const m = imRecord(raw);
+      if (m.conversation_id !== row.id || !listId(m._id) || !listId(m.from_uid) || m.type !== 'text' ||
+          m.is_mute || typeof m.body !== 'string' || m.body.length > 4096 || !Number.isSafeInteger(m.create_time) || !Number.isSafeInteger(m.update_time)) break;
+      const message = { _id: m._id, conversation_id: row.id, from_uid: m.from_uid, type: 'text',
+        body: m.is_revoke ? '' : m.body, is_revoke: !!m.is_revoke, is_read: !!m.is_read,
+        create_time: m.create_time, update_time: m.update_time, nickname: typeof m.nickname === 'string' ? m.nickname.slice(0, 120) : undefined };
+      const size = JSON.stringify(message).length;
+      if (size > remaining) break;
+      remaining -= size;
+      msgList.unshift(message);
+    }
+    return [{ id: row.id, user_id: owner, group_id: group, friend_uid: peer,
+      ...(group ? { group_info: { _id: group, name } } : { user_info: { _id: peer, nickname: name } }),
+      pinned: state.pinned, is_star: state.starred, mute: state.muted, unread_count: state.unread,
+      last_msg_create_time: state.time, msgList }];
+  });
+}
+
 /** Never expose IM tokens or signed file URLs to the workbench. */
-export async function readRecentImChats(session: StudioImSession, signal: AbortSignal, unnamed: string, local: Localize = messages => messages[1]) {
-  const data = await imList(session, '/im/conversations/list', {}, signal, 30);
+export async function readRecentImChats(session: StudioImSession, signal: AbortSignal, unnamed: string, local: Localize = messages => messages[1],
+  onPage?: (page: RecentPage, chats: RecentConversations) => void, refreshProfiles = true): Promise<RecentPage> {
+  const data = await imList(session, '/im/conversations/list', { refreshProfiles }, signal, 30);
   let latestNotice: ImMessageNotice | undefined;
   const rows = data.flatMap(row => {
-    if (row.hidden || !listId(row.id)) return [];
+    if (row.hidden || !listId(row.id) || row.user_id !== undefined && row.user_id !== session.userId) return [];
     const notice = conversationNotice(row.id, row, session.userId);
     if (notice && (!latestNotice || notice.time > latestNotice.time)) latestNotice = notice;
     const profile = row.group_id ? imRecord(row.group_info) : imRecord(row.user_info);
@@ -272,7 +310,7 @@ export async function readRecentImChats(session: StudioImSession, signal: AbortS
     const peer = profile._id ?? row.friend_uid;
     const state = conversationState(row);
     return [{
-      id: row.id, group: !!row.group_id,
+      id: row.id, group: !!row.group_id, ...(typeof peer === 'string' && !groupId && botPrefix.test(peer) ? { badge: 'Bot' } : {}),
       ...state,
       name: typeof name === 'string' && name ? name.slice(0, 120) : unnamed,
       preview: conversationPreview(row, state.time, local),
@@ -281,6 +319,7 @@ export async function readRecentImChats(session: StudioImSession, signal: AbortS
       groupId, memberCount: profile.member_count,
     }];
   });
+  onPage?.({ items: rows.map(({ avatar, peer, groupId, memberCount, ...item }) => item), latestNotice }, recentConversations(data, session.userId));
   const sources = new Set(rows.flatMap(row => row.avatar && !(row.peer && botPrefix.test(row.peer)) ? [row.avatar] : []));
   const mosaicSignal = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
   const avatars = new Map([...sources].map(src => [src, resolveImAvatar(session, signal, src)] as const));
@@ -288,7 +327,7 @@ export async function readRecentImChats(session: StudioImSession, signal: AbortS
     const bot = !!peer && botPrefix.test(peer);
     const avatarUrl = bot ? botAvatarUrl(avatar) : avatar ? await avatars.get(avatar) || generatedAvatarUrl(peer)
       : groupId ? await resolveGroupMosaic(session, mosaicSignal, groupId, memberCount) : generatedAvatarUrl(peer);
-    return { ...row, ...(bot ? { badge: 'Bot' } : {}), ...(avatarUrl ? { avatarUrl } : {}) };
+    return { ...row, ...(avatarUrl ? { avatarUrl } : {}) };
   }));
   return { items, latestNotice };
 }
