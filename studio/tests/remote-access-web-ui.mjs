@@ -197,7 +197,7 @@ async function openProfile(page) {
 
 async function checkPlatformProfile(page, issuer) {
   const signIn = profile => profile.getByRole('button', { name: 'Sign in', exact: true });
-  const connected = profile => profile.getByRole('searchbox', { name: 'Search recent chats' }).waitFor();
+  const connected = profile => profile.getByRole('searchbox', { name: 'Search users, groups, messages and favorites' }).waitFor();
   let profile = await openProfile(page);
   console.log('[OK] Collaboration opens in the current Launchpad');
   const approval = await openTab(page, () => signIn(profile).click({ timeout: 60_000 }));

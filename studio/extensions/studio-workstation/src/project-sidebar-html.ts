@@ -11,11 +11,12 @@ export function sidebarStatusDocument(lang: string, message: string, label?: str
 <p role="status">${escape(message)}</p>${label ? `<button id="action" type="button">${escape(label)}</button><script nonce="${nonce}">const host=acquireVsCodeApi();document.getElementById('action').addEventListener('click',()=>host.postMessage({type:'studio-sidebar-action'}));</script>` : ''}</html>`;
 }
 
-export function hostedSidebarHtml(lang: string, title: string, preview: HostedSidebarPreview, route?: string, titlebarOverlay = false, projectLinks = false): string {
+export function hostedSidebarHtml(lang: string, title: string, preview: HostedSidebarPreview, route?: string, titlebarOverlay = false, projectLinks = false, hostHistory = false): string {
   const nonce = newNonce(), url = new URL(preview.url), origin = url.origin;
   if (route !== undefined) {
     if (!route.startsWith('/') || route.startsWith('//')) throw new Error('Invalid hosted application route');
     url.searchParams.set('studio-language', lang);
+    if (hostHistory) url.searchParams.set('studio-history', '1');
     if (projectLinks) url.searchParams.set('studio-project-links', '1');
     url.hash = route;
   }
@@ -62,6 +63,10 @@ window.addEventListener('message',event=>{
     }
     if(event.data.type==='steamharness:web-app-close')host.postMessage({type:'studio-launchpad-close'});
     if(event.data.type==='steamharness:web-app-inbox-changed')host.postMessage({type:'studio-launchpad-inbox-changed'});
+    if(event.data.type==='steamharness:web-app-search-history'){
+      const {conversation}=event.data;
+      if(typeof conversation==='string'&&conversation.length>0&&conversation.length<=256)host.postMessage({type:'studio-launchpad-search-history',conversation});
+    }
     if(event.data.type==='steamharness:web-app-open-conversation'){
       const {conversation,user}=event.data;
       if(typeof conversation==='string'&&conversation.length>0&&conversation.length<=256)host.postMessage({type:'studio-launchpad-open-conversation',conversation,...(event.data.closeSource===true?{closeSource:true}:{})});
@@ -94,7 +99,7 @@ window.addEventListener('message',event=>{
     (event.data?.type==='studio-launchpad-switch-chat'||event.data?.type==='studio-launchpad-focus-search');
   if((event.source===window.parent||fromHost)&&event.origin===window.origin&&validRequestId(event.data?.requestId)){
     const {type,requestId,ok,command}=event.data;
-    ${route === '/add-contact' || route === '/create-group' ? `if(type==='studio-launchpad-focus-search'){
+    ${route === '/add-contact' || route === '/create-group' || route.startsWith('/search?') ? `if(type==='studio-launchpad-focus-search'){
       // The webview preload may still be revealing this document when the picker reports ready.
       const focusSearch=()=>{
         if(document.activeElement===document.body)frame.contentWindow?.focus();

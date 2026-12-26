@@ -44,7 +44,7 @@ test('a recent group chat update restores the row without raising the desktop la
   const { window, chat, hostService, requests, LaunchpadPicker, LaunchpadProfile } = fixture(t, true);
   const label = en => en;
   const opened = [];
-  const inline = { element: window.document.createElement('div'), onDidNavigate: () => ({ dispose() {} }), onDidOpen: () => ({ dispose() {} }), hide() {}, reset() {},
+  const inline = { element: window.document.createElement('div'), onDidSearchHistory: () => ({ dispose() {} }), onDidNavigate: () => ({ dispose() {} }), onDidOpen: () => ({ dispose() {} }), hide() {}, reset() {},
     open({ conversation }) { opened.push(conversation); } };
   const profile = new LaunchpadProfile(label, { chat: inline }, () => {}, new LaunchpadPicker(label), () => {});
   t.after(() => profile.dispose());

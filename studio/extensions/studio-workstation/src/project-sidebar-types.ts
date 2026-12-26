@@ -53,5 +53,5 @@ export interface HostedSidebarProject {
 export interface HostedProjectLink { uri: string; conversationId: string; managed?: boolean }
 
 export interface HostedSidebarPreview { url: string; nonce: string; microphone: boolean; close(): Promise<void> }
-export interface HostedLaunchpadTarget { id: string; route: string; title?: string; titlebarOverlay?: boolean }
+export interface HostedLaunchpadTarget { id: string; route: string; title?: string; titlebarOverlay?: boolean; hostHistory?: boolean }
 export type OpenHostedSidebar = (project: HostedSidebarProject, binding: WebAppBinding, signal: AbortSignal) => Promise<HostedSidebarPreview>;

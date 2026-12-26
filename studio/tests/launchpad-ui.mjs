@@ -277,6 +277,12 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       await kernelCommand('ShowLaunchpadSettings',zh?'设置':'Settings');
     }
     if (id === 'studio.getLaunchpadInbox') return window.guest || account.scopeKey !== 'a'.repeat(64) ? {items:[],message:'Signed out',connection:'guest'} : structuredClone(chats);
+    if (id === 'studio.searchLaunchpadInbox') {
+      const { kind, keyword } = args[0];
+      const items = chats.items.filter(row => kind === 'users' && row.name.toLowerCase().includes(keyword.toLowerCase()) ||
+        kind === 'history' && row.preview?.toLowerCase().includes(keyword.toLowerCase()));
+      return { items, next: items.length, more: false };
+    }
     if (id === 'studio.getLaunchpadDirectory') {
       if (window.directoryFailure) throw new Error('Group directory unavailable');
       if (window.socialFailure) return;

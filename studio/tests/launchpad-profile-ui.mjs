@@ -47,9 +47,10 @@ async function openDialog(page, trigger, create, t) {
 
 async function checkRecentToolbar({ page, panel, names, t, screenshot }) {
   const create = panel.getByRole('button', { name: t('Add', '添加'), exact: true });
-  const input = panel.getByRole('searchbox', { name: t('Search recent chats', '搜索最近会话') });
-  const match = name => panel.locator('.lp-social-text strong').getByText(name, { exact: true });
-  const noMatch = panel.getByText(t('No matching chats.', '没有匹配的会话。'), { exact: true });
+  const input = panel.getByRole('searchbox', { name: t('Search users, groups, messages and favorites', '搜索用户、群聊、聊天记录和收藏') });
+  const popup = panel.locator('.lp-search-results:popover-open');
+  const match = name => popup.locator('.lp-search-hit').filter({ hasText: new RegExp(name, 'i') });
+  const noMatch = popup.getByText(t('No results found', '没有找到相关结果'), { exact: true });
   const viewport = page.viewportSize();
   const allNames = await names();
   await checkBotBadge(panel.locator('.lp-profile-entry').filter({ hasText: 'Build Bot' }));
@@ -58,10 +59,10 @@ async function checkRecentToolbar({ page, panel, names, t, screenshot }) {
     const [searchBox, createBox] = await Promise.all([input.boundingBox(), create.boundingBox()]);
     assert.ok(searchBox && createBox && searchBox.x + searchBox.width <= createBox.x &&
       Math.abs(searchBox.y + searchBox.height / 2 - createBox.y - createBox.height / 2) < 1);
-    await input.fill('  sOlO '); await match('Team').waitFor({ state: 'detached' }); assert.deepEqual(await names(), ['Solo']);
-    await input.fill('rEviEw'); await match('Solo').waitFor({ state: 'detached' }); assert.deepEqual(await names(), ['Team']);
+    await input.fill('  sOlO '); await match('Solo').waitFor(); assert.equal(await match('Team').count(), 0);
+    await input.fill('rEviEw'); await match('Team').waitFor(); assert.equal(await match('Solo').count(), 0);
     await input.fill('unmatched'); await noMatch.waitFor();
-    await input.clear(); await match('Build Bot').waitFor(); assert.deepEqual(await names(), allNames);
+    await input.clear(); await popup.waitFor({ state: 'hidden' }); assert.deepEqual(await names(), allNames);
     assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
     await screenshot(`profile-recent-${width}`);
     await input.fill('rEviEw'); await input.press('Escape');
@@ -415,7 +416,7 @@ export async function checkProfileRowInteractions({ page, profile, t, hasAccount
   assert.equal(await row('Old request').locator('time').count(), 0, 'a notice without a timestamp does not acquire a fake one');
   assert.equal(await direct.getByRole('button').count(), 1);
   assert.equal(await summary.getByRole('button').count(), 1);
-  assert.deepEqual(capabilities.launchpadCollaboration, { inlineChat: true, modalActions: true, resizableList: true, restoreLastChat: true, cachedStartup: true, reuseChatView: true, messageContextMenu: true, contactInfo: true, groupInfo: true, favoritePreview: true });
+  assert.deepEqual(capabilities.launchpadCollaboration, { inlineChat: true, search: ['users', 'groups', 'history', 'favorites'], scopedHistory: true, modalActions: true, resizableList: true, restoreLastChat: true, cachedStartup: true, reuseChatView: true, messageContextMenu: true, contactInfo: true, groupInfo: true, favoritePreview: true });
   const back = page.locator('.lp-back-home');
   await direct.getByRole('button').click();
   await expectChat(profile, 'solo', t);

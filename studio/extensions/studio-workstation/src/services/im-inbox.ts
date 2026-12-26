@@ -192,6 +192,70 @@ async function allImRows(session: StudioImSession, route: string, input: Record<
 
 function listId(value: unknown): value is string { return typeof value === 'string' && value.length > 0 && value.length <= 256; }
 
+export type ImSearchSection = 'users' | 'groups' | 'history' | 'favorites';
+interface ImSearchHit {
+  id: string; name: string; detail?: string; avatarUrl?: string; group?: boolean;
+  count?: number; time?: number; conversation?: string; badge?: string;
+}
+
+/** Return display fields only. Full message bodies and file links stay in the authenticated chat. */
+export async function searchImInbox(session: StudioImSession, signal: AbortSignal, kind: ImSearchSection, keyword: string, skip: number) {
+  const limit = 12;
+  const paths = { users: '/im/users/list', groups: '/im/groups/list', history: '/im/search/conversations', favorites: '/im/favorites/list' };
+  const query = { keyword, skip, limit, ...(kind === 'groups' && { mine: true }), ...(kind === 'history' && { kind: 'message' }) };
+  const result = await postIm(session, paths[kind], query, signal);
+  if (!Array.isArray(result.data) || result.data.length > limit) throw new Error('Invalid search response');
+  const rows = result.data.map(imRecord);
+  const items: ImSearchHit[] = [];
+  const pictures = AbortSignal.any([signal, AbortSignal.timeout(1400)]);
+  await Promise.all(rows.map(async (row, index) => {
+    if (kind === 'favorites') {
+      const { title, summary, source } = imRecord(row.snapshot);
+      if (!listId(row._id)) return;
+      const name = [title, summary, source].find(v => typeof v === 'string' && v);
+      if (typeof name !== 'string') return;
+      items[index] = { id: row._id, name: name.slice(0, 2000),
+        detail: typeof summary === 'string' && summary !== name ? summary.slice(0, 4000) : undefined,
+        conversation: listId(row.conversation_id) ? row.conversation_id : undefined,
+        time: typeof row.create_time === 'number' ? row.create_time : undefined };
+      return;
+    }
+    const history = kind === 'history';
+    const group = kind === 'groups' || history && !!row.group_id;
+    const id = history ? row.id : row._id;
+    if (!listId(id) || (kind === 'users' && id === session.userId)) return;
+    const profile = history ? imRecord(group ? row.group_info : row.user_info) : row;
+    const name = history ? row.title : group ? row.name : row.nickname;
+    const peer = history ? row.friend_uid : id;
+    const bot = !group && typeof peer === 'string' && botPrefix.test(peer);
+    const hit: ImSearchHit = { id, group, name: typeof name === 'string' && name ? name.slice(0, 120) : id,
+      ...(bot && { badge: 'Bot' }) };
+    if (history) {
+      if (typeof row.count !== 'number' || !Number.isSafeInteger(row.count) || row.count < 1) return;
+      hit.count = row.count;
+      const match = Array.isArray(row.msgList) && row.msgList.map(imRecord).findLast(m =>
+        !m.is_revoke && !m.is_mute && messagePreview(m)?.toLowerCase().includes(keyword.toLowerCase()));
+      // The last ten messages often do not contain an older hit. Fetch only visible snippets.
+      const latest = match || (index < 3 ? (await imList(session, '/im/messages/list', { conversation_id: id, keyword }, signal, 1).catch(() => []))[0] : undefined);
+      if (latest && latest.conversation_id === id && !latest.is_revoke && !latest.is_mute) {
+        hit.detail = messagePreview(latest);
+        if (typeof latest.create_time === 'number') hit.time = latest.create_time;
+      }
+    } else if (group) {
+      if (typeof row.member_count === 'number') hit.count = row.member_count;
+    } else {
+      const field = [row.username, row.email, id].find(v => typeof v === 'string' && v.toLowerCase().includes(keyword.toLowerCase()));
+      if (typeof field === 'string' && field !== name) hit.detail = field.slice(0, 150);
+    }
+    const src = imRecord(row.avatar_file || profile.avatar_file).url;
+    if (bot) hit.avatarUrl = botAvatarUrl(typeof src === 'string' ? src : undefined);
+    else if (index < 3 && typeof src === 'string' && src) hit.avatarUrl = await resolveImAvatar(session, pictures, src, tileMaxBytes);
+    else if (index < 3 && group && listId(profile._id)) hit.avatarUrl = await resolveGroupMosaic(session, pictures, profile._id, profile.member_count).catch(() => undefined);
+    items[index] = hit;
+  }));
+  return { items: items.filter(Boolean), more: typeof result.hasMore === 'boolean' ? result.hasMore : rows.length === limit, next: skip + rows.length };
+}
+
 const sessionMosaics = new WeakMap<StudioImSession, ReturnType<typeof createMosaicCache<string>>>();
 const tileMaxBytes = 256 * 1024;
 const attribute = (value: string) => value.replace(/[&"<>]/g, char => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' })[char]!);

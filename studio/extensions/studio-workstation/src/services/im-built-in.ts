@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { inboxKey, monitorImInbox, postIm, readImDirectory, readRecentImChats, verifyImSession, type RecentConversations, type RecentPage, type UnreadSample } from './im-inbox.ts';
+import { inboxKey, monitorImInbox, postIm, readImDirectory, readRecentImChats, searchImInbox, verifyImSession, type ImSearchSection, type RecentConversations, type RecentPage, type UnreadSample } from './im-inbox.ts';
 import { reconcileImNotifications } from './im-notification-state.ts';
 import { imBackoff } from './im-retry.ts';
 import { ImBotHost } from './im-bot-host.ts';
@@ -48,13 +48,22 @@ type ImNotice = { id: string; count: number; sample: UnreadSample; hosted?: Prom
 type Scope = { connection: ProjectConnection; abort: AbortController; ready?: Promise<void>; session?: StudioImSession; refresh?: () => void; bots?: ImBotHost; resident?: boolean;
   recent?: Cached<Chats>; preview?: ChatPreview; receivedPage?: boolean; directory?: Cached<Directory>; latestUnreadNotice?: UnreadSample['latestNotice']; unreadChangedAt?: number;
   trayUnread?: Pick<UnreadSample, 'total' | 'previews'>; clearingUnread?: boolean;
+  searches?: Map<ImSearchSection, AbortController>;
   localSocial?: LocalImSocial; pendingNotice?: ImNotice };
 const sameConnection = (a?: ProjectConnection, b?: ProjectConnection) => a?.serverUrl === b?.serverUrl && a?.accessToken === b?.accessToken;
 const validConversation = (id: unknown): id is string => typeof id === 'string' && id.length > 0 && id.length <= 256 && !/^(user|action):/.test(id);
 const settings = { pin: 'pinned', star: 'is_star', mute: 'mute', read: 'unread_count', hide: 'hidden' } as const;
 
-export function launchpadImTarget(owner: string, conversation: unknown, user: unknown, action: unknown, title: unknown) {
+export function launchpadImTarget(owner: string, conversation: unknown, user: unknown, action: unknown, title: unknown, history?: unknown) {
   const windowTitle = typeof title === 'string' ? title.slice(0, 120) : undefined;
+  if (action === 'search-history') {
+    const { keyword, scoped } = imRecord(history);
+    const params = new URLSearchParams({ history: '1' });
+    if (scoped === true && !validConversation(conversation)) return;
+    if (validConversation(conversation)) params.set(scoped === true ? 'conversation_id' : 'selected', conversation);
+    if (typeof keyword === 'string') params.set('keyword', keyword.trim().slice(0, 100));
+    return { id: action, route: '/search?' + params, title: windowTitle };
+  }
   if (action === 'add-contact' || action === 'create-group') return { id: action, route: '/' + action, title: windowTitle };
   const peer = typeof user === 'string' && /^[\w.-]{1,100}$/.test(user) ? user : undefined;
   if (!peer && !validConversation(conversation)) return undefined;
@@ -499,6 +508,26 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
         return { connection: 'offline', items: [], message: current(candidate) ? local(reasons['service-unavailable']) : undefined };
       }
     }),
+    commands.registerCommand('studio.searchLaunchpadInbox', async raw => {
+      const candidate = scope;
+      const { kind, keyword, skip } = imRecord(raw);
+      if (!candidate?.session || !current(candidate) || (kind !== 'users' && kind !== 'groups' && kind !== 'history' && kind !== 'favorites') ||
+          typeof keyword !== 'string' || !keyword.trim() || keyword.length > 100 || typeof skip !== 'number' || !Number.isSafeInteger(skip) || skip < 0) return;
+      const requests = candidate.searches ??= new Map<ImSearchSection, AbortController>();
+      requests.get(kind)?.abort();
+      const request = new AbortController();
+      requests.set(kind, request);
+      try {
+        const signal = AbortSignal.any([request.signal, candidate.abort.signal, AbortSignal.timeout(15_000)]);
+        const result = await searchImInbox(candidate.session, signal, kind, keyword.trim(), skip);
+        if (current(candidate) && !signal.aborted) return result;
+      } catch {
+        // The search surface keeps successful sections and offers an individual retry.
+        return undefined;
+      } finally {
+        if (requests.get(kind) === request) requests.delete(kind);
+      }
+    }),
     commands.registerCommand('studio.getLaunchpadDirectory', async () => {
       const candidate = scope;
       if (!candidate?.session || !current(candidate)) return;
@@ -529,12 +558,12 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
       }
       refreshInbox(candidate);
     }),
-    commands.registerCommand('studio.openLaunchpadInbox', async (requestId, conversation, user, action, title, verifyTarget) => {
+    commands.registerCommand('studio.openLaunchpadInbox', async (requestId, conversation, user, action, title, verifyTarget, history, hostHistory) => {
       if (!scope && status === 'connecting') await restore();
       const candidate = scope;
       if (candidate && !candidate.session) await candidate.ready;
       if (disposed || !candidate?.session || !current(candidate) || typeof requestId !== 'string') return local(reasons[status]);
-      const target = launchpadImTarget(candidate.session.userId, conversation, user, action, title);
+      const target = launchpadImTarget(candidate.session.userId, conversation, user, action, title, history);
       if (!target) return local(['请先选择一个会话。', 'Select a conversation first.']);
       const unavailable = assetStatus();
       if (unavailable) return unavailable;
@@ -560,7 +589,9 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
         return local(reasons['service-unavailable']);
       }
       if (!current(candidate)) return local(reasons[status]);
-      try { await sidebar.showHostedInLaunchpad(hostedId, requestId, candidate.abort.signal, target); return true; }
+      try { await sidebar.showHostedInLaunchpad(hostedId, requestId, candidate.abort.signal, {
+        ...target, ...(hostHistory === true && target.route.startsWith('/chat?') && { hostHistory: true }),
+      }); return true; }
       catch { return local(['无法加载内置 IM 页面。', 'The built-in IM page could not be loaded.']); }
     }),
     commands.registerCommand(actionCommand, id => {
