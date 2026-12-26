@@ -1365,6 +1365,17 @@ try {
       page.setDefaultTimeout(6000);
       const home = page.locator('#lp-page-home'), brand = page.locator('#lp-tab-home');
       const workbench = page.locator('#lp-page-workbench');
+      const restartAt = async expected => {
+        const firstPage = await page.evaluate(() => {
+          window.stopLaunchpad();
+          // Simulate a fresh desktop window, with only the profile surviving the restart.
+          window.sessionStorage.removeItem('studio.launchpad.lastPage');
+          window.startLaunchpad();
+          return document.querySelector('.studio-launchpad').dataset.page;
+        });
+        assert.equal(firstPage, expected, 'the first frame should already be on the saved page');
+        await page.locator('#lp-page-' + expected).waitFor();
+      };
       const breadcrumb = page.locator('.lp-location .lp-current-page');
       const projectTitle = page.locator('.lp-location .lp-current-project');
       const titleMenu = page.locator('.studio-workbench-menu.monaco-menu-container');
@@ -1463,6 +1474,10 @@ try {
       await breadcrumb.click();
       await page.locator('.lp-workbench-home').waitFor();
       assert.ok(await projectTitle.isHidden());
+      await restartAt('workbench');
+      await page.locator('.lp-workbench-home').waitFor();
+      await page.locator('.lp-workbench-home .lp-workbench-project').nth(2).waitFor();
+      assert.ok(await projectTitle.isHidden());
       await brand.click();
       await home.locator('.lp-home-workbench').click();
       const landing = page.locator('.lp-workbench-home');
@@ -1517,17 +1532,18 @@ try {
         await folderRow('Research').waitFor();
         assert.equal(await prompt.count(), 0, 'reimporting an existing folder does not prompt again');
       }
-      await brand.click();
-      await page.evaluate(()=>{window.stopLaunchpad();window.startLaunchpad();});
-      await workbench.waitFor();
+      await restartAt('workbench');
       assert.ok(await home.isHidden());
       await page.locator('.lp-current-project',{hasText:'Notes'}).waitFor();
       assert.equal(await prompt.count(), 0, 'a restart does not prompt again after Escape');
       await brand.click(); await home.waitFor();
+      await restartAt('home');
+      await checkStudioHome();
       await page.locator('#lp-tab-workbench').click(); await workbench.waitFor();
+      await restartAt('workbench');
+      await landing.getByRole('heading', {name:language==='zh-cn'?'新建任务':'New task'}).waitFor();
       if (hasAccountService) {
         await page.evaluate(()=>{window.cancelFolderBot=true;});
-        await landing.getByRole('heading', {name:language==='zh-cn'?'新建任务':'New task'}).waitFor();
         await page.screenshot({path:fileURLToPath(new URL(stem+'-workbench-new-task.png',proof))});
         await project('Research').click();
         await prompt.getByRole('heading', {name:/Research/}).waitFor();
@@ -1615,8 +1631,15 @@ try {
         assert.equal(await branch.locator('.lp-index-row').count(),2);
         assert.equal(await branch.locator('.lp-chat-link').count(),2);
       }
+      for (const id of ['store', 'downloads', 'community', 'profile', 'library']) {
+        await page.locator('#lp-tab-' + id).click();
+        await restartAt(id);
+        await page.locator('.lp-chat-tree .lp-index-row').first().waitFor();
+        assert.equal(await page.locator('#lp-tab-' + id).getAttribute('aria-current'), 'page');
+        assert.ok(await workbench.isHidden(), 'loading the project list must preserve the restored page');
+      }
       await page.evaluate(()=>window.cleanup()); assert.deepEqual(errors,[]); await page.close();
-      console.log(`${stem}: first launch, home actions, compact layout and return to Workbench passed`);
+      console.log(`${stem}: first launch, home actions, compact layout and last page restoration passed`);
       continue;
     }
     assert.ok(await page.locator('#lp-page-workbench').isVisible());
