@@ -1,7 +1,7 @@
 import type { WindowAppearance } from './project-window-appearance';
 import { markdownMenuActions } from './webview-context-menu-types.ts';
-export interface ProjectWindowChrome { active: boolean; projectUri?: string; height: number; left: number; right: number; revision: number; railHeight?: number }
-interface ConversationSelection { id: string; revision: string }
+export interface ProjectWindowChrome { active: boolean; projectUri?: string; height: number; left: number; right: number; revision: number; railHeight?: number; footerHeight?: number; toolsOnly?: boolean }
+interface ConversationSelection { id: string; revision: string; linked?: boolean }
 interface ProjectFrameDetails { version: 1; revision: string; localUsage: boolean; webCredentials?: boolean }
 const projectConversationPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 export const projectConversationId = (value: unknown): value is string => typeof value === 'string' && projectConversationPattern.test(value);
@@ -56,10 +56,11 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
         const caption=legacyStoreUpdate.hidden?'':feedback||${literal(locale==='zh-CN'?'更新 v':'Update v')}+version;
         if(legacyStoreUpdateLabel.textContent!==caption)legacyStoreUpdateLabel.textContent=caption;
         const width=legacyStoreUpdate.offsetWidth;
-        const chromeHeight=windowChrome?.active?windowChrome.height:0;
-        const nativeLeft=windowChrome?.left??0;
-        const nativeRight=windowChrome?.right??0;
-        const fitsTitlebar=!legacyStoreUpdate.hidden&&windowChrome?.active===true&&innerWidth-nativeLeft-nativeRight>=width+8;
+        const fullChrome=windowChrome?.active===true&&windowChrome?.toolsOnly!==true;
+        const chromeHeight=fullChrome?windowChrome.height:0;
+        const nativeLeft=fullChrome?(windowChrome?.left??0):0;
+        const nativeRight=fullChrome?(windowChrome?.right??0):0;
+        const fitsTitlebar=!legacyStoreUpdate.hidden&&fullChrome&&innerWidth-nativeLeft-nativeRight>=width+8;
         const docked=!legacyStoreUpdate.hidden&&!fitsTitlebar;
         const left=fitsTitlebar?nativeLeft+4:Math.max(4,innerWidth-width-8);
         const top=fitsTitlebar?Math.max(0,Math.floor((chromeHeight-24)/2)):chromeHeight+4;
@@ -77,7 +78,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
           postHost({type:'workflow-host',windowChrome});
         }
         document.body.toggleAttribute('data-store-upgrade-docked',docked);
-        if(windowChrome?.active&&dragSurface){
+        if(fullChrome&&dragSurface){
           if(docked)clearDragRegions();
           else vscode.postMessage({type:'studio-window-drag-regions',version:1,width:dragSurface.width,height:dragSurface.height,regions});
         }
@@ -113,7 +114,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
       const postHost=message=>{
         // The legacy page already reserves space for the native title and controls.
         // Extend that same reservation so its title starts after the upgrade icon.
-        if(reserveUpgradeSpace&&message.windowChrome?.active){
+        if(reserveUpgradeSpace&&message.windowChrome?.active&&message.windowChrome?.toolsOnly!==true){
           message={...message,windowChrome:{...message.windowChrome,left:message.windowChrome.left+reserveUpgradeSpace}};
         }
         if(message.storeUpdate?.phase&&supportsStoreUpdate&&!supportsStoreProgress){
@@ -137,7 +138,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
       ${features?.botChats ? "address.searchParams.set('studioBotChats','1');" : ''}
       ${features?.workflowWorkbench ? "address.searchParams.set('studioProjectWorkbench','1');" : ''}
       ${tracksConversation ? `
-      const previous=select?{id:selection.id,linked:true}:state.conversationView?.conversation;
+      const previous=select?{id:selection.id,linked:selection.linked!==false}:state.conversationView?.conversation;
       state.conversationView={id:viewId,conversation:validId(previous?.id)?previous:${conversationView === 'new' ? '{id:viewId,create:true}' : 'undefined'}};
       const target=state.conversationView.conversation;
       if(target){
@@ -155,7 +156,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
         if(!editCommands||document.activeElement!==frame&&!contextMenu||!['paste','copy','cut','selectAll','undo','redo'].includes(command))return;
         event.preventDefault();postHost({type:'workflow-host',editCommand:command,...(contextMenu?{restoreFocus:true}:{}),...(command==='paste'&&event.detail?.clipboard?{clipboardData:event.detail.clipboard}:{})});contextMenu=false;
       });
-      frame.addEventListener('load',()=>{markdownMenu=undefined;supportsStoreUpdate=false;supportsStoreProgress=false;dragSurface=undefined;reserveUpgradeSpace=0;legacyStoreUpdate.hidden=true;document.body.removeAttribute('data-store-upgrade-docked');clearTimeout(storeUpdateTimer);storeUpdateTimer=setTimeout(drawLegacyStoreUpdate,300);${loadingLabel ? "document.getElementById('workflow-opening').hidden=true;frame.inert=false;" : ''}if(windowChrome?.active)clearDragRegions();editCommands=false;contextMenu=false;clipboardImageRequestId=undefined;const paths=localFilePaths()?1:0;vscode.postMessage({type:'workflow-drop-target',version:1});postHost({type:'workflow-host',theme,windowChrome,projectDetails,projectAppearance,storeUpdateProtocol:1,locale:${literal(locale)},keyboardVersion:1,traceVersion:1,clipboardVersion:1,${features?.contextMenuId ? 'markdownMenuVersion:1,' : ''}nativePasteVersion:isNative()?1:0,clipboardImageVersion:isNative()?1:0,resourceVersion:1,${platform ? 'serverProjectVersion:1,' : ''}${projectSetup ? 'projectSetupVersion:1,' : ''}${features?.showScheduledRun ? `showScheduledRun:${literal(features.showScheduledRun)},` : ''}${features?.attachmentPreview ? 'attachmentPreviewVersion:1,' : ''}recoveryVersion:1,dropVersion:paths,pathPickerVersion:paths,pathOpenVersion:1,pathCheckVersion:1,attachmentOpenVersion:paths,localFilePathsVersion:paths,browserOpenVersion:1,downloadVersion:${nativeDownload ? 1 : 0},userSettingsVersion:1,fileIconsVersion:1,entryWindowVersion:1});vscode.postMessage({type:'workflow-frame-ready'});});
+      frame.addEventListener('load',()=>{markdownMenu=undefined;supportsStoreUpdate=false;supportsStoreProgress=false;dragSurface=undefined;reserveUpgradeSpace=0;legacyStoreUpdate.hidden=true;document.body.removeAttribute('data-store-upgrade-docked');clearTimeout(storeUpdateTimer);storeUpdateTimer=setTimeout(drawLegacyStoreUpdate,300);${loadingLabel ? "document.getElementById('workflow-opening').hidden=true;frame.inert=false;" : ''}if(windowChrome?.active&&windowChrome?.toolsOnly!==true)clearDragRegions();editCommands=false;contextMenu=false;clipboardImageRequestId=undefined;const paths=localFilePaths()?1:0;vscode.postMessage({type:'workflow-drop-target',version:1});postHost({type:'workflow-host',theme,windowChrome,projectDetails,projectAppearance,storeUpdateProtocol:1,locale:${literal(locale)},keyboardVersion:1,traceVersion:1,clipboardVersion:1,${features?.contextMenuId ? 'markdownMenuVersion:1,' : ''}nativePasteVersion:isNative()?1:0,clipboardImageVersion:isNative()?1:0,resourceVersion:1,${platform ? 'serverProjectVersion:1,' : ''}${projectSetup ? 'projectSetupVersion:1,' : ''}${features?.showScheduledRun ? `showScheduledRun:${literal(features.showScheduledRun)},` : ''}${features?.attachmentPreview ? 'attachmentPreviewVersion:1,' : ''}recoveryVersion:1,dropVersion:paths,pathPickerVersion:paths,pathOpenVersion:1,pathCheckVersion:1,attachmentOpenVersion:paths,localFilePathsVersion:paths,browserOpenVersion:1,downloadVersion:${nativeDownload ? 1 : 0},userSettingsVersion:1,fileIconsVersion:1,entryWindowVersion:1});vscode.postMessage({type:'workflow-frame-ready'});});
       addEventListener('message',event=>{
         if(event.source===frame.contentWindow){
           if(event.origin!==origin)return;
@@ -193,7 +194,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
             const linked=state.conversationView.conversation?.linked===true&&state.conversationView.conversation.id===message.id;
             state.conversationView.conversation={id:message.id,create:message.create,...(linked?{linked:true}:{})};vscode.setState(state);
           }` : ''}
-          if(message?.type==='workflow-window-drag'&&message.version===1&&windowChrome?.active===true){
+          if(message?.type==='workflow-window-drag'&&message.version===1&&windowChrome?.active===true&&windowChrome?.toolsOnly!==true){
             const {width,height,regions}=message;
             const validSize=[width,height].every(n=>Number.isFinite(n)&&n>0&&n<=32768);
             const validRegions=Array.isArray(regions)&&regions.length<=128&&regions.every(region=>
@@ -277,7 +278,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
         if(event.data.storeUpdate){storeUpdate=event.data.storeUpdate;clearTimeout(storeUpdateTimer);if(storeUpdate.phase)drawLegacyStoreUpdate();else storeUpdateTimer=setTimeout(drawLegacyStoreUpdate,300);}
         if(event.data.projectAppearance)projectAppearance=event.data.projectAppearance;
         if(event.data.theme==='dark'||event.data.theme==='light')theme=event.data.theme;
-        if(event.data.windowChrome){windowChrome=event.data.windowChrome;if(!windowChrome.active){dragSurface=undefined;lastMenuWidth=undefined;clearDragRegions();}drawLegacyStoreUpdate();}
+        if(event.data.windowChrome){windowChrome=event.data.windowChrome;if(!windowChrome.active||windowChrome.toolsOnly===true){dragSurface=undefined;lastMenuWidth=undefined;if(windowChrome.toolsOnly!==true)clearDragRegions();}drawLegacyStoreUpdate();}
         postHost(event.data);
       });
       frame.src=address.href;

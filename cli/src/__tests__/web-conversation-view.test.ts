@@ -453,7 +453,7 @@ it('renders current reference labels while preserving raw history, code, links a
 });
 
 it.each([false, true])('does not flash an ownership warning when leaving a populated conversation (readOnly=%s)', async readOnly => {
-  const f = await fixture();
+  const f = await fixture(readOnly ? '?studioConversation=previous' : '');
   const original: ConversationSession = { ...session('previous'), messages: [{ id: 'reply', role: 'assistant', content: 'Previous answer', status: 'success' }] };
   const blank = session('blank'), notice = document.querySelector<HTMLElement>('.conversation-access')!;
   f.receive([original, blank], original.id, { readOnly, reason: readOnly ? 'opened' : undefined });
@@ -477,7 +477,7 @@ it.each([false, true])('does not flash an ownership warning when leaving a popul
 });
 
 it('creates a distinct conversation when the current and historical blanks belong to another window', async () => {
-  const f = await fixture();
+  const f = await fixture('?studioConversation=occupied');
   const occupied = session('occupied'), other = session('other-blank');
   f.receive([occupied, other], occupied.id, { readOnly: true, reason: 'opened' });
   document.querySelector<HTMLButtonElement>('#new')!.click();
@@ -493,7 +493,7 @@ it('creates a distinct conversation when the current and historical blanks belon
 });
 
 it.each([['en', 'Continue in this window'], ['zh-CN', '在此窗口继续']])('offers takeover only for a transferable writer (%s)', async (language, label) => {
-  const f = await fixture(`?projectLocale=${language}`), entry = session('topic');
+  const f = await fixture(`?projectLocale=${language}&studioConversation=topic`), entry = session('topic');
   const button = document.querySelector<HTMLButtonElement>('.conversation-access button')!;
   f.receive([entry], entry.id, { readOnly: true, reason: 'opened' });
   expect(button.hidden).toBe(true);
@@ -535,7 +535,7 @@ it('keeps a deferred draft locally without repeatedly trying to write it', async
 });
 
 it('shows changes to a saved draft before a clean read-only window takes over', async () => {
-  const f = await fixture(), entry = session('topic');
+  const f = await fixture('?studioConversation=topic'), entry = session('topic');
   const readOnly = { readOnly: true, reason: 'opened' } as const;
   f.receive([entry], entry.id, readOnly);
   const changed = { ...entry, draft: { text: 'Saved in the editing window', attachments: [] } };
@@ -543,6 +543,50 @@ it('shows changes to a saved draft before a clean read-only window takes over', 
   expect(f.input.value).toBe(changed.draft.text);
   f.receive([changed], entry.id, { readOnly: false });
   expect(f.input.disabled).toBe(false); expect(f.input.value).toBe(changed.draft.text);
+});
+
+it('starts a new conversation on implicit opens when occupied, while direct selection keeps the occupied conversation', async () => {
+  const f = await fixture();
+  const occupied: ConversationSession = { ...session('occupied'), messages: [{ id: 'reply', role: 'assistant', content: 'Busy elsewhere', status: 'success' }] };
+  const notice = document.querySelector<HTMLElement>('.conversation-access')!;
+  f.receive([occupied], occupied.id, { readOnly: true, reason: 'opened', canTakeOver: true });
+  const freshRequest = f.requests().at(-1), freshId = freshRequest.id as string;
+  expect(freshId).toMatch(/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i);
+  expect(freshId).not.toBe(occupied.id);
+  expect(freshRequest.updates).toContainEqual({ id: freshId, create: true, draft: { text: '', attachments: [] } });
+  expect(notice.hidden).toBe(true);
+  expect(document.querySelector('#transcript-content')!.textContent).not.toContain('Busy elsewhere');
+  f.emit({ type: 'navigated', requestId: freshRequest.requestId, activeId: freshId });
+  f.receive([occupied, session(freshId)], freshId, { readOnly: false });
+  expect(notice.hidden).toBe(true);
+  expect(f.input.disabled).toBe(false);
+
+  // Directly clicking the occupied conversation in the list opens it with the ownership notice.
+  document.querySelector<HTMLButtonElement>('[data-session-id="occupied"]')!.click();
+  const directRequest = f.requests().at(-1);
+  expect(directRequest.id).toBe(occupied.id);
+  f.emit({ type: 'navigated', requestId: directRequest.requestId, activeId: occupied.id });
+  f.receive([occupied, session(freshId)], occupied.id, { readOnly: true, reason: 'opened', canTakeOver: true });
+  expect(f.requests()).toHaveLength(2);
+  expect(notice.hidden).toBe(false);
+  expect(document.querySelector('#transcript-content')!.textContent).toContain('Busy elsewhere');
+});
+
+it('switches to a fresh conversation if an occupied SSE snapshot arrives before navigated completes on an implicit open', async () => {
+  const f = await fixture(`?projectView=${viewId}&conversationId=occupied`);
+  const occupied = session('occupied'), other = session('other');
+  const notice = document.querySelector<HTMLElement>('.conversation-access')!;
+  f.receive([other, occupied], other.id, { readOnly: false });
+  const navRequest = f.requests().at(-1);
+  expect(navRequest.id).toBe(occupied.id);
+  // Server pushes occupied state before the HTTP navigated ack arrives.
+  f.receive([other, occupied], occupied.id, { readOnly: true, reason: 'opened', canTakeOver: true });
+  expect(notice.hidden).toBe(true);
+  f.emit({ type: 'navigated', requestId: navRequest.requestId, activeId: occupied.id });
+  const freshRequest = f.requests().at(-1), freshId = freshRequest.id as string;
+  expect(freshId).toMatch(/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i);
+  expect(freshId).not.toBe(occupied.id);
+  expect(notice.hidden).toBe(true);
 });
 
 it('restores a compact file reference but saves and submits its complete path after editing surrounding text', async () => {

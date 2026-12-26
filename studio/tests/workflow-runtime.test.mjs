@@ -535,6 +535,13 @@ test('the project frame retains the latest native chrome reservation across ifra
   listeners.get('message')({ source: frame.contentWindow, origin: 'http://127.0.0.1:3000', data: { type: 'workflow-host', windowChrome: initial } });
   frameListeners.get('load')();
   assert.deepEqual(JSON.parse(JSON.stringify(messages.at(-1).windowChrome)), next);
+  // Launchpad toolsOnly chrome forwards right inset without claiming native drag regions.
+  const toolsOnly = { active: true, height: 52, left: 0, right: 36, revision: 3, toolsOnly: true };
+  listeners.get('message')({ data: { type: 'workflow-host', windowChrome: toolsOnly } });
+  assert.deepEqual(JSON.parse(JSON.stringify(messages.at(-1).windowChrome)), toolsOnly);
+  const beforeToolsDrag = native.length;
+  listeners.get('message')(event);
+  assert.equal(native.length, beforeToolsDrag);
 });
 
 for (const language of ['en', 'zh-cn']) {

@@ -74,6 +74,9 @@ test('a new project link overrides the retained tab without creating a second co
   const restored = fixture('agent', linked.state(), 'restore', selection);
   assert.equal(restored.url.searchParams.get('conversationId'), local);
   assert.equal(restored.url.searchParams.has('studioConversation'), false);
+  const implicit = fixture('agent', undefined, 'restore', { id: selection.id, revision: 'eeeeeeee-1234-1234-1234-123456789abc', linked: false });
+  assert.equal(implicit.url.searchParams.get('conversationId'), selection.id);
+  assert.equal(implicit.url.searchParams.has('studioConversation'), false);
 });
 
 test('each Studio tab forwards its own open requests, host replies and editing without split routing', () => {

@@ -1,5 +1,6 @@
 /* The native host draws the controls. This slot gives them a home in the project's own header. */
-#app[data-studio-window-chrome] > .toolbar {
+#app[data-studio-window-chrome] > .toolbar,
+#app[data-studio-toolbar-inset] > .toolbar {
   min-height: var(--studio-window-chrome-height);
   height: var(--studio-window-chrome-height);
   align-items: center;
@@ -7,7 +8,8 @@
   padding-bottom: 0;
   padding-right: calc(16px + var(--studio-window-chrome-right));
 }
-#app[data-studio-window-chrome] > .toolbar .icon-button > .codicon {
+#app[data-studio-window-chrome] > .toolbar .icon-button > .codicon,
+#app[data-studio-toolbar-inset] > .toolbar .icon-button > .codicon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -29,6 +31,11 @@
 #app[data-studio-window-chrome] > .project-menu > .studio-window-controls-slot {
   flex-basis: var(--studio-window-rail-height, var(--studio-window-chrome-height));
   width: 100%;
+}
+#app[data-studio-window-chrome] > .project-menu > .studio-window-footer-slot {
+  flex: 0 0 var(--studio-window-footer-height, 0px);
+  width: 100%;
+  margin-top: auto;
 }
 #app[data-studio-window-chrome] > .project-menu > .menu-heading { border-top: 1px solid var(--border); }
 #app[data-studio-window-chrome] > .toolbar { border-bottom: 1px solid var(--border); }
@@ -72,7 +79,11 @@
 }
 
 @media (max-width: 480px) {
-  #app[data-studio-window-chrome] > .toolbar { height: auto; flex-wrap: wrap; row-gap: 0; }
-  #app[data-studio-window-chrome] > .toolbar > .project-title { flex-basis: 100%; flex-wrap: wrap; }
-  #app[data-studio-window-chrome] > .toolbar > .toolbar-actions { margin-left: auto; }
+  #app[data-studio-window-chrome] > .toolbar,
+  #app[data-studio-toolbar-inset] > .toolbar { height: auto; flex-wrap: wrap; row-gap: 0; }
+  #app[data-studio-toolbar-inset] > .toolbar { padding-right: calc(8px + var(--studio-window-chrome-right)); }
+  #app[data-studio-window-chrome] > .toolbar > .project-title,
+  #app[data-studio-toolbar-inset] > .toolbar > .project-title { flex-basis: 100%; flex-wrap: wrap; }
+  #app[data-studio-window-chrome] > .toolbar > .toolbar-actions,
+  #app[data-studio-toolbar-inset] > .toolbar > .toolbar-actions { margin-left: auto; }
 }

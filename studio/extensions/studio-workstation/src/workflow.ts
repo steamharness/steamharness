@@ -243,7 +243,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     const listener = panel.onDidDispose(clear);
     return ready.finally(() => { listener.dispose(); clear(); });
   };
-  const createWorkspace = async (project: Project, restored?: vscode.WebviewPanel, sidebar?: vscode.WebviewView, viewColumn = vscode.ViewColumn.Active, signal?: AbortSignal, toolTab = false, conversationView?: 'new' | 'restore', conversationId?: string, previous?: Promise<void>, chatPreview?: BotChatPreview): Promise<AssistantConversation> => {
+  const createWorkspace = async (project: Project, restored?: vscode.WebviewPanel, sidebar?: vscode.WebviewView, viewColumn = vscode.ViewColumn.Active, signal?: AbortSignal, toolTab = false, conversationView?: 'new' | 'restore', conversationId?: string, previous?: Promise<void>, chatPreview?: BotChatPreview, explicitConversation = true): Promise<AssistantConversation> => {
     signal?.throwIfAborted();
     if (!projectAvailable(project)) { restored?.dispose(); throw new Error('Workflow workspace is unavailable.'); }
     const panel = sidebar ?? restored ?? createProjectPanel(project, viewColumn, toolTab);
@@ -642,7 +642,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         if (account.platform && message?.type === 'workflow-account' && message.version === 1) { account.open(); }
         else if (!clipboardBinding.receive(message) && !resourceBinding.receive(message) && !pickerBinding.receive(message) && !pathOpenBinding.receive(message) && !browserOpenBinding.receive(message) && !downloadBinding.receive(message) && !fileIconsBinding.receive(message)) { traceBinding.receive(message); }
       }));
-      let selection = conversationId ? { id: conversationId, revision: globalThis.crypto.randomUUID() } : undefined;
+      let selection = conversationId ? { id: conversationId, revision: globalThis.crypto.randomUUID(), ...(explicitConversation === false ? { linked: false } : {}) } : undefined;
       let frameLoaded = false, botPanelPending: BotManagementPanel | undefined;
       const openBotPanel = (target: BotManagementPanel) => {
         if (closed || project.projectType !== 'bot' || launcher.previewWeb || vscode.env.remoteName) return;
@@ -674,7 +674,10 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const renderFrame = () => {
         previousAppearance = readAppearance();
         frameLoaded = false;
-        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, panel), conversationView, false, account.platform, !launcher.previewWeb, selection, { contextMenuId: webviewContextMenuId(context, panel), botChats, workflowWorkbench, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel });
+        const initialChrome = sidebar?.viewType.startsWith('studio.launchpad')
+          ? { active: true, height: 52, left: 0, right: 36, revision: 0, toolsOnly: true }
+          : chromeFor(project.uri, panel);
+        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, initialChrome, conversationView, false, account.platform, !launcher.previewWeb, selection, { contextMenuId: webviewContextMenuId(context, panel), botChats, workflowWorkbench, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel });
       };
       const openConversation = (id: string) => {
         if (closed || project.projectType !== 'bot' || !projectConversationId(id)) return;
@@ -863,11 +866,11 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   };
   const assistant = new AssistantViewProvider(context, launcher, output,
     (project, view, signal) => createWorkspace(project, undefined, view, undefined, signal, false, 'restore'), true, context.subscriptions, false);
-  const mountBot = async (project: Project, view: vscode.WebviewView, signal: AbortSignal, conversationId?: string, create = false, chatPreview?: BotChatPreview) => {
+  const mountBot = async (project: Project, view: vscode.WebviewView, signal: AbortSignal, conversationId?: string, create = false, chatPreview?: BotChatPreview, explicitConversation = true) => {
     sidebarProjects.add(project);
     updateEntry();
     try {
-      const running = await createWorkspace(project, undefined, view, undefined, signal, false, create ? 'new' : project.projectType === 'bot' ? 'restore' : undefined, conversationId, undefined, chatPreview);
+      const running = await createWorkspace(project, undefined, view, undefined, signal, false, create ? 'new' : project.projectType === 'bot' ? 'restore' : undefined, conversationId, undefined, chatPreview, explicitConversation);
       void running.closed.then(() => { sidebarProjects.delete(project); updateEntry(); });
       return running;
     } catch (error) {

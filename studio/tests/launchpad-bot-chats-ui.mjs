@@ -141,17 +141,18 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       if(providedViewType==='studio.launchpadKanban'){
         return {setContextKeyService(){},onFatalError:Event.None,onDidDispose:Event.None,onMessage:emitter.event,
           mountTo(surface){const input=JSON.parse(this.state);uri=input.uri+'#'+input.entryId;events.push(['boardMount',uri,input.conversationId]);
-            boardPages.set(uri,{request:input.request,surface});surface.dataset.board=uri;
+            boardPages.set(uri,{request:input.request,surface,chrome:[]});surface.dataset.board=uri;
             queueMicrotask(()=>emitter.fire({message:{type:'workflow-frame-ready'}}));},
-          postMessage(){throw Error('Unexpected history request to a board');},
+          postMessage(msg){if(msg?.windowChrome){boardPages.get(uri)?.chrome.push(msg.windowChrome);return;}throw Error('Unexpected history request to a board');},
           dispose(){emitter.dispose();boardPages.delete(uri);}};
       }
       if(providedViewType==='studio.launchpadProjectRuns'){
         const report=flushed=>emitter.fire({message:{type:'workflow-workbench',id,flushed,busy:uri===window.busyProjectRuns}});
         return {setContextKeyService(){},onFatalError:Event.None,onDidDispose:Event.None,onMessage:emitter.event,
           mountTo(surface){const input=JSON.parse(this.state);uri=input.uri;events.push(['workflowMount',uri,input.entryId,input.conversationId]);
-            workflowPages.set(uri,{request:input.request,surface,ready:report,select:run=>{id=run.id;report();}});if(uri!==window.delayProjectRuns)queueMicrotask(()=>report());},
-          postMessage({workflowRun:r}){events.push(['run',r.action,r.id,r.pinned]);if(r.action==='open')id=r.id;
+            workflowPages.set(uri,{request:input.request,surface,chrome:[],ready:report,select:run=>{id=run.id;report();}});if(uri!==window.delayProjectRuns)queueMicrotask(()=>report());},
+          postMessage(msg){if(msg?.windowChrome){workflowPages.get(uri)?.chrome.push(msg.windowChrome);return;}
+            const r=msg.workflowRun;events.push(['run',r.action,r.id,r.pinned]);if(r.action==='open')id=r.id;
             if(r.action==='new')id=undefined;
             if(r.action==='pin')workflows.flatMap(g=>g.sessions).find(run=>run.id===r.id).pinnedAt=r.pinned?Date.now():0;
             queueMicrotask(()=>report(r.requestId));},
@@ -159,11 +160,19 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       }
       return {setContextKeyService(){}, onFatalError:Event.None,onDidDispose:Event.None,onMessage:emitter.event,
         mountTo(surface){ const input=JSON.parse(this.state);events.push(['mount',input.uri,!!input.create,input.conversationId]);id=input.conversationId||crypto.randomUUID();
+          if(input.explicitConversation===false && window.occupiedChats?.has(id)) id=crypto.randomUUID();
           uri=input.uri;surface.dataset.uri=uri;
           const ready=()=>emitter.fire({message:{type:'workflow-bot-chat',id,busy:uri===window.busyBot}});
-          pages.set(uri,{ready, request:input.request,surface});
+          pages.set(uri,{ready, request:input.request,surface,chrome:[],explicitConversation:input.explicitConversation,avoidOccupied:0,get id(){return id;}});
           if(uri!==window.delayPage)queueMicrotask(ready); },
-        postMessage({botChat:b}){events.push([b.action,b.id,b.pinned]);if(b.action==='open')id=b.id;
+        postMessage(msg){if(msg?.windowChrome){pages.get(uri)?.chrome.push(msg.windowChrome);return;}
+          const b=msg.botChat;
+          if(b.action==='avoid-occupied'){
+            const entry=pages.get(uri);if(entry)entry.avoidOccupied++;
+            if(window.occupiedChats?.has(id)){id=crypto.randomUUID();queueMicrotask(()=>emitter.fire({message:{type:'workflow-bot-chat',id,busy:uri===window.busyBot}}));}
+            return;
+          }
+          events.push([b.action,b.id,b.pinned]);if(b.action==='open')id=b.id;
           if(b.action==='flush' && uri===window.unsaved){
             window.finishSave=()=>emitter.fire({message:{type:'workflow-bot-chat',id,flushed:b.requestId}});return;
           }
@@ -1022,12 +1031,22 @@ try {
     await page.evaluate(() => { window.original = pages.get('file:///release'); original.surface.dataset.draft='pending draft'; });
     assert.equal(await page.evaluate(() => previewChat('not-a-page')), undefined);
     assert.equal(await page.locator('.lp-chat-editors').count(), 0, 'no editor surface until a foreground preview request');
-    const toolsToggle = page.locator('.lp-titlebar .lp-chat-tools-toggle');
+    assert.equal(await page.locator('.lp-titlebar .lp-chat-tools-toggle').count(), 0, 'top titlebar must not render tools toggle');
+    const toolsToggle = botPanel.locator('.lp-chat-body > .lp-chat-tools-dock .lp-chat-tools-toggle');
     await toolsToggle.waitFor();
     assert.equal(await toolsToggle.getAttribute('aria-expanded'), 'false');
+    const closedToggleBox = await toolsToggle.boundingBox();
+    assert.deepEqual(await page.evaluate(() => original.chrome.at(-1)), { active: true, height: 52, left: 0, right: 36, toolsOnly: true });
     await toolsToggle.click();
-    assert.equal(await toolsToggle.getAttribute('aria-expanded'), 'true');
+    await toolsToggle.waitFor({ state: 'hidden' });
     const toolsPane = botPanel.locator('.lp-chat-tools:visible');
+    const toolsClose = toolsPane.locator('.lp-tools-close');
+    await toolsClose.waitFor();
+    assert.equal(await toolsClose.getAttribute('aria-expanded'), 'true');
+    const openCloseBox = await toolsClose.boundingBox();
+    assert.ok(Math.abs(openCloseBox.x - closedToggleBox.x) <= 2 && Math.abs(openCloseBox.y - closedToggleBox.y) <= 2,
+      JSON.stringify({ closedToggleBox, openCloseBox }));
+    assert.deepEqual(await page.evaluate(() => original.chrome.at(-1)), { active: false, height: 52, left: 0, right: 0, toolsOnly: true });
     await toolsPane.locator('.lp-tools-home:visible').waitFor();
     assert.equal(await toolsPane.locator('.lp-tools-home h2').textContent(), lang === 'zh-cn' ? '打开工具' : 'Open Tools');
     assert.deepEqual(await toolsPane.locator('.lp-tools-card').evaluateAll(cards => cards.map(c => c.dataset.tool)), ['editor', 'settings', 'browser']);
@@ -1044,15 +1063,18 @@ try {
     assert.equal(await filesToggle.getAttribute('aria-pressed'), 'false');
     assert.equal(await toolsPane.locator('.lp-tools-files-pane').isVisible(), false);
     await toolsPane.locator('.lp-tools-empty:visible').waitFor();
-    // Closing the empty Editor tab hides the tools pane.
+    // Closing the empty Editor tab hides the tools pane and restores the Steam-style toggle button.
     await toolsPane.locator('.lp-tools-tab[data-tool=editor] .lp-tools-tab-close').click();
     await toolsPane.waitFor({ state: 'hidden' });
+    await toolsToggle.waitFor();
     assert.equal(await toolsToggle.getAttribute('aria-expanded'), 'false');
+    assert.deepEqual(await page.evaluate(() => original.chrome.at(-1)), { active: true, height: 52, left: 0, right: 36, toolsOnly: true });
 
     assert.equal(await page.evaluate(() => previewChat(original.request)), 2);
     const tools = page.locator('.lp-chat-editors:visible');
     await tools.waitFor();
-    assert.equal(await toolsToggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(await toolsToggle.isVisible(), false);
+    assert.equal(await toolsClose.getAttribute('aria-expanded'), 'true');
     assert.equal(await tools.getAttribute('aria-label'), lang === 'zh-cn' ? '对话预览' : 'Chat preview');
     assert.deepEqual(await page.evaluate(() => [previewParts[0].options.persist,previewParts[0].activeGroup.editors[0].options.selection]),
       [false,{startLineNumber:12,startColumn:3}]);
@@ -1077,13 +1099,16 @@ try {
     assert.ok(await page.evaluate(() => chatMenu.some(a => a.id === 'studio.launchpadTools.open.editor' && a.checked === true)));
     await toolsPane.locator('.lp-tools-close').click();
     await toolsPane.waitFor({ state: 'hidden' });
+    await toolsToggle.waitFor();
     assert.equal(await toolsToggle.getAttribute('aria-expanded'), 'false');
     await toolsToggle.click();
     await tools.waitFor();
+    assert.equal(await toolsToggle.isVisible(), false);
     assert.equal(await tools.getAttribute('data-tool'), 'editor');
     await selectRecord(variant('source'),'Compare the proposal');
     await pins.getByText('IM discussion',{exact:true}).click();
     assert.equal(await tools.count(),0);
+    await toolsToggle.waitFor();
     assert.equal(await toolsToggle.getAttribute('aria-expanded'), 'false');
     assert.equal(await page.evaluate(() => previewChat(original.request)),undefined,'parked pages cannot target the current Bot');
     assert.equal(await page.evaluate(() => previewChat(pages.get('file:///source').request,'browser')),4);
@@ -1107,7 +1132,8 @@ try {
     assert.equal(await page.evaluate(() => actions.filter(a => a[0] === 'mount').length), 2, 'reselecting the Bot keeps the native page');
     await selectRecord(variant('release'),'Review the proposal');
     await tools.waitFor();
-    assert.equal(await toolsToggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(await toolsToggle.isVisible(), false);
+    assert.equal(await toolsClose.getAttribute('aria-expanded'), 'true');
     assert.deepEqual(await page.evaluate(() => [previewParts[0].activeGroup.editors.length, previewParts[1].activeGroup.editors.length]), [1, 1]);
     assert.deepEqual(await page.evaluate(() => [pages.get('file:///release')===original,original.visible,original.surface.dataset.draft,original.surface.dataset.chunk]),
       [true,true,'pending draft','next']);
@@ -1132,7 +1158,9 @@ try {
     await page.evaluate(() => pinFromBot(runningId, false));
     await pins.getByText('Review the proposal', {exact:true}).waitFor({state:'detached'});
     await page.locator('.lp-titlebar .lp-chat-workspace').click();
-    assert.equal(await page.evaluate(() => actions.at(-1)[1]), 'file:///release');
+    assert.deepEqual(await page.evaluate(() => actions.at(-1)), ['workspace', 'file:///release', 'main', undefined]);
+    assert.equal(await page.evaluate(() => pages.get('file:///release').explicitConversation), false, 'implicit project opens avoid occupied conversations');
+    assert.equal(await page.evaluate(() => pages.get('file:///source').explicitConversation), true, 'direct conversation clicks preserve the clicked conversation');
     const path = page.locator('.lp-location');
     assert.ok(inventory.launchpadWorkbench.titlebarDetailNavigation);
     const back = path.locator('.lp-back-home');

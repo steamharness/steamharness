@@ -371,7 +371,7 @@ for (const language of process.env.STEAMHARNESS_UI_LANGUAGES?.split(',') ?? ['en
                   workbench.classList.remove('web', 'fullscreen'); workbench.classList.add('mac');
                   workbench.style.setProperty('--zoom-factor', String(scale));
                 }
-                const controls = [...dock.querySelectorAll('.studio-project-menu, .studio-project-name, .studio-mode-ide, .studio-mode-toggle, .studio-project-search')]
+                const controls = [...dock.querySelectorAll('.studio-project-menu, .studio-project-name, .studio-mode-ide, .studio-mode-toggle')]
                   .map(node => node.getBoundingClientRect()).filter(box => box.width && box.height);
                 const available = view.getBoundingClientRect().right;
                 checks.push({ scale, fits: controls.every((box, index) => box.left >= (index ? controls[index - 1].right : scale ? 70 / scale : 0) - 1 && box.right <= available),
@@ -756,7 +756,6 @@ export default executor;`);
       const toolbar = page.locator('.part.titlebar .titlebar-right .action-toolbar-container');
       const togglePanel = toolbar.locator('[role=button][class*="codicon-panel-layout-icon"]');
       const toggleRight = toolbar.locator('[role=button][class*="codicon-auxiliarybar-right-"]');
-      const search = page.locator('.studio-project-search');
       const title = dock.locator('.studio-project-label');
       const shot = name => page.screenshot({ path: path.join(proof, `${language}-project-${name}.png`) });
       const expectRail = async expanded => {
@@ -764,18 +763,17 @@ export default executor;`);
         const inSidebar = expanded && !(await dock.locator('.studio-mode-switcher.steam').count());
         const controls = page.locator(inSidebar ? '.studio-project-header > .studio-rail-slot' : '.studio-steam-window-chrome');
         await controls.locator('.studio-mode-switcher').waitFor();
-        await controls.locator('.studio-project-search').waitFor();
-        for (const button of [ide, steam, search, dock.locator('.studio-project-name')]) {
+        assert.equal(await page.locator('.studio-project-search').count(), 0);
+        for (const button of [ide, steam, dock.locator('.studio-project-name')]) {
           await button.click({ trial: true, timeout: 5000 });
         }
         if (inSidebar) {
           const activities = page.locator('.studio-project-header > .composite-bar-container');
-          const [modeBounds, searchBounds, activityBounds] = await Promise.all(
-            [controls.locator('.studio-mode-switcher'), search, activities].map(locator => locator.boundingBox()));
-          assert.ok(modeBounds && searchBounds && activityBounds);
-          assert.ok(modeBounds.y + modeBounds.height <= searchBounds.y);
-          assert.ok(searchBounds.y + searchBounds.height <= activityBounds.y,
-            'The switcher and search must leave the native activity bar unobstructed');
+          const [modeBounds, activityBounds] = await Promise.all(
+            [controls.locator('.studio-mode-switcher'), activities].map(locator => locator.boundingBox()));
+          assert.ok(modeBounds && activityBounds);
+          assert.ok(modeBounds.y + modeBounds.height <= activityBounds.y,
+            'The switcher must leave the native activity bar unobstructed');
           await activities.locator('.action-item[data-studio-label]:visible').first().click({ trial: true, timeout: 5000 });
         }
       };
@@ -805,14 +803,29 @@ export default executor;`);
       assert.ok(await dock.locator('.studio-project-avatar').evaluate(image => image.naturalWidth > 0));
       const profile = page.locator('.studio-project-account .studio-profile-item .action-label');
       const photo = profile.locator('img.accounts-avatar:visible');
-      const expectProfile = async (inSteam = false) => {
+      const expectProfile = async (inSteam = false, visibleInSteam = true) => {
+        if (inSteam) {
+          assert.equal(await page.locator('.studio-steam-tools-chrome .studio-project-account').count(), 0);
+          if (!visibleInSteam) {
+            await page.locator('.studio-steam-account-chrome').waitFor({ state: 'hidden', timeout: 5000 });
+            return null;
+          }
+          await page.locator('.studio-steam-account-chrome').waitFor({ state: 'visible', timeout: 5000 });
+          await profile.click({ trial: true, timeout: 5000 });
+          assert.equal(await profile.evaluate(node => !!node.closest('.studio-steam-account-chrome')), true);
+          assert.ok((await profile.innerText()).trim().length > 0);
+          const box = await profile.boundingBox();
+          const viewport = page.viewportSize();
+          assert.ok(box.x >= 0 && box.y + box.height <= viewport.height && box.y >= viewport.height - 56, JSON.stringify({ box, viewport }));
+          return box;
+        }
         await profile.click({ trial: true, timeout: 5000 });
         assert.equal(await page.locator('.studio-global-action').count(), 1);
         assert.equal(await page.locator('.studio-project-footer, .studio-footer-name').count(), 0);
         assert.equal(await profile.innerText(), '');
-        assert.equal(await profile.evaluate((node, parent) => !!node.closest(parent), inSteam ? '.studio-steam-tools-chrome' : '.titlebar-right'), true);
+        assert.equal(await profile.evaluate(node => !!node.closest('.titlebar-right')), true);
         const box = await profile.boundingBox();
-        const control = await (inSteam ? toggleTools : toggleRight).boundingBox();
+        const control = await toggleRight.boundingBox();
         assert.ok(box.y >= 0 && box.y + box.height <= 52 && box.x + box.width <= page.viewportSize().width && box.width >= 28, JSON.stringify(box));
         assert.ok(box.x >= control.x + control.width && Math.abs(box.y + box.height / 2 - control.y - control.height / 2) < 2, JSON.stringify({ box, control }));
         return box;
@@ -1098,9 +1111,6 @@ export default executor;`);
       assert.equal(await strips.locator('.tab.dirty').count(), 1);
       check(`${language}: split, More and Close Group stay within editor columns; the two layout toggles work independently`);
       await page.locator('.studio-title-tabs .tab.active').waitFor();
-      await search.click();
-      await page.locator('.quick-input-widget input').first().waitFor();
-      await page.keyboard.press('Escape');
       await dock.locator('.studio-sidebar-toggle').click();
       await expectRail(false);
       await expectProfile();
@@ -1143,9 +1153,10 @@ export default executor;`);
       }
       await frame.locator('#hide-menu').click();
       await expectRail(false);
-      await expectProfile(true);
+      await expectProfile(true, false);
       await frame.locator('#menu-toggle').click();
       await expectRail(true);
+      await expectProfile(true, true);
       await command('studio.internalOpenSteamTool', 'editor');
       await page.locator('.studio-steam-tab.active[data-tab=editor]').waitFor();
       const files = page.locator('.studio-steam-toggle-files');
@@ -1500,10 +1511,10 @@ export default executor;`);
     const trailingControl = await toggleTools.evaluate(toggle => {
       const rect = toggle.getBoundingClientRect();
       const avatar = toggle.parentElement.querySelector('.studio-project-account');
-      const siblings = [...toggle.parentElement.children].filter(element => element !== toggle && element !== avatar && !element.classList.contains('window-controls-container'));
-      return avatar?.getBoundingClientRect().left >= rect.right && siblings.every(element => !element.getBoundingClientRect().width || element.getBoundingClientRect().right <= rect.left + 1);
+      const siblings = [...toggle.parentElement.children].filter(element => element !== toggle && !element.classList.contains('window-controls-container'));
+      return !avatar && siblings.every(element => !element.getBoundingClientRect().width || element.getBoundingClientRect().right <= rect.left + 1);
     });
-    assert.equal(trailingControl, true, 'Tool visibility control must follow tool actions and precede the account');
+    assert.equal(trailingControl, true, 'Tool visibility control must follow tool actions and omit the top-right account');
     assert.equal(await page.locator('.titlebar-right .action-toolbar-container :is(.codicon-close, .codicon-split-editor, .codicon-split-editor-vertical)').count(), 0);
     check(`${language}: Steam keeps only the trailing tools visibility control and removes other layout and runtime editor actions`);
     const geometry = await page.locator('.part.editor:not(.studio-steam-editors)').boundingBox(), toolsGeometry = await page.locator('.part.auxiliarybar').boundingBox();

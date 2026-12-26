@@ -85,25 +85,36 @@ test('release chrome displays project identity and filters authoring tools', asy
     for (const child of children) node.append(child); return node;
   };
   dom.window.ResizeObserver = class { observe() {} disconnect() {} };
+  const registered = new Map();
   const common = { Disposable, DisposableStore, Emitter, $: element, append: (parent, child) => parent.appendChild(child), clearNode: node => node.replaceChildren(),
     icon: name => element(`span.codicon.codicon-${name}`, { 'aria-hidden': 'true' }), studioBotIcon: 'steamharness-bot',
     addDisposableListener: event, getWindow: () => dom.window, toDisposable: dispose => ({ dispose }),
-    CommandsRegistry: { registerCommand: event }, getDefaultHoverDelegate: () => ({}), onDidChangeFullscreen: event, onDidChangeZoomLevel: event,
-    studioLocaleStrings: { sidebar: 'Toggle Side Bar', filesCommands: 'Files and Commands' }, Parts: { AUXILIARYBAR_PART: 'tools' } };
+    CommandsRegistry: { registerCommand: (id, fn) => { registered.set(id, fn); return { dispose() { registered.delete(id); } }; } }, getDefaultHoverDelegate: () => ({}), onDidChangeFullscreen: event, onDidChangeZoomLevel: event,
+    studioLocaleStrings: { sidebar: 'Toggle Side Bar' }, Parts: { AUXILIARYBAR_PART: 'tools' }, StudioStartInput: class {} };
   const module = { exports: {} }, service = () => {};
   runInNewContext(code, { module, exports: module.exports, require: () => new Proxy(common, { get: (value, key) => key in value ? value[key] : service }) });
   const native = module.exports;
   const layout = { mainContainer: document.querySelector('.monaco-workbench'), isVisible: () => false, getContainer: () => undefined,
     onDidChangePartVisibility: event, onDidChangePanelPosition: event, onDidChangePanelAlignment: event, onDidLayoutMainContainer: event };
   const commands = { executeCommand: async () => {} }, notifications = { error: error => { throw error; } }, hover = { setupManagedHover: () => ({ update() {}, dispose() {} }) };
-  const caption = new native.StudioModeSwitcher(document.querySelector('#left'), document.querySelector('#right'), commands, notifications, layout, hover,
-    { lookupKeybinding: () => undefined, onDidUpdateKeybindings: event });
+  const caption = new native.StudioModeSwitcher(document.querySelector('#left'), document.querySelector('#right'), commands, notifications, layout, hover);
   const tools = new native.StudioSteamTools(document.querySelector('#tools'), commands, notifications);
+  assert.equal(document.querySelector('.studio-project-search'), null, 'Files & Commands search bar must be removed');
+  assert.equal(caption.accountDock.hidden, true, 'Steam account dock stays hidden in IDE mode');
   const before = [...tools.element.querySelectorAll('[data-tool]')].map(node => node.dataset.tool);
   assert.ok(before.includes('editor')); assert.ok(before.includes('assistant'));
   assert.ok(tools.element.querySelector('[data-tool="assistant"] .codicon-steamharness-bot'));
-  native.studioModeState.state = { available: true, releaseOnly: true, project: { name: 'Demo <project>', avatarUrl: 'data:image/svg+xml;base64,PHN2Zy8+' }, labels: {} };
+  native.studioWindowChrome.projectUri = 'file:///release';
+  native.studioModeState.state = { available: true, releaseOnly: true, projectUri: 'file:///release', project: { name: 'Demo <project>', avatarUrl: 'data:image/svg+xml;base64,PHN2Zy8+' }, labels: {} };
   native.studioModeState.setMode(true, false);
+  assert.equal(caption.accountDock.hidden, true, 'Steam account dock stays hidden when the conversation list is collapsed');
+  registered.get('studio.internalProjectMenuWidth')({}, 'file:///release', 264);
+  await new Promise(resolve => dom.window.setTimeout(resolve, 10));
+  assert.equal(caption.accountDock.hidden, false);
+  assert.equal(caption.accountDock.style.height, '52px');
+  registered.get('studio.internalProjectMenuWidth')({}, 'file:///release', 0);
+  await new Promise(resolve => dom.window.setTimeout(resolve, 10));
+  assert.equal(caption.accountDock.hidden, true, 'Collapsing the conversation list hides the Steam account dock');
   // State updates are normally published by the extension through the registered command.
   native.studioModeState.state = { ...native.studioModeState.state };
   tools.render();
