@@ -16,6 +16,7 @@ export function hostedSidebarHtml(lang: string, title: string, preview: HostedSi
   if (route !== undefined) {
     if (!route.startsWith('/') || route.startsWith('//')) throw new Error('Invalid hosted application route');
     url.searchParams.set('studio-language', lang);
+    if (route === '/home') url.searchParams.set('studio-im', 'full');
     if (hostHistory) url.searchParams.set('studio-history', '1');
     if (projectLinks) url.searchParams.set('studio-project-links', '1');
     url.hash = route;

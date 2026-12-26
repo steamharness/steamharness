@@ -631,6 +631,15 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       }
     };
     root.addEventListener('keydown', dispatchQuickInputKey);
+    const auxiliaryWindows = { async open(options) {
+      window.actions.push(['auxiliaryWindow', options]);
+      const popup = window.open('about:blank', '_blank', 'popup,width=1100,height=760');
+      popup.vscodeWindowId = 42;
+      const unload = new Emitter();
+      popup.addEventListener('pagehide', () => unload.fire(), { once:true });
+      return { window: popup, container: popup.document.body, onUnload: unload.event,
+        dispose() { unload.dispose(); popup.close(); } };
+    } };
     const trust = {onDidChangeTrustedFolders:Event.None,onDidChangeTrust:Event.None};
     const controller = new StudioLaunchpad(notices,start,native,{userHome},{getRecentlyOpened:async()=>{
       window.projectReads.history++;
@@ -645,7 +654,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     },removeRecentlyOpened:async ([uri])=>{
       window.actions.push(['forget',uri.path]); recent.workspaces=recent.workspaces.filter(row=>(row.folderUri??row.workspace.configPath).path!==uri.path); historyChange.fire();
     }},layout,commands,dialogs,{error:e=>{if(window.builtinErrors && /built-in project release|内置项目的发行文件/.test(e.message)) window.builtinErrors.push(e.message); else throw e;}},opener,webviews,contextKeys,trust,files,storage,webviewViews,menus,hover,{writeText:async text=>window.actions.push(['copy',text])},
-    {profiles: [{ globalStorageHome: profileStorage.with({ scheme: 'vscode-userdata' }) }]}, noticeStorage, {}, undefined, quickInput, {createInstance:()=>({ready:Promise.resolve(),layout(){},dispose(){}})});
+    {profiles: [{ globalStorageHome: profileStorage.with({ scheme: 'vscode-userdata' }) }]}, noticeStorage, {}, undefined, quickInput, {createInstance:()=>({ready:Promise.resolve(),layout(){},dispose(){}})}, auxiliaryWindows);
     window.addSearchProject=()=>{
       window.testSearch=[{id:crypto.randomUUID(),title:zh?'开发计划':'Development plan',updatedAt:Date.now()-90000},
         {id:crypto.randomUUID(),title:zh?'每周报告':'Weekly report',updatedAt:Date.now()-300000}];

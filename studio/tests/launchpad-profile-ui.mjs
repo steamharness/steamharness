@@ -416,7 +416,7 @@ export async function checkProfileRowInteractions({ page, profile, t, hasAccount
   assert.equal(await row('Old request').locator('time').count(), 0, 'a notice without a timestamp does not acquire a fake one');
   assert.equal(await direct.getByRole('button').count(), 1);
   assert.equal(await summary.getByRole('button').count(), 1);
-  assert.deepEqual(capabilities.launchpadCollaboration, { inlineChat: true, search: ['users', 'groups', 'history', 'favorites'], scopedHistory: true, modalActions: true, resizableList: true, restoreLastChat: true, cachedStartup: true, reuseChatView: true, messageContextMenu: true, contactInfo: true, groupInfo: true, favoritePreview: true });
+  assert.deepEqual(capabilities.launchpadCollaboration, { inlineChat: true, imWindow: true, search: ['users', 'groups', 'history', 'favorites'], scopedHistory: true, modalActions: true, resizableList: true, restoreLastChat: true, cachedStartup: true, reuseChatView: true, messageContextMenu: true, contactInfo: true, groupInfo: true, favoritePreview: true });
   const back = page.locator('.lp-back-home');
   await direct.getByRole('button').click();
   await expectChat(profile, 'solo', t);
@@ -496,6 +496,23 @@ export async function checkProfileRowInteractions({ page, profile, t, hasAccount
   await error.getByRole('button', { name: t('Retry', '重试') }).click();
   const team = await expectChat(profile, 'group-team', t);
   await team.getByLabel('draft').fill('kept');
+  const popout = profile.getByRole('button', { name: t('Open IM in a new window', '在新窗口中打开 IM') });
+  const [navBox, buttonBox] = await Promise.all([profile.getByRole('tablist').boundingBox(), popout.boundingBox()]);
+  assert.ok(navBox.x + navBox.width <= buttonBox.x && Math.abs(navBox.y + navBox.height / 2 - buttonBox.y - buttonBox.height / 2) < 2);
+  const openIm = async () => {
+    const [im] = await Promise.all([page.waitForEvent('popup'), popout.click()]);
+    const full = im.frameLocator('.studio-chat-window iframe').frameLocator('#project-frame');
+    await full.getByText('/home', { exact: true }).waitFor({ timeout: 8000 });
+    assert.equal(await full.locator('main').evaluate(el => new URL(el.ownerDocument.URL).searchParams.get('studio-im')), 'full');
+    return im;
+  };
+  const im = await openIm();
+  assert.ok(await page.evaluate(() => window.actions.some(([id, options]) => id === 'auxiliaryWindow' && options.nativeTitlebar && options.studioChat)));
+  await popout.click();
+  assert.equal(await page.evaluate(() => window.actions.filter(([id]) => id === 'auxiliaryWindow').length), 1);
+  assert.ok(await page.evaluate(() => window.actions.some(([id, target]) => id === 'focus' && target === 42)));
+  await im.close();
+  assert.equal(await team.getByLabel('draft').inputValue(), 'kept');
   const add = panel.getByRole('button', { name: t('Add','添加'), exact: true });
   await add.press('Enter');
   const actionMenu = page.getByRole('menu', { name: t('Add','添加') });
@@ -561,7 +578,10 @@ export async function checkProfileRowInteractions({ page, profile, t, hasAccount
   assert.ok(await entry('Solo').evaluate(row => row === document.activeElement));
   await entry('Team').click();
   await expectChat(profile, 'group-team', t);
+  const reopened = await openIm();
+  const closed = reopened.waitForEvent('close');
   await page.evaluate(() => window.updateAccount({ scopeKey: 'b'.repeat(64) }));
+  await closed;
   await profile.locator('.lp-inline-chat-frame').first().waitFor({ state: 'detached' });
   assert.ok(await profile.locator('.lp-profile-rows').getByText('Team', { exact: true }).isHidden());
   await profile.locator('.lp-profile-placeholder').waitFor();

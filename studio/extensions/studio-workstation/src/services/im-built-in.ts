@@ -56,6 +56,7 @@ const settings = { pin: 'pinned', star: 'is_star', mute: 'mute', read: 'unread_c
 
 export function launchpadImTarget(owner: string, conversation: unknown, user: unknown, action: unknown, title: unknown, history?: unknown) {
   const windowTitle = typeof title === 'string' ? title.slice(0, 120) : undefined;
+  if (action === 'home') return { id: action, route: '/home', title: 'IM' };
   if (action === 'search-history') {
     const { keyword, scoped } = imRecord(history);
     const params = new URLSearchParams({ history: '1' });
