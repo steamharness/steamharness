@@ -214,7 +214,8 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       .filter(usesProjectIdentity).map(project=>[projectWindowKey(project),project])).values()];
     projectWindows.update(windows, activeProject());
     const target = currentProject();
-    const traceProjects = [...new Map([...provider.projects, ...sidebarProjects].map(project => [projectWindowKey(project), project])).values()];
+    const boards = [...externalProjects.values()].filter(project => project.projectType === 'kanban' && findWorkspace(project)?.running);
+    const traceProjects = [...new Map([...boards, ...provider.projects, ...sidebarProjects].map(project => [projectWindowKey(project), project])).values()];
     trace.update(traceProjects, target);
     toolInstances.update(traceProjects, target);
     updateRuntimeDependencyStatus?.();
@@ -707,7 +708,11 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
           return;
         }
         if (account.platform && message?.type === 'workflow-account' && message.version === 1) { account.open(); }
-        else if (!clipboardBinding.receive(message) && !resourceBinding.receive(message) && !pickerBinding.receive(message) && !pathOpenBinding.receive(message) && !browserOpenBinding.receive(message) && !downloadBinding.receive(message) && !fileIconsBinding.receive(message)) { traceBinding.receive(message); }
+        else if (!clipboardBinding.receive(message) && !resourceBinding.receive(message) && !pickerBinding.receive(message) && !pathOpenBinding.receive(message) && !browserOpenBinding.receive(message) && !downloadBinding.receive(message) && !fileIconsBinding.receive(message)) {
+          if (message?.type === 'workflow-trace' && (message.kind === 'entry' || message.kind === 'open') &&
+            (closed || !panel.visible || !projectAvailable(project))) return;
+          traceBinding.receive(message);
+        }
       }));
       let selection = conversationId ? { id: conversationId, revision: globalThis.crypto.randomUUID(), ...(toolTab && conversationView === 'restore' && {entry:true}), ...(explicitConversation === false ? { linked: false } : {}) } : undefined;
       let frameLoaded = false, botPanelPending: BotManagementPanel | undefined;
@@ -993,7 +998,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   };
   const toolInstances = new ToolInstances(context, (kind, subscriptions, restored, options) => {
     if (kind === 'trace') {
-      const instance = new TraceView(context, openProject, output, trace, subscriptions);
+      const instance = new TraceView(context, openProject, output, trace, subscriptions, options?.projectUri);
       return { update: (projects, preferred) => instance.update(projects, preferred), resolve: view => instance.resolve(view) };
     }
     if (kind === 'assistant') {

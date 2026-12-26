@@ -4,10 +4,31 @@ import type { TraceAgentAction } from './workflow-agent-types';
 
 interface Source {
   project: Project; token: number; ready: boolean; send?: (message: unknown) => void;
+  opened?: TraceTarget;
   readModelRequest?: (target: TraceModelRequestTarget) => Promise<unknown>;
   snapshot?: TraceSnapshot; runs: Map<string, TraceRun>; requested: Set<string>; failed: Set<string>; status: string; error?: string;
   pending: Map<string, string>; actionErrors: Map<string, string>;
 }
+
+function embeddedTrace(host: Project, snapshot?: TraceSnapshot, target?: TraceTarget): { snapshot: TraceSnapshot; opened: TraceTarget } | undefined {
+  if (!snapshot?.project || snapshot.project.id !== host.id || !target) return;
+  const entry = host.entries?.find(item => item.entryId === snapshot.project.entryId && item.type === snapshot.project.projectType);
+  if (!entry || entry.type === 'kanban') return;
+  const project = { id: host.id, entryId: entry.entryId, name: entry.name, projectType: entry.type };
+  const capturedAt = Date.now();
+  if (entry.type === 'workflow') {
+    if (typeof target.runId !== 'string' || !target.runId || target.runId !== snapshot.run?.id) return;
+    return { snapshot: { project, capturedAt, run: snapshot.run, selectedId: target.runId }, opened: { runId: target.runId } };
+  }
+  const session = snapshot.sessions?.[0];
+  if (!session || typeof session !== 'object' || snapshot.sessions?.length !== 1 || 'origin' in session && session.origin ||
+    !target.sessionId || !target.messageId || snapshot.activeId !== target.sessionId || session.id !== target.sessionId ||
+    !Array.isArray(session.messages) || !session.messages.some(item => item?.role === 'assistant' && item.id === target.messageId && item.runId === target.runId)) return;
+  const { id, title, messages } = session;
+  return { snapshot: { project, capturedAt, sessions: [{ id, title, messages }], activeId: id },
+    opened: { sessionId: id, messageId: target.messageId, runId: target.runId } };
+}
+
 export class TraceStore {
   private projects: Project[] = [];
   private get sources(): Map<string, Source> { return this.shared.sources; }
@@ -16,12 +37,14 @@ export class TraceStore {
   selection: TraceSelection = {};
   generation = 0;
   private reveal = 0;
+  private followed?: TraceTarget;
 
-  constructor(private readonly shared = { sources: new Map<string, Source>(), assistants: new Set<string>(), token: 0 }) {}
+  constructor(private readonly shared = { sources: new Map<string, Source>(), assistants: new Set<string>(), token: 0 },
+    private readonly owner?: string) {}
 
   /** Share live connections and cached runs while keeping each view's selection independent. */
-  fork(): TraceStore {
-    const store = new TraceStore(this.shared);
+  fork(owner?: string): TraceStore {
+    const store = new TraceStore(this.shared, owner);
     store.projects = this.projects;
     return store;
   }
@@ -29,7 +52,7 @@ export class TraceStore {
   update(projects: Project[], preferred?: Project): void {
     this.projects = projects.filter(project => !project.assistant && ['workflow', 'bot'].includes(project.projectType));
     for (const [uri, source] of this.sources) {
-      if (!source.project.assistant && !this.projects.some(project => projectWindowKey(project) === uri && project.id === source.project.id)) { this.sources.delete(uri); }
+      if (!source.project.assistant && !projects.some(project => projectWindowKey(project) === uri && project.id === source.project.id)) { this.sources.delete(uri); }
     }
     if (this.preferred !== (preferred && projectWindowKey(preferred))) {
       this.preferred = (preferred && projectWindowKey(preferred));
@@ -38,13 +61,38 @@ export class TraceStore {
     if (!this.availableProjects().some(project => projectWindowKey(project) === this.selection.projectUri)
       && this.selection.projectUri !== (this.projects[0] && projectWindowKey(this.projects[0]))) { this.select((this.projects[0] && projectWindowKey(this.projects[0]))); }
   }
-  availableProjects(): Project[] { return [...this.projects, ...[...this.assistants].flatMap(uri => this.sources.get(uri)?.project ?? [])]; }
+  availableProjects(): Project[] {
+    const selected = this.sources.get(this.selection.projectUri ?? '');
+    const embedded = selected?.project.projectType === 'kanban' && selected.snapshot ? [selected.project] : [];
+    return [...this.projects, ...[...this.assistants].flatMap(uri => this.sources.get(uri)?.project ?? []), ...embedded];
+  }
   select(uri?: string, target: TraceTarget = {}): void {
     this.selection = { projectUri: uri, ...target }; ++this.generation;
     const source = this.sources.get(uri ?? ''); if (source) { source.error = undefined; }
   }
   bind(project: Project, version: number | undefined, send: (message: unknown) => void, readModelRequest?: Source['readModelRequest']) {
     const token = ++this.shared.token;
+    const key = projectWindowKey(project);
+    if (project.projectType === 'kanban') {
+      // A board is a transport, not a live provider. Register only the clicked
+      // snapshot, keyed by the owning dock rather than the target's live entry.
+      let disposed = false;
+      return {
+        receive: (message: Record<string, any>): boolean => {
+          if (disposed || version !== 1 || message.type !== 'workflow-trace' || message.version !== 1 || message.kind !== 'entry') return false;
+          const trace = embeddedTrace(project, message.snapshot, message.target);
+          if (!trace) return false;
+          this.sources.set(key, { project, token, ready: true, status: 'snapshot', ...trace,
+            runs: new Map(), requested: new Set(), failed: new Set(), pending: new Map(), actionErrors: new Map() });
+          ++this.reveal; this.select(key, trace.opened);
+          return true;
+        },
+        dispose: () => {
+          disposed = true;
+          if (this.sources.get(key)?.token === token) this.sources.delete(key);
+        },
+      };
+    }
     const previous = this.sources.get(projectWindowKey(project));
     const source: Source = { project, token, ready: false, send, readModelRequest, snapshot: previous?.snapshot, runs: previous?.runs ?? new Map(), pending: new Map(), actionErrors: new Map(),
       requested: new Set(), failed: new Set(), status: version === 1 ? 'connecting' : 'unsupported' };
@@ -89,13 +137,14 @@ export class TraceStore {
         }
         else if (message.kind === 'open') {
           if (project.assistant) { this.assistants.add(projectWindowKey(project)); }
-          ++this.reveal; this.select(projectWindowKey(project), message.target ?? {}); return true;
+          source.opened = { sessionId: message.target?.sessionId, messageId: message.target?.messageId, runId: message.target?.runId };
+          ++this.reveal; this.select(key, source.opened); return true;
         }
         return false;
       },
       dispose: () => {
         if (this.sources.get(projectWindowKey(project))?.token !== token) { return; }
-        source.send = undefined; source.readModelRequest = undefined; source.status = 'closed';
+        source.opened = undefined; source.send = undefined; source.readModelRequest = undefined; source.status = 'closed';
         source.pending.clear();
         source.requested.clear();
         if (source.snapshot) {
@@ -127,7 +176,7 @@ export class TraceStore {
   }
   request(type: 'run' | 'more', runId?: string): void {
     const source = this.sources.get(this.selection.projectUri ?? '');
-    if (!source?.send || type === 'run' && runId && source.requested.has(runId)) { return; }
+    if (source?.project.projectType !== 'workflow' || !source.send || type === 'run' && runId && source.requested.has(runId)) { return; }
     if (type === 'run' && runId) { source.requested.add(runId); source.failed.delete(runId); }
     source.send({ type: 'workflow-host', traceCommand: { type, runId } });
   }
@@ -143,8 +192,18 @@ export class TraceStore {
     source.send({ type: 'workflow-host', traceCommand: { ...action, requestId } });
     return true;
   }
-  hasConnection(uri: string): boolean { return !!this.sources.get(uri)?.send; }
+  hasConnection(uri: string): boolean {
+    const source = this.sources.get(uri);
+    return !!source?.send || source?.status === 'snapshot';
+  }
   state(): TracePanelState {
+    // A workbench tool may be created after the request, or reused on the next
+    // click. Follow explicit reveals only, never background state changes.
+    const opened = this.owner && this.sources.get(this.owner)?.opened;
+    if (opened && opened !== this.followed) {
+      this.followed = opened;
+      ++this.reveal; this.select(this.owner, opened);
+    }
     const source = this.sources.get(this.selection.projectUri ?? '');
     const runId = this.selection.runId;
     // Each view owns its selection. A replacement source must also reload a
@@ -154,7 +213,10 @@ export class TraceStore {
     }
     const sessionId = this.selection.sessionId ?? source?.snapshot?.activeId;
     return { type: 'trace-state', generation: this.generation, reveal: this.reveal,
-      projects: this.availableProjects().map(project => ({ uri: projectWindowKey(project), name: projectDisplayName(project), projectType: project.projectType })),
+      projects: this.availableProjects().map(project => {
+        const entry = project.projectType === 'kanban' ? source?.snapshot?.project : undefined;
+        return { uri: projectWindowKey(project), name: projectDisplayName(entry ? { ...project, name: entry.name } : project), projectType: entry?.projectType ?? project.projectType };
+      }),
       selection: this.selection, snapshot: source?.snapshot, run: source?.runs.get(this.selection.runId ?? ''),
       status: source?.status ?? 'idle', loading: !!source?.requested.has(this.selection.runId ?? ''),
       modelRequests: source?.ready && source.status === 'connected' && Boolean(source.readModelRequest),
