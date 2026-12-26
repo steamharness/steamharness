@@ -54,6 +54,8 @@ import type { AccountWorkspace } from './account-workspace-data';
 import { readProjectHistory } from './project-history';
 import { ProjectProcessManager } from './workflow-process-client';
 import { permissionTarget as identifyProject, projectAccess } from './project-access-node';
+import { liveDirectoryId } from './project-grant-identity-node';
+import { FolderBotStore } from './services/folder-bot-store';
 import { backgroundModels } from './services/background-models';
 
 interface RuntimeScope {
@@ -113,10 +115,17 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       return () => { focusListeners.delete(listener); };
     },
   };
+  const preparedAssistants = new Map<string, { root: string; liveId: string }>();
   const permissionTarget = (directory:string, id:string, name:string, instance?:Project['folderBot']) =>
     identifyProject(directory,id,name,instance,root => {
       const uri = vscode.Uri.file(root).toString();
       return account.workspace?.()?.readHistory().imported.find(item => item.uri === uri && item.id === id);
+    }, async (root, liveId) => {
+      const data = currentData();
+      const prepared = preparedAssistants.get(data);
+      if (!instance || prepared?.root !== root || prepared.liveId !== liveId || directory !== root) return false;
+      const bot = await new FolderBotStore(path.join(data, 'folder-bots')).read(instance.id);
+      return bot?.source.kind === 'assistant' && bot.directory === instance.directory && currentData() === data;
     });
   account.authorizeBackgroundModels = async (project, signal, interactive, selection) => {
     if (backgroundModels(project, [], selection)?.size === 0) return true;
@@ -280,13 +289,20 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
   const assistantDirectory = async (requestedData?: string): Promise<string> => {
     await workspaceReady;
     const data = requestedData ?? currentData();
-    return cached(data, DEVELOPER_ASSISTANT_PROJECT_ID, () => realpath(context.extensionUri.fsPath).then(extensionDirectory => {
+    return cached(data, DEVELOPER_ASSISTANT_PROJECT_ID, () => realpath(context.extensionUri.fsPath).then(async extensionDirectory => {
       const studioRoot = path.resolve(extensionDirectory, '..', '..');
-      return prepareAssistantApplication({
+      let liveId: string | undefined;
+      preparedAssistants.delete(data);
+      const root = await prepareAssistantApplication({
         templateDir: path.join(extensionDirectory, 'dist', 'developer-assistant'),
         storageDir: data,
         dependencySources: assistantDependencySources(studioRoot),
+        onVerifiedRelease: info => { liveId = liveDirectoryId(info); },
       });
+      // Record the build actually checked against Studio's bundled application.
+      // Matching a well-known ID or the shape of a cache path is insufficient.
+      if (liveId) preparedAssistants.set(data, { root, liveId });
+      return root;
     }));
   };
   const analysisDirectory = (data: string): Promise<string> => cached(data, ANALYSIS_PROJECT_ID, () => realpath(context.extensionUri.fsPath)

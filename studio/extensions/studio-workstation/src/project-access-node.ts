@@ -1,7 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { join } from 'node:path';
 import { once } from 'node:events';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -84,37 +82,7 @@ const endpoint = (base: string, route: string) => {
   return url;
 };
 
-type Receipt = {id:string; version?:string; storeRelease?:{entryId:string;releaseId:string}};
-const directoryIdentity = async (directory: string) => {
-  const info = await stat(directory, { bigint: true });
-  if (!info.isDirectory()) forbidden();
-  return `${info.dev}:${info.ino}`;
-};
-
-export async function permissionTarget(directory: string, id: string, name: string, instance?: {id:string;directory:string},
-  installation?: (root: string) => Receipt | undefined): Promise<GrantTarget> {
-  const root = await realpath(directory);
-  const filename = join(root, 'steamharness.json');
-  const info = await lstat(filename).catch(error => {
-    if (error.code !== 'ENOENT') throw error;
-    return undefined;
-  });
-  if (info && !info.isFile()) forbidden();
-  const manifest = info ? JSON.parse(await readFile(filename,'utf8')) : {};
-  if (manifest.id && manifest.id !== id) forbidden();
-  const store = manifest.storeInstall;
-  const receipt = store && installation?.(root);
-  // Only a host-recorded Store replacement may preserve a grant across a
-  // directory swap. A project's own declaration cannot attest its origin.
-  const verified = !!receipt?.storeRelease && !!id && manifest.id === id && receipt.id === id && receipt.version === manifest.version &&
-    receipt.storeRelease.entryId === store.entryId && receipt.storeRelease.releaseId === store.releaseId;
-  const folder = instance && await realpath(instance.directory);
-  const source = JSON.stringify([verified ? ['store',store.origin,store.entryId] :
-    ['local',await directoryIdentity(root),!!info,manifest.id ?? null,manifest.distribution?.kind ?? 'source',
-      store && [store.origin,store.entryId,store.releaseId]],
-    instance && folder && [instance.id,folder,await directoryIdentity(folder)]]);
-  return { directory: root, id, source, name };
-}
+export { permissionTarget } from './project-grant-identity-node';
 
 type Custom = Extract<ConfiguredAgentModel,{source:'third-party'}>;
 // A new host gets a new port and bearer. The CLI can recognize the same

@@ -1,5 +1,6 @@
 import { t } from './localization';
 import { createHash, randomBytes } from 'node:crypto';
+import type { BigIntStats } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { cp, lstat, mkdir, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createTempDirectory } from '@steamharness/project-manifest/filesystem';
@@ -24,7 +25,12 @@ export function assistantDependencySources(studioRoot: string, packaged = typeof
     path.join(source || path.join(studioRoot, '..', 'workflow'), 'build-in', 'build-in-developer-assistant'), bundled];
 }
 
-interface BuiltinApplicationOptions { templateDir: string; storageDir: string; dependencySources: string[] }
+interface BuiltinApplicationOptions {
+  templateDir: string;
+  storageDir: string;
+  dependencySources: string[];
+  onVerifiedRelease?: (directory: BigIntStats) => void;
+}
 
 export function prepareAssistantApplication(options: BuiltinApplicationOptions): Promise<string> {
   return prepareBuiltinApplication(options, assistantId);
@@ -74,9 +80,11 @@ export async function prepareBuiltinApplication(options: BuiltinApplicationOptio
   const directory = path.join(builds, digest.digest('hex').slice(0, 24));
   const projectAt = (root: string) => hasNestedRelease ? path.join(root, 'project') : root;
   const verify = async (projectDirectory: string) => {
+    const directory = release && options.onVerifiedRelease ? await stat(projectDirectory, { bigint: true }) : undefined;
     if (await realpath(path.join(projectDirectory, 'node_modules')) !== dependencies.directory) throw new Error('Unexpected built-in project runtime.');
     if (release && !isDeepStrictEqual(readProjectReleaseSync(projectDirectory), release)) throw new Error('Invalid installed built-in release.');
     await resolveProjectCli(projectDirectory);
+    if (directory) options.onVerifiedRelease?.(directory);
   };
   const windows = process.platform === 'win32';
   const existingProject = async (index: string) => {

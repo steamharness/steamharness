@@ -8,7 +8,7 @@ import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
 import { renameWithRetry, removeWithRetry } from './filesystem-node';
 import { t } from './localization';
 import { USER_MODELS_SECRET, type UserModelStorage } from './user-models';
-import { grantStorageKey, type GrantStorage } from './project-grants';
+import { grantStorageKey, SettingsLockBusyError, type GrantStorage } from './project-grants';
 
 function isUserPrivate(info: Stats): boolean {
   return process.platform === 'win32' || (info.mode & 0o077) === 0 && info.uid === process.getuid?.();
@@ -103,7 +103,7 @@ export async function withUserModelWriteLock<T>(directory: string, run: () => Pr
     try { database.exec('BEGIN IMMEDIATE'); }
     catch (error) {
       if ([5, 6].includes((error as { errcode: number }).errcode)) {
-        throw new Error(t('Models changed in another window. Reopen the editor and try again.'));
+        throw new SettingsLockBusyError(t('Models changed in another window. Reopen the editor and try again.'));
       }
       throw error;
     }

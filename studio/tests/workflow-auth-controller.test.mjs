@@ -602,6 +602,33 @@ test('Always allow, cross-window revocation and reopen never consult the OS keyr
   for(const host of [first,second,reopened]) assert.deepEqual(host.secretReads,[]);
 });
 
+test('windows migrating the same project permission converge on one revocable grant', async t => {
+  const localStoragePath = await mkdtemp(path.join(tmpdir(), 'studio-grant-migration-'));
+  t.after(() => rm(localStoragePath, { recursive: true, force: true, maxRetries: 3 }));
+  const options = { localStoragePath, signedIn: false };
+  const previous = await fixture(t, options);
+  const original = { id: 'notes', name: 'Notes', directory: '/notes', source: 'before' };
+  const target = { ...original, source: 'stable', legacy: {directory: original.directory, source: original.source} };
+  const ask = (host, project) => host.controller.grants.allows(project, 'system', false, new AbortController().signal);
+  previous.vscode.window.showWarningMessage = async () => 'Always allow';
+  assert.ok(await previous.controller.grants.allows(original, 'system', true, new AbortController().signal));
+  previous.close();
+  const first = await fixture(t, options), second = await fixture(t, options);
+  const [stale] = await second.controller.grants.list();
+  assert.deepEqual(await Promise.all([ask(first, target), ask(second, target), ask(first, target)]), [true, true, true]);
+  const rows = await first.controller.grants.list();
+  assert.equal(rows.length, 1);
+  assert.notEqual(rows[0].id, stale.id);
+  const { promise, resolve } = Promise.withResolvers();
+  const stop = first.controller.grants.watch(resolve, target);
+  await second.controller.grants.revoke(stale.id);
+  assert.equal(await Promise.race([promise, delay(3000, undefined, { ref: false })]), 'system');
+  stop();
+  const reopened = await fixture(t, options);
+  assert.equal(await ask(reopened, target), false);
+  assert.equal((await reopened.controller.grants.list()).length, 0);
+});
+
 test('launchpad and project settings share durable models even when their keychains are unavailable', async t => {
   const localStoragePath = await mkdtemp(path.join(tmpdir(), 'studio-desktop-models-'));
   const options = { localStoragePath, signedIn: false };
