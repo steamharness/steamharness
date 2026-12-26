@@ -326,6 +326,23 @@ try {
     await send({ type: 'settings-models', state: { ...pricedState, entries: [entry], configuredModels: [pricedState.configuredModels[1]] } });
     assert.equal(await listed.count(), 1, 'A signed-in account without a plan still sees the configured models');
     assert.equal(await listed.getByText(zh ? '暂无可用额度' : 'No available quota').count(), 1);
+    const precise = { input: 0.0000000001, output: 5367.5356808067, cacheRead: 0, cacheWrite: 1, multiplier: 0.0001 };
+    await send({ type: 'settings-models', state: {
+      ...pricedState,
+      configuredModels: [{ ...pricedState.configuredModels[0], price: precise }, pricedState.configuredModels[1]],
+      plans: { ...pricedState.plans, catalog: { url: planCatalogue.url, offers: [{ ...offer, daily: 35841.99 }] } },
+    } });
+    assert.equal(await listed.first().locator('dd').first().textContent(), '$0.0000000001');
+    assert.ok(await listed.first().locator('dt').first().isVisible());
+    assert.ok(await pane.locator('.settings-model-rates dd, .settings-plan-limits dd').evaluateAll(items =>
+      items.filter(el => el.textContent.startsWith('$')).every(el => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getClientRects().length === 1 && el.scrollWidth <= el.clientWidth + 1;
+      })), 'A long quote or allowance must never split a number across lines');
+    assert.ok(await pane.locator('.settings-priced-models,.settings-model-plans').evaluateAll(items =>
+      items.every(item => item.scrollWidth <= item.clientWidth)), 'High-precision prices fit the settings panel');
+    await screenshot('precise-quotes');
     const credit = { ...offer, kind: 'pack', quotaUsd: 9.75, days: 1, icon: 'bot' };
     await send({ type: 'settings-models', state: { ...pricedState, entries: [], plans: { ...pricedState.plans,
       catalog: { url: planCatalogue.url, offers: [credit] } } } });

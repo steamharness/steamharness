@@ -85,6 +85,23 @@
 .settings-model-rates dd, .settings-plan-limits dd { font-size: 14px; font-weight: 550; line-height: 1.5; margin-top: 4px; }
 .settings-model-rates > :nth-child(n+3) dd { color: var(--vscode-descriptionForeground); font-weight: 450; }
 .settings-model-rates, .settings-model-no-prices { min-width: 0; font-size: 12px; }
+
+/* Some rates have ten decimal places. Keep the complete amount on one line
+   and switch the whole group to labelled rows so its columns stay aligned. */
+@container (min-width: 740px) {
+  .settings-priced-rows:has(.wide-values) {
+    & .settings-priced-labels { display: none; }
+    & .settings-priced-line { grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px 18px; }
+    & .settings-model-rates, & .settings-model-no-prices { grid-column: 1 / -1; grid-row: 2; }
+    & .settings-model-rates dt, & .settings-switch-caption, & .settings-model-factor > span {
+      position: static; clip-path: none; width: auto; height: auto; overflow: visible;
+    }
+  }
+}
+.settings-priced-rows:has(.wide-values) .settings-model-rates {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 154px), 1fr));
+  gap: 10px;
+}
 .settings-priced-details summary {
   position: absolute; top: 23px; inset-inline-end: 10px; display: grid; place-items: center;
   width: 32px; height: 32px; cursor: pointer; border-radius: 5px; color: var(--vscode-descriptionForeground);
@@ -126,6 +143,9 @@
 .settings-plan-limits { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding-top: 12px; border-top: 1px solid var(--vscode-panel-border); }
 [data-kind="pack"] .settings-plan-limits { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .settings-plan-limits dd { font-size: 13px; }
+.settings-plan-limits.wide-values { display: flex; flex-wrap: wrap; }
+.settings-plan-limits.wide-values > div { flex: 1 0 max-content; }
+.settings-plan-limits.wide-values dd { white-space: nowrap; }
 .settings-plan-limits .no-cap dd { color: var(--vscode-descriptionForeground); font-weight: normal; font-size: 12px; }
 @container (max-width: 739px) {
   .settings-priced-labels { display: none; }

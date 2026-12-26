@@ -13,6 +13,7 @@ function item<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, clas
 
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumSignificantDigits: 15 });
 function metric(list: HTMLElement, label: string, value: string, muted = false): void {
+  if (value.startsWith('$') && value.length > 7) list.classList.add('wide-values');
   const pair = item('div', undefined, muted ? 'no-cap' : '');
   pair.append(item('dt', label), item('dd', value));
   list.append(pair);
