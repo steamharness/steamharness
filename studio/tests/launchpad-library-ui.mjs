@@ -865,7 +865,7 @@ export async function checkLibraryExperience({ page, language, hasAccountService
     assert.equal(page.context().pages().length, 1);
     assert.ok(await home.isVisible()); await frame.getByLabel('draft').fill('kept');
     await home.locator('.lp-back-home').click();
-    assert.deepEqual(await profile.locator('.lp-profile-identity small').allTextContents(), ['me@example.test']);
+    assert.equal(await profile.getByText('me@example.test', { exact: true }).count(), 0);
     assert.equal(await profile.getByText(t('Server Connected','服务器已连接'),{exact:true}).count(),0);
     await checkProfileSections({page,profile,frame,t,screenshot}); assert.equal(loads(),7);
     assert.equal(await profile.getByRole('button',{name:settingsLabel,exact:true}).count(),0);

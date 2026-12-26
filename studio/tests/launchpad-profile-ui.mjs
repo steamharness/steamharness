@@ -321,29 +321,24 @@ export async function checkProfileSections({ page, profile, frame, t, screenshot
 }
 
 export async function checkProfileAccountConnection({ page, profile, t, hasAccountService }) {
-  const header = profile.locator('.lp-profile-header');
-  const signIn = header.getByRole('button', { name: t('Sign in', '登录'), exact: true });
-  const retry = header.getByRole('button', { name: t('Retry connection', '重试连接'), exact: true });
+  assert.equal(await profile.locator('.lp-profile-header, .lp-profile-identity').count(), 0);
+  const status = profile.locator('.lp-profile-status');
+  const signIn = status.getByRole('button', { name: t('Sign in', '登录'), exact: true });
+  const retry = status.getByRole('button', { name: t('Retry connection', '重试连接'), exact: true });
   if (!hasAccountService) {
-    await header.getByText(t('Local profile', '本机用户'), { exact: true }).waitFor();
-    assert.equal(await header.getByRole('button').count(), 0);
+    assert.equal(await signIn.count(), 0);
     return;
   }
-  const identity = header.getByText('My account', { exact: true });
-  const email = header.getByText('me@example.test', { exact: true });
   const setStatus = (status, hasAccount = true) => page.evaluate(([status, hasAccount]) => {
-    // Keep cached identity fields in the fixture to detect accidental disclosure on sign-out.
     window.updateAccount({ status, statusLabel: undefined, hasAccount, scopeKey: hasAccount ? 'a'.repeat(64) : undefined });
   }, [status, hasAccount]);
   await profile.getByRole('tab', { name: t('Recent chats', '最近会话'), exact: true }).click();
   await setStatus('checking');
-  await header.getByRole('status').filter({ hasText: t('Connecting to Server', '正在连接服务器') }).waitFor();
-  assert.ok(await identity.isVisible() && await email.isVisible());
-  assert.equal(await header.getByRole('button').count(), 0);
+  await status.getByText(t('Checking account…', '正在检查账号…')).waitFor();
+  assert.equal(await status.getByRole('button').count(), 0);
 
   await setStatus('error');
-  await header.getByRole('status').filter({ hasText: t('Server Connection Error', '服务器连接异常') }).waitFor();
-  assert.ok(await identity.isVisible() && await email.isVisible());
+  await status.filter({ hasText: t('Server Connection Error', '服务器连接异常') }).waitFor();
   assert.equal(await signIn.count(), 0);
   assert.equal(await profile.getByText(t('Sign in to see your recent chats.', '登录后可查看最近会话。'), { exact: true }).isVisible(), false);
   await retry.click();
@@ -351,15 +346,16 @@ export async function checkProfileAccountConnection({ page, profile, t, hasAccou
   assert.equal(await page.evaluate(() => window.actions.some(([id]) => id === 'studio.launchpadSignIn')), false);
   await setStatus('authenticated');
   await profile.getByRole('listitem').filter({ hasText: 'Team' }).waitFor();
-  assert.equal(await header.getByRole('button').count(), 0);
+  assert.equal(await status.getByRole('button').count(), 0);
+  assert.equal(await profile.getByText('My account', { exact: true }).count(), 0);
+  assert.equal(await profile.getByText('me@example.test', { exact: true }).count(), 0);
 
   await setStatus('expired');
-  await header.getByRole('status').filter({ hasText: t('Server Sign-in Expired', '服务器登录已过期') }).waitFor();
+  await status.filter({ hasText: t('Server Sign-in Expired', '服务器登录已过期') }).waitFor();
   assert.ok(await signIn.isVisible());
-  assert.deepEqual([await identity.count(), await email.count(), await header.locator('img').count(), await retry.count()], [0, 0, 0, 0]);
+  assert.equal(await retry.count(), 0);
   await setStatus('signed-out', false);
-  await header.getByText(t('Not signed in', '尚未登录'), { exact: true }).waitFor();
-  assert.ok(await signIn.isVisible());
+  await signIn.waitFor();
   await setStatus('authenticated');
   await profile.getByRole('tab', { name: t('Notifications', '通知'), exact: true }).click();
 }
@@ -412,7 +408,7 @@ export async function checkProfileRowInteractions({ page, profile, t, hasAccount
   assert.equal(await row('Old request').locator('time').count(), 0, 'a notice without a timestamp does not acquire a fake one');
   assert.equal(await direct.getByRole('button').count(), 1);
   assert.equal(await summary.getByRole('button').count(), 1);
-  assert.deepEqual(capabilities.launchpadCollaboration, { inlineChat: true, contactInfo: true, groupInfo: true, favoritePreview: true });
+  assert.deepEqual(capabilities.launchpadCollaboration, { inlineChat: true, resizableList: true, messageContextMenu: true, contactInfo: true, groupInfo: true, favoritePreview: true });
   const back = page.locator('.lp-back-home');
   await direct.getByRole('button').click();
   await expectChat(profile, 'solo', t);
@@ -490,8 +486,24 @@ export async function checkProfileRowInteractions({ page, profile, t, hasAccount
   await error.getByRole('button', { name: t('Retry', '重试') }).click();
   const team = await expectChat(profile, 'group-team', t);
   await team.getByLabel('draft').fill('kept');
+  const groupBadge = entry('Team').locator('.lp-conversation-badges [aria-label="' + t('Group chat', '群聊') + '"]');
+  assert.ok(await groupBadge.evaluate(el => el.classList.contains('codicon-comment-discussion')));
+  const resize = panel.getByRole('separator', { name: t('Resize list', '调整列表宽度') });
+  const list = panel.locator('.lp-profile-list');
+  const initial = (await list.boundingBox()).width;
+  const box = await resize.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + 50);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 64, box.y + 50, { steps: 6 });
+  await page.mouse.up();
+  assert.ok(Math.abs((await list.boundingBox()).width - initial - 64) < 2);
+  await resize.press('ArrowLeft');
+  assert.ok(Math.abs((await list.boundingBox()).width - initial - 52) < 2);
+  await resize.dblclick();
+  assert.equal((await list.boundingBox()).width, initial);
+  assert.equal(await team.getByLabel('draft').inputValue(), 'kept');
   await page.evaluate(() => window.updateAccount({ status: 'checking' }));
-  await profile.locator('.lp-profile-account-state').waitFor();
+  await profile.locator('.lp-profile-status').getByText(t('Checking account…', '正在检查账号…')).waitFor();
   await page.evaluate(() => window.updateAccount({ status: 'authenticated' }));
   assert.equal(await team.getByLabel('draft').inputValue(), 'kept', 'same-account verification preserves the active chat');
   await screenshot('inline-chat');

@@ -19,6 +19,7 @@ function fixture(t, isStudioLaunchpad) {
   window.vscode = { process: { platform: 'darwin', type: 'renderer', env: {}, versions: {} } };
   Object.assign(window.performance, { mark() {}, clearMarks() {}, getEntriesByType: () => [] });
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  window.ResizeObserver = class { observe() {} disconnect() {} };
   const studio = window.eval(`${outputFiles[0].text}\nstudio;`);
   studio.ensureCodeWindow(chat, 2);
   const registration = studio.registerWindow(chat);

@@ -80,7 +80,7 @@ async function checkPairedBundleCache(browser, local, origin) {
 async function checkLocalProfile(home, zh = false) {
   await home.getByRole('tab', { name: zh ? '协作' : 'Collaboration', exact: true }).click();
   const profile = home.locator('#lp-page-profile');
-  await profile.getByText(zh ? '本机用户' : 'Local profile', { exact: true }).waitFor();
+  assert.equal(await profile.locator('.lp-profile-header').count(), 0);
   await profile.getByRole('tab', { name: zh ? '通知' : 'Notifications', exact: true }).waitFor();
   assert.equal(await profile.getByRole('button', { name: zh ? '登录' : 'Sign in', exact: true }).count(), 0);
   await home.getByRole('tab', { name: zh ? '仓库' : 'Library', exact: true }).click();
@@ -197,23 +197,24 @@ async function openProfile(page) {
 
 async function checkPlatformProfile(page, issuer) {
   const signIn = profile => profile.getByRole('button', { name: 'Sign in', exact: true });
+  const connected = profile => profile.getByRole('button', { name: 'Search recent chats' }).waitFor();
   let profile = await openProfile(page);
   console.log('[OK] Collaboration opens in the current Launchpad');
   const approval = await openTab(page, () => signIn(profile).click({ timeout: 60_000 }));
   await approval.getByRole('button', { name: 'Approve test sign-in' }).click();
-  await profile.getByText('Fixture account', { exact: true }).waitFor();
+  await connected(profile);
   await approval.close();
   const verified = issuer.verified;
   await page.reload({ waitUntil: 'domcontentloaded' });
   profile = await openProfile(page);
-  await profile.getByText('Fixture account', { exact: true }).waitFor();
+  await connected(profile);
   assert.ok(issuer.verified > verified, 'Reload must verify the saved account, not only repaint its name');
   assert.equal(issuer.started, 1);
 
   const other = await page.context().newPage();
   await other.goto(page.url(), { waitUntil: 'domcontentloaded' });
   const otherProfile = await openProfile(other);
-  await otherProfile.getByText('Fixture account', { exact: true }).waitFor();
+  await connected(otherProfile);
   await profile.getByRole('tab', { name: 'Contacts & friends', exact: true }).click();
   await profile.getByText('Fixture friend', { exact: true }).waitFor();
   await profile.getByRole('tab', { name: 'Favorites', exact: true }).click();
