@@ -72,7 +72,7 @@ try {
     await item.save({defaultEntry:'stock',release:{build:[process.execPath,'-e','process.exit(0)']},entries:[{entryId:'stock',name:'Stock',root:'.',type:'workflow',entry:'index.ts'},
       {entryId:'reviewer',name:'Review',root:'.',type:'bot',entry:'bot.ts'},
       {entryId:'board',name:'Board',root:'.',type:'kanban',businessMethods:{lookup:{entryId:'stock',entrypointId:'lookup'}}}],
-      ...(provider?{exports:contract}:{imports:{inventory:contract,limited:minimal}})});
+      ...(provider?{exports:contract,projectCard:{icon:'brain',iconBackgroundColor:'#532967'}}:{imports:{inventory:contract,limited:minimal}})});
     await writeFile(path.join(dir,'index.ts'),workflow(provider?`
       if(context.entries.caller?.projectId!=='${caller.projectId}')throw new Error('Invalid project caller');
       if(input.sku==='review')await steamharness.runNode(approval,input,context);
@@ -175,8 +175,11 @@ try {
   const owner=page.frameLocator('#kanban-preview');
   await owner.frameLocator('#board iframe').getByText('Ready',{exact:true}).waitFor();
   await owner.frameLocator('#chat iframe').locator('.entry-content').filter({hasText:'verified reply'}).waitFor();
+  const verifyIcon=async root=>assert.match(decodeURIComponent(await root.locator('.entry-title-icon').getAttribute('src')),/fill="#532967"/);
+  await verifyIcon(owner.frameLocator('#chat iframe'));
   await owner.locator('#run iframe').scrollIntoViewIfNeeded();
   await owner.frameLocator('#run iframe').locator('.entry-badge[data-status=waiting_for_input]').waitFor();
+  await verifyIcon(owner.frameLocator('#run iframe'));
   assert.equal(await owner.frameLocator('#run iframe').locator('input,textarea').count(),0);
   await api(async()=>{for (const view of window.previews) await view.dispose();});
   console.log('PASS scoped native previews, no delegated approval');
@@ -202,6 +205,8 @@ try {
   await page.frameLocator('.entry-content iframe').getByText('Ready',{exact:true}).waitFor();
   await page.locator('#run-output .resource-card[data-card-id^="bot:"] .resource-target').click();
   await page.locator('.entry-pane .entry-restricted').filter({hasText:'verified reply'}).waitFor();
+  await verifyIcon(page.locator('.entry-pane .entry-restricted'));
+  await verifyIcon(page.locator('#run-output .resource-card[data-card-id^="bot:"]'));
   assert.equal(await page.locator('.entry-pane #message').count(),0);
   await page.locator('[data-action=close-entry]').click();
   console.log('PASS Workflow to all three targets');

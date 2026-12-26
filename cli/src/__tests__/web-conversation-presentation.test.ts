@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
+import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
 import { ContentSearch } from '../web/ui/content-search';
 import { ConversationOutput } from '../web/ui/conversation-output';
 import { collapseIntermediateDefault } from '../web/ui/conversation-presentation';
@@ -21,9 +22,9 @@ const memory = (name: string, status = 'success'): OutputItem => ({ ...tool, id:
 const turn = (): ConversationMessage => ({ id: 'a', role: 'assistant', content: 'Checking files\nFinal reply', status: 'success', durationMs: 1056000,
   model: 'MiniMax-M3.1-Flash', tokenUsage: { enabled: true, display: true, run: { totalTokens: 1677738 } },
   items: [text('progress', 'Checking files'), tool, text('final', 'Final reply')] });
-function setup() {
+function setup(project?: Project) {
   const header = document.createElement('header'), root = document.createElement('div'); document.body.append(header, root);
-  const output = new ConversationOutput(root, { copy() {}, plan() {}, file() {}, image() {}, resource() {} }); outputs.push(output);
+  const output = new ConversationOutput(root, { project: () => project, copy() {}, plan() {}, file() {}, image() {}, resource() {} }); outputs.push(output);
   header.append(output.processToggle);
   const update = (message: ConversationMessage, enabled = true) => output.update(message, 'project', "main", 'session', [], 'local', '[]', enabled);
   return { root, output, update, process: () => root.querySelector<HTMLDetailsElement>('.conversation-process')! };
@@ -174,6 +175,50 @@ it('keeps a plan, trailing citations, usage and resource previews visible outsid
   expect(view.root.querySelector(':scope > .resource-card')).toBe(resource); expect(resource.contains(frame)).toBe(true);
   view.update({ ...turn(), items: [text('progress', 'Planning'), tool, { id: 'plan', content: 'The final plan', contentType: 'markdown', collapsed: true, metadata: { kind: 'agent-notice', plan: true } }] });
   expect(view.root.querySelector(':scope > .plan-card')).not.toBeNull(); expect(view.process().textContent).toContain('Planning');
+});
+
+it('shows the target entry, project or matching type icon even on collapsed titles', () => {
+  const own = {icon:'code',iconBackgroundColor:'#333333'} as const;
+  const projectIcon = {icon:'boxes',iconBackgroundColor:'#115e59'} as const;
+  const custom = {icon:'zap',iconBackgroundColor:'#673a52',iconColor:'#feedaa'} as const;
+  const project = {id:'project',entryId:'main',projectType:'bot',projectCard:own,aggregateProjectCard:projectIcon,
+    entries:[{entryId:'tasks',type:'kanban'},{entryId:'jobs',type:'workflow',projectCard:custom},{entryId:'pilot',type:'bot'}]} as Project;
+  const items = ['tasks','jobs','pilot'].map((entryId,index)=>({id:'entry-card:'+entryId,metadata:{kind:'entry-card'},
+    content:{entryId,cardId:entryId,title:entryId,preview:false,...(index===1 && {runId:crypto.randomUUID()}),
+      ...(index===2 && {conversationId:crypto.randomUUID()})}}));
+  const view=setup(project);
+  view.update({...turn(),items});
+  const icons=(root:Element)=>Array.from(root.querySelectorAll<HTMLImageElement>('.resource-target > img.entry-title-icon'));
+  const images=icons(view.root);
+  expect(images.map(image=>image.src)).toEqual([projectAvatarDataUrl(projectIcon,'kanban'),
+    projectAvatarDataUrl(custom,'workflow'),projectAvatarDataUrl(projectIcon,'bot')]);
+  expect(images.every(image=>image.alt==='' && image.nextElementSibling?.className==='resource-title')).toBe(true);
+  view.update({...turn(),items,status:'running'});
+  expect(icons(view.root)[0]).toBe(images[0]);
+  const plain=setup({...project,aggregateProjectCard:undefined,entries:[]});
+  plain.update({...turn(),items});
+  expect(icons(plain.root).map(image=>image.src)).toEqual(['kanban','workflow','bot'].map(type=>projectAvatarDataUrl(undefined,type as Project['projectType'])));
+});
+
+it('does not borrow a local namesake icon or load a URL from a dependency preview',async()=>{
+  const view=setup({id:'project',entries:[{entryId:'pilot',type:'bot',projectCard:{icon:'code',iconBackgroundColor:'#efefef'}}]} as Project);
+  const conversationId=crypto.randomUUID();
+  const item={id:'entry-card:pilot',metadata:{kind:'entry-card'},content:{entryId:'pilot',cardId:'pilot',title:'Pilot',conversationId,
+    dependency:{alias:'tools',bindingId:crypto.randomUUID(),sourceRunId:'source'}}};
+  view.update({...turn(),items:[item]});
+  await Promise.resolve();
+  const root=view.root.querySelector<HTMLElement>('.entry-preview')!;
+  const icon=root.querySelector<HTMLImageElement>('.entry-title-icon')!;
+  expect(icon.src).toBe(projectAvatarDataUrl(undefined,'bot'));
+  const projectCard={icon:'brain',iconBackgroundColor:'#456789',iconUrl:'https://example.invalid/remote.png'} as const;
+  const reply=(requestId?:string)=>window.dispatchEvent(new MessageEvent('message',{data:{type:'entry-preview',requestId,
+    preview:{id:conversationId,entryId:'pilot',kind:'bot',status:'success',projectCard}}}));
+  reply('obsolete');
+  expect(icon.src).toBe(projectAvatarDataUrl(undefined,'bot'));
+  reply(root.dataset.previewRequest);
+  expect(icon.src).toBe(projectAvatarDataUrl(projectCard,'bot'));
+  expect(root.querySelectorAll('.entry-title-icon')).toHaveLength(1);
+  expect(icon.src).not.toContain('example.invalid');
 });
 
 it('scopes identical board previews to their owner and keeps embedded run links inert', async () => {

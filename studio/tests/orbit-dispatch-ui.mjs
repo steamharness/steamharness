@@ -12,6 +12,7 @@ process.env.HOME = process.env.USERPROFILE = home;
 process.env.STEAMHARNESS_CLI_AUTH_DIR = path.join(home, 'auth');
 process.env.STEAMHARNESS_STUDIO_RUNTIME = '1';
 const { initI18n } = await import('../../shared/i18n/index.ts');
+const { projectAvatarDataUrl } = await import('../../shared/project-card-metadata/avatar.ts');
 const { projectFrameHtml } = await import('../extensions/studio-workstation/src/workflow-webview.ts');
 const hosted = process.argv.includes('--studio');
 const {entryNavigation,revealEntry}=await import('../extensions/studio-workstation/src/entry-navigation.ts');
@@ -176,6 +177,13 @@ try {
       const card = native.locator('.resource-card .resource-target');
       await card.waitFor();
       assert.equal(await card.isEnabled(), true, id);
+      const icon=card.locator('img.entry-title-icon');
+      await icon.waitFor();
+      await icon.evaluate(image=>image.decode());
+      const src=await icon.getAttribute('src');
+      const entry = { kanban: 'atlas', workflow: 'navigation', bot: 'pilot' }[to];
+      const registration = app.project.entries.find(item => item.entryId===entry);
+      assert.equal(src,projectAvatarDataUrl(registration.projectCard ?? app.project.aggregateProjectCard,to));
       const content = native.locator('.entry-content');
       await content.waitFor();
       if(to==='kanban') {
@@ -213,7 +221,6 @@ try {
       await native.locator('[data-action=expand]').click();
       await native.locator('.entry-content.expanded').waitFor();
       const cardId = await native.locator('.resource-card').getAttribute('data-card-id');
-      const entry = { kanban: 'atlas', workflow: 'navigation', bot: 'pilot' }[to];
       assert.equal(context.pages().length, 1);
       await card.click();
       if (hosted) {
@@ -232,6 +239,7 @@ try {
         if (to==='workflow') await tab.locator('#run-output').filter({hasText:'70'}).waitFor();
         if (to==='bot') await tab.getByText('Pilot · 12 + 4 t',{exact:true}).first().waitFor();
         await pane.locator('iframe[data-ready=true]').waitFor();
+        assert.equal(await pane.locator('.entry-tabs .entry-title-icon').getAttribute('src'),src);
         const url = new URL(await pane.locator('iframe').getAttribute('src'));
         assert.equal(url.pathname,'/entries/'+entry+'/');
         if (to==='workflow') assert.equal(cardId,'run:'+url.searchParams.get('projectRun'));

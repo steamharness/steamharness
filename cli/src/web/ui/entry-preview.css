@@ -1,6 +1,6 @@
 .entry-preview .resource-card-row { gap: 2px; min-height: 36px; }
 .entry-preview .resource-target { min-height: 30px; font-weight: 600; }
-.entry-preview .resource-target > .codicon { color: var(--vscode-textLink-foreground); }
+.entry-preview .resource-card-row > .entry-title-icon { margin-inline: 4px 6px; }
 .entry-badge { color: var(--muted); font-size: 11px; margin-inline: 4px; white-space: nowrap; }
 .entry-badge[data-status=success] { color: var(--vscode-testing-iconPassed, var(--vscode-textLink-foreground)); }
 .entry-badge[data-status=running] { color: var(--vscode-textLink-foreground); }

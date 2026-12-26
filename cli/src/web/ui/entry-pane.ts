@@ -1,3 +1,4 @@
+import { setEntryIcon } from './entry-icon';
 import { InlineEntry } from './entry-preview';
 import type { ResourceCard } from '../resource-cards';
 import { iconButton } from './ui';
@@ -164,7 +165,7 @@ export class EntryPane {
     }, 15000);
     this.notify(tab);
   }
-  open(name: string, target: Navigation, restricted?: RestrictedEntry) {
+  open(name: string, target: Navigation, icon: string, restricted?: RestrictedEntry) {
     const key = JSON.stringify([
       restricted?.card.dependency,
       target.entryId,
@@ -187,6 +188,7 @@ export class EntryPane {
       item: Tab = { frame, tab, key, target, url, restricted };
     const label = document.createElement('button');
     label.textContent = name;
+    setEntryIcon(label, icon);
     label.onclick = () => this.select(item);
     const close = iconButton('close', t('Close'), () => {
       clearTimeout(item.timeout);
@@ -219,6 +221,7 @@ export class EntryPane {
       heading.textContent = restricted.card.dependency!.alias + ' / ' + name;
       heading.style.flex = '1';
       row.append(heading);
+      setEntryIcon(row, icon);
       item.content = root;
       item.preview = new InlineEntry(root, row, restricted.card, (action, id) => {
         void item

@@ -36,7 +36,7 @@ import { createWebRuntime, cliRoot, WEB_HOST_ENV, type WebConnection } from './r
 import { redactProjectData, projectWithUserSettings, validateProjectValues, validateConversationCommandStates, mergeProjectParamStates, projectParameters, projectParamArgs, messageSettled, archivedConversation, type Runtime, type Project, type ConversationSession, type ConversationDraftUpdate, type Attachment, type ParamValues, type ParamState, type ConversationWorkspaceOption } from './workflow-types';
 import { readLocalEntryResource } from './local-resource-reader';
 import { parseKanbanBridgeCall } from '@steamharness/kanban-project';
-import { previewRun, previewBot, type EntryPreview } from './entry-preview';
+import { previewAppearance, previewRun, previewBot, type EntryPreview } from './entry-preview';
 import { EntryBoards, type BoardAssetReader } from './entry-boards';
 import { historyText } from './project-isolation';
 import { conversationResourceCards, inspectedCardDirectory, runResourceItems, type ResourceCardReference } from './resource-cards';
@@ -1084,7 +1084,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (closing || epoch!==authRevision || !preview || JSON.stringify(findResourceCard(source,'entry').card)!==JSON.stringify(card)) {
       throw new Error(t('This resource no longer exists.'));
     }
-    if (open) return {type:'entry-target',requestId:message.requestId,target,params:card.params,...(dependency && {dependency,reference:source,title:card.title}),...(message.workbench===true && {workbench:true})};
+    if (open) return {type:'entry-target',requestId:message.requestId,target,params:card.params,...(dependency && {dependency,reference:source,title:card.title,projectCard:preview.projectCard}),...(message.workbench===true && {workbench:true})};
     if (preview.board) {
       if (dependency) {
         const relay:BoardAssetReader = async (path,frame) => await read({mode:'asset',path,frame}) as Awaited<ReturnType<BoardAssetReader>>;
@@ -1989,17 +1989,18 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
             throw projectError('PROJECT_HOST_UNAVAILABLE');
         };
         check();
-        if (input.mode==='check') return {id:project.entryId,status:'idle',entryId:project.entryId,kind:project.projectType};
+        const appearance = previewAppearance(project);
+        if (input.mode==='check') return {...appearance,id:project.entryId,status:'idle',entryId:project.entryId,kind:project.projectType};
         if (kanbanController) {
           if (input.mode==='asset') return entryBoards.read(String(input.path),input.frame===true,dependency?.bindingId);
-          return {kind:'kanban',status:'idle',id:project.entryId,entryId:project.entryId,
+          return {...appearance,kind:'kanban',status:'idle',id:project.entryId,entryId:project.entryId,
             board:entryBoards.create(project,kanbanController,dependency?.bindingId)};
         }
         if (projectController) {
           const read = async () => {
             if (dependency && !input.runId) {
               const latest=projectController.runs.find(run=>run.historyCopy===dependency.targetCopy && run.entryRequest?.bindingId===dependency.bindingId);
-              if (!latest) return {kind:'run',entryId:project.entryId,status:'idle',id:''};
+              if (!latest) return {...appearance,kind:'run',entryId:project.entryId,status:'idle',id:''};
               input.runId=latest.id;
             }
             const run = projectController.runs.find(run=>run.id===input.runId);
@@ -2009,7 +2010,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
                 foreign && !dependency.allow.includes('readAllHistory'))) throw projectError('PROJECT_HISTORY_DENIED');
             const page = await projectController.outputPage(run.id);
             check();
-            return publicState(redactProjectData(previewRun(project.entryId,run,(foreign ? historyText(page.items) : page.items) as import('./workflow-types').OutputItem[],foreign),[...sensitiveTokens]));
+            const preview = previewRun(project.entryId,run,(foreign ? historyText(page.items) : page.items) as import('./workflow-types').OutputItem[],foreign);
+            return publicState(redactProjectData({...appearance,...preview},[...sensitiveTokens]));
           };
           return workflowAccess ? workflowAccess.run('read',read) : read();
         }
@@ -2019,7 +2021,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
             || dependency && !dependencyConversationVisible(session,controller.sessions,dependency)) throw projectError('PROJECT_HISTORY_DENIED');
         const state = botProjection(session,conversationRevision,true);
         const visible = dependency ? dependencyBotState(state,session,{...call,input:{type:'snapshot',requestId:input.requestId}}) : state;
-        return previewBot(visible,typeof input.requestId==='string' ? input.requestId : undefined);
+        return {...appearance,...previewBot(visible,typeof input.requestId==='string' ? input.requestId : undefined)};
       }
       if (call.action === 'runs') throw new Error('Run requests must be admitted by the aggregate host.');
       if (call.action === 'kanban') {

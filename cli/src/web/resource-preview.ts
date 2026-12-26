@@ -127,6 +127,7 @@ export class ResourcePreviews {
       return { ...this.owner, id, entryId, entries: summary.entries, defaultEntry: summary.defaultEntry,
         uri: `workflow-server:${id}/${entryId}`, folderPath: '', entryRoot: '', aggregateName: summary.name,
         name: registration.name, projectType: registration.type,
+        projectCard: registration.projectCard, aggregateProjectCard: summary.projectCard,
         fields: [], entrypoints: [] };
     }
     const workspace = card.kind === 'kanban' || card.kind === 'project' ? this.owner.assistant?.workdir : undefined;

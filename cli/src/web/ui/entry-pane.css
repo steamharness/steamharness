@@ -5,6 +5,8 @@ body.with-entry-pane > #app { width: calc(100% - var(--entry-width, 45vw)); }
 .entry-tabs { flex: 1; overflow-x: auto; height: 100%; }
 .entry-tabs > div { flex: none; height: 100%; padding: 0 4px; border-bottom: 2px solid transparent; }
 .entry-tabs > div[aria-current=true] { border-color: var(--vscode-focusBorder); background: var(--selection); }
+.entry-tabs button:first-child { display: inline-flex; align-items: center; gap: 6px; }
+.entry-tabs .entry-title-icon { width: 16px; height: 16px; }
 .entry-tabs button { background: none; color: inherit; border: none; white-space: nowrap; }
 .entry-pane > iframe { display: block; border: none; height: 100%; width: 100%; }
 .entry-pane > iframe[hidden] { display: none; }

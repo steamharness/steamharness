@@ -1,11 +1,13 @@
 import { botTurn, type BotState } from '@steamharness/kanban-project';
 import type { RunRecord } from './workflow-workspace';
-import type { OutputItem } from './workflow-types';
+import type { ProjectCardMetadata } from '@steamharness/project-card-metadata';
+import type { OutputItem, Project } from './workflow-types';
 import { t } from './localization';
 
 export type PreviewContent = { title?: string; text: string; markdown?: boolean };
 export type EntryPreview = {
   kind: 'bot' | 'run' | 'kanban';
+  projectCard?: Omit<ProjectCardMetadata, 'iconUrl'>;
   entryId: string;
   status: string;
   id: string;
@@ -19,6 +21,14 @@ export type EntryPreview = {
   steps?: { title: string; status: string }[];
   board?: { nonce: string; path: string };
 };
+
+/** Include only local glyph data in a scoped preview, never URLs or the target catalogue. */
+export function previewAppearance(project: Pick<Project, 'projectCard' | 'aggregateProjectCard'>) {
+  const card = project.projectCard ?? project.aggregateProjectCard;
+  if (!card) return {};
+  const { icon, iconColor, iconBackgroundColor } = card;
+  return { projectCard: { icon, iconColor, iconBackgroundColor } };
+}
 
 const text = (value: unknown) => (typeof value === 'string' ? value.slice(0, 65536) : undefined);
 function output(items: OutputItem[]) {

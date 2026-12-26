@@ -137,6 +137,7 @@ const narrow = matchMedia('(max-width: 680px)'), dialogs = new ConversationTools
 });
 const output = new ConversationOutput(element('run-output'), {
   entryLinks: !document.body.dataset.remoteViewer,
+  project: () => state?.project,
   copy: text => host.postMessage({ type: 'copy', text }), plan: text => dialogs.plan(text), downloadPlan: host.downloadPlan, file: id => host.postMessage({ type: 'open-file', id }),
   path: target => post({ type: 'open-path', ...target }),
   checkPaths: host.checkOutputPaths,

@@ -1,3 +1,4 @@
+import { entryIconSource } from './entry-icon';
 import { EntryPane,matchSelection,type Navigation } from './entry-pane';
 import { hostedAppearance } from './studio-project-appearance';
 import type { ProjectCardMetadata } from '@steamharness/project-card-metadata';
@@ -156,7 +157,7 @@ export function mountEntryWindows(toolbar: Element) {
       if(typeof reply.read!=='function' || !/^[a-z][a-z0-9_-]{0,63}$/.test(entryId)) return false;
       const kind=runId?'run':conversationId?'bot':'kanban';
       (pane ??= new EntryPane(lifecycle.signal)).open(reply.title,{projectId,entryId,runId,conversationId,turnId,params:reply.params,
-        requestId:reply.requestId},{card:{id:reply.reference.cardId,title:reply.title,entryLink:true,target:reply.target,kind,
+        requestId:reply.requestId},projectAvatarDataUrl(reply.projectCard,kind==='run'?'workflow':kind),{card:{id:reply.reference.cardId,title:reply.title,entryLink:true,target:reply.target,kind,
           preview:true,dependency:reply.dependency},read:reply.read});
       return true;
     }
@@ -173,7 +174,7 @@ export function mountEntryWindows(toolbar: Element) {
       pendingOpen = target.requestId;
       window.parent.postMessage({type:'workflow-open-entry',version:1,...target},'*');
     }
-    else (pane ??= new EntryPane(lifecycle.signal)).open(entry.name,target);
+    else (pane ??= new EntryPane(lifecycle.signal)).open(entry.name,target,entryIconSource(entry.type,project,entry.entryId));
     return true;
   }
   return {trigger,dispose,openResource,

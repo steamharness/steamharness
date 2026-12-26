@@ -1452,6 +1452,7 @@ function initialize(): void {
       view.feedback.append(view.configureModel);
       view.output = new ConversationOutput(view.content, {
         entryLinks: !document.body.dataset.remoteViewer && !hostHistory(),
+        project: () => state?.project,
         displayText: text => displayMentions(text),
         composer: true,
         runningIconOnly: state?.project.projectType === 'bot',

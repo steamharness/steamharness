@@ -1,3 +1,5 @@
+import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
+import { setEntryIcon } from './entry-icon';
 import type { EntryPreview } from '../entry-preview';
 import type { ResourceCard } from '../resource-cards';
 import { locale, t } from '../localization';
@@ -37,7 +39,7 @@ export class InlineEntry {
   private connected = true;
   constructor(
     private readonly root: HTMLElement,
-    row: HTMLElement,
+    private readonly row: HTMLElement,
     private readonly card: ResourceCard,
     private readonly send: (action: Action, id: string, bridge?: object) => void
   ) {
@@ -221,6 +223,14 @@ export class InlineEntry {
       (this.card.target.conversationId && this.card.target.conversationId!==state.id) ||
       (this.card.target.requestId && this.card.target.requestId!==state.requestId))
       return this.fail(t('This resource no longer exists.'));
+    // Mounted documents and dependency cards have no local target catalogue.
+    // Resolve their icon only from the validated preview of this exact entry.
+    if (!this.current || JSON.stringify(state.projectCard) !== JSON.stringify(this.current.projectCard)) {
+      const title = this.row.querySelector<HTMLElement>('.resource-target');
+      if (!title || this.card.dependency) {
+        setEntryIcon(title ?? this.row, projectAvatarDataUrl(state.projectCard, state.kind === 'run' ? 'workflow' : state.kind));
+      }
+    }
     this.content.removeAttribute('role');
     if (state.kind === 'kanban') {
       if (state.board) {

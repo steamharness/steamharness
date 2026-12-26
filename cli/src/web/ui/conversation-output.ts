@@ -1,7 +1,8 @@
+import { entryIconSource, resourceIconSource, setEntryIcon } from './entry-icon';
 import { InlineEntry } from './entry-preview';
 import { activityRecord, activityRecordFiles, renderActivityRecord } from './activity-record';
 import { t, locale } from '../localization';
-import type { ConversationMessage, Attachment, OutputItem, ResolvedInput, TimerRecord } from '../workflow-types';
+import type { ConversationMessage, Attachment, OutputItem, ResolvedInput, TimerRecord, Project } from '../workflow-types';
 import { conversationResourceCards, type ResourceCard } from '../resource-cards';
 import { captureSelection, escapeHtml, iconHtml, iconButton, markdownFor, mediaUrl, updateIcon } from './ui';
 import { agentActivity, activeAgentActivity, activityGroupSummary, activityValueText, retryStatus, visibleConversationItem, type AgentActivity } from './agent-activity';
@@ -17,6 +18,7 @@ import { extractLocalUrls, stripAnsi } from './process-log';
 
 interface OutputOptions {
   entryLinks?: boolean;
+  project?(): Project | undefined;
   composer?: boolean;
   runningIconOnly?: boolean;
   neutralActivities?: boolean;
@@ -104,6 +106,11 @@ export class ConversationOutput {
     if (reply.type === 'resource-preview' && reply.action === 'inline') {
       const frame = document.createElement('iframe'); frame.title = card.querySelector('.resource-title')!.textContent ?? '';
       const address = new URL(reply.url, location.href); address.searchParams.set('resourcePresentation', 'card');
+      const target = card.querySelector<HTMLElement>('.resource-target');
+      if (target && reply.project?.projectType) {
+        target.querySelector(':scope > .codicon')?.remove();
+        setEntryIcon(target, entryIconSource(reply.project.projectType, reply.project));
+      }
       const source = card.querySelector<HTMLElement>('.resource-source');
       if (source) {
         const name = reply.project?.name;
@@ -776,7 +783,10 @@ export class ConversationOutput {
     const root = document.createElement('section'); root.className = 'resource-card'; root.dataset.cardId = card.id;
     const row = document.createElement('div'); row.className = 'resource-card-row';
     const button = document.createElement('button'); button.className = 'resource-target'; button.title = t('Open resource');
-    button.innerHTML = `${iconHtml(card.kind === 'browser' ? 'globe' : card.kind === 'file' ? 'file' : card.kind === 'kanban' ? 'layout' : card.kind === 'run' ? 'history' : card.kind === 'bot' ? 'steamharness-bot' : 'folder')}<span class="resource-title">${escapeHtml(card.title)}</span>`;
+    const src = resourceIconSource(card, this.options.project?.());
+    const icon = src ? '' : iconHtml(card.kind === 'browser' ? 'globe' : card.kind === 'file' ? 'file' : 'folder');
+    button.innerHTML = `${icon}<span class="resource-title">${escapeHtml(card.title)}</span>`;
+    if (src) setEntryIcon(button, src);
     const kanban = card.kind === 'kanban';
     if (kanban) {
       row.classList.add('kanban-card-row');

@@ -1,4 +1,5 @@
 import { t } from '../localization';
+import { entryIconSource, setEntryIcon } from './entry-icon';
 import './style.css';
 import './resource-preview.css';
 import { acquireProjectHost } from './host';
@@ -74,6 +75,9 @@ function render(next: ResourcePreviewData): void {
   app.dataset.format = next.format;
   app.querySelector('header')!.hidden = inlineCard && next.card.kind === 'kanban';
   app.querySelector('h1')!.textContent = next.card.title;
+  if (next.project && (next.card.kind === 'project' || next.card.kind === 'kanban')) {
+    setEntryIcon(app.querySelector('header')!, entryIconSource(next.project.projectType, next.project));
+  }
   app.querySelector('.resource-preview-toolbar span')!.textContent = [next.card.target.source === 'server' ? t('Server') : t('Local'), next.project?.name].filter(Boolean).join(' / ');
   if (next.format === 'image') {
     const image = document.createElement('img'); image.alt = next.card.title;

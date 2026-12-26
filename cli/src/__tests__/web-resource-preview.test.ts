@@ -341,6 +341,18 @@ describe('resource previews', () => {
     await rejected;
   });
 
+  it('resolves remote preview artwork from the target summary, not the parent Bot',async()=>{
+    const {owner,card,previews}=await fixture();
+    owner.projectCard={icon:'bot',iconBackgroundColor:'#234567'};
+    owner.aggregateProjectCard=owner.projectCard;
+    const projectCard={icon:'database',iconBackgroundColor:'#654321'};
+    vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(JSON.stringify({errCode:0,data:{
+      name:'Project',defaultEntry:'main',projectCard,entries:[{entryId:'main',name:'Board',type:'kanban'}]}})));
+    const target=await previews.resolve(card('kanban',{source:'server',projectId:'board'}));
+    expect(target?.projectCard).toBeUndefined();
+    expect(target?.aggregateProjectCard).toEqual(projectCard);
+  });
+
   it('discards a pending remote asset after resource access changes', async () => {
     const { previews, card } = await fixture();
     const prefix = 'https://steamharness.test/api/projects/board/kanban/previews/nonce/browser/local/';
