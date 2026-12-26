@@ -97,6 +97,10 @@ In Studio or local CLI Web, use `window.steamHarnessKanban.entries.workflow("api
 
 `await window.steamHarnessKanban.entries.list()` reads the local aggregate catalogue directly and returns `entryId`, `name`, `type`, and `status`. Show registered Conversations first, then load saved Bot profiles in the background. An entry does not imply that its profile or execution permissions are ready. Preserve the local list and retry guidance on failure.
 
+In an embedded Bot chat or Workflow result, click the title or open icon on a card created with `context.ui.present()`. Studio opens the board, original conversation or saved run from the same project in a new tab. Local CLI Web opens a browser tab.
+
+Opening a card never resends a message or starts a run. Embedded views do not automatically expand board previews.
+
 ### Mount a native Bot
 
 Open the aggregate project in Studio or local CLI Web. Filter `await entries.list()` for `type === "bot"` and use `await bot.list()` to read a Bot's local conversations. This history is shared with the native Bot tab and excludes IM-managed conversations. steamharness assistant resource cards and static Server previews are read-only and cannot start a chat.

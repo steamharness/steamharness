@@ -37,7 +37,7 @@ app.innerHTML = `
 <dialog id="dimensions-dialog" class="conversation-dialog"><header><h2>${t("Preview size")}</h2><button id="close-dimensions" class="icon-button" title="${t("Close")}" aria-label="${t("Close")}">${iconHtml('close')}</button></header><form class="dialog-body"><label>${t("Width")}<input id="preview-width" type="number" min="160" max="4096" required></label><label>${t("Height")}<input id="preview-height" type="number" min="96" max="4096" required></label><div class="dimension-actions"><button id="reset-dimensions" type="button">${iconHtml('discard')}${t("Reset")}</button><button type="submit">${iconHtml('check')}${t("Apply")}</button></div></form></dialog>
 <dialog id="methods-dialog" class="conversation-dialog"><header><h2>${t("Page methods")}</h2><button id="close-methods" class="icon-button" title="${t("Close")}" aria-label="${t("Close")}">${iconHtml('close')}</button></header><div class="dialog-body"><select id="method-name" aria-label="${t("Page methods")}"></select><p id="method-description"></p><pre id="method-schema"></pre><label class="method-input">${t("Parameters JSON")}<textarea id="method-args" rows="5">{}</textarea></label><button id="invoke-method" type="button">${iconHtml('play')}${t("Execute")}</button><pre id="method-result" role="status"></pre></div></dialog>`;
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id)! as T;
-mountAggregateToolbar();
+const entryWindows = mountAggregateToolbar();
 const frame = element<HTMLIFrameElement>('kanban-preview');
 const configurationPanel = mountProjectConfigurations(host, {
   open: () => { if (project) dialogs.projectInfo(project, 'configurations'); },
@@ -196,6 +196,16 @@ const themeRunViews = () => {
   for (const { port } of workflowPorts.values()) port.postMessage({ type: 'theme', theme: document.documentElement.dataset.theme });
 };
 new MutationObserver(themeRunViews).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+// Consume only the reply to a proof-checked native click, never a message
+// sent by the project or a target extracted from the iframe's DOM.
+function openEntryCard(result: Message): void {
+  const reply = result.messages?.[0];
+  const target = reply?.type === 'entry-target' && reply.target;
+  if (!connected || document.body.dataset.remoteViewer || target?.source !== 'local'
+      || !entryWindows?.openResource(target.projectId, target.entryId, target.runId, target.conversationId)) {
+    throw new Error(t('The resource project is unavailable.'));
+  }
+}
 function connectRunView(port: MessagePort, { proof, viewId, entryId }: Message, sendNative: typeof request) {
   if (typeof proof !== 'string' || typeof viewId !== 'string' || typeof entryId !== 'string' || workflowPorts.size >= 8) { port.close(); return; }
   const session = methodSession;
@@ -220,6 +230,10 @@ function connectRunView(port: MessagePort, { proof, viewId, entryId }: Message, 
         themeRunViews();
         port.postMessage({ type: 'connection', status: 'connected' });
       }
+      if (message.type === 'open-entry-card') {
+        if (workflowPorts.get(viewId)?.port === port) openEntryCard(result);
+        return;
+      }
       for (const reply of result.messages) port.postMessage(reply);
     } catch (error) {
       port.postMessage({ type: 'error', requestType: message.type, requestId: message.requestId, message: (error as Error).message });
@@ -243,13 +257,17 @@ window.addEventListener('message', event => {
     connectRunView(event.ports[0], message, boardPorts.forNative(event.source as Window)); return;
   }
   if (message?.type === 'steamharness:bot-native' && event.source && event.source !== frame.contentWindow && event.source !== window.parent
-    && typeof message.proof === 'string' && typeof message.viewId === 'string' && ['resume', 'tool-policy'].includes(message.message?.type)) {
+    && typeof message.proof === 'string' && typeof message.viewId === 'string' && ['resume', 'tool-policy', 'open-entry-card'].includes(message.message?.type)) {
     const source = event.source as Window, generation = methodSession;
     const reply = (value: Message) => {
       if (generation === methodSession) source.postMessage({ type: 'steamharness:native-result', viewId: message.viewId, message: value }, '*');
     };
     void boardPorts.forNative(source)({ type: 'kanban-native', viewId: message.viewId, proof: message.proof, message: message.message })
-      .then(result => { for (const item of result.messages) reply(item); })
+      .then(result => {
+        if (generation !== methodSession || source.closed) return;
+        if (message.message.type === 'open-entry-card') return openEntryCard(result);
+        for (const item of result.messages) reply(item);
+      })
       .catch(error => reply({ type: 'error', message: error.message, requestType: message.message.type, requestId: message.message.requestId, sessionId: message.message.sessionId }));
     return;
   }

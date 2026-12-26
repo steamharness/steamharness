@@ -136,14 +136,18 @@ const narrow = matchMedia('(max-width: 680px)'), dialogs = new ConversationTools
     load: requestId => post({ type: 'usage', requestId }) },
 });
 const output = new ConversationOutput(element('run-output'), {
-  entryLinks: !embedded && !document.body.dataset.remoteViewer,
+  entryLinks: document.body.dataset.remoteViewer ? false : embedded ? 'open-only' : true,
   copy: text => host.postMessage({ type: 'copy', text }), plan: text => dialogs.plan(text), downloadPlan: host.downloadPlan, file: id => host.postMessage({ type: 'open-file', id }),
   path: target => post({ type: 'open-path', ...target }),
   checkPaths: host.checkOutputPaths,
   browser: url => post({ type: 'open-url', url }),
   image: (src, title) => dialogs.image(src, title), resource: (card, action, requestId) => {
     if (card.entryLink && action === 'open') {
-      if (!embedded && !document.body.dataset.remoteViewer && card.target.source === 'local'
+      if (embedded && !document.body.dataset.remoteViewer) {
+        post({ type: 'open-entry-card', runId: state?.run?.id, cardId: card.id });
+        return;
+      }
+      if (!document.body.dataset.remoteViewer && card.target.source === 'local'
         && entryWindows?.openResource(card.target.projectId,card.target.entryId,card.target.runId,card.target.conversationId)) return;
       renderRequestError(element('error'),t('The resource project is unavailable.')); return;
     }

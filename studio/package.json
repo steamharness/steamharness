@@ -58,7 +58,7 @@
     "test:workflow-workflow-ui": "node tests/workflow-workflow-ui.mjs",
     "test:workflow-bot-ui": "node tests/workflow-bot-ui.mjs",
     "test:workflow-kanban-ui": "node tests/workflow-kanban-ui.mjs",
-    "test:orbit-dispatch-ui": "node examples/orbit-dispatch/build.mjs && node tests/orbit-dispatch-ui.mjs",
+    "test:orbit-dispatch-ui": "node examples/orbit-dispatch/build.mjs && node tests/orbit-dispatch-ui.mjs && node tests/orbit-dispatch-ui.mjs --studio",
     "test:project-dependencies": "node tests/project-dependencies.mjs",
     "test:project-execution": "node tests/project-execution.mjs",
     "test:project-dependencies-ui": "node tests/project-dependencies-ui.mjs",

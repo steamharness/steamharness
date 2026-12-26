@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { register } from 'tsx/esm/api';
+import inventory from '../config/capabilities.json' with { type: 'json' };
 import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
 
 register();
@@ -11,6 +12,8 @@ process.env.HOME = process.env.USERPROFILE = home;
 process.env.STEAMHARNESS_CLI_AUTH_DIR = path.join(home, 'auth');
 process.env.STEAMHARNESS_STUDIO_RUNTIME = '1';
 const { initI18n } = await import('../../shared/i18n/index.ts');
+const { projectFrameHtml } = await import('../extensions/studio-workstation/src/workflow-webview.ts');
+const hosted = process.argv.includes('--studio');
 const { startWebServer } = await import('../../cli/src/web/server.ts');
 const { offlineModel } = await import('../../cli/src/__tests__/offline-model.ts');
 const projectDir = process.env.STEAMHARNESS_TEST_PROJECT || path.resolve(import.meta.dirname, '../examples/orbit-dispatch');
@@ -35,8 +38,21 @@ try {
   page = await context.newPage();
   page.on('pageerror', err => errors.push(err.message));
   page.on('console', msg => { if (msg.type() === 'error') console.error(msg.text().slice(0, 180)); });
-  await page.goto(app.url);
-  const board = page.frameLocator('#kanban-preview');
+  if (hosted) {
+    // Use Studio's real Webview wrapper. Only the editor API is a test double.
+    const shell = new URL('/studio-test', app.origin).href;
+    const bootstrap = `<script nonce="orbit">window.opened=[];
+      window.acquireVsCodeApi=()=>({getState(){},setState(){},postMessage(message){
+        if(message.type==='workflow-open-entry')window.opened.push(message);
+      }});</script>`;
+    const html = projectFrameHtml(app.url, 'Orbit', projectDir, 'light', 'orbit', locale);
+    await page.route(shell, route => route.fulfill({ contentType: 'text/html', body: html.replace('</head>', bootstrap + '</head>') }));
+    await page.goto(shell);
+  } else {
+    await page.goto(app.url);
+  }
+  const project = hosted ? page.frameLocator('#workflow-frame') : page;
+  const board = project.frameLocator('#kanban-preview');
   const atlas = board.frameLocator('#atlas iframe');
   const el = id => board.locator('#' + id);
   const cell = id => board.locator(`[data-route="${id}"]`);
@@ -78,6 +94,7 @@ try {
   assert.match(calls[3].system, /70/);
   assert.match(calls[5].system, /Pilot · 12 \+ 4 t/);
   const native = board.frameLocator('#native iframe');
+  const opened = new Set();
   for (const id of ['kanban-kanban', 'kanban-workflow', 'workflow-kanban', 'workflow-workflow', 'workflow-bot', 'kanban-bot', 'bot-kanban', 'bot-workflow', 'bot-bot']) {
     await cell(id).click();
     assert.equal(await cell(id).getAttribute('data-status'), 'success', await el('output').innerText());
@@ -99,8 +116,34 @@ try {
     if (from !== 'kanban') {
       const card = native.locator('.resource-card .resource-target');
       await card.waitFor();
-      assert.equal(await card.isDisabled(), true);
+      assert.equal(await card.isEnabled(), true, id);
+      assert.equal(await native.locator('.resource-inline').count(), 0);
       const cardId = await native.locator('.resource-card').getAttribute('data-card-id');
+      const entry = { kanban: 'atlas', workflow: 'navigation', bot: 'pilot' }[to];
+      assert.equal(context.pages().length, 1);
+      if (hosted) {
+        assert.equal(await page.evaluate(() => window.opened.length), opened.size);
+        await native.locator('.resource-card .icon-button').click();
+        await page.waitForFunction(count => window.opened.length > count, opened.size);
+        assert.deepEqual(await page.evaluate(() => window.opened.at(-1)), {
+          type: 'workflow-open-entry', version: 1, projectId: app.project.id, entryId: entry,
+          ...(to === 'workflow' && { runId: cardId.slice(4) }),
+          ...(to === 'bot' && { conversationId: cardId.slice(4) }),
+        });
+      } else {
+        const [tab] = await Promise.all([context.waitForEvent('page'), card.click()]);
+        try {
+          if (to === 'kanban') await tab.frameLocator('#kanban-preview').locator('#berth').waitFor();
+          if (to === 'workflow') await tab.locator('#run-output').filter({ hasText: '70' }).waitFor();
+          if (to === 'bot') await tab.getByText('Pilot · 12 + 4 t', { exact: true }).first().waitFor();
+          const url = new URL(tab.url());
+          assert.equal(url.pathname, `/entries/${entry}/`);
+          if (to === 'workflow') assert.equal(cardId, 'run:' + url.searchParams.get('projectRun'));
+          if (to === 'bot') assert.equal(cardId, 'bot:' + url.searchParams.get('conversationId'));
+        } finally { await tab.close(); }
+      }
+      assert.equal(context.pages().length, 1);
+      opened.add(id);
       await el('targetView').click();
       if (to === 'kanban') await native.locator('#berth').filter({ hasText: 'C-12' }).waitFor();
       if (to === 'workflow') {
@@ -119,10 +162,13 @@ try {
     await el('back').click();
     await board.locator('#native iframe').waitFor({ state: 'detached' });
   }
+  const { sources, targets, action } = inventory.embeddedEntryCards;
+  assert.equal(action, 'open');
+  assert.deepEqual(opened, new Set(sources.flatMap(from => targets.map(to => `${from}-${to}`))));
   assert.equal(calls.length, 6);
   assert.deepEqual(await history(), [5, 5]);
   await page.setViewportSize({ width: 390, height: 800 });
-  await page.locator('html').evaluate(html => html.dataset.theme = 'dark');
+  await project.locator('html').evaluate(html => html.dataset.theme = 'dark');
   await board.locator('html[data-theme=dark]').waitFor({ state: 'attached' });
   await snapshot('narrow');
   assert.ok(await el('console').evaluate(node => node.scrollWidth <= innerWidth));
@@ -164,7 +210,7 @@ try {
   assert.equal(await board.locator('[data-route][data-status=idle]').count(), 7);
   assert.equal(calls.length, 7);
   assert.deepEqual(errors, []);
-  console.log('PASS', locale, 'all nine routes, native source and target views, history, model access, retry and stop');
+  console.log('PASS', locale, hosted ? 'Studio Webview' : 'CLI Web', 'nine routes, six card links, native views, history, model access, retry and stop');
 } catch (error) {
   if (page && screenshot) await page.screenshot({ path: screenshot + '.error.png' }).catch(() => {});
   for (const frame of page?.frames() ?? []) {

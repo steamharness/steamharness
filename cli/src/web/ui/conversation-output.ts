@@ -15,7 +15,8 @@ import { imageKey, ReplyImages, reuseMarkdownImages, type LoadReplyImage } from 
 import { extractLocalUrls, stripAnsi } from './process-log';
 
 interface OutputOptions {
-  entryLinks?: boolean;
+  /** Native embeds can open a saved entry, but do not host inline resource previews. */
+  entryLinks?: boolean | 'open-only';
   composer?: boolean;
   runningIconOnly?: boolean;
   neutralActivities?: boolean;
@@ -784,7 +785,7 @@ export class ConversationOutput {
       row.append(button); root.append(row); return root;
     }
     button.addEventListener('click', () => this.options.resource(card, 'open'));
-    if (card.kind === 'run' || card.kind === 'bot') {
+    if (card.kind === 'run' || card.kind === 'bot' || (card.entryLink && this.options.entryLinks === 'open-only')) {
       const open = iconButton('link-external',t('Open resource'),() => this.options.resource(card,'open'));
       open.dataset.action = `open-${card.kind}`; row.append(button,open); root.append(row); return root;
     }

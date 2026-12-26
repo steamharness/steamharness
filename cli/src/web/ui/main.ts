@@ -1448,8 +1448,7 @@ function initialize(): void {
       view.configureModel.setAttribute('aria-haspopup', 'dialog'); view.configureModel.setAttribute('aria-controls', 'project-information-dialog');
       view.feedback.append(view.configureModel);
       view.output = new ConversationOutput(view.content, {
-        // Embedded chats have no resource channel, even for automatic Kanban previews.
-        entryLinks: !embeddedConversation,
+        entryLinks: embeddedConversation ? 'open-only' : true,
         displayText: text => displayMentions(text),
         composer: true,
         runningIconOnly: state?.project.projectType === 'bot',
@@ -1461,6 +1460,10 @@ function initialize(): void {
         browser: url => post({ type: 'open-url', url }),
         subagent: (conversationId, ownerId) => post({ type: 'agent-open', conversationId, agentOwner: ownerId, requestId: beginAgentNavigation('open') }),
         image: (src, title) => dialogs.image(src, title), resource: (card, action, requestId) => {
+          if (embeddedConversation && card.entryLink && action === 'open') {
+            post({ type: 'open-entry-card', messageId: view.message.id, cardId: card.id });
+            return;
+          }
           if (card.entryLink && card.target.source === 'local' && (action === 'open' || action === 'project')
             && !embeddedConversation && !hostHistory() && !document.body.dataset.remoteViewer
             && entryWindows?.openResource(card.target.projectId,card.target.entryId,card.target.runId,card.target.conversationId)) return;

@@ -680,7 +680,18 @@ it('binds the native Workflow document to a page, one run and a one-use ticket',
   const state = (await (await native(ready)).json()).messages[0].messages[0];
   expect(state).toMatchObject({ run: { id: run.id }, runs: [], drafts: {} });
   expect(state.configurations).toBeUndefined(); expect(state.account).toBeUndefined();
-  for (const message of [{type:'workflow-run'}, {type:'workflow-select'}, {type:'workflow-output-page',runId:'other'},
+  const child = randomUUID();
+  await vi.waitFor(() => expect(f.active.has('workflow')).toBe(true));
+  f.active.get('workflow')!.emit({ type: 'entry_presented', runId: run.id, requestId: run.id, card: {
+    action: 'upsert', kind: 'bot', title: 'Pilot', conversationId: child, cardId: 'review',
+    target: { projectId: board.project.id, entryId: 'agent', source: 'current' },
+  } });
+  const click = { type: 'open-entry-card', runId: run.id, cardId: 'review' };
+  const opened = await native({ ...click, entryId: 'assistant', conversationId: randomUUID() });
+  expect((await opened.json()).messages[0].messages).toEqual([{ type: 'entry-target',
+    target: { source: 'local', projectId: board.project.id, entryId: 'agent', conversationId: child } }]);
+  expect((await native(click, { proof: randomUUID() })).status).toBe(400);
+  for (const message of [{ ...click, runId: randomUUID() }, { ...click, cardId: 'missing' }, {type:'workflow-run'}, {type:'workflow-select'}, {type:'workflow-output-page',runId:'other'},
     {type:'workflow-resume',id:'other'}, {type:'tool-policy'}, {type:'project-configuration'}]) {
     expect((await native(message)).status).toBe(400);
   }
@@ -706,6 +717,44 @@ it('serves a child Kanban HTML, JavaScript and CSS from aggregate dist over HTTP
     expect(await response.text()).toContain(content);
   }
   expect((await fetch(new URL('steamharness.json', htmlUrl), { headers })).status).toBe(404);
+});
+
+it('resolves a native Bot click from the saved reply only and rejects project messages and expired documents', async () => {
+  const sessionId = randomUUID(), runId = randomUUID(), clientId = randomUUID(), viewId = randomUUID();
+  const f = await fixture({ localHistory: [{ id: sessionId, title: 'Captain', messages: [
+    { id: 'reply', role: 'assistant', status: 'success', content: 'Route', items: [
+      { id: 'entry-card:flight', metadata: { kind: 'entry-card' }, contentType: 'application/json',
+        content: { title: 'Flight', cardId: 'flight', entryId: 'workflow', runId } },
+      { id: 'ordinary', metadata: { kind: 'agent-part', partType: 'tool' },
+        content: { tool: 'workflow-ui_present_card', status: 'success', output: {
+          action: 'upsert', kind: 'kanban', cardId: 'map', target: { source: 'current', entryId: 'board' },
+        } } },
+    ] },
+  ] }] });
+  const board = await f.state('board');
+  const bridge = (operation: string, input: object) => f.call('board', { type: 'kanban-bridge', clientId,
+    nonce: board.kanban.preview.nonce, call: { requestId: randomUUID(), operation, input: { viewId, ...input } } });
+  await bridge('conversations.openView', { entryId: 'agent', conversationId: sessionId });
+  const send = (message: object) => bridge('conversations.viewMessage', { message });
+  const mount = await send({ type: 'view-mount', mountId: 1, mode: 'workspace', ui: {} });
+  expect(mount.ok, JSON.stringify(mount.error)).toBe(true);
+  const url = new URL(mount.value.at(-1).url, f.app.url);
+  const html = await (await fetch(url, { headers: { 'sec-fetch-dest': 'iframe' } })).text();
+  const proof = /proof:"([a-f0-9-]+)"/.exec(html)![1];
+  const click = { type: 'open-entry-card', sessionId, messageId: 'reply', cardId: 'flight' };
+  const native = (message: object, key = proof) => f.post('board', {
+    type: 'kanban-native', clientId, viewId, proof: key, requestId: randomUUID(), message,
+  });
+  expect((await send(click)).ok).toBe(false);
+  const result = await native({ ...click, target: { entryId: 'board' } });
+  expect((await result.json()).messages[0].messages).toEqual([{ type: 'entry-target',
+    target: { source: 'local', projectId: board.project.id, entryId: 'workflow', runId } }]);
+  expect((await native(click, randomUUID())).status).toBe(400);
+  for (const change of [{ sessionId: randomUUID() }, { messageId: 'missing' }, { cardId: 'map' }, { cardId: 'missing' }]) {
+    expect((await native({ ...click, ...change })).status).toBe(400);
+  }
+  await send({ type: 'view-unmount', mountId: 1 });
+  expect((await native(click)).status).toBe(400);
 });
 
 it('discovers local entries and embeds one existing controller without exposing other sessions or project configuration', async () => {

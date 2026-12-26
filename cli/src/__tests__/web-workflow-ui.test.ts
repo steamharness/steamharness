@@ -117,7 +117,9 @@ async function fixture(workbench = false, initial: ReturnType<typeof state> & { 
 
 it.each(['local','remote','embedded'] as const)('gates entry cards in the %s run surface', async surface => {
   await fixture(false, state(), surface);
-  expect(outputOptions).toHaveBeenCalledWith(expect.objectContaining({entryLinks:surface === 'local'}));
+  expect(outputOptions).toHaveBeenCalledWith(expect.objectContaining({
+    entryLinks: surface === 'embedded' ? 'open-only' : surface === 'local',
+  }));
 });
 
 it('reveals the active form on first open and reopens its collapsed group on New run without resetting the draft', async () => {

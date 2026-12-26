@@ -978,7 +978,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       return { ...reference, path };
     }));
   };
-  const findResourceCard = (reference: ResourceCardReference) => {
+  const findResourceCard = (reference: ResourceCardReference, purpose: 'preview' | 'entry' = 'preview') => {
     let items, scopeId, source: ResourceCardReference;
     if (projectController) {
       const run = projectController.runs.find(run => run.id === reference.runId);
@@ -992,8 +992,16 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       source = { sessionId: current.id, messageId: reference.messageId, cardId: reference.cardId };
     }
     const card = conversationResourceCards(items, project.id, project.entryId, scopeId, 'local').find(card => card.id === reference.cardId);
-    if (!card || card.entryLink && card.kind !== 'kanban') { throw new Error(t('This resource no longer exists.')); }
+    if (!card || (purpose === 'entry' ? !card.entryLink || options.remoteViewer : card.entryLink && card.kind !== 'kanban')) {
+      throw new Error(t('This resource no longer exists.'));
+    }
     return { card, reference: source, inspectedDirectory: isLocalBuiltinAssistant(project) ? inspectedCardDirectory(items, card, project.id) : undefined };
+  };
+  // A native click supplies only the owner and card ID. Never take a destination
+  // URL, project, conversation or child run from a project frame.
+  const resolveEntryCard = (reference: ResourceCardReference) => {
+    const { card } = findResourceCard(reference, 'entry');
+    return { type: 'entry-target', target: card.target };
   };
   const handleMessage = async (message: Message, allowDelivery = false, allowCredentials = false, page?: AbortSignal, pinnedId?: string): Promise<Message[]> => {
     const checkPage = () => { if (page?.aborted) throw new Error(t('Connection changed.')); };
@@ -1866,6 +1874,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       if (!projectController || !current()) throw new Error('Workflow runtime unavailable.');
       await workflowAccess?.refresh();
       return createRunView({ project, controller: projectController, runtime, current, target,
+        resolveEntryCard: options.remoteViewer ? undefined : resolveEntryCard,
         assets: path.join(cliRoot(), 'dist/web'), language: locale(), access: workflowAccess,
         revision: () => authRevision, changed: broadcast, publicState, serverInstanceId });
     }) satisfies OpenRunView,
@@ -2099,6 +2108,12 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           },
           request: async (input: Message, native = false): Promise<Message[]> => {
             check();
+            if (native && input.type === 'open-entry-card') {
+              if (!layout || input.sessionId !== id || typeof input.messageId !== 'string' || !input.messageId) {
+                throw new Error(t('This resource no longer exists.'));
+              }
+              return [resolveEntryCard({ sessionId: id, messageId: input.messageId, cardId: input.cardId })];
+            }
             if (input.type === 'view-state') return [botState()];
             if (input.type === 'entry-send' || input.type === 'view-turn') {
               if (target.submit || input.sessionId !== id) throw new Error('The conversation view target changed.');
