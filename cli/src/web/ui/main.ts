@@ -1448,6 +1448,8 @@ function initialize(): void {
       view.configureModel.setAttribute('aria-haspopup', 'dialog'); view.configureModel.setAttribute('aria-controls', 'project-information-dialog');
       view.feedback.append(view.configureModel);
       view.output = new ConversationOutput(view.content, {
+        // Embedded chats have no resource channel, even for automatic Kanban previews.
+        entryLinks: !embeddedConversation,
         displayText: text => displayMentions(text),
         composer: true,
         runningIconOnly: state?.project.projectType === 'bot',

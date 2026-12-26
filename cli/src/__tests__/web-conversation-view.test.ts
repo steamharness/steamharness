@@ -51,6 +51,28 @@ async function fixture(query = '', saved?: object, surface: 'bot' | 'workflow' =
   return { receive, emit, requests, savedState, input: document.querySelector<HTMLTextAreaElement>('#message')! };
 }
 
+it.each([false, true])('respects entry card navigation boundaries in a Bot view (embedded=%s)', async embedded => {
+  const marker = document.createElement('meta');
+  marker.name = 'steamharness-conversation-view';
+  marker.content = viewId;
+  if (embedded) document.head.append(marker);
+  try {
+    const view = await fixture();
+    const current = session(viewId);
+    current.messages.push({ id: 'reply', role: 'assistant', content: 'Ready', status: 'success', items: [
+      { id: 'entry-card:atlas', metadata: { kind: 'entry-card' }, contentType: 'application/json',
+        content: { cardId: 'atlas', entryId: 'atlas', title: 'Atlas', preview: true } },
+    ] });
+    view.receive([current], viewId);
+    await vi.advanceTimersByTimeAsync(1);
+    const button = document.querySelector<HTMLButtonElement>('.resource-target');
+    expect(button?.disabled).toBe(embedded);
+    expect(document.querySelector('.resource-inline') === null).toBe(embedded);
+    const previews = host.postMessage.mock.calls.filter(([message]) => message.type === 'resource');
+    expect(previews).toHaveLength(embedded ? 0 : 1);
+  } finally { marker.remove(); }
+});
+
 it('keeps Bot command rows neutral through streaming, errors and history replay without changing execution results', async () => {
   const f = await fixture('?projectLocale=zh-CN');
   const current = session('work');
