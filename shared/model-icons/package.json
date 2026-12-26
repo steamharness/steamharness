@@ -10,6 +10,7 @@
       "types": "./index.ts",
       "import": "./index.ts"
     },
+    "./styles.css": "./styles.css",
     "./resources/model-icons/*": "./resources/model-icons/*"
   }
 }

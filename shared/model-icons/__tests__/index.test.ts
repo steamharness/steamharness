@@ -1,7 +1,20 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
-import { modelBrand, modelIconClass } from '../index';
+import { MODEL_BRANDS, modelBrand, modelIconClass } from '../index';
 
 describe('model icons', () => {
+  it('exports a local SVG mask for every recognized brand', () => {
+    const { resolve } = createRequire(import.meta.url);
+    const css = readFileSync(resolve('@steamharness/model-icons/styles.css'), 'utf8');
+    for (const brand of MODEL_BRANDS) {
+      const resource = `resources/model-icons/${brand}.svg`;
+      const rule = css.match(new RegExp(`\\.model-brand-${brand}\\s*\\{([^}]+)\\}`));
+      expect(rule?.[1]).toContain(resource);
+      expect(readFileSync(resolve(`@steamharness/model-icons/${resource}`), 'utf8')).toContain('<svg');
+    }
+  });
+
   it.each([
     ['deepseek-flash', 'deepseek'],
     ['gpt-5.6-luna', 'openai'],
