@@ -58,6 +58,26 @@ export class TraceBridge {
     this.flush(); this.publish('open', { target: { sessionId: target.sessionId, messageId: target.messageId, runId: target.runId } });
     return true;
   }
+  /** Only a proof-checked native view response may supply the embedded execution. */
+  openEntry(state: Message, target: Message): boolean {
+    const owner = this.state?.project, project = state?.project;
+    if (!this.enabled || owner?.projectType !== 'kanban' || !project || project.id !== owner.id ||
+      !owner.entries?.some((entry: Message) => entry.entryId === project.entryId && entry.type === project.projectType)) return false;
+    if (project.projectType === 'bot') {
+      const session = state.sessions?.find((item: Message) => item.id === target.sessionId && !item.origin);
+      const answer = session?.messages?.find((item: Message) => item.role === 'assistant' && item.id === target.messageId);
+      if (!answer || !target.messageId || state.activeId !== target.sessionId || target.runId && target.runId !== answer.runId) return false;
+      // A workspace can contain many other conversations. Do not grant the
+      // board a live agent command channel or forward its account and drafts.
+      const snapshot = traceSnapshot({ project, activeId: session.id, sessions: [{ ...session, agent: undefined }] });
+      this.publish('entry', { snapshot: { ...snapshot, durable: false },
+        target: { sessionId: session.id, messageId: answer.id, runId: answer.runId } });
+      return true;
+    }
+    if (project.projectType !== 'workflow' || !target.runId || state.run?.id !== target.runId) return false;
+    this.publish('entry', { snapshot: traceSnapshot({ project, run: state.run, selectedId: target.runId }), target: { runId: target.runId } });
+    return true;
+  }
   select(sessionId: string): void {
     this.activeId = sessionId;
     this.snapshot = undefined;
