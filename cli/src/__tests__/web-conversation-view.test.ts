@@ -229,7 +229,39 @@ it.each([
   ]);
 });
 
-it.each(['bot', 'workflow'] as const)('pages unpinned %s rows, protects busy work and restores local archives without a delete', async surface => {
+it('fills the Bot sidebar and appends older conversations as the last row comes into view', async () => {
+  let intersect!: (target: Element) => void;
+  let observed: Element | undefined;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: (entries: Partial<IntersectionObserverEntry>[]) => void, options: IntersectionObserverInit) {
+      expect(options.root).toBe(document.getElementById('chats'));
+      intersect = target => callback([{ target, isIntersecting: true }]);
+    }
+    observe(target: Element) { observed = target; }
+    disconnect() { observed = undefined; }
+  });
+  const f = await fixture();
+  const entries = Array.from({ length: 70 }, (_, i) => ({ ...session('entry-' + i), updatedAt: 100 - i }));
+  const list = document.getElementById('session-list')!;
+  f.receive(entries, 'entry-0');
+  expect(list.children).toHaveLength(30);
+  expect(document.querySelector('.sh-history-paging')).toBeNull();
+  const first = list.firstElementChild;
+  const tail = list.lastElementChild!;
+  expect(observed).toBe(tail);
+  intersect(tail);
+  expect(list.children).toHaveLength(60);
+  expect(list.firstElementChild).toBe(first);
+  expect(observed).toBe(list.lastElementChild);
+  intersect(tail);
+  expect(list.children).toHaveLength(60);
+  intersect(list.lastElementChild!);
+  expect(observed).toBeUndefined();
+  expect(Array.from(list.querySelectorAll<HTMLButtonElement>('.session'), row => row.dataset.sessionId))
+    .toEqual(entries.map(entry => entry.id));
+});
+
+it.each(['bot', 'workflow'] as const)('protects busy %s rows and restores local archives without a delete', async surface => {
   const f = await fixture('?projectLocale=zh-CN', undefined, surface);
   const bot = surface === 'bot';
   const list = bot ? '#session-list' : '#run-list';
@@ -248,7 +280,7 @@ it.each(['bot', 'workflow'] as const)('pages unpinned %s rows, protects busy wor
   const rows = () => document.querySelectorAll(list + ' .sh-history-row');
   const button = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!;
   render('one');
-  expect(rows()).toHaveLength(6);
+  expect(rows()).toHaveLength(bot ? 13 : 6);
   expect(document.querySelector(list + ' time')).toBeNull();
   expect(rows()[0].querySelector('.sh-history-result')).toBeNull();
   const activity = rows()[1].querySelector<HTMLElement>('.sh-history-result[data-status=running]')!;
@@ -258,11 +290,15 @@ it.each(['bot', 'workflow'] as const)('pages unpinned %s rows, protects busy wor
   expect(rows()[1].querySelector('.sh-history-link')?.getAttribute('aria-label')).toContain('正在运行');
   expect(rows()[2].querySelector('.sh-history-result')?.textContent).toBe('失败');
   expect(rows()[1].querySelector<HTMLButtonElement>('.history-archive-action')!.disabled).toBe(true);
-  if (bot) expect(rows()[3].querySelector<HTMLButtonElement>('.history-archive-action')!.disabled).toBe(true);
-  button('.sh-history-more').click();
-  expect(rows()).toHaveLength(11);
-  button('.sh-history-less').click();
-  expect(rows()).toHaveLength(6);
+  if (bot) {
+    expect(rows()[3].querySelector<HTMLButtonElement>('.history-archive-action')!.disabled).toBe(true);
+    expect(document.querySelector('.sh-history-paging')).toBeNull();
+  } else {
+    button('.sh-history-more').click();
+    expect(rows()).toHaveLength(11);
+    button('.sh-history-less').click();
+    expect(rows()).toHaveLength(6);
+  }
   const findTarget = () => document.querySelector(list + ' [data-' + (bot ? 'session' : 'run') + '-id="entry-2"]');
   rows()[2].querySelector<HTMLButtonElement>('.history-archive-action')!.click();
   expect(findTarget()).toBeNull();

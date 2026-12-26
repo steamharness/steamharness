@@ -112,7 +112,7 @@ h1 { font-size: 14px; font-weight: 600; margin: 0; min-width: 0; overflow: hidde
   --sh-history-selection: var(--selection);
   --sh-history-muted: var(--muted);
 }
-#session-list, #chats > #history-paging { padding: 0 8px; }
+#session-list { padding: 0 8px; }
 :is(#session-list,#run-list,#search-results,#all-session-list) { display: flex; flex-direction: column; gap: 2px; }
 .history-archive-toggle[aria-pressed=true] { color: var(--vscode-foreground); background: var(--selection); }
 .history-pin { display: inline-block; margin-inline-end: 6px; color: var(--muted); }
@@ -866,7 +866,7 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
   .toolbar-actions { gap: 1px; }
   .project-menu { max-height: min(220px, 36vh); padding-bottom: 6px; border-right: none; border-bottom: 1px solid var(--border); }
   .menu-heading { min-height: 40px; padding: 6px 12px; font-size: 13px; }
-  .project-menu .all-history { padding: 6px 18px; }
+  .project-menu .all-history { flex-shrink: 0; padding: 6px 18px; }
   #hide-menu .codicon { transform: rotate(90deg); }
   .conversation-message-index, .message-index-preview { display: none; }
   .transcript { padding: 16px 18px 6px; }

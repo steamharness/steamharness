@@ -6,6 +6,8 @@ import { HistoryMenu, placeHistoryRow, translateHistory } from './history-menu';
 import { historyLimitFor, historyPager, historyPageSize } from './history-row';
 import { iconButton } from './ui';
 
+const conversationBatchSize = 30;
+
 type RecordItem = HistoryPin & { id: string; title: string };
 interface Options<Row extends RecordItem> {
   kind: 'bot' | 'workflow';
@@ -25,11 +27,21 @@ export class HistoryList<Row extends RecordItem> {
   private scope = '';
   private archived = new Set<string>();
   private limit = historyPageSize;
+  private readonly conversationObserver?: IntersectionObserver;
+  private observedRow: Element | null = null;
   private readonly toggle: HTMLButtonElement;
   private records = new Map<string, Row>();
 
   constructor(private readonly options: Options<Row>) {
     const bot = options.kind === 'bot';
+    if (bot && typeof IntersectionObserver !== 'undefined') {
+      // Watching each new last row also fills tall sidebars without a scroll event.
+      this.conversationObserver = new IntersectionObserver(entries => {
+        if (!entries.some(entry => entry.target === this.observedRow && entry.isIntersecting)) return;
+        this.limit += conversationBatchSize;
+        options.refresh();
+      }, { root: document.getElementById('chats'), rootMargin: '0px 0px 80px' });
+    }
     this.toggle = iconButton('archive', t('Archived records'), () => {
       this.menu.close();
       this.toggle.setAttribute('aria-pressed', String(!this.showArchived));
@@ -97,6 +109,18 @@ export class HistoryList<Row extends RecordItem> {
   sidebar(root: HTMLElement, records: Row[], active: string | undefined, reveal: boolean, more?: () => void): void {
     const pinned = records.filter(historyItemPinned);
     const regular = records.filter(item => !historyItemPinned(item));
+    if (this.options.kind === 'bot') {
+      this.limit = Math.max(conversationBatchSize, this.limit, regular.findIndex(item => item.id === active) + 1);
+      const hasMore = this.conversationObserver && regular.length > this.limit;
+      this.render(root, hasMore ? [...pinned, ...regular.slice(0, this.limit)] : records, active);
+      const last = hasMore ? root.lastElementChild : null;
+      if (last !== this.observedRow) {
+        this.conversationObserver?.disconnect();
+        this.observedRow = last;
+        if (last) this.conversationObserver?.observe(last);
+      }
+      return;
+    }
     if (reveal) this.limit = historyLimitFor(regular.findIndex(item => item.id === active), this.limit);
     const visible = [...pinned, ...regular.slice(0, this.limit)];
     this.render(root, visible, active);
