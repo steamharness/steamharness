@@ -16,7 +16,7 @@ function decodeSnapshot(value: unknown, editable: boolean): ModelBillingSnapshot
   return {
     balance: value.balance,
     balanceCreditCnyCents: typeof cents === 'number' && Number.isSafeInteger(cents) && cents > 0 ? cents : undefined,
-    canRecharge: editable ? value.canRecharge === true : rows(value.sources).some(source => source.balanceAvailable === true),
+    canRecharge: editable ? value.canRecharge === true : value.checkoutEnabled === true && rows(value.sources).some(source => source.balanceAvailable === true),
     editable,
     preferences: editable ? rows(value.preferences).flatMap(preference => {
       const { model, balance, isDefault, balanceAvailable } = preference;

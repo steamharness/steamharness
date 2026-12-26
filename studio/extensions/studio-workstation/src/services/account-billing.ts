@@ -14,7 +14,7 @@ export interface OrderOverview {
   recent: { name: string; kind: string; currency: string; amountCents: number; status: string; createdAt: string }[];
 }
 interface Snapshot {
-  catalog?: { balance: number; balanceCreditCnyCents?: number; entitlements?: PlanEntitlement[]; sources?: { balanceAvailable?: boolean }[] };
+  catalog?: { balance: number; checkoutEnabled?: boolean; balanceCreditCnyCents?: number; entitlements?: PlanEntitlement[]; sources?: { balanceAvailable?: boolean }[] };
   summary?: { totalRequests: number; totalTokens: number; totalActualCostUsd: number };
   orders?: OrderOverview;
   stale: boolean;
@@ -102,7 +102,7 @@ export function accountBillingSections({ catalog, summary, orders, stale, failur
   const conversion = creditConversion(catalog?.balanceCreditCnyCents, zh, yuan);
   const overview: AccountSection = {
     id: 'overview', title: zh ? '账户概览' : 'Account overview',
-    actions: [...(catalog?.sources?.some(s => s.balanceAvailable) ? [actions.balance] : []), actions.plans, actions.ai],
+    actions: [...(catalog?.checkoutEnabled && catalog.sources?.some(s => s.balanceAvailable) ? [actions.balance] : []), actions.plans, actions.ai],
     metrics: [
       { label: zh ? '账户余额' : 'Balance', value: money(catalog?.balance), detail: conversion },
       { label: zh ? '可用套餐' : 'Available plans', value: count(plans?.filter(p => p.status === 'active').length) },

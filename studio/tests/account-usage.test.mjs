@@ -3,6 +3,15 @@ import { test } from 'node:test';
 import { usageFixture } from './account-usage-fixture.mjs';
 const { accountBillingPreview, accountBillingSections } = await import('../extensions/studio-workstation/src/services/account-billing.ts');
 
+test('a balance route alone does not enable the checkout action', () => {
+  for (const checkoutEnabled of [undefined, false, true]) {
+    const catalog = { balance: 1, checkoutEnabled, sources: [{ balanceAvailable: true }] };
+    const [overview] = accountBillingSections({ catalog, failures: [], stale: false }, false);
+    assert.equal(overview.actions.some(action => action.id === 'balance'), checkoutEnabled === true);
+    assert.equal(overview.actions.some(action => action.id === 'plans'), true);
+  }
+});
+
 test('recent orders distinguish payment expiry from cancellation in both languages', () => {
   const recent = ['expired', 'cancelled'].map(status => ({
     status, kind: 'pack', name: 'Pack', amountCents: 500, currency: 'CNY', createdAt: '2026-12-01T00:00:00Z',

@@ -11,6 +11,7 @@ interface ModelCatalog {
 }
 
 export interface SystemAiCatalog {
+  checkoutEnabled?: boolean;
   balance: number;
   balanceCreditCnyCents?: number;
   entitlements?: PlanEntitlement[];
