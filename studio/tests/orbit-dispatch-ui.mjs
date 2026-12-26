@@ -218,8 +218,21 @@ try {
       };
       if(id==='bot-bot') await settingsRoundTrip();
       await snapshot(id+'-preview');
-      await native.locator('[data-action=expand]').click();
-      await native.locator('.entry-content.expanded').waitFor();
+      const toggle = native.locator('.entry-preview [data-action=inline]');
+      const zoom = native.locator('.entry-preview [data-action=expand]');
+      const size = () => content.evaluate(el => ({
+        height: el.clientHeight, font: parseFloat(getComputedStyle(el.querySelector('.entry-body') ?? el).fontSize),
+      }));
+      const before = await size();
+      assert.equal(await zoom.getAttribute('title'), locale === 'en' ? 'Enlarge preview' : '放大预览');
+      await zoom.click();
+      const enlarged = await size();
+      assert.ok(enlarged.height > before.height, id + ': enlarging must visibly grow even short previews');
+      if (to !== 'kanban') assert.ok(enlarged.font > before.font);
+      assert.equal(await toggle.getAttribute('title'), locale === 'en' ? 'Collapse preview' : '收起预览');
+      assert.equal(await zoom.getAttribute('title'), locale === 'en' ? 'Restore preview size' : '还原预览大小');
+      await zoom.press('Enter');
+      assert.deepEqual(await size(), before);
       const cardId = await native.locator('.resource-card').getAttribute('data-card-id');
       assert.equal(context.pages().length, 1);
       const openCard = async button => {

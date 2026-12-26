@@ -200,6 +200,45 @@ it('shows the target entry, project or matching type icon even on collapsed titl
   expect(icons(plain.root).map(image=>image.src)).toEqual(['kanban','workflow','bot'].map(type=>projectAvatarDataUrl(undefined,type as Project['projectType'])));
 });
 
+it('separates preview visibility from reading size and keeps the same content when zooming', async () => {
+  const view = setup();
+  const conversationId = crypto.randomUUID();
+  view.update({ ...turn(), items: [{ id: 'entry-card:pilot', metadata: { kind: 'entry-card' },
+    content: { entryId: 'pilot', cardId: 'pilot', title: 'Pilot', conversationId, preview: false } }] });
+  await Promise.resolve();
+  const card = view.root.querySelector<HTMLElement>('.entry-preview')!;
+  const content = card.querySelector<HTMLElement>('.entry-content')!;
+  const toggle = card.querySelector<HTMLButtonElement>('[data-action=inline]')!;
+  const zoom = card.querySelector<HTMLButtonElement>('[data-action=expand]')!;
+  expect(toggle.title).toBe('Expand preview');
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(zoom.hidden).toBe(true);
+  toggle.click();
+  const requestId = card.dataset.previewRequest;
+  window.dispatchEvent(new MessageEvent('message', { data: { type: 'entry-preview', requestId,
+    preview: { id: conversationId, entryId: 'pilot', kind: 'bot', status: 'success', content: [{ text: 'Short reply' }] } } }));
+  const body = content.querySelector('.entry-body');
+  expect(body?.textContent).toContain('Short reply');
+  expect(toggle.title).toBe('Collapse preview');
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(zoom.hidden).toBe(false);
+  expect(zoom.title).toBe('Enlarge preview');
+  expect(zoom.getAttribute('aria-pressed')).toBe('false');
+  zoom.click();
+  expect(zoom.title).toBe('Restore preview size');
+  expect(zoom.getAttribute('aria-pressed')).toBe('true');
+  expect(toggle.title).toBe('Collapse preview');
+  expect(content.classList.contains('expanded')).toBe(true);
+  zoom.click();
+  expect(zoom.getAttribute('aria-pressed')).toBe('false');
+  expect(content.classList.contains('expanded')).toBe(false);
+  expect(content.querySelector('.entry-body')).toBe(body);
+  expect(card.dataset.previewRequest).toBe(requestId);
+  toggle.click();
+  expect(content.hidden).toBe(true);
+  expect(zoom.hidden).toBe(true);
+});
+
 it('keeps a failed open on the clicked entry, preserves its preview and clears it on retry', async () => {
   const root = document.createElement('div'), resource = vi.fn();
   document.body.append(root);

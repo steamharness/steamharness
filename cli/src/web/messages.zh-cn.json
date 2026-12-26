@@ -1,7 +1,9 @@
 {
   "Flow": "流程",
   "Expand preview": "展开预览",
-  "Compact preview": "收起预览",
+  "Collapse preview": "收起预览",
+  "Enlarge preview": "放大预览",
+  "Restore preview size": "还原预览大小",
   "Go to workbench": "转到工作台",
   "No content": "暂无内容",
   "Back to source": "返回来源",

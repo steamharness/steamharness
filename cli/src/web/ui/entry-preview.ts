@@ -25,7 +25,7 @@ export class InlineEntry {
   private readonly visibility?: IntersectionObserver;
   private readonly theme = new MutationObserver(() => this.syncBoard());
   private readonly refresh: HTMLButtonElement;
-  private readonly expand: HTMLButtonElement;
+  private readonly zoom: HTMLButtonElement;
   private readonly toggle: HTMLButtonElement;
   private current?: EntryPreview;
   private params?: Record<string, unknown>;
@@ -46,29 +46,34 @@ export class InlineEntry {
     private readonly send: (action: Action, id: string, bridge?: object) => void
   ) {
     root.classList.add('entry-preview');
+    this.content.id = 'entry-preview-' + crypto.randomUUID();
     this.content.className = 'entry-content';
     this.content.hidden = card.preview === false;
     this.content.textContent = t('Loading...');
     this.status.setAttribute('role', 'status');
-    this.toggle = iconButton('eye', t('Show in conversation'), () => {
+    this.toggle = iconButton('chevron-down', t('Expand preview'), () => {
       this.content.hidden = !this.content.hidden;
       this.controls();
       if (this.content.hidden) this.pause(true);
       else this.read();
     });
     this.toggle.dataset.action = 'inline';
+    this.toggle.setAttribute('aria-controls', this.content.id);
     this.refresh = iconButton('refresh', t('Refresh'), () => this.read());
     this.refresh.dataset.action = 'refresh';
-    this.expand = iconButton('expand-all', t('Expand preview'), () => {
-      const full = this.content.classList.toggle('expanded');
-      updateIcon(this.expand, full ? 'collapse-all' : 'expand-all');
-      this.expand.title = this.expand.ariaLabel = full ? t('Compact preview') : t('Expand preview');
-      this.expand.setAttribute('aria-pressed', String(full));
+    this.zoom = iconButton('zoom-in', t('Enlarge preview'), () => {
+      const enlarged = this.content.classList.toggle('expanded');
+      updateIcon(this.zoom, enlarged ? 'zoom-out' : 'zoom-in');
+      this.zoom.title = this.zoom.ariaLabel = enlarged ? t('Restore preview size') : t('Enlarge preview');
+      this.zoom.setAttribute('aria-pressed', String(enlarged));
     });
-    this.expand.dataset.action = 'expand';
+    this.zoom.dataset.action = 'expand';
+    this.zoom.setAttribute('aria-controls', this.content.id);
+    this.zoom.setAttribute('aria-pressed', 'false');
     const open = iconButton('open-preview', t('Open beside'), () => this.open('open'));
     open.dataset.action = 'open-' + card.kind;
-    row.append(this.status, this.refresh, this.toggle, this.expand, open);
+    // Keep the disclosure in place when the preview-only actions disappear.
+    row.append(this.status, this.refresh, this.zoom, this.toggle, open);
     if (window.parent !== window && !card.dependency) {
       const workbench = iconButton('layout', t('Go to workbench'), () => this.open('project'));
       workbench.dataset.action = 'workbench';
@@ -111,9 +116,10 @@ export class InlineEntry {
   }
   private controls() {
     const show = !this.content.hidden;
+    updateIcon(this.toggle, show ? 'chevron-up' : 'chevron-down');
     this.toggle.setAttribute('aria-expanded', String(show));
-    this.toggle.title = this.toggle.ariaLabel = show ? t('Hide preview') : t('Show in conversation');
-    this.refresh.hidden = this.expand.hidden = !show;
+    this.toggle.title = this.toggle.ariaLabel = show ? t('Collapse preview') : t('Expand preview');
+    this.refresh.hidden = this.zoom.hidden = !show;
   }
   private pause(release: boolean) {
     clearTimeout(this.timer);
