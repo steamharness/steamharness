@@ -21,10 +21,16 @@ export function hostedSidebarHtml(lang: string, title: string, preview: HostedSi
   }
   return `<!doctype html><html lang="${escape(lang)}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; frame-src ${escape(origin)}">
-<style nonce="${nonce}">html,body{width:100%;height:100%;margin:0;padding:0;overflow:hidden}body.vscode-light,body.vscode-high-contrast-light{color-scheme:light}body.vscode-dark,body.vscode-high-contrast:not(.vscode-high-contrast-light){color-scheme:dark}iframe{display:block;border:0;width:100%;height:100%;background:var(--vscode-sideBar-background)}</style>
+<style nonce="${nonce}">html,body{width:100%;height:100%;margin:0;padding:0;overflow:hidden}body.vscode-light,body.vscode-high-contrast-light{color-scheme:light}body.vscode-dark,body.vscode-high-contrast:not(.vscode-high-contrast-light){color-scheme:dark}iframe{display:block;border:0;width:100%;height:100%;${route !== undefined ? 'background:var(--vscode-editor-background);color:var(--vscode-editor-foreground)' : 'background:var(--vscode-sideBar-background)'}}</style>
 <iframe id="project-frame" title="${escape(title)}" sandbox="allow-scripts allow-forms allow-downloads allow-same-origin" allow="${preview.microphone ? 'microphone' : "microphone 'none'"}" referrerpolicy="no-referrer" src="${escape(url.href)}"></iframe>
 <script nonce="${nonce}">const host=acquireVsCodeApi(),frame=document.getElementById('project-frame'),origin=${JSON.stringify(origin)},nonce=${JSON.stringify(preview.nonce)};
 ${route !== undefined ? `const validRequestId=id=>typeof id==='string'&&id.length>0&&id.length<=128;
+let themeObserver;
+function syncTheme(){
+  const {colorScheme,backgroundColor,color}=getComputedStyle(frame);
+  if(colorScheme!=='light'&&colorScheme!=='dark')return;
+  frame.contentWindow?.postMessage({type:'steamharness:web-app-theme',version:1,nonce,colorScheme,backgroundColor,color},origin);
+}
 addEventListener('vscode-webview-exec-command',event=>{
   const command=typeof event.detail==='string'?event.detail:event.detail?.command;
   if(document.activeElement!==frame||!document.hasFocus()||!['copy','paste'].includes(command))return;
@@ -44,8 +50,16 @@ window.addEventListener('message',event=>{
       }
     }` : ''}
     ${route !== undefined ? `
-    if(event.data.type==='steamharness:web-app-ready')host.postMessage({type:'studio-launchpad-ready',
-      ...(event.data.switchChat===true?{switchChat:true}:{}),...(validRequestId(event.data.requestId)?{requestId:event.data.requestId}:{})});
+    if(event.data.type==='steamharness:web-app-ready'){
+      if(!themeObserver){
+        themeObserver=new MutationObserver(syncTheme);
+        themeObserver.observe(document.documentElement,{attributes:true,attributeFilter:['style']});
+        themeObserver.observe(document.body,{attributes:true,attributeFilter:['class']});
+      }
+      if(!event.data.requestId)syncTheme();
+      host.postMessage({type:'studio-launchpad-ready',
+        ...(event.data.switchChat===true?{switchChat:true}:{}),...(validRequestId(event.data.requestId)?{requestId:event.data.requestId}:{})});
+    }
     if(event.data.type==='steamharness:web-app-close')host.postMessage({type:'studio-launchpad-close'});
     if(event.data.type==='steamharness:web-app-open-conversation'){
       const {conversation,user}=event.data;
