@@ -1,0 +1,268 @@
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts b/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts
+index 93271f77ac2349c424dd263b8c7e78a313b4e3a7..3c88df2cb68a5862206c31b7ee64ddde9665a9d7 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts
+@@ -45,6 +45,7 @@ export class BotChatFrame extends Disposable {
+ 	private readonly deadline: RunOnceScheduler;
+ 	private readonly webview: IWebviewElement;
+ 	private flushRequest?: { id: string; done(value: boolean): void };
++	private cancelNavigation?: () => void;
+ 	private ready = false;
+ 	private loaded = false;
+ 	private busy = false;
+@@ -157,6 +158,7 @@ export class BotChatFrame extends Disposable {
+ 
+ 	setVisible(visible: boolean): void {
+ 		if (this.surface.inert === !visible) { return; }
++		if (!visible) { this.cancelNavigation?.(); }
+ 		this.surface.inert = !visible;
+ 		this.tools?.setVisible(visible);
+ 		this.visibility.fire(visible);
+@@ -168,8 +170,16 @@ export class BotChatFrame extends Disposable {
+ 
+ 	/** Only the destination document can confirm the rendered selection. */
+ 	navigate(target: EntryNavigation): Promise<boolean> {
++		this.cancelNavigation?.();
++		if (this.surface.inert || this._store.isDisposed) { return Promise.resolve(false); }
+ 		return new Promise(resolve => {
+-			const done = (ok: boolean) => { mainWindow.clearTimeout(timer); listener.dispose(); resolve(ok); };
++			const done = (ok: boolean) => {
++				this.cancelNavigation = undefined;
++				mainWindow.clearTimeout(timer);
++				listener.dispose();
++				resolve(ok);
++			};
++			this.cancelNavigation = () => done(false);
+ 			const timer = mainWindow.setTimeout(() => done(false), 20000);
+ 			const send = () => void this.webview.postMessage({ type: 'workflow-host', entryNavigation: target });
+ 			const listener = this.webview.onMessage(({ message }) => {
+@@ -206,6 +216,7 @@ export class BotChatFrame extends Disposable {
+ 	}
+ 
+ 	override dispose(): void {
++		this.cancelNavigation?.();
+ 		this.flushRequest?.done(false);
+ 		super.dispose();
+ 		this.surface.remove();
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index 60c1dfae11e971258e4d7e18280de2cd719ba2b0..df92678820cf21d059f936c9d78a5eef9aeb77c4 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -59,6 +59,7 @@ interface EntryCopy extends LaunchpadProject {
+ 	identities: readonly RowIdentity[];
+ }
+ type ChatAction = 'rename' | 'pin' | 'export' | 'new';
++type EntryOpenResult = 1 | 'cancelled' | undefined;
+ const active = (chat: Chat) => historyBusy(chat.status);
+ const maxIdleFrames = 3;
+ const recentHistoryCount = 10;
+@@ -238,7 +239,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	readonly returnToSource: HTMLButtonElement;
+ 	private back?: { key: string; uri: string; id?: string; destination: string };
+ 	private sourceRequest = 0;
+-	private pending?: { kind: EntryKind; uri: string; entryId?: string; newTask?: boolean; preview?: LaunchpadProject; navigation?: EntryNavigation; complete?(result?: number): void };
++	private pending?: { kind: EntryKind; uri: string; entryId?: string; newTask?: boolean; preview?: LaunchpadProject; navigation?: EntryNavigation; complete?(result?: EntryOpenResult): void };
+ 	private readonly imports = new Map<string, { added: number; reveal: boolean }>();
+ 	private readonly retryImports = this._register(new RunOnceScheduler(() => this.applyImports(), 0));
+ 
+@@ -413,7 +414,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			for (const source of this.sources.values()) { source.invalidate(); }
+ 			this.sources = new Map(entryKinds.map(kind => [kind, new WorkbenchCatalogue(kind, owner, this.actions.storage)]));
+ 			this.restoring = true;
+-			this.owner = owner; this.navigation++; this.frames.clearAndDisposeAll(); this.selected = this.pending = undefined;
++			this.owner = owner; this.navigation++; this.frames.clearAndDisposeAll(); this.selected = undefined; this.cancelPending();
+ 			this.back = undefined; this.projects.clear(); this.linked.clear(); this.expandedProjects.clear(); this.historyLimits.clear();
+ 			if (!this.previewRendered) { this.expansion.clear(); }
+ 			this.fingerprint = ''; this.render(); this.empty();
+@@ -426,14 +427,14 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		this.home.setStoreUpdatesEnabled(this.contentVisible && state.platform);
+ 		this.updateHomeButton();
+ 		if (wasActive && !this.contentVisible) {
+-			this.cancelReveal(); this.navigation++; this.pending = undefined; this.fallback.cancel();
++			this.cancelReveal(); this.navigation++; this.cancelPending(); this.fallback.cancel();
+ 		}
+ 		if (this.selected && !this.selected.waitingForInstall && wasActive !== this.contentVisible) { this.frames.get(this.selected)?.setVisible(this.contentVisible); }
+ 		if (!wasActive && this.contentVisible && !this.selected) { this.load.schedule(); }
+ 		if (!this.visible) {
+ 			if (before) {
+ 				this.clearStandby();
+-				this.load.cancel(); this.reload.cancel(); this.navigation++; this.pending = undefined;
++				this.load.cancel(); this.reload.cancel(); this.navigation++; this.cancelPending();
+ 				for (const source of this.sources.values()) { source.invalidate(); }
+ 			}
+ 			return;
+@@ -458,7 +459,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	/** Only explicit opens and committed imports can add projects. History refreshes never undo a removal. */
+ 	addProjects(uris: readonly string[], reveal: boolean): void {
+ 		if (!uris.length) { return; }
+-		if (reveal) { this.cancelReveal(); this.pending = undefined; }
++		if (reveal) { this.cancelReveal(); this.cancelPending(); }
+ 		for (const uri of new Set(uris)) {
+ 			this.imports.set(uri, { added: Date.now(), reveal: reveal && uri === uris[0] });
+ 		}
+@@ -521,6 +522,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 				changed.add(source);
+ 			}
+ 			if (request.reveal && this.contentVisible) {
++				this.cancelPending();
+ 				this.pending = { kind: entry.type, uri, entryId: entry.entryId };
+ 			}
+ 		}
+@@ -568,7 +570,12 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 
+ 	entryGlyph(kind: EntryKind): string { return kind === 'folder' ? 'folder' : entryWorkbenches[kind].glyph; }
+ 
+-	private navigate(from: Selection, navigation: EntryNavigation): Promise<number | undefined> | undefined {
++	private cancelPending(): void {
++		this.pending?.complete?.('cancelled');
++		this.pending = undefined;
++	}
++
++	private navigate(from: Selection, navigation: EntryNavigation): Promise<EntryOpenResult> | undefined {
+ 		const group = this.groups.find(g => g.key === from.key && g.uris.includes(from.uri));
+ 		const project = this.projects.get(from.uri);
+ 		const kind = navigation.runId ? 'workflow' : navigation.conversationId ? 'bot' : 'kanban';
+@@ -584,7 +591,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		});
+ 	}
+ 
+-	openPreview(project: LaunchpadProject, entry: WorkbenchEntry, navigation?: EntryNavigation, complete?: (result?: number) => void): void {
++	openPreview(project: LaunchpadProject, entry: WorkbenchEntry, navigation?: EntryNavigation, complete?: (result?: EntryOpenResult) => void): void {
+ 		const uri = this.actions.localUri(project);
+ 		const current = uri && this.projects.get(uri);
+ 		if (!this.visible || !uri || !current || current.projectId !== project.projectId ||
+@@ -592,7 +599,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		const source = this.sources.get(entry.type)!;
+ 		if (!navigation) { this.back = undefined; }
+ 		this.cancelReveal();
+-		this.pending?.complete?.();
++		this.cancelPending();
+ 		this.pending = { kind: entry.type, uri, entryId: entry.entryId, preview: current, navigation, complete };
+ 		this.updateTargets(source);
+ 		if (source.loaded && !source.failed && !navigation) { this.reconcile(); }
+@@ -607,7 +614,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			!workbenchEntries(current).some(e => e.type === kind && e.entryId === entryId)) { return; }
+ 		const source = this.sources.get(kind)!;
+ 		this.cancelReveal();
+-		this.pending?.complete?.();
++		this.cancelPending();
+ 		this.pending = { kind, uri, entryId, newTask };
+ 		this.dismissFolderPrompt(current);
+ 		if (!source.isJoined(uri, current, entryId)) {
+@@ -631,6 +638,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	private refresh(source: WorkbenchCatalogue): void {
+ 		if (!this.visible || this._store.isDisposed) { return; }
+ 		const navigation = this.navigation;
++		const requested = this.pending?.navigation;
+ 		const protectedIds = [...this.frames.keys()].flatMap(target => target.kind === source.kind && !target.standby && target.id ? [target.id] : []);
+ 		// The selected conversation is still open for archive purposes between runtimes.
+ 		const waiting = this.selected;
+@@ -639,7 +647,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			if (!this.visible || this._store.isDisposed || this.sources.get(source.kind) !== source) { return; }
+ 			if (!source.failed) { this.trimFrames(navigation); }
+ 			if (changed) { this.commandCenter.update(); }
+-			if (changed || this.pending?.kind === source.kind || (this.selected?.waitingForInstall && this.selected.kind === source.kind)) { this.reconcile(source); }
++			if (changed || this.pending?.kind === source.kind || (this.selected?.waitingForInstall && this.selected.kind === source.kind)) { this.reconcile(source, requested); }
+ 		}, protectedIds);
+ 	}
+ 
+@@ -671,6 +679,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	}
+ 
+ 	override dispose(): void {
++		this.cancelPending();
+ 		if (this.persist.isScheduled()) { this.saveSnapshot(); }
+ 		super.dispose();
+ 	}
+@@ -679,7 +688,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		if (!this.preview.includes(item)) { return; }
+ 		this.showProjectArea();
+ 		this.cancelReveal();
+-		this.pending = undefined;
++		this.cancelPending();
+ 		this.leaveProject();
+ 		this.restoring = true;
+ 		this.intent = { kind: item.kind, uri: item.uri, projectId: item.projectId, entryId: item.entryId, id, shortcut };
+@@ -859,7 +868,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		this.render();
+ 	}
+ 
+-	private reconcile(refreshed?: WorkbenchCatalogue): void {
++	private reconcile(refreshed?: WorkbenchCatalogue, requested?: EntryNavigation): void {
+ 		if (this.selected?.waitingForInstall && !this.intent && !this.pending) {
+ 			this.resumeInstallation(this.selected, refreshed);
+ 			return;
+@@ -888,7 +897,8 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		const target = this.pending;
+ 		if (target) {
+ 			const source = this.sources.get(target.kind)!;
+-			if (target.navigation && (!refreshed || refreshed !== source)) { this.render(); return; }
++			// A background read can predate the linked turn. Wait for the read queued by this click.
++			if (target.navigation && (refreshed !== source || requested !== target.navigation)) { this.render(); return; }
+ 			if (source.failed && target.navigation) {
+ 				this.pending = undefined; target.complete?.(); this.empty(); return;
+ 			}
+@@ -901,12 +911,16 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 						const id = nav.runId ?? nav.conversationId;
+ 						const chat = id && group.sessions.find(item => item.id === id && !item.im && (!item.executingUri || item.executingUri === target.uri));
+ 						if (group.projectId !== nav.projectId || id && !chat) { target.complete?.(); this.empty(); return; }
+-						void this.open(group, target.uri, chat || undefined, undefined, false, true).then(async () => {
++						const opening = this.open(group, target.uri, chat || undefined, undefined, false, true);
++						const visit = this.navigation;
++						const complete = (ok: boolean) => target.complete?.(visit !== this.navigation ? 'cancelled' : ok ? 1 : undefined);
++						void opening.then(async () => {
++							if (visit !== this.navigation) { complete(false); return; }
+ 							const active = this.selected;
+ 							const frame = active && this.frames.get(active);
+ 							const ok = active?.key === group.key && active.uri === target.uri && frame instanceof BotChatFrame && await frame.navigate(nav);
+-							target.complete?.(ok && this.selected === active ? 1 : undefined);
+-						}).catch(() => target.complete?.());
++							complete(ok && this.selected === active);
++						}).catch(() => complete(false));
+ 						return;
+ 					}
+ 					this.selectEntry(group, target.uri, target.newTask); return;
+@@ -995,7 +1009,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	showHome(newTask = false): void {
+ 		this.activate();
+ 		this.cancelReveal();
+-		this.pending = undefined;
++		this.cancelPending();
+ 		this.leaveProject();
+ 		this.back = undefined;
+ 		this.newTask = newTask;
+@@ -1362,7 +1376,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			this.preview = [];
+ 		}
+ 		if (kind === 'folder') { this.actions.storage.remove(this.folderPromptKey(latest), StorageScope.PROFILE); }
+-		if (this.pending?.uri === uri && this.pending.kind === kind && this.pending.entryId === entryId) { this.pending = undefined; }
++		if (this.pending?.uri === uri && this.pending.kind === kind && this.pending.entryId === entryId) { this.cancelPending(); }
+ 		this.membershipChanged();
+ 		this.updateTargets(source);
+ 		this.reconcile();
+@@ -2119,7 +2133,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	}
+ 
+ 	private selectEntry(group: Group, uri: string, newTask = false): void {
+-		this.pending = undefined;
++		this.cancelPending();
+ 		if (group.unavailable) { this.refresh(this.sources.get(group.kind)!); return; }
+ 		if (newTask && hasHistory(group.kind)) { void this.open(group, uri, undefined, 'new'); return; }
+ 		const previous = this.cached(group, uri);
+@@ -2169,7 +2183,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		const uri = chat?.executingUri ?? requested;
+ 		if (!this.visible || this._store.isDisposed || group.unavailable || !this.projects.has(uri) || !group.uris.includes(uri)) { return; }
+ 		if (this.back?.uri !== uri || this.back.destination !== group.entryId) { this.back = undefined; }
+-		this.pending?.complete?.();
++		this.cancelPending();
+ 		this.cancelReveal();
+ 		this.showProjectArea();
+ 		if (!this.preview.length || this.loaded && !this.incomplete) {
+@@ -2178,7 +2192,6 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		}
+ 		this.intent = undefined;
+ 		this.restoring = false;
+-		this.pending = undefined;
+ 		const visit = ++this.navigation;
+ 		const target = this.cached(group, uri) ?? { kind: group.kind, key: group.key, uri, id: chat?.id, visit };
+ 		const frame = this.frames.get(target);
