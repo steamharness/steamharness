@@ -31,7 +31,6 @@ async function checkBotBadge(row) {
 }
 
 async function checkRecentToolbar({ page, panel, names, t, openWindow, screenshot }) {
-  const search = panel.getByRole('button', { name: t('Search recent chats', '搜索最近会话'), exact: true });
   const create = panel.getByRole('button', { name: t('Start a group chat', '发起群聊'), exact: true });
   const input = panel.getByRole('searchbox', { name: t('Search recent chats', '搜索最近会话') });
   const match = name => panel.locator('.lp-social-text strong').getByText(name, { exact: true });
@@ -41,12 +40,9 @@ async function checkRecentToolbar({ page, panel, names, t, openWindow, screensho
   await checkBotBadge(panel.locator('.lp-profile-entry').filter({ hasText: 'Build Bot' }));
   for (const width of [viewport.width, 360]) {
     await page.setViewportSize({ ...viewport, width });
-    const [heading, searchBox, createBox] = await Promise.all([panel.getByRole('heading').boundingBox(), search.boundingBox(), create.boundingBox()]);
-    assert.ok(heading && searchBox && createBox && heading.x + heading.width <= searchBox.x && searchBox.x + searchBox.width <= createBox.x &&
-      Math.abs(searchBox.y - createBox.y) < 1, 'recent chat actions are to the right of the heading');
-    await search.press('Enter');
-    assert.equal(await search.getAttribute('aria-expanded'), 'true');
-    assert.ok(await input.evaluate(el => el === document.activeElement));
+    const [searchBox, createBox] = await Promise.all([input.boundingBox(), create.boundingBox()]);
+    assert.ok(searchBox && createBox && searchBox.x + searchBox.width <= createBox.x &&
+      Math.abs(searchBox.y + searchBox.height / 2 - createBox.y - createBox.height / 2) < 1);
     await input.fill('  sOlO '); await match('Team').waitFor({ state: 'detached' }); assert.deepEqual(await names(), ['Solo']);
     await input.fill('rEviEw'); await match('Solo').waitFor({ state: 'detached' }); assert.deepEqual(await names(), ['Team']);
     await input.fill('unmatched'); await noMatch.waitFor();
@@ -54,8 +50,8 @@ async function checkRecentToolbar({ page, panel, names, t, openWindow, screensho
     assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
     await screenshot(`profile-recent-${width}`);
     await input.fill('rEviEw'); await input.press('Escape');
-    assert.equal(await search.getAttribute('aria-expanded'), 'false');
-    assert.equal(await input.isVisible(), false); assert.deepEqual(await names(), allNames);
+    assert.equal(await input.inputValue(), '');
+    assert.ok(await input.isVisible()); assert.deepEqual(await names(), allNames);
   }
   await page.setViewportSize(viewport);
 
@@ -182,7 +178,7 @@ export async function checkProfileSections({ page, profile, frame, t, screenshot
   const addFriend = button(panel, 'Add friend', '添加好友');
   const search = panel.getByRole('searchbox', { name: t('Search friends and groups', '搜索好友和群聊') });
   const checkPeopleToolbar = async () => {
-    const [field, action] = await Promise.all([panel.locator('.lp-profile-toolbar .lp-search-field').boundingBox(), addFriend.boundingBox()]);
+    const [field, action] = await Promise.all([panel.locator('.lp-social-actions .lp-search-field').boundingBox(), addFriend.boundingBox()]);
     assert.ok(field && action && field.x + field.width <= action.x &&
       Math.abs(field.y + field.height / 2 - action.y - action.height / 2) < 1, 'Add friend must be to the right of the search field on the same row');
   };
@@ -408,7 +404,7 @@ export async function checkProfileRowInteractions({ page, profile, t, hasAccount
   assert.equal(await row('Old request').locator('time').count(), 0, 'a notice without a timestamp does not acquire a fake one');
   assert.equal(await direct.getByRole('button').count(), 1);
   assert.equal(await summary.getByRole('button').count(), 1);
-  assert.deepEqual(capabilities.launchpadCollaboration, { inlineChat: true, resizableList: true, messageContextMenu: true, contactInfo: true, groupInfo: true, favoritePreview: true });
+  assert.deepEqual(capabilities.launchpadCollaboration, { inlineChat: true, resizableList: true, restoreLastChat: true, messageContextMenu: true, contactInfo: true, groupInfo: true, favoritePreview: true });
   const back = page.locator('.lp-back-home');
   await direct.getByRole('button').click();
   await expectChat(profile, 'solo', t);
@@ -416,6 +412,7 @@ export async function checkProfileRowInteractions({ page, profile, t, hasAccount
   await unread(direct).waitFor({ state: 'detached' });
   await summary.getByRole('button').click();
   assert.equal(await tab('Recent chats', '最近会话').getAttribute('aria-selected'), 'true');
+  await expectChat(profile, 'solo', t);
   await entry('Team').press('Shift+F10'); await menu('Remove star', '取消星标').waitFor(); await page.keyboard.press('Escape');
   await tab('Notifications', '通知').click(); await unread(summary).waitFor({ state: 'detached' });
 
@@ -478,6 +475,7 @@ export async function checkProfileRowInteractions({ page, profile, t, hasAccount
   await entry('Unlisted group').waitFor();
   await page.setViewportSize(viewport);
   await tab('Recent chats', '最近会话').click();
+  await expectChat(profile, 'group_unlisted', t);
   await page.evaluate(() => { window.imError = 'offline'; });
   await entry('Team').click();
   const error = panel.getByRole('alert');
@@ -486,6 +484,11 @@ export async function checkProfileRowInteractions({ page, profile, t, hasAccount
   await error.getByRole('button', { name: t('Retry', '重试') }).click();
   const team = await expectChat(profile, 'group-team', t);
   await team.getByLabel('draft').fill('kept');
+  await page.locator('#lp-tab-community').click();
+  await page.locator('#lp-tab-profile').click();
+  await expectChat(profile, 'group-team', t);
+  assert.equal(await entry('Team').getAttribute('aria-current'), 'true');
+  assert.equal(await team.getByLabel('draft').inputValue(), 'kept');
   const groupBadge = entry('Team').locator('.lp-conversation-badges [aria-label="' + t('Group chat', '群聊') + '"]');
   assert.ok(await groupBadge.evaluate(el => el.classList.contains('codicon-comment-discussion')));
   const resize = panel.getByRole('separator', { name: t('Resize list', '调整列表宽度') });
@@ -527,11 +530,12 @@ export async function checkProfileRowInteractions({ page, profile, t, hasAccount
   await solo.locator('main').evaluate(el => el.ownerDocument.defaultView.parent.postMessage({
     type: 'steamharness:web-app-close', nonce: 'fixture',
   }, '*'));
-  await panel.locator('.lp-profile-detail').waitFor({ state: 'hidden' });
+  await panel.locator('.lp-profile-placeholder').waitFor();
+  assert.equal((await list.boundingBox()).width, initial);
   assert.ok(await entry('Solo').evaluate(row => row === document.activeElement));
   await entry('Team').click();
   await expectChat(profile, 'group-team', t);
   await page.evaluate(() => window.updateAccount({ scopeKey: 'b'.repeat(64) }));
   await profile.locator('.lp-inline-chat-frame').first().waitFor({ state: 'detached' });
-  assert.equal(await profile.locator('.lp-profile-detail').isVisible(), false);
+  assert.equal(await profile.locator('.lp-profile-placeholder').isVisible(), true);
 }

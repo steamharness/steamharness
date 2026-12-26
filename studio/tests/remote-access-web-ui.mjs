@@ -197,7 +197,7 @@ async function openProfile(page) {
 
 async function checkPlatformProfile(page, issuer) {
   const signIn = profile => profile.getByRole('button', { name: 'Sign in', exact: true });
-  const connected = profile => profile.getByRole('button', { name: 'Search recent chats' }).waitFor();
+  const connected = profile => profile.getByRole('searchbox', { name: 'Search recent chats' }).waitFor();
   let profile = await openProfile(page);
   console.log('[OK] Collaboration opens in the current Launchpad');
   const approval = await openTab(page, () => signIn(profile).click({ timeout: 60_000 }));
@@ -242,11 +242,20 @@ async function checkPlatformProfile(page, issuer) {
   const bot = ['conversation_id', 'bot-chat'];
   const tabs = page.context().pages().length;
   const inline = profile.locator('.lp-inline-chat-frame:visible > iframe.webview').contentFrame().frameLocator('#active-frame');
+  const list = profile.locator('.lp-profile-list');
+  await profile.locator('.lp-profile-placeholder').waitFor();
+  const width = (await list.boundingBox()).width;
+  assert.ok(width < (await profile.boundingBox()).width / 2);
   await chat.click();
   await inline.getByRole('heading', { name: 'Fixture chat' }).waitFor();
+  assert.equal((await list.boundingBox()).width, width);
   await inline.getByRole('textbox').fill('Group draft');
   await profile.getByRole('button', { name: /Fixture bot/ }).click();
   await inline.getByRole('heading', { name: 'Fixture bot' }).waitFor();
+  await page.locator('#lp-tab-community').click();
+  await openProfile(page);
+  await inline.getByRole('heading', { name: 'Fixture bot' }).waitFor();
+  assert.equal(await profile.getByRole('button', { name: /Fixture bot/ }).getAttribute('aria-current'), 'true');
   await chat.click();
   await inline.getByRole('heading', { name: 'Fixture chat' }).waitFor();
   assert.equal(await inline.getByRole('textbox').inputValue(), 'Group draft');

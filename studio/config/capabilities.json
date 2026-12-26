@@ -1,7 +1,7 @@
 {
   "projectDependencyModes": { "default": "studio", "choices": ["studio", "fixed", "npm"] },
   "schemaVersion": 1,
-  "launchpadCollaboration": { "inlineChat": true, "resizableList": true, "messageContextMenu": true, "contactInfo": true, "groupInfo": true, "favoritePreview": true },
+  "launchpadCollaboration": { "inlineChat": true, "resizableList": true, "restoreLastChat": true, "messageContextMenu": true, "contactInfo": true, "groupInfo": true, "favoritePreview": true },
   "botReasoning": { "default": "high", "modes": ["max", "persistent"] },
   "launchpadLibrary": { "layouts": ["cards", "list"], "fullPathsInList": true, "groupJoinedOnce": true, "sidebarUpdateAction": true, "updateFilter": true, "updateAll": true },
   "launchpadDownloads": { "sidebarActiveCount": true, "sidebarDownloadAction": true, "operations": ["install", "update", "package", "source"], "actions": ["cancel", "install", "retry", "open", "dismiss"] },

@@ -61,13 +61,13 @@ export function launchpadImTarget(owner: string, conversation: unknown, user: un
   return { id, route: '/chat?' + query, title: windowTitle, titlebarOverlay: true };
 }
 
-/** Resolve a Web tab's title using the current account, not text carried in the URL. */
-async function readWebChatTitle(session: StudioImSession, conversation: string, peer: string | null, signal: AbortSignal) {
+/** Resolve Web links and restored targets outside the recent page against the current account. */
+async function readChatTitle(session: StudioImSession, conversation: string, peer: string | null, signal: AbortSignal, restoring: boolean) {
   const { data } = await (peer ? postIm(session, '/im/users/list', { ids: [peer], limit: 1 }, signal)
     : postIm(session, '/im/conversations/list', { conversation_id: conversation, limit: 1, refreshProfiles: false }, signal));
   const rows = Array.isArray(data) ? data.map(imRecord) : [];
   const row = rows.find(item => peer ? item._id === peer : item.id === conversation);
-  if (!row) return undefined;
+  if (!row || (restoring && row.hidden)) return undefined;
   const name = peer ? row.nickname : row.group_id ? imRecord(row.group_info).name : imRecord(row.user_info).nickname;
   return typeof name === 'string' && name.trim() ? name.trim().slice(0, 120) : 'IM';
 }
@@ -470,7 +470,7 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
       notifyLaunchpad(false);
       candidate.refresh?.();
     }),
-    commands.registerCommand('studio.openLaunchpadInbox', async (requestId, conversation, user, action, title) => {
+    commands.registerCommand('studio.openLaunchpadInbox', async (requestId, conversation, user, action, title, verifyTarget) => {
       if (!scope && status === 'connecting') await restore();
       const candidate = scope;
       if (candidate && !candidate.session) await candidate.ready;
@@ -483,12 +483,12 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
       try {
         const signal = AbortSignal.any([candidate.abort.signal, AbortSignal.timeout(10_000)]);
         await verifyImSession(candidate.session, signal);
-        if (browser) {
+        if (browser || verifyTarget === true) {
           if (target.id === 'add-contact') target.title = local(['添加好友', 'Add friend']);
           else if (target.id === 'create-group') target.title = local(['发起群聊', 'Start a group chat']);
           else {
             const peer = new URLSearchParams(target.route.slice('/chat?'.length)).get('user_id');
-            target.title = await readWebChatTitle(candidate.session, target.id, peer, signal);
+            target.title = await readChatTitle(candidate.session, target.id, peer, signal, verifyTarget === true);
             if (!target.title) return local(['当前账号无法打开此会话。', 'This conversation is unavailable to the current account.']);
           }
         }
