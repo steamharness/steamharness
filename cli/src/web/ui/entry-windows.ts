@@ -17,7 +17,7 @@ interface AggregateWindows { projectId: string; name: string; defaultEntry: stri
 export function mountEntryWindows(toolbar: Element) {
   const lifecycle = new AbortController();
   let disposed = false, pane:EntryPane|undefined, navigation:Navigation|undefined;
-  let selected:Partial<Navigation>|undefined, confirmed='';
+  let selected:Partial<Navigation>|undefined, confirmed='', pendingOpen:string|undefined;
   const ready = () => {
     if(!navigation || !selected || !matchSelection(navigation,selected) || document.hidden || confirmed===navigation.requestId) return;
     const request=navigation;
@@ -119,6 +119,7 @@ export function mountEntryWindows(toolbar: Element) {
     }
     if(event.source===window.parent && message?.type==='workflow-host') {
       if (message.entryNavigation) {
+        if (message.checkEntryVisibility === true) confirmed='';
         navigation=message.entryNavigation;
         window.dispatchEvent(new CustomEvent('entry-navigation',{detail:navigation}));
         ready();
@@ -127,7 +128,10 @@ export function mountEntryWindows(toolbar: Element) {
         document.documentElement.dataset.entryWorkbench='true';
         window.dispatchEvent(new Event('entry-host-change'));
       }
-      if(message.entryOpened?.error) window.dispatchEvent(new MessageEvent('message',{data:{type:'error',message:message.entryOpened.error}}));
+      if (pendingOpen && message.entryOpened?.requestId === pendingOpen) {
+        pendingOpen = undefined;
+        if (message.entryOpened.error) window.dispatchEvent(new MessageEvent('message',{data:{type:'error',message:message.entryOpened.error}}));
+      }
     }
     if (message?.type === 'state') {
       if (message.project) project = message.project;
@@ -165,7 +169,10 @@ export function mountEntryWindows(toolbar: Element) {
       if (ancestors.length>2 || ancestors.includes(entryId)) return false;
       target.ancestors=ancestors;
     }
-    if(hosted) window.parent.postMessage({type:'workflow-open-entry',version:1,...target},'*');
+    if(hosted) {
+      pendingOpen = target.requestId;
+      window.parent.postMessage({type:'workflow-open-entry',version:1,...target},'*');
+    }
     else (pane ??= new EntryPane(lifecycle.signal)).open(entry.name,target);
     return true;
   }

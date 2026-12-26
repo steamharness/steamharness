@@ -119,3 +119,30 @@ it('updates runtime status in place, retaining keyboard focus and ignoring forei
   expect(document.querySelector('.entry-windows-project')!.textContent).toBe('Aggregate');
   expect(open('database').title).toBe('Open in new browser tab');
 });
+
+it('rechecks a retained selection after Settings and ignores stale target failures', () => {
+  const parent = vi.spyOn(window,'postMessage').mockImplementation(()=>{});
+  vi.spyOn(document.querySelector('#app')!,'getClientRects').mockReturnValue([{width:400}] as unknown as DOMRectList);
+  const selection={projectId,entryId:'agent',conversationId:crypto.randomUUID()};
+  const request={type:'workflow-host',entryWindowVersion:1,entryNavigation:{...selection,requestId:crypto.randomUUID()}};
+  mounted.rendered(selection);
+  emit(request,window);
+  emit({...request,checkEntryVisibility:true},window);
+  expect(parent.mock.calls.filter(([message])=>message.type==='workflow-entry-ready')).toHaveLength(2);
+  const failures:string[]=[];
+  const listener=(event:MessageEvent)=>{if(event.data?.type==='error') failures.push(event.data.message);};
+  addEventListener('message',listener);
+  try {
+    const target={projectId,entryId:'board',source:'local'};
+    const first=crypto.randomUUID(),current=crypto.randomUUID();
+    mounted.openResource({target,requestId:first});
+    mounted.openResource({target,requestId:current});
+    emit({type:'workflow-host',entryOpened:{requestId:first,error:'old'}},window);
+    emit({type:'workflow-host',entryOpened:{requestId:current}},window);
+    emit({type:'workflow-host',entryOpened:{requestId:current,error:'already opened'}},window);
+    expect(failures).toEqual([]);
+    mounted.openResource({target,requestId:first});
+    emit({type:'workflow-host',entryOpened:{requestId:first,error:'missing'}},window);
+    expect(failures).toEqual(['missing']);
+  } finally { removeEventListener('message',listener); }
+});

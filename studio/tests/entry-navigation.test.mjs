@@ -7,9 +7,14 @@ const { entryNavigation, revealEntry } = await import('../extensions/studio-work
 function fixture() {
   const callbacks = new Set(),
     sent = [];
+  const changes = new Set();
   const panel = {
     visible: false,
     onDidDispose: () => ({ dispose() {} }),
+    onDidChangeViewState(fn) {
+      changes.add(fn);
+      return { dispose:()=>changes.delete(fn) };
+    },
     webview: {
       postMessage(message) {
         sent.push(message);
@@ -28,6 +33,11 @@ function fixture() {
   return {
     panel,
     callbacks,
+    changes,
+    setVisible(value) {
+      panel.visible = value;
+      for (const fn of changes) fn();
+    },
     sent,
     send(message) {
       for (const fn of callbacks) fn(message);
@@ -54,7 +64,9 @@ test('opening a target waits for visibility, the exact record and its turn, not 
   const receipt = { type: 'workflow-entry-ready', version: 1, ...selection };
   f.send(receipt);
   assert.equal(f.callbacks.size, 1);
-  f.panel.visible = true;
+  f.setVisible(true);
+  assert.equal(f.sent.at(-1).checkEntryVisibility,true);
+  assert.equal(f.sent.at(-1).revealConversation,undefined);
   for (const field of ['projectId', 'entryId', 'requestId', 'conversationId', 'turnId']) {
     f.send({ ...receipt, [field]: crypto.randomUUID() });
     assert.equal(f.callbacks.size, 1);
@@ -62,6 +74,27 @@ test('opening a target waits for visibility, the exact record and its turn, not 
   f.send(receipt);
   await opened;
   assert.equal(f.callbacks.size, 0);
+  assert.equal(f.changes.size, 0);
   assert.throws(() => entryNavigation(selection, 'workflow'));
   assert.throws(() => entryNavigation({ ...selection, runId: crypto.randomUUID() }, 'bot'));
+});
+
+test('a parked target waits for a fresh visibility acknowledgement without replaying selection',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f=fixture();
+  f.setVisible(true);
+  const target={projectId:crypto.randomUUID(),entryId:'planner',requestId:crypto.randomUUID(),runId:crypto.randomUUID()};
+  const opened=revealEntry(f.panel,target,true);
+  const receipt={type:'workflow-entry-ready',version:1,...target};
+  f.setVisible(false);
+  f.send(receipt);
+  t.mock.timers.tick(60000);
+  assert.equal(f.callbacks.size,1);
+  f.setVisible(true);
+  assert.equal(f.sent.length,2);
+  assert.equal(f.sent[0].showScheduledRun,target.runId);
+  assert.deepEqual(f.sent[1],{type:'workflow-host',entryNavigation:target,checkEntryVisibility:true});
+  f.send(receipt);
+  await opened;
+  assert.equal(f.callbacks.size,0);
 });

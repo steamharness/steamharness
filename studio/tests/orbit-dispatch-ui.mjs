@@ -18,20 +18,35 @@ const {entryNavigation,revealEntry}=await import('../extensions/studio-workstati
 
 // Exercise both real wrappers, the extension's ready handshake and two live CLI pages.
 // The only adapter is the VS Code webview transport (no desktop window in daily CI).
-async function verifyDestination(context,nav,kind) {
+async function verifyDestination(context,nav,kind,visitSettings) {
   const target=entryNavigation(nav,kind);
   const destination=await context.newPage();
   const source=new URL(app.url); source.pathname='/entries/'+nav.entryId+'/';
   const shell=new URL('/studio-target-'+nav.requestId,app.origin).href;
-  const listeners=new Set();
+  const listeners=new Set(), visibility=new Set();
+  const firstReceipt=Promise.withResolvers();
+  let receipts=0;
   const panel={
     visible:true,onDidDispose:()=>({dispose(){}}),
+    onDidChangeViewState(fn){visibility.add(fn);return {dispose:()=>visibility.delete(fn)};},
     webview:{
       onDidReceiveMessage(fn){listeners.add(fn);return {dispose:()=>listeners.delete(fn)};},
       postMessage:message=>destination.evaluate(data=>window.dispatchEvent(new MessageEvent('message',{data})),message),
     },
   };
-  await destination.exposeFunction('fromFrame',message=>{for(const fn of listeners)fn(message);});
+  const show = visible => {
+    panel.visible=visible;
+    for(const fn of visibility) fn();
+  };
+  await destination.exposeFunction('fromFrame',message=>{
+    // Park the editor as the destination finishes rendering. Its first receipt
+    // must not be accepted while Settings is in front.
+    if (message.type==='workflow-entry-ready' && ++receipts===1 && visitSettings) {
+      show(false);
+      firstReceipt.resolve();
+    }
+    for(const fn of listeners)fn(message);
+  });
   const html=projectFrameHtml(source.href,'Orbit',projectDir,'light','orbit',locale,undefined,
     nav.conversationId?'restore':undefined,false,false,true,
     nav.conversationId?{id:nav.conversationId,entry:true,revision:crypto.randomUUID()}:undefined,
@@ -40,8 +55,18 @@ async function verifyDestination(context,nav,kind) {
   await destination.route(shell,route=>route.fulfill({contentType:'text/html',body:html.replace('</head>',adapter+'</head>')}));
   try {
     const ready=revealEntry(panel,target,false);
-    await Promise.all([destination.goto(shell),ready]);
+    const opening = destination.goto(shell);
+    if (visitSettings) {
+      await Promise.all([opening,Promise.race([firstReceipt.promise,ready])]);
+      assert.equal(panel.visible,false);
+      await visitSettings();
+      assert.equal(listeners.size,1);
+      show(true);
+    }
+    await Promise.all([opening,ready]);
+    if (visitSettings) assert.equal(receipts,2);
     assert.equal(listeners.size,0);
+    assert.equal(visibility.size,0);
     const frame=destination.frameLocator('#workflow-frame');
     if(kind==='workflow') await frame.locator('#run-output').filter({hasText:'70'}).waitFor();
     if(kind==='bot') await frame.getByText('Pilot · 12 + 4 t',{exact:true}).first().waitFor();
@@ -162,6 +187,28 @@ try {
         await content.filter({hasText:to==='bot'?'Pilot · 12 + 4 t':'70'}).waitFor();
         assert.equal(await content.locator('textarea,input').count(),0);
       }
+      const settingsRoundTrip = async () => {
+        const initial = await native.locator('.entry-preview').getAttribute('data-record-id');
+        const marker = crypto.randomUUID();
+        await native.locator('html').evaluate((html,value)=>html.dataset.keepView=value,marker);
+        // The workbench parks its webviews, then Studio sends its current model list on return.
+        const shell = hosted ? page.locator('#workflow-frame') : page.locator('#app');
+        await shell.evaluate(el=>el.style.visibility='hidden');
+        await app.setHostUserSettings({agent:{...model.settings.agent,models:model.settings.agent.models.map(
+          model=>({...model,name:'Refreshed offline model'}))}});
+        await shell.evaluate(el=>el.style.visibility='');
+        assert.match(await content.innerText(),/Pilot · 12 \+ 4 t/);
+        await native.locator('.entry-preview [data-action=refresh]').click();
+        await native.locator('.entry-preview [data-action=refresh]:enabled').waitFor();
+        assert.equal(await native.locator('html').getAttribute('data-keep-view'),marker);
+        assert.equal(await native.locator('.entry-preview').getAttribute('data-record-id'),initial);
+        assert.match(await content.innerText(),/Pilot · 12 \+ 4 t/);
+        assert.equal(await native.locator('#error:visible,.entry-failure').count(),0);
+        assert.equal(await project.locator('#error:visible').count(),0);
+        await app.setHostUserSettings(model.settings);
+        assert.equal(calls.length,6);
+      };
+      if(id==='bot-bot') await settingsRoundTrip();
       await snapshot(id+'-preview');
       await native.locator('[data-action=expand]').click();
       await native.locator('.entry-content.expanded').waitFor();
@@ -177,7 +224,7 @@ try {
         if(to==='workflow') assert.equal(nav.runId,cardId.slice(4));
         if(to==='bot') assert.equal(cardId,'bot:'+nav.conversationId+':'+nav.turnId);
         if(to==='kanban') assert.deepEqual(nav.params,{port:'EMB',tons:16});
-        await verifyDestination(context,nav,to);
+        await verifyDestination(context,nav,to,id==='workflow-bot'?settingsRoundTrip:undefined);
       } else {
         const pane=project.locator('.entry-pane');
         const tab=project.frameLocator('.entry-pane iframe');
@@ -189,6 +236,10 @@ try {
         assert.equal(url.pathname,'/entries/'+entry+'/');
         if (to==='workflow') assert.equal(cardId,'run:'+url.searchParams.get('projectRun'));
         if (to==='bot') assert.equal(cardId.split(':')[1],url.searchParams.get('conversationId'));
+        if(id==='workflow-bot') {
+          await settingsRoundTrip();
+          await tab.getByText('Pilot · 12 + 4 t',{exact:true}).first().waitFor();
+        }
         await snapshot(id+'-beside');
         await pane.locator('[data-action=close-entry]').click();
         await pane.waitFor({state:'hidden'});

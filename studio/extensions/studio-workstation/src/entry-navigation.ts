@@ -37,26 +37,49 @@ export function entryNavigation(message: EntryNavigation, kind: string): EntryNa
 export function revealEntry(panel: vscode.WebviewPanel, target: EntryNavigation, loaded: boolean): Promise<void> {
   return new Promise((resolve, reject) => {
     const listeners: vscode.Disposable[] = [];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let visible = panel.visible;
+    let settled = false;
     const finish = (ok = false) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       for (const listener of listeners.splice(0)) listener.dispose();
       if (ok) resolve();
       else reject(new Error(t('Unable to open the resource.')));
     };
-    const timer = setTimeout(finish, 30000);
-    const send = () =>
-      void Promise.resolve(
-        panel.webview.postMessage({
-          type: 'workflow-host',
-          entryNavigation: target,
+    // Studio parks retained editor groups while Settings is in front. No visible
+    // selection can be acknowledged there, so time only the foreground wait.
+    const arm = () => {
+      clearTimeout(timer);
+      if (visible) timer = setTimeout(() => finish(), 30000);
+    };
+    const send = (probe = false) => {
+      const request = {
+        type: 'workflow-host',
+        entryNavigation: target,
+        ...(probe ? { checkEntryVisibility: true } : {
           ...(target.runId && { showScheduledRun: target.runId }),
           ...(target.conversationId && { revealConversation: target.conversationId }),
-        })
-      ).catch(() => finish());
+        }),
+      };
+      void Promise.resolve(panel.webview.postMessage(request)).catch(() => {
+        if (panel.visible) finish();
+      });
+    };
     listeners.push(
       panel.onDidDispose(() => finish()),
+      panel.onDidChangeViewState(() => {
+        if (visible === panel.visible) return;
+        visible = panel.visible;
+        arm();
+        // Ask the retained document to prove its current selection. Do not
+        // navigate, select a different run, or replay any user action.
+        if (visible && loaded) send(true);
+      }),
       panel.webview.onDidReceiveMessage((message) => {
         if (message?.type === 'workflow-frame-ready') {
+          loaded = true;
           send();
           return;
         }
@@ -74,6 +97,7 @@ export function revealEntry(panel: vscode.WebviewPanel, target: EntryNavigation,
           finish(true);
       })
     );
+    arm();
     if (loaded) send();
   });
 }
