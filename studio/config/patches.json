@@ -301,6 +301,8 @@
     "0301-studio-interactive-workbench-hover.patch": "1bf3f33f6d6bc1162953522e2ef44bc8b7afac690ae8f3420d207994cd723cb2",
     "0302-studio-manual-workbench-order.patch": "22ef6ba57a5d763e4fded4534dd4331269823c02aa4e0b9ace892421896d517a",
     "0303-studio-entry-navigation-lifetime.patch": "b180b861ee45f4f5ef22ed472571c8264c5e66fc624dc757eab5217f857ada88",
-    "0304-studio-embedded-entry-trace-dock.patch": "e9da04ff5a2eead5a4e9641ca92db8970ea92971d3ae909e074bb3152516dbc8"
+    "0304-studio-embedded-entry-trace-dock.patch": "e9da04ff5a2eead5a4e9641ca92db8970ea92971d3ae909e074bb3152516dbc8",
+    "0305-studio-project-account-rail.patch": "dad481821fceef634c795cedd49244de8ffafd4704bc435a36ffd80f50d270f8",
+    "0306-studio-steam-rail-layout.patch": "69f5a27e1a7870042382976e648a42cc8a01aeda1e1cbd73c8c34e17d32941be"
   }
 }

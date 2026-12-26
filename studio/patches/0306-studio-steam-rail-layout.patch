@@ -1,0 +1,387 @@
+diff --git a/src/vs/workbench/browser/parts/media/studioMode.css b/src/vs/workbench/browser/parts/media/studioMode.css
+index cacef6f8d0aba1ec8afeb707ad867742b371a835..28b21989fae589fbf987c63852f97e77480350d0 100644
+--- a/src/vs/workbench/browser/parts/media/studioMode.css
++++ b/src/vs/workbench/browser/parts/media/studioMode.css
+@@ -44,9 +44,95 @@
+ 	font-size: var(--vscode-spacing-size200);
+ 	color: inherit;
+ }
++.monaco-workbench .studio-profile-name { display: none; }
++.monaco-workbench .studio-project-account .action-label.has-avatar::before { display: none; }
+ .monaco-workbench .studio-project-account .action-label:hover { background: var(--vscode-toolbar-hoverBackground); }
+ .monaco-workbench .studio-project-account .action-label .accounts-avatar { width: var(--vscode-spacing-size240); height: var(--vscode-spacing-size240); }
+ .monaco-workbench .studio-project-account .badge { display: none; }
++.monaco-workbench .studio-steam-account-chrome {
++	position: absolute;
++	left: 0;
++	bottom: 0;
++	z-index: 2500;
++	box-sizing: border-box;
++	display: flex;
++	align-items: center;
++	padding: 4px 10px 8px;
++	background: var(--vscode-sideBar-background);
++	color: var(--vscode-sideBar-foreground, var(--vscode-foreground));
++	-webkit-app-region: no-drag;
++}
++/* Match the embedded CLI project menu surface (#project-menu in cli/src/web/theme.css) seamlessly. */
++.monaco-workbench.studio-steam-mode.vs:not(.hc-light) :is(.studio-steam-window-chrome.studio-rail-open, .studio-steam-account-chrome) {
++	background: #f8f8f8;
++}
++.monaco-workbench.studio-steam-mode.vs-dark:not(.hc-black) :is(.studio-steam-window-chrome.studio-rail-open, .studio-steam-account-chrome) {
++	background: #171819;
++}
++.monaco-workbench .studio-steam-account-chrome[hidden] { display: none; }
++.monaco-workbench .studio-steam-account-chrome > .studio-project-account {
++	width: 100%;
++	min-width: 0;
++	margin-inline-end: 0;
++}
++.monaco-workbench .studio-steam-account-chrome .studio-project-account :is(.monaco-action-bar, .actions-container, .action-item.studio-profile-item) {
++	display: flex;
++	width: 100%;
++	min-width: 0;
++	margin: 0;
++	padding: 0;
++	list-style: none;
++}
++.monaco-workbench .studio-steam-account-chrome .studio-project-account .action-label.codicon {
++	justify-content: flex-start;
++	width: 100%;
++	height: 40px;
++	min-width: 0;
++	margin: 0;
++	padding: 7px;
++	gap: 9px;
++	border-radius: 8px;
++	color: var(--vscode-sideBar-foreground, var(--vscode-foreground));
++	font-size: 13px;
++}
++.monaco-workbench .studio-steam-account-chrome .studio-project-account .action-label.codicon:not(.has-avatar)::before {
++	display: inline-grid;
++	place-items: center;
++	flex: none;
++	width: 26px;
++	height: 26px;
++	border-radius: 50%;
++	font-size: 16px;
++	background: var(--vscode-editorWidget-background, color-mix(in srgb, var(--vscode-foreground) 8%, transparent));
++	color: var(--vscode-icon-foreground, var(--vscode-foreground));
++}
++.monaco-workbench .studio-steam-account-chrome .studio-project-account .action-label .accounts-avatar {
++	flex: none;
++	width: 26px;
++	height: 26px;
++	border-radius: 50%;
++	object-fit: cover;
++}
++.monaco-workbench .studio-steam-account-chrome .studio-project-account .studio-profile-name {
++	display: block;
++	flex: 1;
++	min-width: 0;
++	overflow: hidden;
++	text-overflow: ellipsis;
++	white-space: nowrap;
++	text-align: start;
++	font: 13px/1.45 var(--vscode-font-family, system-ui);
++}
++.monaco-workbench:not(.hc-black, .hc-light) .studio-steam-account-chrome .studio-project-account .action-label:hover {
++	background: color-mix(in srgb, var(--vscode-foreground) 7%, transparent);
++}
++.monaco-workbench:is(.hc-black, .hc-light) .studio-steam-account-chrome .studio-project-account .action-label:hover {
++	background: var(--vscode-list-hoverBackground);
++}
++.monaco-workbench .studio-steam-account-chrome .studio-project-account .action-label:focus-visible {
++	outline: 1px solid var(--vscode-focusBorder);
++	outline-offset: -1px;
++}
+ .monaco-workbench.studio-joined-sidebar .part.sidebar:has(> .studio-project-header),
+ .monaco-workbench.studio-project-window:not(.studio-steam-mode) .part.auxiliarybar.studio-joined-auxiliary {
+ 	border-top: 0 !important;
+@@ -187,7 +273,7 @@
+ .monaco-workbench :is(.studio-steam-window-chrome, .studio-rail-slot) .codicon { flex: none; }
+ .monaco-workbench .studio-project-caption .studio-project-name { font-size: 14px; font-weight: 600; padding: 4px; gap: 8px; }
+ .monaco-workbench .studio-project-avatar { flex: none; width: 24px; height: 24px; object-fit: cover; border-radius: 6px; }
+-.monaco-workbench .studio-project-name > .studio-project-label, .monaco-workbench .studio-project-search > span:not(.codicon) { overflow: hidden; text-overflow: ellipsis; }
++.monaco-workbench .studio-project-name > .studio-project-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+ .monaco-workbench .studio-rail-open .studio-project-caption .studio-sidebar-toggle { margin-right: 2px; }
+ .monaco-workbench .studio-project-caption .studio-sidebar-toggle { flex: none; padding: 5px; margin-left: auto; }
+ .monaco-workbench :is(.studio-steam-window-chrome, .studio-rail-slot) button:hover:not(:disabled, [aria-pressed=true]) { background: var(--vscode-toolbar-hoverBackground); }
+@@ -211,15 +297,6 @@
+ }
+ .monaco-workbench .studio-mode-switcher button[aria-pressed=true] .codicon { color: inherit; }
+ .monaco-workbench .studio-mode-toggle:disabled { opacity: .48; cursor: default; }
+-.monaco-workbench .studio-steam-window-chrome .studio-project-search { flex: none; padding: 5px; }
+-.monaco-workbench :is(.studio-rail-open, .studio-rail-slot) .studio-project-search {
+-	padding: 0 9px; gap: 8px; height: 34px; font-size: 13px; border-radius: 6px;
+-	color: var(--vscode-descriptionForeground); background: var(--vscode-editor-background);
+-	border: 1px solid var(--vscode-contrastBorder, color-mix(in srgb, var(--vscode-foreground) 16%, transparent));
+-}
+-.monaco-workbench .studio-project-search kbd { margin-left: auto; padding: 1px 4px; border: 1px solid var(--vscode-widget-border, #8884); border-radius: 4px; font: inherit; font-size: 11px; }
+-.monaco-workbench .studio-project-search kbd:empty,
+-.monaco-workbench .studio-steam-window-chrome:not(.studio-rail-open) .studio-project-search > :not(.codicon) { display: none; }
+ @container studio-caption (max-width: 300px) {
+ 	.monaco-workbench .studio-steam-window-chrome:not(.studio-rail-open) .studio-mode-switcher:not(.studio-release-caption) { width: 110px; }
+ 	.monaco-workbench .studio-steam-window-chrome:not(.studio-rail-open) .studio-mode-switcher button .codicon { display: none; }
+@@ -240,12 +317,6 @@
+ 	.monaco-workbench .studio-folder-chrome .studio-project-name { gap: 0; }
+ 	.monaco-workbench .studio-folder-chrome .studio-project-label { width: 0; }
+ }
+-@container studio-caption (max-width: 159px) {
+-	.monaco-workbench .studio-folder-chrome:has(.studio-project-menu:not(:empty)) .studio-project-search { display: none; }
+-}
+-@container studio-caption (max-width: 129px) {
+-	.monaco-workbench .studio-folder-chrome .studio-project-search { display: none; }
+-}
+ @container studio-caption (max-width: 97px) {
+ 	.monaco-workbench .studio-folder-chrome .studio-project-caption { display: none; }
+ }
+@@ -289,7 +360,7 @@
+ 	display: flex;
+ 	flex-direction: column;
+ 	align-items: stretch;
+-	height: 154px !important;
++	height: 106px !important;
+ 	box-sizing: border-box;
+ 	padding-inline: 0;
+ 	background: var(--vscode-sideBar-background) !important;
+@@ -298,7 +369,7 @@
+ 	display: flex;
+ 	flex-direction: column;
+ 	order: -1;
+-	flex: 0 0 100px;
++	flex: 0 0 52px;
+ 	box-sizing: border-box;
+ 	gap: 10px;
+ 	padding: 4px 13px 0;
+@@ -600,7 +671,7 @@
+ 	.monaco-workbench .studio-steam-tools-grid { grid-template-columns: minmax(0, 1fr); }
+ }
+ 
+-.monaco-workbench.studio-mode-changing-layout :is(.part, .webview-overlay-content, .studio-steam-tools-chrome) { opacity: 0; pointer-events: none; }
++.monaco-workbench.studio-mode-changing-layout :is(.part, .webview-overlay-content, .studio-steam-tools-chrome, .studio-steam-account-chrome) { opacity: 0; pointer-events: none; }
+ 
+ .monaco-workbench.monaco-reduce-motion :is(.studio-mode-switcher, .studio-mode-loading) { transition: none; }
+ 
+@@ -635,7 +706,8 @@
+ .monaco-workbench .studio-steam-window-chrome .studio-mode-switcher { margin-top: 0; margin-bottom: 0; }
+ .monaco-workbench .part.auxiliarybar > .title > .studio-steam-tools-chrome { position: static; order: 3; flex-shrink: 0; }
+ .monaco-workbench .studio-steam-tools-chrome .studio-steam-toggle-tools { margin-right: var(--vscode-spacing-size40); }
+-.monaco-workbench .studio-steam-tools-chrome > .studio-project-account { order: 1; }
++.monaco-workbench .studio-steam-tools-chrome.tools-hidden .studio-steam-toggle-tools:last-child { margin-right: var(--vscode-spacing-size80); }
++.monaco-workbench .part.auxiliarybar > .title > .studio-steam-tools-chrome > .studio-steam-toggle-tools:last-child { margin-right: 0; }
+ .monaco-workbench .studio-steam-tools-chrome > .window-controls-container {
+ 	display: flex;
+ 	order: 2;
+@@ -668,12 +740,6 @@
+ 	inset: 0 0 auto auto;
+ 	height: 52px;
+ }
+-.monaco-workbench.studio-steam-mode.studio-stacked-tools .studio-steam-tools-chrome > .studio-project-account {
+-	position: absolute;
+-	right: var(--studio-controls-width);
+-	top: var(--vscode-spacing-size120);
+-}
+-.monaco-workbench .part.auxiliarybar > .title > .studio-steam-tools-chrome > .studio-project-account:last-child { margin-inline-end: 0; }
+ @container steam-tools (max-width: 380px) {
+ 	.monaco-workbench.studio-steam-mode .studio-steam-tabs { gap: var(--vscode-spacing-size20); padding-right: 0; }
+ 	.monaco-workbench .studio-steam-tools-chrome .studio-steam-toggle-tools { margin-right: 0; }
+@@ -731,11 +797,15 @@
+ .monaco-workbench:not(.web) .studio-project-drag-region { pointer-events: auto; }
+ 
+ .monaco-workbench .studio-mode-switcher.studio-release-caption {
++	flex: 0 1 auto;
+ 	width: auto;
++	min-width: 0;
+ 	height: var(--vscode-spacing-size280);
+-	max-width: min(320px, calc(100vw - 160px));
++	max-width: 100%;
+ 	padding: 0;
+ 	border: 0;
++	outline: 0;
++	overflow: hidden;
+ 	background: transparent;
+ 	color: var(--vscode-titleBar-activeForeground, var(--vscode-foreground));
+ }
+@@ -745,10 +815,12 @@
+ 	gap: var(--vscode-spacing-size80);
+ 	height: 100%;
+ 	min-width: 0;
++	max-width: 100%;
++	overflow: hidden;
+ }
+ .monaco-workbench .studio-release-project[hidden] { display: none; }
+ .monaco-workbench .studio-release-project-logo { width: var(--vscode-spacing-size200); height: var(--vscode-spacing-size200); object-fit: contain; flex: 0 0 auto; }
+-.monaco-workbench .studio-release-project-name { font-size: var(--vscode-fontSize-body1); line-height: var(--vscode-spacing-size200); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; -webkit-user-select: text; }
++.monaco-workbench .studio-release-project-name { min-width: 0; font-size: var(--vscode-fontSize-body1); line-height: var(--vscode-spacing-size200); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; -webkit-user-select: text; }
+ 
+ .monaco-workbench .studio-mode-switcher.studio-release-caption .studio-mode-toggle { display: none; }
+ 
+diff --git a/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts b/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts
+index 7d99f753ac388fca438f053f2e4ce1a357d3bd46..1ff1222e7a7dada59314255778b11e231e817bf7 100644
+--- a/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts
++++ b/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts
+@@ -92,7 +92,7 @@ export class SidebarPart extends AbstractPaneCompositePart {
+ 	) {
+ 		super(
+ 			Parts.SIDEBAR_PART,
+-			{ hasTitle: true, trailingSeparator: false, headerHeight: () => this.projectHeader?.classList.contains('studio-project-header') ? 154 : undefined,
++			{ hasTitle: true, trailingSeparator: false, headerHeight: () => this.projectHeader?.classList.contains('studio-project-header') ? 106 : undefined,
+ 				borderWidth: () => (this.getColor(SIDE_BAR_BORDER) || this.getColor(contrastBorder)) ? 1 : 0 },
+ 			SidebarPart.activeViewletSettingsKey,
+ 			ActiveViewletContext.bindTo(contextKeyService),
+diff --git a/src/vs/workbench/browser/parts/studioMode.ts b/src/vs/workbench/browser/parts/studioMode.ts
+index aa3e97facafd2f0e9859566250f361107d3a64b8..6e5c48b0fc3c5ca8e8548c23e98475cfa8b037f7 100644
+--- a/src/vs/workbench/browser/parts/studioMode.ts
++++ b/src/vs/workbench/browser/parts/studioMode.ts
+@@ -23,13 +23,12 @@ import { IStorageService, StorageScope } from '../../../platform/storage/common/
+ import { studioBotIcon } from '../../common/studioProjectIcons.js';
+ import { studioLocaleStrings } from '../../services/localization/common/studioLocaleStrings.js';
+ import { icon as studioIcon } from '../studioUiElements.js';
+-import { IKeybindingService } from '../../../platform/keybinding/common/keybinding.js';
+ import { IInstantiationService } from '../../../platform/instantiation/common/instantiation.js';
+ import { IEditorService } from '../../services/editor/common/editorService.js';
+ import { StudioStartInput } from './editor/studioStartInput.js';
+ 
+ /** Space reserved by the embedded project for the retained native workbench controls. */
+-export const studioWindowChrome = { active: false, projectUri: undefined as string | undefined, height: 52, railHeight: 0, left: 0, right: 0, revision: 0 };
++export const studioWindowChrome = { active: false, projectUri: undefined as string | undefined, height: 52, railHeight: 0, footerHeight: 0, left: 0, right: 0, revision: 0 };
+ const projectMenuWidth = new Emitter<number | undefined>();
+ CommandsRegistry.registerCommand('studio.internalProjectMenuWidth', (_accessor, uri: string, width?: number) => {
+ 	if (studioWindowChrome.active && uri === studioWindowChrome.projectUri && (width === undefined || Number.isInteger(width) && (width === 0 || (width >= 200 && width <= 320)))) {
+@@ -143,6 +142,7 @@ CommandsRegistry.registerCommand('studio.internalUpdateModeState', (_accessor, s
+ export class StudioModeSwitcher extends Disposable {
+ 	readonly menuHost: HTMLElement;
+ 	readonly toolsDock: HTMLElement;
++	readonly accountDock: HTMLElement;
+ 	private workspaceName = '';
+ 	private readonly updateCaption: () => void;
+ 
+@@ -156,7 +156,6 @@ export class StudioModeSwitcher extends Disposable {
+ 		@INotificationService private readonly notifications: INotificationService,
+ 		@IWorkbenchLayoutService layout: IWorkbenchLayoutService,
+ 		@IHoverService hoverService: IHoverService,
+-		@IKeybindingService keys: IKeybindingService,
+ 		@IEditorService editors: IEditorService,
+ 		@IInstantiationService instantiation: IInstantiationService,
+ 	) {
+@@ -186,15 +185,8 @@ export class StudioModeSwitcher extends Disposable {
+ 		const mode = append(element, $('button.studio-mode-toggle', { type: 'button' })) as HTMLButtonElement;
+ 		ide.append(studioIcon('code'), $('span', undefined, 'IDE'));
+ 		mode.append(studioIcon('play'), $('span', undefined, 'Steam'));
+-		const search = append(dock, $('button.studio-project-search', { type: 'button', 'aria-label': studioLocaleStrings.filesCommands }));
+-		search.append(studioIcon('search'), $('span', undefined, studioLocaleStrings.filesCommands));
+-		const key = append(search, $('kbd'));
+-		const updateKey = () => { key.textContent = keys.lookupKeybinding('workbench.action.quickOpen')?.getLabel() ?? ''; };
+-		this._register(keys.onDidUpdateKeybindings(updateKey));
+-		updateKey();
+ 		const hover = (target: HTMLElement, value = '') => this._register(hoverService.setupManagedHover(getDefaultHoverDelegate('mouse'), target, value));
+ 		const nameHover = hover(name);
+-		hover(search, studioLocaleStrings.filesCommands);
+ 		hover(sidebar, studioLocaleStrings.sidebar);
+ 		const ideHover = hover(ide);
+ 		this.updateCaption = () => {
+@@ -220,6 +212,9 @@ export class StudioModeSwitcher extends Disposable {
+ 		const toggleIcon = append(toggle, $('span.codicon', { 'aria-hidden': 'true' }));
+ 		const toggleHover = this._register(hoverService.setupManagedHover(getDefaultHoverDelegate('mouse'), toggle, ''));
+ 		const toolsDock = this.toolsDock = append(layout.mainContainer, $('.studio-steam-tools-chrome'));
++		const accountDock = this.accountDock = append(layout.mainContainer, $('.studio-steam-account-chrome'));
++		accountDock.hidden = true;
++		const steamAccountFooterHeight = 52;
+ 		const files = append(toolsDock, $('button.studio-steam-toggle-files', { type: 'button', 'aria-label': studioLocaleStrings.files }));
+ 		append(files, studioIcon('files'));
+ 		hover(files, studioLocaleStrings.files);
+@@ -284,8 +279,8 @@ export class StudioModeSwitcher extends Disposable {
+ 			const controlsParent = !active && expanded && rail ? rail : dock;
+ 			if (element.parentElement !== controlsParent) {
+ 				const focused = dock.ownerDocument.activeElement;
+-				controlsParent.append(element, search);
+-				if (focused instanceof win.HTMLElement && (element.contains(focused) || focused === search)) {
++				controlsParent.append(element);
++				if (focused instanceof win.HTMLElement && element.contains(focused)) {
+ 					focused.focus({ preventScroll: true });
+ 				}
+ 			}
+@@ -305,14 +300,23 @@ export class StudioModeSwitcher extends Disposable {
+ 				const projectWidth = editor?.clientWidth || layout.mainContainer.clientWidth;
+ 				// Always advertise the title-row inset, even while the menu owns the controls.
+ 				// The frame can then collapse immediately without waiting for a round trip.
+-				const preferred = menuWidth === undefined ? 244 : 340;
++				const preferred = studioModeState.state.releaseOnly || menuWidth === undefined ? 244 : 340;
+ 				// A narrow folder already shows its path below the title row, so the
+ 				// window controls can use the whole row without covering a project title.
+ 				const available = Math.max(0, projectWidth - rightInset - 8);
+ 				const compactWidth = Math.min(preferred, available, folderChrome ? projectWidth : Math.floor(projectWidth * 0.55));
+-				dock.style.width = `${expanded && menuWidth ? menuWidth - 1 : compactWidth}px`;
++				dock.style.width = `${menuWidth ? Math.min(menuWidth - 1, available) : compactWidth}px`;
++				const showAccount = !!menuWidth && !(editors?.activeEditor instanceof StudioStartInput);
++				accountDock.hidden = !showAccount;
++				if (showAccount) {
++					accountDock.style.left = '0px';
++					accountDock.style.bottom = '0px';
++					accountDock.style.width = `${Math.min(menuWidth! - 1, projectWidth)}px`;
++					accountDock.style.height = `${steamAccountFooterHeight}px`;
++				}
+ 				return compactWidth;
+ 			} else {
++				accountDock.hidden = true;
+ 				const parent = layout.mainContainer.getBoundingClientRect();
+ 				const bar = left.parentElement!;
+ 				const scale = bar.getBoundingClientRect().width / bar.offsetWidth || 1;
+@@ -336,7 +340,8 @@ export class StudioModeSwitcher extends Disposable {
+ 		};
+ 		const publishChrome = () => {
+ 			layoutTools();
+-			studioWindowChrome.railHeight = studioModeState.steam && !studioModeState.state.releaseOnly ? 152 : 0;
++			studioWindowChrome.railHeight = studioModeState.steam && !studioModeState.state.releaseOnly ? 108 : 0;
++			studioWindowChrome.footerHeight = studioModeState.steam ? steamAccountFooterHeight : 0;
+ 			studioWindowChrome.left = positionMode();
+ 			studioWindowChrome.active = studioModeState.steam;
+ 			studioWindowChrome.right = studioWindowChrome.active && toolsDock.parentElement === layout.mainContainer ? toolsDock.offsetWidth : 0;
+@@ -360,6 +365,9 @@ export class StudioModeSwitcher extends Disposable {
+ 		this._register(projectMenuWidth.event(width => {
+ 			if (width !== menuWidth) { menuWidth = width; scheduleChrome(); }
+ 		}));
++		if (editors?.onDidActiveEditorChange) {
++			this._register(editors.onDidActiveEditorChange(scheduleChrome));
++		}
+ 		observer.observe(dock); observer.observe(toolsDock); observer.observe(slot); observer.observe(left);
+ 		this._register(toDisposable(() => {
+ 			layout.mainContainer.classList.remove('studio-project-window', 'studio-stacked-tools', 'studio-joined-sidebar');
+@@ -368,15 +376,15 @@ export class StudioModeSwitcher extends Disposable {
+ 			layout.mainContainer.style.removeProperty('--studio-window-chrome-height');
+ 			layout.mainContainer.style.removeProperty('--studio-window-chrome-left');
+ 			layout.mainContainer.style.removeProperty('--studio-window-chrome-right');
+-			element.remove(); search.remove();
+-			slot.remove(); dock.remove(); toolsDock.remove();
++			element.remove();
++			slot.remove(); dock.remove(); toolsDock.remove(); accountDock.remove();
+ 		}));
+ 		const update = () => {
+ 			const { state, steam: active, busy, targetSteam } = studioModeState;
+ 			updateFiles();
+-			if (!active || state.releaseOnly) { menuWidth = undefined; }
++			if (!active) { menuWidth = undefined; }
+ 			this.updateCaption();
+-			caption.hidden = search.hidden = ide.hidden = mode.hidden = state.releaseOnly === true;
++			caption.hidden = ide.hidden = mode.hidden = state.releaseOnly === true;
+ 			identity.hidden = !state.releaseOnly;
+ 			element.classList.toggle('studio-release-caption', !!state.releaseOnly);
+ 			projectName.textContent = state.project?.name ?? '';
+@@ -416,7 +424,7 @@ export class StudioModeSwitcher extends Disposable {
+ 			// Keep the hit area in sync as the controls move between the sidebar and the window edge.
+ 			publishChrome();
+ 		};
+-		for (const [button, command] of [[mode, 'studio.internalEnterSteamMode'], [ide, 'studio.internalEnterIdeMode'], [sidebar, 'workbench.action.toggleSidebarVisibility'], [search, 'workbench.action.quickOpen'], [toggle, 'workbench.action.toggleAuxiliaryBar']] as const) {
++		for (const [button, command] of [[mode, 'studio.internalEnterSteamMode'], [ide, 'studio.internalEnterIdeMode'], [sidebar, 'workbench.action.toggleSidebarVisibility'], [toggle, 'workbench.action.toggleAuxiliaryBar']] as const) {
+ 			this._register(addDisposableListener(button, 'click', () => {
+ 				if (button.getAttribute('aria-pressed') === 'true') { return; }
+ 				void this.commands.executeCommand(command).catch(error => this.notifications.error(error));
+@@ -571,6 +579,7 @@ export class StudioSteamTabs extends Disposable {
+ 				if (event.button === 1) { event.preventDefault(); void this.run(closeCommand, tab.id); }
+ 			}));
+ 			this.tabListeners.add(addDisposableListener(button, 'keydown', event => {
++				if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) { return; }
+ 				let next: number | undefined;
+ 				if (event.key === 'ArrowRight') { next = (index + 1) % tabs.length; }
+ 				else if (event.key === 'ArrowLeft') { next = (index + tabs.length - 1) % tabs.length; }

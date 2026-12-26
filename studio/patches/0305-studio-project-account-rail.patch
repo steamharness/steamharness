@@ -1,0 +1,69 @@
+diff --git a/src/vs/workbench/browser/parts/globalCompositeBar.ts b/src/vs/workbench/browser/parts/globalCompositeBar.ts
+index 500589370e30daf3aee3fef3efe3f8d9a5096b66..b53ff8b55b50d7c36872f870cfbac5ae54ab8913 100644
+--- a/src/vs/workbench/browser/parts/globalCompositeBar.ts
++++ b/src/vs/workbench/browser/parts/globalCompositeBar.ts
+@@ -294,6 +294,7 @@ export class AccountsActivityActionViewItem extends AbstractGlobalActivityAction
+ 	private initialized = false;
+ 	private sessionFromEmbedder = new Lazy<Promise<AuthenticationSessionInfo | undefined>>(() => getCurrentAuthenticationSessionInfo(this.secretStorageService, this.productService));
+ 	private avatarImg: HTMLImageElement | undefined;
++	private profileName: HTMLSpanElement | undefined;
+ 	private readonly studioAccountMenu: StudioAccountMenu;
+ 	private usageHover?: StudioAccountUsage;
+ 
+@@ -421,6 +422,7 @@ export class AccountsActivityActionViewItem extends AbstractGlobalActivityAction
+ 			this.label.classList.remove('has-avatar');
+ 		};
+ 		append(this.label, this.avatarImg);
++		this.profileName = append(this.label, $('span.studio-profile-name'));
+ 		container.classList.add('studio-profile-item');
+ 		this.usageHover = this._register(new StudioAccountUsage(container, this.commandService, language));
+ 		this._register(this.studioAccountMenu.onDidChangeIdentity(() => this.updateAvatar()));
+@@ -465,6 +467,13 @@ export class AccountsActivityActionViewItem extends AbstractGlobalActivityAction
+ 			this.avatarImg.style.display = 'none';
+ 			this.label.classList.remove('has-avatar');
+ 		}
++
++		if (this.profileName) {
++			const name = identity?.name || this.defaultAccountService.currentDefaultAccount?.accountName || this.action.label;
++			if (this.profileName.textContent !== name) {
++				this.profileName.textContent = name;
++			}
++		}
+ 	}
+ 
+ 	private getDefaultAccountAvatarIcon(): URI | undefined {
+@@ -818,7 +827,7 @@ export class SimpleAccountActivityActionViewItem extends AccountsActivityActionV
+ 
+ 	constructor(
+ 		hoverOptions: IActivityHoverOptions,
+-		options: IBaseActionViewItemOptions & { readonly pinned?: boolean },
++		options: IBaseActionViewItemOptions & { readonly pinned?: boolean; readonly contextMenuAlignmentOptions?: () => Readonly<{ anchorAlignment: AnchorAlignment; anchorAxisAlignment: AnchorAxisAlignment }> | undefined },
+ 		@IThemeService themeService: IThemeService,
+ 		@ILifecycleService lifecycleService: ILifecycleService,
+ 		@IHoverService hoverService: IHoverService,
+@@ -848,7 +857,7 @@ export class SimpleAccountActivityActionViewItem extends AccountsActivityActionV
+ 				}),
+ 				hoverOptions,
+ 				compact: true,
+-			}, () => undefined, actions => actions, themeService, lifecycleService, hoverService, contextMenuService, menuService, contextKeyService, authenticationService, environmentService, productService, configurationService, keybindingService, secretStorageService, logService, activityService, instantiationService, commandService, codexAccountService, defaultAccountService);
++			}, options.contextMenuAlignmentOptions ?? (() => undefined), actions => actions, themeService, lifecycleService, hoverService, contextMenuService, menuService, contextKeyService, authenticationService, environmentService, productService, configurationService, keybindingService, secretStorageService, logService, activityService, instantiationService, commandService, codexAccountService, defaultAccountService);
+ 	}
+ }
+ 
+diff --git a/src/vs/workbench/browser/parts/studioAccountMenu.ts b/src/vs/workbench/browser/parts/studioAccountMenu.ts
+index 678f147f0ca01a4f8623c5e5c88220bc8dd69270..cfab4033b6395f2e71a8282b1d4ebd1ba7aca7ff 100644
+--- a/src/vs/workbench/browser/parts/studioAccountMenu.ts
++++ b/src/vs/workbench/browser/parts/studioAccountMenu.ts
+@@ -200,9 +200,10 @@ export class StudioAccountMenu extends Disposable {
+ 			});
+ 		}));
+ 		disposables.add(addDisposableListener(root, 'keydown', (event: KeyboardEvent) => {
+-			if (event.key === 'Escape') {
++			if (event.ctrlKey || event.metaKey || event.altKey) { return; }
++			if (event.key === 'Escape' && !event.shiftKey) {
+ 				event.preventDefault(); event.stopPropagation(); hide(true);
+-			} else if (['Tab', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
++			} else if (event.key === 'Tab' || !event.shiftKey && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+ 				const buttons = [...root.querySelectorAll<HTMLButtonElement>('button')].filter(item => !item.hidden && !item.disabled);
+ 				const current = buttons.indexOf(getWindow(root).document.activeElement as HTMLButtonElement);
+ 				const backwards = event.key === 'ArrowUp' || (event.key === 'Tab' && event.shiftKey);
