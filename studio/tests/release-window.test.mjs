@@ -137,7 +137,7 @@ test('a single ordinary folder can use Steam independently of project commands, 
   const root = { uri: 'file:///documents' }, nested = { uri: 'file:///documents/demo' };
   const workspace = { isTrusted: true, workspaceFolders: [root] };
   const provider = { projects: [] };
-  const context = { lockedWindow: false, launcher: {}, disposed: false, entryTimer: undefined, clearTimeout: noop, provider,
+  const context = { sidebarProjects:new Set(),externalProjects:new Map(),usesProjectIdentity:()=>true,projectWindowKey:project=>project.uri+'#'+project.entryId,lockedWindow: false, launcher: {}, disposed: false, entryTimer: undefined, clearTimeout: noop, provider,
     currentProject: () => provider.projects[0], activeProject: () => provider.projects[0], findWorkspace: noop,
     projectWindows: { update: noop }, trace: { update: noop }, toolInstances: { update: noop }, updateRuntimeDependencyStatus: undefined,
     projectScanReady: true, mode: { update: (...args) => updates.push(args) }, account: { platform: false }, appearanceChanges: { fire: noop },
@@ -157,7 +157,7 @@ for (const distribution of ['release', 'download']) test(`${distribution} window
   const root = { uri: 'file:///release', entryId: 'agent', defaultEntry: 'agent', distribution: distribution === 'download' ? 'source' : 'release', aggregateName: 'Release App', projectType: 'bot', aggregateProjectCard: { icon: 'boxes' } };
   const target = { uri: 'file:///other-source', distribution: 'source', name: 'Other' };
   const calls = [], flags = new Map(), noop = () => {};
-  const context = { lockedWindow: distribution === 'download', launcher: { prepareDistribution() {} }, disposed: false, entryTimer: undefined, clearTimeout: noop, provider: { projects: [root] }, currentProject: () => target, activeProject: () => target,
+  const context = { sidebarProjects:new Set(),externalProjects:new Map(),usesProjectIdentity:()=>true,projectWindowKey:project=>project.uri+'#'+project.entryId,lockedWindow: distribution === 'download', launcher: { prepareDistribution() {} }, disposed: false, entryTimer: undefined, clearTimeout: noop, provider: { projects: [root] }, currentProject: () => target, activeProject: () => target,
     projectWindows: { update: noop }, trace: { update: noop }, versions: { update: noop }, info: { update: noop }, toolInstances: { update: noop }, updateVersionEntry: noop, updateRuntimeDependencyStatus: undefined,
     findWorkspace: () => ({ running: true, loaded: true }), projectScanReady: true, mode: { update: (...args) => calls.push(args) },
     account: { platform: false }, appearanceChanges: { fire: noop }, appearance: project => ({ name: project.aggregateName, avatarUrl: project.aggregateProjectCard.icon }), status: { show: noop, hide: noop }, projectDisplayName: project => project.name, t: value => value,

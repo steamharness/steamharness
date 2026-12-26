@@ -59,15 +59,15 @@
     "publish_store_project": false
   },
   "kanbanBot": {
-    "layouts": ["conversation", "workspace"],
+    "layouts": ["conversation", "workspace", "preview"],
     "actions": ["ask", "list", "open", "send", "reconnect", "subscribe", "wait", "stop", "mount"],
     "headless": true
   },
   "kanbanRuns": {
-    "layouts": ["workspace", "run"],
+    "layouts": ["workspace", "run", "preview"],
     "actions": ["call", "start", "list", "open"]
   },
-  "embeddedEntryCards": { "sources": ["bot", "workflow"], "targets": ["bot", "workflow", "kanban"], "action": "open" },
+  "embeddedEntryCards": { "sources": ["bot", "workflow"], "targets": ["bot", "workflow", "kanban"], "action": "open", "preview": "inline", "selection": "confirmed", "pane": "beside", "temporaryEntries": true, "kanbanParams": true },
   "kanbanBoards": ["call", "instances", "invoke", "mount"],
   "projectDependencies": { "manifest": ["imports", "exports"], "selector": "entries.project", "types": ["bot", "workflow", "kanban"] },
   "projectExecution": { "protocol": 2, "history": "binding", "optionalHistory": "readAllHistory", "maxDepth": 16, "targets": ["bot", "workflow", "kanban"] },

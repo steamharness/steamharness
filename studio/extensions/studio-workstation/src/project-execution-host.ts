@@ -85,7 +85,7 @@ export class ProjectExecutionHost {
           if (current.bindingId !== target.bindingId || current.version !== target.version || current.revision !== target.revision) throw projectError('PROJECT_BINDING_CHANGED');
         };
         // Page lookups must never inspect, authorize or start an interactive editor on behalf of a project.
-        if (request.kind==='kanban' && request.input.action!=='call') {
+        if (request.kind==='kanban' && !['call','mount'].includes(String(request.input.action))) {
           if (!this.mountedBoard) throw projectError('PROJECT_HOST_UNAVAILABLE');
           await check();
           const value=await this.mountedBoard(target.directory,dispatch,active);

@@ -34,8 +34,8 @@ const launcher = {
     return session;
   },
 };
-const contract = {entries:{stock:{type:'workflow',allow:['call','start','read','stop','readAllHistory']},
-  reviewer:{type:'bot',allow:['ask','send','read','stop','readAllHistory']}, board:{type:'kanban',allow:['call','instances','invoke']}}};
+const contract = {entries:{stock:{type:'workflow',allow:['call','start','read','stop','readAllHistory','mount']},
+  reviewer:{type:'bot',allow:['ask','send','read','stop','readAllHistory','mount']}, board:{type:'kanban',allow:['call','instances','invoke','mount']}}};
 const minimal = {entries:{reviewer:{type:'bot',allow:['ask']}}};
 const history = async (entryId,enabled) => {
   const state = await dependencies.snapshot();
@@ -51,6 +51,9 @@ const bot = body=>`export const executor=steamharness.defineBot({engine:'llm',ll
 const checks = `const target=context.entries.project('inventory');
   const direct=await target.workflow('stock').call('lookup',{sku:'A-17'});
   const board=await target.kanban('board').call('lookup',{sku:'A-17'});
+  const presented=await target.bot('reviewer').ask('present');
+  await context.ui.present(presented);
+  await context.ui.present(target.kanban('board'),{params:{sku:'A-17'}});
   const answer=await context.entries.project('limited').bot('reviewer').ask('review');
   if(direct.stock!==24||board.stock!==24||answer.text!=='verified reply')throw new Error('Invalid project response: '+JSON.stringify({direct,board,answer}));`;
 try {
@@ -160,6 +163,23 @@ try {
     return {id:run.id,same:run.id===repeated.id,status:waiting.status,prompt:waiting.pendingInput?.requestId,count:(await flow.list()).total};
   });
   assert.equal(receipt.same,true);assert.equal(receipt.status,'waiting_for_input');assert.equal(receipt.count,1);
+  await api(async()=>{
+    const slot=name=>{const node=document.createElement('section');node.id=name;document.body.append(node);return node;};
+    const chat=await window.target.bot('reviewer').open({conversationId:(await window.target.bot('reviewer').list())[0].conversationId});
+    const flow=window.target.workflow('stock');
+    window.previews=[
+      await chat.mount(slot('chat'),{mode:'preview'}),
+      await flow.mount(slot('run'),{mode:'preview',runId:(await flow.list()).runs[0].id}),
+      await window.target.kanban('board').mount(slot('board'),{mode:'preview',params:{sku:'A-17'}}),chat];
+  });
+  const owner=page.frameLocator('#kanban-preview');
+  await owner.frameLocator('#board iframe').getByText('Ready',{exact:true}).waitFor();
+  await owner.frameLocator('#chat iframe').locator('.entry-content').filter({hasText:'verified reply'}).waitFor();
+  await owner.locator('#run iframe').scrollIntoViewIfNeeded();
+  await owner.frameLocator('#run iframe').locator('.entry-badge[data-status=waiting_for_input]').waitFor();
+  assert.equal(await owner.frameLocator('#run iframe').locator('input,textarea').count(),0);
+  await api(async()=>{for (const view of window.previews) await view.dispose();});
+  console.log('PASS scoped native previews, no delegated approval');
   const reviewer=await launcher.start(provider,'editor',controller.signal);
   try {
     const url=new URL(reviewer.ready.url);
@@ -178,10 +198,18 @@ try {
   await page.locator('#workflow-form[aria-busy=false]').waitFor();
   await page.locator('#run').click();
   await page.locator('#run-output').filter({hasText:'verified all targets'}).waitFor();
+  await page.locator('.entry-body').filter({hasText:'verified reply'}).waitFor();
+  await page.frameLocator('.entry-content iframe').getByText('Ready',{exact:true}).waitFor();
+  await page.locator('#run-output .resource-card[data-card-id^="bot:"] .resource-target').click();
+  await page.locator('.entry-pane .entry-restricted').filter({hasText:'verified reply'}).waitFor();
+  assert.equal(await page.locator('.entry-pane #message').count(),0);
+  await page.locator('[data-action=close-entry]').click();
   console.log('PASS Workflow to all three targets');
   await visit('reviewer');
   await page.locator('#message').fill('verify');await page.locator('#message').press('Enter');
   await page.getByText('verified reply',{exact:true}).first().waitFor();
+  await page.locator('.entry-body').filter({hasText:'verified reply'}).waitFor();
+  await page.frameLocator('.entry-content iframe').getByText('Ready',{exact:true}).waitFor();
   console.log('PASS Bot to all three targets');
   await visit('board');
   await api(async()=>{

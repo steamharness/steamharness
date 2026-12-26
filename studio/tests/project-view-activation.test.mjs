@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { register } from 'tsx/esm/api';
 
 register();
+const { entryNavigation, revealEntry } = await import('../extensions/studio-workstation/src/entry-navigation.ts');
 const { projectEntryCatalog } = await import('../extensions/studio-workstation/src/project-window-appearance.ts');
 const [{ parseHostConfiguration }, { configureLocalization, t: localize }, { projectOpeningHtml }] = await Promise.all([
   import('../../cli/src/web/host-config.ts'), import('../extensions/studio-workstation/src/localization.ts'),
@@ -257,8 +258,12 @@ function workspaceFixture({ assistant = false, language = 'en' } = {}) {
   const disposable = { dispose() {} }, settling = new Map(), opening = new Map();
   const makePanel = (viewType = 'studio.projectTool', _title, showOptions) => {
     const f = panelFixture();
-    const panel = Object.assign(f.panel, { viewType, showOptions, disposed: false, webview: {
-      options: {}, postMessage: async () => true, onDidReceiveMessage: callback => { panel.receive = callback; return disposable; },
+    const receivers=new Set(),posted=[];
+    const panel = Object.assign(f.panel, { viewType, showOptions, disposed: false, posted,
+      receive: message => { for (const fn of receivers) fn(message); },
+      webview: {
+      options: {}, postMessage: async message => {posted.push(message);return true;},
+      onDidReceiveMessage(fn) {receivers.add(fn);return {dispose:()=>receivers.delete(fn)};},
     }, dispose() { if (!panel.disposed) { panel.disposed = true; f.close(); } } });
     panels.push(panel); return panel;
   };
@@ -285,7 +290,7 @@ function workspaceFixture({ assistant = false, language = 'en' } = {}) {
     appearanceChanges: { event(callback) { appearanceListeners.add(callback); return { dispose: () => appearanceListeners.delete(callback) }; },
       fire() { for (const listener of appearanceListeners) listener(); } },
     vscode, launcher, workspaces, sessions, settling, opening, t: localize, account: { platform: false }, starting: new Map(), startingDone: new Map(), startingSources: new Map(),
-    sessionSources: new Map(), sessionScopes: new WeakMap(), resourceEpoch: 0, sessionStops: new Map(), provider, externalProjects, projectAvailable: () => true,
+    sessionSources: new Map(), sessionScopes: new WeakMap(), resourceEpoch: 0, sessionStops: new Map(), provider, externalProjects, sidebarProjects:new Set(),entryPanels:new Map(),entryNavigation,revealEntry, projectAvailable: () => true,
     assertNotUpgrading() {}, projectDisplayName: project => project.name, theme: () => 'dark',
     trace: { bind: adapter }, fileIcons: { bind: adapter }, bindProjectClipboard: adapter,
     bindProjectPathPicker: webview => ({ ...adapter(), receive: message => {
@@ -535,6 +540,36 @@ for (const language of ['en', 'zh-cn']) {
     assert.equal(f.launches.length, 0);
   });
 }
+
+test('a workbench preview opens its project dock, waits for the visible run and reuses the tab',async()=>{
+  const f=workspaceFixture(), project=f.projects[2];
+  const source=f.makePanel('studio.launchpadKanban'); delete source.reveal; source.visible=true;
+  const requests=[];
+  await f.createWorkspace(project,undefined,source,undefined,undefined,false,undefined,undefined,undefined,
+    async resource=>{requests.push(resource.kind);return 3;});
+  const message={type:'workflow-open-entry',version:1,projectId:project.id,entryId:'workflow',requestId:crypto.randomUUID(),runId:crypto.randomUUID()};
+  const confirmations=()=>source.posted.filter(value=>value.entryOpened);
+  try {
+    source.receive(message);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(requests,['project']);
+    const target=f.panels[1];target.visible=true;
+    assert.equal(target.showOptions.viewColumn,3);
+    target.receive({type:'workflow-frame-ready'});
+    assert.equal(target.posted.find(m=>m.entryNavigation).entryNavigation.runId,message.runId);
+    assert.equal(confirmations().length,0);
+    target.receive({...message,type:'workflow-entry-ready'});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(confirmations()[0].entryOpened.error,undefined);
+    const again={...message,requestId:crypto.randomUUID()};
+    source.receive(again);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(f.panels.length,2);
+    target.receive({...again,type:'workflow-entry-ready'});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(confirmations()[1].entryOpened.requestId,again.requestId);
+  } finally {for(const panel of f.panels) panel.dispose();}
+});
 
 test('a Bot card restores only the registered conversation and never creates a replacement', async () => {
   const f = workspaceFixture({assistant:true}), project = f.projects[0];

@@ -832,7 +832,8 @@ try {
     await page.locator('#lp-page-workbench:not([hidden])').waitFor();
     await variant('release').waitFor();
     assert.deepEqual(await page.evaluate(() => requests.at(-1).map(({uri,entryId})=>[uri,entryId])),[['file:///release','main']]);
-    assert.equal(await rail.locator('.lp-index-pinned,.lp-index-builtin,.lp-variants-toggle').count(),0,'other editions, removed built-ins and library pins stay out');
+    assert.equal(await rail.locator('.lp-index-pinned,.lp-index-builtin,[data-project-copy="file:///source"]').count(),0,'other editions, removed built-ins and library pins stay out');
+    await rail.locator('[data-project-copy="file:///release"] .lp-entry-available').first().waitFor();
     assert.ok(inventory.launchpadWorkbench.commandCenterPicker);
     const addBot = rail.locator('.lp-chat-actions .lp-chat-add');
     const addFromLibrary = async () => {
@@ -916,7 +917,9 @@ try {
     await expand.waitFor({state:'detached'});
     const beforeJoin=await page.evaluate(()=>actions.length);
     await page.evaluate(() => joinCopies(['file:///source','file:///assistant','file:///review.code-workspace','file:///release']));
-    await list.locator('.lp-variants-toggle').waitFor();
+    const releaseGroup = list.locator('[data-project-copy="file:///release"] .lp-variants-toggle');
+    await releaseGroup.waitFor();
+    await list.locator('[data-project-copy="file:///source"] .lp-variants-toggle').waitFor();
     assert.equal(await page.locator('.lp-chat-head, .lp-chat-body select').count(), 0);
     assert.equal(await page.locator('.lp-chat-body textarea, .lp-chat-composer, .lp-chat-choose, .lp-chat-new').count(), 0);
     await history.locator('.lp-chat-link[aria-current=true]').filter({hasText:'Review the proposal'}).waitFor();
@@ -932,7 +935,7 @@ try {
     assert.ok((await find('Reviewer')).includes('Reviewer'));
     assert.ok(await pinnedProjects.isVisible());
     await dismiss();
-    assert.equal(await list.locator('.lp-variants-toggle .lp-project-name').textContent(), 'Research');
+    assert.equal(await releaseGroup.locator('.lp-project-name').textContent(), 'Research');
     const comparison = history.locator('.lp-chat-row').filter({hasText:'Compare the proposal'});
     const link = comparison.locator('.lp-chat-link'), more = comparison.locator('.lp-row-tools > button').first();
     await query.hover();
@@ -1021,9 +1024,9 @@ try {
     await dismiss();
     assert.deepEqual(await find('Review the proposal'),['Review the proposal'],'shared conversation appears only once');
     await dismiss();
-    await list.locator('.lp-variants-toggle').click();
-    await list.locator('.lp-variants-toggle .lp-index-dot-running').waitFor();
-    await list.locator('.lp-variants-toggle').click();
+    await releaseGroup.click();
+    await releaseGroup.locator('.lp-index-dot-running').waitFor();
+    await releaseGroup.click();
     assert.deepEqual(await list.locator('.lp-index-children .lp-index-row').evaluateAll(rows => rows.map(r => r.dataset.uri)), ['file:///source','file:///release']);
     assert.equal(await variant('release').locator('.lp-index-dot-running').count(), 1);
     assert.equal(await variant('source').locator('.lp-index-dot-running').count(), 0);
@@ -1703,10 +1706,17 @@ try {
     const tasks = workbenchAction('file:///source', 'kanban', 'tasks');
     assert.equal(await overview.textContent(), lang === 'zh-cn' ? '加入工作台' : 'Add to Workbench');
     assert.equal(await tasks.textContent(), lang === 'zh-cn' ? '打开看板' : 'Open board');
+    await entries.locator('[data-key="openWorkbench:overview"]').click();
+    await boards.locator('[data-board="file:///source#overview"]').waitFor();
+    await boardRail.locator('[data-entry=overview][data-temporary=true]').waitFor();
+    await page.evaluate(()=>libraryDetail('file:///source'));
+    assert.equal(await overview.textContent(),lang==='zh-cn'?'加入工作台':'Add to Workbench','temporary navigation must not join');
     await overview.click();
     assert.equal(await page.evaluate(() => !!window.botPick), false);
     await boards.locator('[data-board="file:///source#overview"]').waitFor();
     assert.deepEqual(await page.evaluate(() => boardRequests.at(-1).filter(t => t.uri === 'file:///source').map(t => t.entryId).sort()), ['overview', 'tasks']);
+    const boardColumn = await page.evaluate(()=>previewChat(boardPages.get('file:///source#overview').request,'project','studio.internalKanbanPreview'));
+    assert.ok(boardColumn > 0,'a target must open the active Kanban project tool part even when it was hidden');
     await page.evaluate(()=>{window.blockedBoards=['overview','tasks'];});
     await page.locator('#lp-tab-library').click();
     await page.locator('#lp-tab-workbench').click();
