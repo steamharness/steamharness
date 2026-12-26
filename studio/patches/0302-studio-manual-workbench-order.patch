@@ -1,0 +1,496 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+index 14e29b4eaa1536983f1d47a7c05cc1be82e85256..25c16d87119cfd5c9e1bd6a805161b8ef8c46033 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
++++ b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+@@ -5,6 +5,16 @@
+ .lp-row-tools { display: flex; gap: 2px; align-items: center; opacity: 0; pointer-events: none; }
+ .lp-chat-tree :is(.lp-index-row,.lp-chat-blocked) > .codicon-folder:first-child { width: 18px; }
+ .lp-chat-tree .lp-index-line > :is(.lp-index-row,.lp-chat-blocked) { grid-area: 1 / 1; }
++.studio-launchpad [data-order-section] > :is(img,.codicon) { cursor: grab; touch-action: none; user-select: none; }
++.studio-launchpad .lp-order-dragging, .studio-launchpad .lp-order-dragging * { cursor: grabbing !important; user-select: none !important; }
++.studio-launchpad .lp-order-source { opacity: .5; }
++.studio-launchpad [data-order-drop] { position: relative; }
++.studio-launchpad [data-order-drop]::after {
++	content: ''; position: absolute; z-index: 2; pointer-events: none; inset-inline: var(--vscode-spacing-size40,4px);
++	height: 2px; border-radius: 1px; background: var(--vscode-list-dropBetweenBackground,var(--lp-accent));
++}
++.studio-launchpad [data-order-drop=before]::after { top: -2px; }
++.studio-launchpad [data-order-drop=after]::after { bottom: -2px; }
+ .lp-chat-tree .lp-index-line > .lp-row-tools { grid-area: 1 / 1; position: relative; justify-self: end; align-self: center; margin-inline-end: 3px; }
+ .studio-launchpad .lp-row-tools > .lp-tool { width: 25px; height: 25px; border-radius: 50%; }
+ .studio-launchpad .lp-row-tools > .lp-tool:hover:not(:disabled) { background: color-mix(in srgb, currentColor 13%, transparent); }
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index b489afd1523d8ba5b1d72f8ea91cfe3d1e63df1d..60c1dfae11e971258e4d7e18280de2cd719ba2b0 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -28,6 +28,7 @@ import { edition, LaunchpadProject, projectMark, typeLabel } from './studioLaunc
+ import { STEAMHARNESS_ICON_DATA_URI } from '../common/studioBranding.js';
+ import { studioBotIcon } from '../common/studioProjectIcons.js';
+ import { WorkbenchHover, tipLine } from './studioWorkbenchHover.js';
++import { WorkbenchOrder } from './studioWorkbenchOrder.js';
+ import { setActionLoading, StudioLoading } from './studioLoading.js';
+ import { newTaskLabel, WorkbenchHome, type WorkbenchHomeItem } from './studioLaunchpadHome.js';
+ import { LaunchpadLibrary } from './studioLaunchpadLibrary.js';
+@@ -53,6 +54,7 @@ interface RowIdentity {
+ interface EntryCopy extends LaunchpadProject {
+ 	group: Group;
+ 	hostUri: string;
++	orderKey: string;
+ 	parentProject?: LaunchpadProject;
+ 	identities: readonly RowIdentity[];
+ }
+@@ -106,6 +108,11 @@ function historyKey(entry: Pick<WorkbenchLocation, 'kind' | 'projectId' | 'entry
+ 	return JSON.stringify([entry.kind, entry.projectId, entry.entryId, uri]);
+ }
+ 
++// History follows the underlying record when the active copy changes. A new pin starts at the top.
++function pinnedKey(group: Group, chat: Chat): string {
++	return JSON.stringify([group.key, chat.id, chat.pinnedAt]);
++}
++
+ /** Pin order is for display only. A live turn always belongs to its executing copy. */
+ function latestChat(groups: Group[], uri?: string): { group: Group; chat: Chat } | undefined {
+ 	let latest: { group: Group; chat: Chat } | undefined;
+@@ -192,6 +199,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	private readonly historyLimits = new Map<string, number>();
+ 	private readonly expandedProjects = new Set<string>();
+ 	private readonly tips = this._register(new WorkbenchHover(this.rail));
++	private readonly order: WorkbenchOrder;
+ 	private linked = new Set<string>();
+ 	private readonly projects = new Map<string, LaunchpadProject>();
+ 	readonly workspace: HTMLButtonElement;
+@@ -301,6 +309,16 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		this.folderBot.hidden = true;
+ 		const importToWorkbench = () => importProjects(() => this.showAdd());
+ 		this.home = this._register(new WorkbenchHome(t, importToWorkbench, origin => this.showAdd(origin), commands));
++		this.order = this._register(new WorkbenchOrder(actions.storage, t, () => {
++			this.render();
++			this.saveSnapshot();
++		}, active => {
++			this.tips.setDragging(active);
++			this.hover.cancel();
++			this.pointed = undefined;
++		}));
++		this.order.listen(this.tree, sidebarScroll);
++		this.order.listen(this.home.element, this.home.element);
+ 		this.homeButton = button(t('New task', '新任务'), 'new-session', () => this.showHome(true), 'lp-workbench-new');
+ 		this.homeButton.id = 'lp-tab-workbench';
+ 		this.homeButton.setAttribute('aria-controls', 'lp-page-workbench');
+@@ -351,6 +369,8 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	update(state: LaunchpadState, visible: boolean, active = visible): void {
+ 		const owner = state.account?.workspaceOwner ?? null;
+ 		const suspended = !!(state.libraryPreview || state.libraryLoading);
++		if (!visible || suspended || this.contentVisible !== active) { this.order.cancel(); }
++		this.order.setScope(owner, state.workbenchScope);
+ 		const platformChanged = this.platform !== state.platform;
+ 		this.platform = state.platform;
+ 		this.addButton.disabled = suspended;
+@@ -645,7 +665,8 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			const variants = this.copyVariants(copies);
+ 			writeWorkbenchSnapshot(this.actions.storage, this.scope, copies.map(copy => ({
+ 				...copy, location: this.rowLocation(copy, variants.get(copy.uri)),
+-			})), this.selected);
++				position: this.order.position(copy.pinnedAt ? 'pinned' : 'projects', copy.orderKey),
++			})), (group, chat) => this.order.position('pinned-chats', pinnedKey(group, chat)), this.selected);
+ 		}
+ 	}
+ 
+@@ -750,9 +771,12 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			row.classList.add('lp-chat-row');
+ 			return row;
+ 		};
+-		section('pinned-chats', t('Pinned history', '已固定记录'), history.filter(i => i.chat.pinnedAt).sort((a, b) => b.chat.pinnedAt! - a.chat.pinnedAt!).map(shortcut));
+-		section('pinned', t('Pinned projects', '已固定项目'), rows.filter(row => row.workbenchPinnedAt).sort((a, b) => b.workbenchPinnedAt! - a.workbenchPinnedAt!).map(entry));
+-		section('projects', t('Workbench projects', '工作台项目'), rows.filter(row => !row.workbenchPinnedAt).map(entry));
++		section('pinned-chats', t('Pinned history', '已固定记录'), history.filter(i => i.chat.pinnedAt)
++			.sort((a, b) => (a.chat.position ?? -1) - (b.chat.position ?? -1) || b.chat.pinnedAt! - a.chat.pinnedAt!).map(shortcut));
++		section('pinned', t('Pinned projects', '已固定项目'), rows.filter(row => row.workbenchPinnedAt)
++			.sort((a, b) => (a.position ?? -1) - (b.position ?? -1) || b.workbenchPinnedAt! - a.workbenchPinnedAt!).map(entry));
++		section('projects', t('Workbench projects', '工作台项目'), rows.filter(row => !row.workbenchPinnedAt)
++			.sort((a, b) => (a.position ?? Number.MAX_SAFE_INTEGER) - (b.position ?? Number.MAX_SAFE_INTEGER)).map(entry));
+ 		section('recent', t('Recents', '最近'), this.historyRows('recent', recent, shortcut));
+ 		this.tree.replaceChildren(nodes);
+ 		updateSelection();
+@@ -990,7 +1014,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	private renderHome(): void {
+ 		const projects = this.projectEntries(true);
+ 		const variants = libraryVariants(projects, this.t);
+-		const items: WorkbenchHomeItem[] = [];
++		const items: (WorkbenchHomeItem & { rank: number })[] = [];
+ 		for (const project of projects) {
+ 			const { type, entryId } = project.entry;
+ 			const source = this.sources.get(type)!;
+@@ -999,9 +1023,15 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			const location = variants.get(project.uri)?.location;
+ 			const detail = [typeLabel(type, this.t), project.builtin ? this.t('Built-in', '内置项目') : project.distribution && edition(project, this.t),
+ 				displayVersion(project.version), location || (!project.builtin && project.path)].filter(Boolean).join(' · ');
++			const pinnedAt = source.pinnedAt(uri, project, entryId);
++			const section = pinnedAt ? 'pinned' : 'projects';
++			const orderKey = source.orderKey(uri, project, entryId);
+ 			items.push({
+-				project, detail, blocked, key: JSON.stringify([project.uri, project.projectId, type, entryId]), pinnedAt: source.pinnedAt(uri, project, entryId),
+-				bindMenu: row => this.bindProjectMenu(row, type, uri, entryId),
++				project, detail, blocked, key: JSON.stringify([project.uri, project.projectId, type, entryId]), pinnedAt, rank: this.order.rank(section, orderKey),
++				bindMenu: row => {
++					this.bindProjectMenu(row, type, uri, entryId);
++					this.order.bind(row, section, orderKey);
++				},
+ 				open: () => {
+ 					if (this.sources.get(type) !== source || !this.contentVisible || this.home.element.hidden || !this.isJoined(project, project.entry)) { return; }
+ 					if (blocked) { this.actions.workspace(project, entryId); return; }
+@@ -1009,7 +1039,8 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 				},
+ 			});
+ 		}
+-		this.home.update(items.sort((a, b) => (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0)), this.newTask, !this.suspended, this.incomplete);
++		this.home.update(items.sort((a, b) => Number(!!b.pinnedAt) - Number(!!a.pinnedAt) || a.rank - b.rank ||
++			(b.pinnedAt ?? 0) - (a.pinnedAt ?? 0)), this.newTask, !this.suspended, this.incomplete);
+ 	}
+ 
+ 	private showChoices(): void {
+@@ -1162,8 +1193,9 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 				const entry = project.entries?.find(e => e.type === group.kind && e.entryId === group.entryId);
+ 				const name = this.entryName(project, group.kind, group.entryId);
+ 				const identities = this.rowIdentities(project, group.kind, entry);
+-				const pinnedAt = this.sources.get(group.kind)!.pinnedAt(hostUri, project, entry?.entryId);
+-				copies.push({ ...project, group, hostUri, name, pinnedAt, identities,
++				const source = this.sources.get(group.kind)!;
++				const pinnedAt = source.pinnedAt(hostUri, project, entry?.entryId);
++				copies.push({ ...project, group, hostUri, name, pinnedAt, identities, orderKey: source.orderKey(hostUri, project, entry?.entryId),
+ 					parentProject: identities.length > 1 ? identities[0].card : undefined, avatarUrl: identities.at(-1)!.card.avatarUrl,
+ 					projectType: group.kind === 'folder' ? undefined : group.kind, entries: entry ? [entry] : undefined, entryTypes: [group.kind] });
+ 			}
+@@ -1627,6 +1659,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			if (!copy.group.sessions.some(chat => chat.id === this.selected?.id)) { row.setAttribute('aria-current', 'page'); }
+ 		}
+ 		this.status(row, copy);
++		this.order.bind(row, copy.pinnedAt ? 'pinned' : 'projects', copy.orderKey);
+ 		let history: HTMLElement | undefined;
+ 		const updateHistory = () => {
+ 			const expanded = this.expandedProjects.has(key);
+@@ -1751,16 +1784,14 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		const section = (key: string, title: string, entries: HTMLElement[]) => {
+ 			if (entries.length) { nodes.append(LaunchpadLibrary.section(key, title, entries, this.expansion, false, 'lp-workbench-')); }
+ 		};
+-		const mine = copies.filter(copy => !copy.pinnedAt);
+ 		const shortcuts = this.historyCopies(copies);
+ 		const recent = [...shortcuts].filter(([chat]) => !chat.pinnedAt).sort(([a], [b]) => b.updatedAt - a.updatedAt);
+ 		section('pinned-chats', t('Pinned history', '已固定记录'), [...shortcuts].filter(([chat]) => chat.pinnedAt > 0)
+-			.sort(([a], [b]) => b.pinnedAt - a.pinnedAt || b.updatedAt - a.updatedAt)
++			.sort(([a, left], [b, right]) => this.order.rank('pinned-chats', pinnedKey(left.group, a)) - this.order.rank('pinned-chats', pinnedKey(right.group, b))
++				|| b.pinnedAt - a.pinnedAt || b.updatedAt - a.updatedAt)
+ 			.map(([chat, copy]) => this.row(copy, chat, true)));
+ 		const variants = this.copyVariants(copies);
+-		const lineFor = (copy: EntryCopy) => this.indexLine(copy, variants.get(copy.uri));
+-		const pinned = copies.filter(copy => copy.pinnedAt).map(copy => ({ time: copy.pinnedAt!, line: lineFor(copy) }));
+-		const entries = mine.map(lineFor);
++		const entries = copies.map(copy => ({ key: copy.orderKey, time: copy.pinnedAt, line: this.indexLine(copy, variants.get(copy.uri)) }));
+ 		for (const source of this.sources.values()) {
+ 			if (source.kind === 'folder') { continue; }
+ 			for (const item of source.joinedBlocked) {
+@@ -1775,11 +1806,16 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 				const line = element('div', 'lp-index-line');
+ 				this.bindProjectActions(line, check, source.kind, item.uri, item.entryId, identities);
+ 				const time = source.pinnedAt(item.uri, p, item.entryId);
+-				if (time) { pinned.push({ time, line }); } else { entries.push(line); }
++				const key = source.orderKey(item.uri, p, item.entryId);
++				this.order.bind(check, time ? 'pinned' : 'projects', key);
++				entries.push({ key, time, line });
+ 			}
+ 		}
+-		section('pinned', t('Pinned projects', '已固定项目'), pinned.sort((a, b) => b.time - a.time).map(item => item.line));
+-		section('projects', t('Workbench projects', '工作台项目'), entries);
++		for (const key of ['pinned', 'projects'] as const) {
++			const title = key === 'pinned' ? t('Pinned projects', '已固定项目') : t('Workbench projects', '工作台项目');
++			section(key, title, entries.filter(item => !!item.time === (key === 'pinned'))
++				.sort((a, b) => this.order.rank(key, a.key) - this.order.rank(key, b.key) || (b.time ?? 0) - (a.time ?? 0)).map(item => item.line));
++		}
+ 		section('recent', t('Recents', '最近'), this.historyRows('recent', recent, ([chat, copy]) => this.row(copy, chat, true)));
+ 		this.tree.replaceChildren(nodes);
+ 		if (refreshHover) { this.tips.refresh(this.tree); }
+@@ -1873,6 +1909,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			open.ariaDescription = [recent ? details : undefined, folderPath].filter(Boolean).join(' · ');
+ 		}
+ 		const controls = chat.im ? undefined : element('div', 'lp-row-tools');
++		if (shortcut && chat.pinnedAt) { this.order.bind(open, 'pinned-chats', pinnedKey(group, chat)); }
+ 		const row = createHistoryRow(open, text, controls);
+ 		row.classList.add('lp-chat-row');
+ 		if (folderPath) {
+@@ -1989,6 +2026,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 
+ 	private watchIntent(row: HTMLElement, copy: EntryCopy): void {
+ 		const enter = () => {
++			if (row.closest('.lp-order-dragging')) { return; }
+ 			if (this.pointed?.key === copy.group.key && this.pointed.uri === copy.hostUri) { return; }
+ 			this.pointed = { key: copy.group.key, uri: copy.hostUri };
+ 			this.hover.schedule();
+diff --git a/src/vs/workbench/browser/studioLaunchpadWorkbenchCatalogue.ts b/src/vs/workbench/browser/studioLaunchpadWorkbenchCatalogue.ts
+index a5e0f95293ec4c39298a82fe3ce65386f48f1cf8..2787747d4c566629eafee807ce0227487fd6853a 100644
+--- a/src/vs/workbench/browser/studioLaunchpadWorkbenchCatalogue.ts
++++ b/src/vs/workbench/browser/studioLaunchpadWorkbenchCatalogue.ts
+@@ -96,6 +96,11 @@ export class WorkbenchCatalogue {
+ 		return project.builtin ? !keys.has(key) : keys.has(key);
+ 	}
+ 
++	orderKey(uri: string, project: LaunchpadProject, entryId?: string): string {
++		const { key } = this.membership(uri, project, entryId);
++		return JSON.stringify([this.kind, key, this.pins.get(key)]);
++	}
++
+ 	// Workbench pins belong to individual joined entries, independently of Library pins.
+ 	pinnedAt(uri: string, project: LaunchpadProject, entryId?: string): number | undefined {
+ 		return this.pins.get(this.membership(uri, project, entryId).key);
+diff --git a/src/vs/workbench/browser/studioWorkbenchOrder.ts b/src/vs/workbench/browser/studioWorkbenchOrder.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b49a4b823a5a15e0475ad4bb6aeb3bcaf33dba10
+--- /dev/null
++++ b/src/vs/workbench/browser/studioWorkbenchOrder.ts
+@@ -0,0 +1,198 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import { addDisposableListener } from '../../base/browser/dom.js';
++import { status } from '../../base/browser/ui/aria/aria.js';
++import { mainWindow } from '../../base/browser/window.js';
++import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '../../base/common/lifecycle.js';
++import { IStorageService, StorageScope, StorageTarget } from '../../platform/storage/common/storage.js';
++import type { StudioLabel } from './studioUiElements.js';
++
++type Section = 'projects' | 'pinned' | 'pinned-chats';
++interface Item { section: Section; key: string }
++interface Target { line: HTMLElement; index: number }
++
++/** Presentation order only. No membership, history or pin timestamps are mutated. */
++export class WorkbenchOrder extends Disposable {
++	private storageKey = '';
++	private readonly ranks = new Map<Section, Map<string, number>>();
++	private readonly items = new WeakMap<HTMLElement, Item>();
++	private readonly gesture = this._register(new MutableDisposable<DisposableStore>());
++	private suppressClick = false;
++	private dragging = false;
++
++	constructor(private readonly storage: IStorageService, private readonly t: StudioLabel,
++		private readonly change: () => void, private readonly drag: (active: boolean) => void) {
++		super();
++	}
++
++	setScope(owner: string | null, scope?: string): void {
++		const key = 'studio.launchpad.workbench.order:' + JSON.stringify([owner, scope]);
++		if (key === this.storageKey) { return; }
++		this.cancel();
++		this.storageKey = key;
++		this.ranks.clear();
++		try {
++			const saved = this.storage.getObject<Partial<Record<Section, string[]>>>(key, StorageScope.PROFILE, {});
++			for (const section of ['projects', 'pinned', 'pinned-chats'] as const) {
++				const ids = saved[section];
++				if (Array.isArray(ids)) { this.ranks.set(section, new Map(ids.filter(id => typeof id === 'string').map((id, i) => [id, i]))); }
++			}
++		} catch { /* An unreadable preference must not affect the catalogue. */ }
++	}
++
++	position(section: Section, key: string): number | undefined {
++		return this.ranks.get(section)?.get(key);
++	}
++
++	/** Preserve catalogue order until the first move. Newly pinned items still start at the top. */
++	rank(section: Section, key: string): number {
++		return this.position(section, key) ?? (section === 'projects' ? Number.MAX_SAFE_INTEGER : -1);
++	}
++
++	bind(row: HTMLButtonElement, section: Section, key: string): void {
++		this.items.set(row, { section, key });
++		row.dataset.orderSection = section;
++		const shortcuts = [row.getAttribute('aria-keyshortcuts'), 'Alt+ArrowUp Alt+ArrowDown'];
++		row.setAttribute('aria-keyshortcuts', shortcuts.filter(Boolean).join(' '));
++		row.ariaDescription = [row.ariaDescription, this.t('Drag to reorder or press Alt+Up/Down.', '拖动排序，或按 Alt + 上下方向键。')].filter(Boolean).join(' ');
++	}
++
++	listen(root: HTMLElement, scroll: HTMLElement): void {
++		this._register(addDisposableListener(root, 'pointerdown', event => {
++			if (!event.isPrimary || event.button !== 0) { return; }
++			this.suppressClick = false;
++			const row = event.target instanceof Element && event.target.closest<HTMLElement>('[data-order-section]');
++			const item = row && this.items.get(row);
++			if (!item || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) { return; }
++			if (event.pointerType === 'touch' && !(event.target instanceof Element && event.target.matches('img,.codicon'))) { return; }
++			this.start(root, scroll, item, event);
++		}, true));
++		this._register(addDisposableListener(root, 'click', event => {
++			if (this.suppressClick && event.detail) {
++				this.suppressClick = false; event.stopImmediatePropagation(); event.preventDefault();
++			}
++		}, true));
++		this._register(addDisposableListener(root, 'keydown', event => {
++			if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !(event.target instanceof HTMLElement)) { return; }
++			const item = this.items.get(event.target);
++			if (!item || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) { return; }
++			event.preventDefault(); event.stopPropagation();
++			const rows = this.rows(root, item.section);
++			const index = rows.indexOf(event.target) + (event.key === 'ArrowUp' ? -1 : 1);
++			if (this.move(rows, item, index)) {
++				const row = this.rows(root, item.section)[index];
++				row?.focus({ preventScroll: true });
++				row?.scrollIntoView({ block: 'nearest' });
++			}
++		}, true));
++	}
++
++	cancel(): void { this.gesture.clear(); }
++
++	private rows(root: HTMLElement, section: Section): HTMLElement[] {
++		return Array.from(root.querySelectorAll<HTMLElement>('[data-order-section="' + section + '"]'));
++	}
++
++	private move(rows: HTMLElement[], item: Item, index: number): boolean {
++		const ids = rows.map(row => this.items.get(row)!.key);
++		const from = ids.indexOf(item.key);
++		if (from < 0 || index < 0 || index >= ids.length || index === from) { return false; }
++		ids.splice(from, 1);
++		ids.splice(index, 0, item.key);
++		this.ranks.set(item.section, new Map(ids.map((id, i) => [id, i])));
++		const value = Object.fromEntries(Array.from(this.ranks, ([section, ranks]) => [section, [...ranks.keys()]]));
++		this.storage.store(this.storageKey, value, StorageScope.PROFILE, StorageTarget.MACHINE);
++		this.change();
++		status(this.t(`Moved to position ${index + 1} of ${ids.length}.`, `已移至第 ${index + 1} 项，共 ${ids.length} 项。`));
++		return true;
++	}
++
++	private start(root: HTMLElement, scroll: HTMLElement, item: Item, down: PointerEvent): void {
++		const session = new DisposableStore();
++		this.gesture.value = session;
++		const pointer = down.pointerId;
++		let frame: number | undefined;
++		let source: HTMLElement | undefined;
++		let target: Target | undefined;
++		let x = down.clientX, y = down.clientY;
++		const clear = () => { target?.line.removeAttribute('data-order-drop'); target = undefined; };
++		session.add(toDisposable(() => {
++			if (frame !== undefined) { mainWindow.cancelAnimationFrame(frame); }
++			clear();
++			source?.classList.remove('lp-order-source');
++			if (this.dragging) {
++				this.dragging = false; root.classList.remove('lp-order-dragging'); this.drag(false);
++				if (root.hasPointerCapture(pointer)) { root.releasePointerCapture(pointer); }
++			}
++		}));
++
++		const locate = () => {
++			clear();
++			const rows = this.rows(root, item.section);
++			const from = rows.findIndex(row => this.items.get(row)?.key === item.key);
++			if (from < 0 || !rows[from].getClientRects().length) { this.cancel(); return; }
++			source = rows[from];
++			source.classList.add('lp-order-source');
++			const bounds = scroll.getBoundingClientRect();
++			if (y < bounds.top || y > bounds.bottom || x < bounds.left || x > bounds.right) { return; }
++			for (const [i, row] of rows.entries()) {
++				const line = row.closest<HTMLElement>('.lp-index-line,.lp-chat-row,.lp-workbench-project-row') ?? row;
++				const box = line.getBoundingClientRect();
++				if (y < box.top - 2 || y > box.bottom + 2 || x < box.left || x > box.right) { continue; }
++				// A drop at the centre swaps adjacent rows in either direction. Expanded history moves with its parent.
++				const after = y > box.top + row.offsetHeight / 2 + (i < from ? 1 : -1);
++				const index = i + (after ? 1 : 0) - (i > from ? 1 : 0);
++				if (from === i || from === index) { return; }
++				target = { line, index };
++				line.dataset.orderDrop = after ? 'after' : 'before';
++				return;
++			}
++		};
++		const update = () => {
++			frame = undefined;
++			locate();
++			if (session.isDisposed) { return; }
++			const bounds = scroll.getBoundingClientRect();
++			if (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom) { return; }
++			const dy = Math.min(0, y - bounds.top - 32) + Math.max(0, y - bounds.bottom + 32);
++			if (!dy) { return; }
++			const before = scroll.scrollTop;
++			scroll.scrollTop += Math.sign(dy) * Math.ceil(Math.abs(dy) / 3);
++			if (before !== scroll.scrollTop) { frame = mainWindow.requestAnimationFrame(update); }
++		};
++		session.add(addDisposableListener(mainWindow, 'pointermove', event => {
++			if (event.pointerId !== pointer) { return; }
++			x = event.clientX; y = event.clientY;
++			if (!this.dragging) {
++				const dx = Math.abs(x - down.clientX), dy = Math.abs(y - down.clientY);
++				if (Math.max(dx, dy) < 5) { return; }
++				// Horizontal drags on a name are text selections, never moves.
++				if (dx > dy || this.rows(root, item.section).length < 2) { this.cancel(); return; }
++				root.setPointerCapture(pointer);
++				this.dragging = true; this.suppressClick = true;
++				this.drag(true);
++				root.classList.add('lp-order-dragging');
++				const selection = root.ownerDocument.getSelection();
++				if (selection?.anchorNode && root.contains(selection.anchorNode)) { selection.removeAllRanges(); }
++			}
++			event.preventDefault();
++			if (frame === undefined) { frame = mainWindow.requestAnimationFrame(update); }
++		}, true));
++		session.add(addDisposableListener(mainWindow, 'pointerup', event => {
++			if (event.pointerId !== pointer) { return; }
++			if (this.dragging) { x = event.clientX; y = event.clientY; locate(); }
++			const index = target?.index;
++			this.cancel();
++			if (index !== undefined) { this.move(this.rows(root, item.section), item, index); }
++		}, true));
++		session.add(addDisposableListener(mainWindow, 'pointercancel', event => { if (event.pointerId === pointer) { this.cancel(); } }));
++		session.add(addDisposableListener(root, 'lostpointercapture', event => { if (event.target === root) { this.cancel(); } }));
++		session.add(addDisposableListener(mainWindow, 'blur', () => this.cancel()));
++		session.add(addDisposableListener(mainWindow, 'keydown', event => {
++			if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); this.cancel(); }
++		}, true));
++	}
++}
+diff --git a/src/vs/workbench/browser/studioWorkbenchSnapshot.ts b/src/vs/workbench/browser/studioWorkbenchSnapshot.ts
+index a0403720147dfc170d3f1e97e9ef93ce439586fa..bb00b5d0ac2c86658a00f57d5dd4580d4428c232 100644
+--- a/src/vs/workbench/browser/studioWorkbenchSnapshot.ts
++++ b/src/vs/workbench/browser/studioWorkbenchSnapshot.ts
+@@ -20,7 +20,8 @@ export interface PreviewEntry extends WorkbenchLocation {
+ 	managed?: true;
+ 	avatarUrl?: string;
+ 	workbenchPinnedAt?: number;
+-	history: { id: string; title: string; updatedAt: number; pinnedAt?: number; result?: HistoryResult }[];
++	position?: number;
++	history: { id: string; title: string; updatedAt: number; pinnedAt?: number; position?: number; result?: HistoryResult }[];
+ }
+ 
+ const key = 'studio.launchpad.workbench.preview.v2';
+@@ -49,9 +50,11 @@ export function readWorkbenchSnapshot(storage: IStorageService, scope: string):
+ 			&& (row.managed === undefined || row.managed === true)
+ 			&& (row.id === undefined || typeof row.id === 'string')
+ 			&& (row.workbenchPinnedAt === undefined || Number.isFinite(row.workbenchPinnedAt))
++			&& (row.position === undefined || Number.isSafeInteger(row.position))
+ 			&& Array.isArray(row.history) && row.history.length <= maxRecords
+ 			&& row.history.every(item => item && typeof item.id === 'string' && typeof item.title === 'string' && Number.isFinite(item.updatedAt)
+-				&& (item.pinnedAt === undefined || Number.isFinite(item.pinnedAt)) && (item.result === undefined || isHistoryResult(item.result))))
++				&& (item.pinnedAt === undefined || Number.isFinite(item.pinnedAt)) && (item.position === undefined || Number.isSafeInteger(item.position))
++				&& (item.result === undefined || isHistoryResult(item.result))))
+ 			.map((row: PreviewEntry) => ({ ...row, avatarUrl: inlineAvatar(row.avatarUrl),
+ 				parentProject: row.parentProject && { ...row.parentProject, avatarUrl: inlineAvatar(row.parentProject.avatarUrl) } }));
+ 	} catch { return []; }
+@@ -68,7 +71,8 @@ export function removeSnapshotEntry(storage: IStorageService, scope: string, kin
+ 
+ export function writeWorkbenchSnapshot(storage: IStorageService, scope: string, copies: readonly {
+ 	group: Group; hostUri: string; name: string; parentProject?: PreviewEntry['parentProject']; location?: string; pinnedAt?: number; avatarUrl?: string; managed?: true;
+-}[], current?: { uri: string; key: string; id?: string; shortcut?: boolean }): void {
++	position?: number;
++}[], pinnedPosition: (group: Group, chat: Group['sessions'][number]) => number | undefined, current?: { uri: string; key: string; id?: string; shortcut?: boolean }): void {
+ 	const rows: PreviewEntry[] = [];
+ 	const positions = new Map<PreviewEntry, number>();
+ 	const seen = new Set<Group>();
+@@ -86,10 +90,10 @@ export function writeWorkbenchSnapshot(storage: IStorageService, scope: string,
+ 			if (history.length >= maxRecords && item.id !== current?.id) { continue; }
+ 			if (history.length >= maxRecords) { history.pop(); }
+ 			history.push({ id: item.id, title: item.title.slice(0, 160), updatedAt: item.updatedAt, pinnedAt: item.pinnedAt || undefined,
+-				result: isHistoryResult(item.status) ? item.status : undefined });
++				position: item.pinnedAt ? pinnedPosition(group, item) : undefined, result: isHistoryResult(item.status) ? item.status : undefined });
+ 		}
+ 		seen.add(group);
+-		const row: PreviewEntry = { kind: group.kind, uri: hostUri, projectId: group.projectId, entryId: group.entryId,
++		const row: PreviewEntry = { kind: group.kind, uri: hostUri, projectId: group.projectId, entryId: group.entryId, position: copy.position,
+ 			parentProject: copy.parentProject && { name: copy.parentProject.name.slice(0, 160), projectType: copy.parentProject.projectType },
+ 			name: copy.name.slice(0, 160), location: copy.location?.slice(0, 160), workbenchPinnedAt: copy.pinnedAt, selected: active(copy), managed: copy.managed,
+ 			id: active(copy) ? current?.id : undefined, shortcut: active(copy) ? current?.shortcut : undefined, history };

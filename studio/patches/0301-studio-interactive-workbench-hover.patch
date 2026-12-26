@@ -1,0 +1,384 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+index 95b38fda67afeb029957f791120b955bdbfc2d07..14e29b4eaa1536983f1d47a7c05cc1be82e85256 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
++++ b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+@@ -21,18 +21,22 @@
+ }
+ .lp-workbench-tip .lp-tip-line { display: flex; align-items: center; gap: 9px; padding: 8px; color: var(--lp-muted); }
+ .lp-workbench-tip .lp-tip-line:first-child { color: var(--lp-strong); font-weight: 550; }
+-.lp-workbench-tip .lp-tip-line > span:nth-child(2),.lp-workbench-tip .lp-tip-heading > span:first-child { min-width: 0; flex: 1; overflow-wrap: anywhere; }
++.lp-workbench-tip .lp-tip-heading { display: flex; align-items: center; gap: var(--vscode-spacing-size40,4px); }
++.lp-workbench-tip .lp-tip-heading > .lp-tip-action { min-width: 0; flex: 1; }
++.studio-launchpad .lp-workbench-tip .lp-tip-action { width: 100%; justify-content: start; white-space: normal; }
++.studio-launchpad .lp-workbench-tip .lp-tip-action:is(:hover,:focus-visible) { background: var(--lp-hover); color: var(--lp-strong); }
++.lp-workbench-tip .lp-tip-line > span:not(.codicon) { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+ .lp-workbench-tip .lp-tip-identity > :is(img,.codicon) { flex: none; width: 18px; height: 18px; border-radius: 3px; }
+ .lp-workbench-tip .lp-tip-identity > span:nth-child(2) { color: var(--lp-strong); }
+ .lp-workbench-tip .lp-tip-identity > small { max-width: 42%; text-align: end; overflow-wrap: anywhere; color: var(--lp-muted); font-weight: 400; }
+ .lp-workbench-tip .lp-tip-identity + .lp-tip-line:not(.lp-tip-identity) { border-top: 1px solid var(--lp-line); }
+-.lp-workbench-tip .lp-tip-line:last-of-type:not(:first-child) { border-top: 1px solid var(--lp-line); }
++.lp-workbench-tip .lp-tip-line + .lp-tip-line:has(> .codicon-folder) { border-top: 1px solid var(--lp-line); }
+ .lp-workbench-tip .lp-tip-meta { display: grid; gap: 5px; margin: 0; padding: 8px; border-top: 1px solid var(--lp-line); font-size: 12px; }
+ .lp-workbench-tip .lp-tip-meta-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+ .lp-workbench-tip .lp-tip-meta-row dt { color: var(--lp-muted); flex: none; }
+ .lp-workbench-tip .lp-tip-meta-row dd { margin: 0; color: var(--lp-text); text-align: end; font-variant-numeric: tabular-nums; }
+ .studio-launchpad .lp-tip-details { width: 100%; justify-content: start; gap: 9px; padding: 8px; }
+-.studio-launchpad .lp-tip-line .lp-index-pin { width: 24px; height: 24px; }
++.studio-launchpad .lp-tip-heading .lp-index-pin { flex: none; width: 24px; height: 24px; }
+ /* The host moves the shadow between the container and scroller for glass and motion. */
+ .monaco-workbench .context-view.monaco-menu-container:is(.studio-workbench-menu,.studio-launchpad-menu),
+ .monaco-workbench.studio-launchpad-window .context-view.monaco-menu-container {
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index 535888cdacefb13a3a3d35945e9a0cc145afe937..b489afd1523d8ba5b1d72f8ea91cfe3d1e63df1d 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -28,7 +28,7 @@ import { edition, LaunchpadProject, projectMark, typeLabel } from './studioLaunc
+ import { STEAMHARNESS_ICON_DATA_URI } from '../common/studioBranding.js';
+ import { studioBotIcon } from '../common/studioProjectIcons.js';
+ import { WorkbenchHover, tipLine } from './studioWorkbenchHover.js';
+-import { StudioLoading } from './studioLoading.js';
++import { setActionLoading, StudioLoading } from './studioLoading.js';
+ import { newTaskLabel, WorkbenchHome, type WorkbenchHomeItem } from './studioLaunchpadHome.js';
+ import { LaunchpadLibrary } from './studioLaunchpadLibrary.js';
+ import { displayVersion, libraryVariants, type LibraryVariant } from './studioLaunchpadVariants.js';
+@@ -229,6 +229,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	private pointed?: { key: string; uri: string };
+ 	readonly returnToSource: HTMLButtonElement;
+ 	private back?: { key: string; uri: string; id?: string; destination: string };
++	private sourceRequest = 0;
+ 	private pending?: { kind: EntryKind; uri: string; entryId?: string; newTask?: boolean; preview?: LaunchpadProject; navigation?: EntryNavigation; complete?(result?: number): void };
+ 	private readonly imports = new Map<string, { added: number; reveal: boolean }>();
+ 	private readonly retryImports = this._register(new RunOnceScheduler(() => this.applyImports(), 0));
+@@ -908,7 +909,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			const first = this.copies().find(copy => !hasHistory(copy.group.kind) && !copy.group.unavailable);
+ 			if (first) { this.selectEntry(first.group, first.hostUri); return; }
+ 		}
+-		this.render();
++		this.render(!!refreshed);
+ 		if (!this.selected) { this.empty(); }
+ 	}
+ 
+@@ -1453,6 +1454,45 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		return { menu, details, pinned, label, toggle, focusKey };
+ 	}
+ 
++	/** Resolve the registered copy on click, never by a display name or an ID shared by multiple installations. */
++	private async openBotSource(uri: string, row: HTMLButtonElement, openEntry: boolean): Promise<void> {
++		if (row.ariaBusy === 'true') { return; }
++		const membership = this.sources, visit = this.navigation, request = ++this.sourceRequest;
++		setActionLoading(row, true);
++		const target = await this.commands.executeCommand<{ projectId: string; entryId: string; projectDirectory?: string } | undefined>(
++			'studio.internalResolveFolderBotUsage', uri).catch(() => undefined).finally(() => setActionLoading(row, false));
++		if (!this.visible || this._store.isDisposed || membership !== this.sources || visit !== this.navigation || request !== this.sourceRequest) { return; }
++		const instance = this.projects.get(uri);
++		if (!instance?.managed || !instance.botSource || !membership.get('bot')?.isJoined(uri, instance)) { return; }
++		const project = target && (typeof target.projectDirectory === 'string' && target.projectDirectory
++			? this.projects.get(URI.file(target.projectDirectory).toString())
++			: [...this.projects.values()].find(p => p.builtin && p.projectId === target.projectId));
++		const entry = project && workbenchEntries(project).find(item => item.type === 'bot' && item.entryId === target?.entryId);
++		if (!target || !project || !entry || project.managed || project.projectId !== target.projectId ||
++			(instance.projectId && instance.projectId !== target.projectId)) {
++			this.notifications.warn(this.t('This Bot source is unavailable. Check the project in Library.', '此 Bot 的来源不可用，请在仓库中检查项目。'));
++			return;
++		}
++		if (openEntry) { this.openPreview(project, entry); }
++		else { this.library(project.uri); }
++	}
++
++	private revealHistory(copy: EntryCopy, row: HTMLButtonElement): void {
++		const { group, hostUri } = copy;
++		const first = group.sessions[0];
++		if (!first || group.unavailable) { this.selectEntry(group, hostUri); return; }
++		if (!group.sessions.some(chat => !chat.pinnedAt)) {
++			const pinned = this.tree.querySelector<HTMLElement>(`[data-chat-focus="${CSS.escape('pin:' + group.key + ':' + first.id)}"]`);
++			if (pinned) { this.revealRow(pinned); pinned.focus({ preventScroll: true }); }
++			return;
++		}
++		if (row.getAttribute('aria-expanded') !== 'true') { row.click(); }
++		const history = row.parentElement?.querySelector<HTMLElement>('.lp-chat-history');
++		const record = history?.querySelector<HTMLElement>('[aria-current=true]') ?? history?.querySelector<HTMLElement>('.lp-chat-link');
++		record?.focus({ preventScroll: true });
++		record?.scrollIntoView({ block: 'nearest' });
++	}
++
+ 	private bindProjectActions(line: HTMLElement, row: HTMLButtonElement, kind: EntryKind, uri: string, entryId: string | undefined, identities: readonly RowIdentity[], copy?: EntryCopy): void {
+ 		const more = this.tool(this.t('Project actions', '项目操作'), 'ellipsis', () => menu());
+ 		const { menu, details, pinned, label, toggle, focusKey } = this.bindProjectMenu(row, kind, uri, entryId, more);
+@@ -1473,25 +1513,46 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		const description = identities.map(({ card }, i) => `${labels[i]}: ${card.name}`);
+ 		if (blocked) { description.push(blocked); }
+ 		row.ariaDescription = description.join(' · ');
++		const open = () => copy ? this.selectEntry(copy.group, uri) : this.actions.workspace(project, entryId);
++		const openIdentity = (role: RowIdentity['role']) => {
++			switch (role) {
++				case 'project': return details();
++				case 'source': case 'workingProject': return void this.openBotSource(uri, row, false);
++				case 'folder': {
++					const folder = this.instanceFolder(project);
++					const entry = folder && workbenchEntries(folder).find(e => e.type === 'folder');
++					if (!project.managed) { open(); }
++					else if (folder && entry && this.isJoined(folder, entry) && this.projects.get(this.actions.localUri(folder)!) === folder) { this.openPreview(folder, entry); }
++					else { this.openFolderInTools(project.path); }
++					return;
++				}
++				case 'entry': if (project.managed) { void this.openBotSource(uri, row, true); return; }
++			}
++			open();
++		};
+ 		this.tips.bind(row, card => {
++			const heading = element('div', 'lp-tip-heading');
++			card.append(heading);
+ 			if (project.managed && project.botSource) {
+-				const heading = element('div', 'lp-tip-line lp-tip-heading');
+-				heading.append(element('span', '', project.name), pin);
+-				card.append(heading);
++				const title = button('', '', () => { this.tips.hide(); open(); }, 'lp-tip-line lp-tip-action');
++				title.append(element('span', '', project.name));
++				heading.append(title);
+ 			}
+ 			for (const [index, identity] of identities.entries()) {
+-				const line = element('div', 'lp-tip-line lp-tip-identity');
++				const line = button('', '', () => { this.tips.hide(); openIdentity(identity.role); }, 'lp-tip-line lp-tip-identity lp-tip-action');
+ 				line.dataset.identity = identity.role;
+ 				line.append(projectMark(identity.card), element('span', '', identity.card.name), element('small', '', labels[index]));
+-				if (!card.firstChild) { line.append(pin); }
+-				card.append(line);
++				(heading.firstChild ? card : heading).append(line);
+ 			}
+-			if (blocked) { card.append(tipLine('lock', blocked)); }
++			heading.append(pin);
++			if (blocked) { card.append(tipLine('lock', blocked, () => { this.tips.hide(); open(); })); }
+ 			if (copy && hasHistory(kind)) {
+ 				const count = copy.group.sessions.length;
+-				card.append(tipLine('comment-discussion', kind === 'bot' ? this.t(`${count} chats`, `${count} 条对话`) : this.t(`${count} runs`, `${count} 条运行记录`)));
++				card.append(tipLine('comment-discussion', kind === 'bot' ? this.t(`${count} chats`, `${count} 条对话`) : this.t(`${count} runs`, `${count} 条运行记录`),
++					() => { this.tips.hide(); this.revealHistory(copy, row); }));
+ 			}
+-			card.append(tipLine('folder', project.path), button(this.t('Project details', '项目详情'), 'settings-gear', details, 'lp-tip-details'));
++			if (project.path) { card.append(tipLine('folder', project.path, () => { this.tips.hide(); this.openFolderInTools(project.path); })); }
++			card.append(button(this.t('Project details', '项目详情'), 'settings-gear', details, 'lp-tip-details'));
+ 		});
+ 	}
+ 
+@@ -1651,8 +1712,8 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		});
+ 	}
+ 
+-	private render(): void {
+-		this.tips.hide();
++	private render(refreshHover = false): void {
++		if (!refreshHover || this.preview.length) { this.tips.hide(); }
+ 		if (!this.home.element.hidden) { this.renderHome(); }
+ 		this.returnToSource.hidden = !this.back || !this.home.element.hidden || !this.groups.some(group =>
+ 			group.key === this.back?.key && group.uris.includes(this.back.uri));
+@@ -1721,6 +1782,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		section('projects', t('Workbench projects', '工作台项目'), entries);
+ 		section('recent', t('Recents', '最近'), this.historyRows('recent', recent, ([chat, copy]) => this.row(copy, chat, true)));
+ 		this.tree.replaceChildren(nodes);
++		if (refreshHover) { this.tips.refresh(this.tree); }
+ 		if (previous) { this.tree.querySelector<HTMLElement>(`[data-chat-focus="${CSS.escape(previous)}"]`)?.focus({ preventScroll: true }); }
+ 		// The selected page can announce a new ID before the history provider lists it.
+ 		if (this.selected?.revealRecord && selection?.group.sessions.some(chat => chat.id === this.selected?.id)) {
+@@ -1823,8 +1885,9 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			open.after(folder);
+ 		}
+ 		this.tips.bind(folderPath ? row : open, card => {
+-			card.append(tipLine(workflow ? 'history' : 'comment-discussion', title), tipLine(folderPath ? 'project' : 'folder', details));
+-			if (folderPath) { card.append(tipLine('folder', folderPath)); }
++			card.append(tipLine(workflow ? 'history' : 'comment-discussion', title, () => { this.tips.hide(); open.click(); }),
++				tipLine(folderPath ? 'project' : 'folder', details, () => { this.tips.hide(); this.library(copy.uri); }));
++			if (folderPath) { card.append(tipLine('folder', folderPath, () => { this.tips.hide(); this.openFolderInTools(folderPath); })); }
+ 			const isActive = active(chat);
+ 			const startedAt = validTimestamp(chat.createdAt) ? chat.createdAt : undefined;
+ 			const endedAt = !isActive && validTimestamp(chat.endedAt) ? chat.endedAt
+diff --git a/src/vs/workbench/browser/studioWorkbenchHover.ts b/src/vs/workbench/browser/studioWorkbenchHover.ts
+index cfbf725ebbe3425fa049a0b416ec112aea6009d1..ebad3b9fdf85e969156637789edcefda91fcb72e 100644
+--- a/src/vs/workbench/browser/studioWorkbenchHover.ts
++++ b/src/vs/workbench/browser/studioWorkbenchHover.ts
+@@ -6,70 +6,160 @@
+ import { addDisposableListener } from '../../base/browser/dom.js';
+ import { RunOnceScheduler } from '../../base/common/async.js';
+ import { Disposable } from '../../base/common/lifecycle.js';
+-import { element, icon } from './studioUiElements.js';
++import { button, element, icon } from './studioUiElements.js';
++
++interface HoverTarget {
++	origin: HTMLElement;
++	focus: HTMLElement;
++	render(card: HTMLElement): void;
++}
+ 
+ /** One top-layer card per sidebar, including over embedded project surfaces. */
+ export class WorkbenchHover extends Disposable {
+ 	private readonly card = element('div', 'lp-workbench-tip');
+-	private origin?: HTMLElement;
+-	private build?: () => void;
+-	private readonly show = this._register(new RunOnceScheduler(() => this.present(), 320));
+-	private readonly dismiss = this._register(new RunOnceScheduler(() => this.hide(), 170));
++	private readonly targets = new WeakMap<HTMLElement, HoverTarget>();
++	private current?: HoverTarget;
++	private pending?: HoverTarget;
++	private dragging = false;
++	private distance?: number;
++	private readonly show = this._register(new RunOnceScheduler(() => this.present(), 520));
++	private readonly dismiss = this._register(new RunOnceScheduler(() => this.hide(), 480));
+ 
+ 	constructor(rail: HTMLElement) {
+ 		super();
+ 		this.card.popover = 'manual';
+ 		rail.append(this.card);
+-		this.card.onpointerenter = () => this.dismiss.cancel();
+-		this.card.onpointerleave = () => this.dismiss.schedule();
++		this.card.onpointerenter = () => this.keep();
++		this.card.onpointerleave = () => {
++			if (!this.card.contains(rail.ownerDocument.activeElement)) { this.dismiss.schedule(); }
++		};
++		this._register(addDisposableListener(this.card, 'focusin', () => this.keep()));
++		this._register(addDisposableListener(this.card, 'focusout', event => {
++			if (!(event.relatedTarget instanceof Node && this.card.contains(event.relatedTarget)) && !this.card.matches(':hover')) { this.dismiss.schedule(); }
++		}));
++		this._register(addDisposableListener(this.card, 'click', event => {
++			const selection = this.card.ownerDocument.getSelection();
++			if (event.detail && selection && !selection.isCollapsed && this.card.contains(selection.anchorNode)) {
++				event.preventDefault(); event.stopPropagation();
++			}
++		}, true));
+ 		this._register(addDisposableListener(rail, 'scroll', event => {
+ 			if (event.target !== this.card) { this.hide(); }
+ 		}, true));
+-		this._register(addDisposableListener(rail.ownerDocument, 'keydown', event => { if (event.key === 'Escape') { this.hide(); } }));
++		this._register(addDisposableListener(rail.ownerDocument, 'keydown', event => {
++			if (event.key !== 'Escape') { return; }
++			const origin = this.card.contains(rail.ownerDocument.activeElement) ? this.current?.focus : undefined;
++			this.hide();
++			if (origin) { event.preventDefault(); event.stopPropagation(); origin.focus({ preventScroll: true }); }
++		}, true));
+ 		this._register(addDisposableListener(rail.ownerDocument, 'pointerdown', event => {
+ 			if (!this.card.contains(event.target as Node)) { this.hide(); }
+ 		}, true));
++		this._register(addDisposableListener(rail.ownerDocument, 'pointermove', event => {
++			if (this.distance === undefined || !this.current) { return; }
++			const next = this.distanceToCard(event);
++			// Crossing neighbouring rows diagonally is not an intent to switch to them.
++			if (next < this.distance) {
++				if (this.pending) { this.show.schedule(420); }
++				else { this.dismiss.schedule(); }
++			}
++			this.distance = next;
++		}, true));
++	}
++
++	private distanceToCard(event: PointerEvent): number {
++		const bounds = this.card.getBoundingClientRect();
++		return Math.hypot(Math.max(0, bounds.left - event.clientX, event.clientX - bounds.right),
++			Math.max(0, bounds.top - event.clientY, event.clientY - bounds.bottom));
++	}
++
++	private keep(): void {
++		this.dismiss.cancel(); this.show.cancel();
++		this.pending = undefined; this.distance = undefined;
++	}
++
++	setDragging(active: boolean): void {
++		this.dragging = active;
++		if (active) { this.hide(); }
+ 	}
+ 
+ 	bind(origin: HTMLElement, render: (card: HTMLElement) => void): void {
++		const focus = origin instanceof HTMLButtonElement ? origin : origin.querySelector('button') ?? origin;
++		const target = { origin, focus, render };
++		this.targets.set(focus, target);
++		focus.setAttribute('aria-keyshortcuts', [focus.getAttribute('aria-keyshortcuts'), 'Alt+Enter'].filter(Boolean).join(' '));
+ 		origin.removeAttribute('title');
+ 		origin.addEventListener('pointerenter', event => {
+-			if (event.pointerType === 'touch') { return; }
+-			this.hide();
+-			this.origin = origin;
+-			this.build = () => render(this.card);
+-			this.show.schedule();
++			if (this.dragging || event.buttons || event.pointerType === 'touch') { return; }
++			if (this.current === target) { this.keep(); return; }
++			this.dismiss.cancel();
++			this.pending = target;
++			this.show.schedule(this.current ? 420 : 520);
++		});
++		origin.addEventListener('pointerleave', event => {
++			if (this.pending === target) { this.show.cancel(); this.pending = undefined; }
++			if (this.current && !this.card.contains(origin.ownerDocument.activeElement)) {
++				this.distance = this.distanceToCard(event);
++				this.dismiss.schedule();
++			}
+ 		});
+-		origin.addEventListener('pointerleave', () => {
+-			if (this.origin === origin) { this.show.cancel(); this.dismiss.schedule(); }
++		focus.addEventListener('keydown', event => {
++			if (event.key !== 'Enter' || !event.altKey || event.shiftKey || event.metaKey || event.ctrlKey || this.dragging) { return; }
++			event.preventDefault(); event.stopPropagation();
++			this.keep(); this.pending = target; this.present();
++			this.card.querySelector('button')?.focus({ preventScroll: true });
+ 		});
+ 	}
+ 
++	/** A live history refresh replaces row elements. Rebind the same card rather than closing it mid-flight. */
++	refresh(tree: HTMLElement): void {
++		const find = (target: HoverTarget) => {
++			const key = target.focus.dataset.chatFocus;
++			const focus = key && tree.querySelector<HTMLElement>(`[data-chat-focus="${CSS.escape(key)}"]`);
++			return focus && focus.getClientRects().length ? this.targets.get(focus) : undefined;
++		};
++		if (this.pending) { this.pending = find(this.pending); }
++		if (!this.current) { return; }
++		const next = find(this.current);
++		if (!next) { this.hide(); return; }
++		const focused = Array.from(this.card.querySelectorAll('button')).findIndex(b => b === this.card.ownerDocument.activeElement);
++		const scroll = this.card.scrollTop;
++		this.current = next;
++		this.card.replaceChildren();
++		next.render(this.card);
++		this.card.scrollTop = scroll;
++		if (focused >= 0) { this.card.querySelectorAll('button')[focused]?.focus({ preventScroll: true }); }
++	}
++
+ 	private present(): void {
+-		const node = this.origin;
+-		if (!node?.isConnected || !node.getClientRects().length || !this.build) { return; }
+-		this.build();
+-		const bounds = node.getBoundingClientRect();
+-		const view = node.ownerDocument.documentElement;
+-		this.card.showPopover();
++		const target = this.pending;
++		this.keep();
++		if (!target?.origin.isConnected || !target.origin.getClientRects().length) { this.hide(); return; }
++		this.current = target;
++		this.card.replaceChildren();
++		target.render(this.card);
++		const bounds = target.origin.getBoundingClientRect();
++		const view = target.origin.ownerDocument.documentElement;
++		if (!this.card.matches(':popover-open')) { this.card.showPopover(); }
++		this.card.scrollTop = 0;
+ 		const width = this.card.offsetWidth, height = this.card.offsetHeight;
+-		const x = bounds.right + 8, y = x + width <= view.clientWidth ? bounds.top : bounds.bottom + 6;
++		const x = bounds.right + 6, y = x + width <= view.clientWidth ? bounds.top : bounds.bottom + 6;
+ 		this.card.style.left = Math.max(6, Math.min(x, view.clientWidth - width - 8)) + 'px';
+ 		this.card.style.top = Math.max(6, Math.min(y, view.clientHeight - height - 8)) + 'px';
+ 	}
+ 
+ 	hide(): void {
+-		this.show.cancel(); this.dismiss.cancel();
++		this.keep();
+ 		if (this.card.matches(':popover-open')) { this.card.hidePopover(); }
+ 		this.card.replaceChildren();
+-		this.origin = this.build = undefined;
++		this.current = undefined;
+ 	}
+ 
+ 	override dispose(): void { this.hide(); this.card.remove(); super.dispose(); }
+ }
+ 
+-export function tipLine(glyph: string, text: string): HTMLElement {
+-	const row = element('div', 'lp-tip-line');
++export function tipLine(glyph: string, text: string, action?: () => void): HTMLElement {
++	const row = action ? button('', '', action, 'lp-tip-line lp-tip-action') : element('div', 'lp-tip-line');
+ 	row.append(icon(glyph), element('span', '', text));
+ 	return row;
+ }
