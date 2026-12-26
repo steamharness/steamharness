@@ -3,6 +3,17 @@ import { test } from 'node:test';
 import { usageFixture } from './account-usage-fixture.mjs';
 const { accountBillingPreview, accountBillingSections } = await import('../extensions/studio-workstation/src/services/account-billing.ts');
 
+test('recent orders distinguish payment expiry from cancellation in both languages', () => {
+  const recent = ['expired', 'cancelled'].map(status => ({
+    status, kind: 'pack', name: 'Pack', amountCents: 500, currency: 'CNY', createdAt: '2026-12-01T00:00:00Z',
+  }));
+  for (const zh of [true, false]) {
+    const sections = accountBillingSections({ orders: { recent, orderCount: 2, paymentCount: 0 }, failures: [] }, zh);
+    const rows = sections.find(section => section.id === 'orders').table.rows;
+    assert.deepEqual(rows.map(row => row[2]), zh ? ['超时关闭', '已取消'] : ['Expired', 'Cancelled']);
+  }
+});
+
 test('the hover uses the same bounded plan display as settings and never projects account or order identifiers', async () => {
   for (const language of ['zh-cn', 'en']) {
     const zh = language === 'zh-cn';

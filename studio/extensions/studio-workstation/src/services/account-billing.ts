@@ -124,8 +124,8 @@ export function accountBillingSections({ catalog, summary, orders, stale, failur
     });
   }
   const states: Record<string, string> = zh
-    ? { pending: '待付款', processing: '处理中', completed: '已完成', cancelled: '已取消', failed: '失败', refunded: '已退款' }
-    : { pending: 'Pending', processing: 'Processing', completed: 'Completed', cancelled: 'Cancelled', failed: 'Failed', refunded: 'Refunded' };
+    ? { pending: '待付款', processing: '处理中', completed: '已完成', cancelled: '已取消', expired: '超时关闭', failed: '失败', refunded: '已退款' }
+    : { pending: 'Pending', processing: 'Processing', completed: 'Completed', cancelled: 'Cancelled', expired: 'Expired', failed: 'Failed', refunded: 'Refunded' };
   const rows = orders?.recent.slice(0, 3).map(order => [
     order.kind === 'balance_recharge' ? (zh ? '余额充值' : 'Balance top-up') : order.name,
     order.currency === 'CNY' && Number.isSafeInteger(order.amountCents) ? yuan.format(order.amountCents / 100) : unavailable,
