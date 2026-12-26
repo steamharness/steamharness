@@ -7,9 +7,7 @@ description: "Choose built-in or custom models, set a default, and manage projec
 
 Manage models shared across workspaces in **Settings → Models**. Studio keeps custom model credentials in local secure storage.
 
-![Add custom models on the Models settings page.](../../../images/studio/en/models.png)
-
-Add custom models on the Models settings page.
+![Add a model using the provider’s protocol, base URL, model ID, and API key.](../../../images/studio/en/models.png)
 
 ## Add and select a model
 
@@ -24,7 +22,7 @@ When no model is available, steamharness assistant shows the configuration entry
 
 Select `gpt-6.3-astra` over OpenAI Responses. Below the Bot composer, open **Effort**, choose **Persistent**, and send your task. The model can finish early or call tools repeatedly under one deadline of up to 24 hours. Longer tasks may use more credits.
 
-If the option is missing, check the model protocol and reasoning settings. A custom gateway must support the hosted `clock` tool. If it uses an alias for Astra, choose **Supported** under **Model parameters → Persistent reasoning (24 h)**. Your server must explicitly enable Persistent for a built-in model. After the setting changes, select **Refresh built-in models**.
+If the option is missing, check the model protocol and reasoning settings. A custom gateway must support the hosted `clock` tool. If it uses an alias for Astra, choose **Supported** under **Model parameters → Persistent reasoning (24 h)**. Your server must explicitly enable Persistent for a built-in model. After the setting changes, select **Refresh models and prices**.
 
 If the endpoint rejects the hosted clock tool, choose **Max** or **High** under **Effort** and send the message again. Fixed levels do not use the 24-hour deadline.
 
@@ -38,7 +36,7 @@ If the endpoint rejects the hosted clock tool, choose **Max** or **High** under 
 | Save configuration | Changes apply after current and background work ends and the conversation is idle |
 | Resolve a concurrent edit | Reopen the editor and edit the latest data |
 
-The custom model table lists models, providers, and actions. On narrow screens, scroll the table horizontally. You can adjust reasoning effort separately after choosing a model.
+Each custom model lists its provider and editing options. You can adjust reasoning effort separately after choosing a model.
 
 ## System models
 
@@ -46,21 +44,21 @@ Sign in and open **Settings → Models**. You can see which built-in models the 
 
 ![Effective prices, billing source, and links to matching plans for built-in models](../../../images/studio/en/model-prices.png)
 
-In this example, the first model is available. You can check the second model’s prices, but you don’t have credit to use it yet.
+Here, Example Flash is the Studio default and uses the monthly plan. Example Pro has no available credit. Expand a row to see the model ID, capabilities, and context window.
 
-1. Select **Find plans** next to a model. The Store shows only plans that cover it. Compare daily, weekly, and monthly limits for a monthly plan, or total credit and validity for a credit pack.
+1. Select **Find plans** for a model. If it already has credit, expand the row first. The Store shows only plans that cover it. Compare daily, weekly, and monthly limits for a monthly plan, or total credit and validity for a credit pack.
 2. Select **Buy plan** on the plan page. The Console opens in your browser and may ask you to sign in again. Check the account, models, limits, and price before placing the order and confirming the simulated payment.
-3. Return to Studio and select **Refresh models and prices**. Once a model is available, you can set it as your default. You don’t need a provider key.
+3. Return to Studio and select **Refresh models and prices** next to **Add model**. Once a model is available, select the star next to its name to make it the Studio default. You don’t need a provider key.
+
+If several plans cover a model, select the gear on its row, arrange the plans in the order you want to use them, and select **Save**. You can set the **AI account default model** independently of the starred model in Studio.
+
+After topping up, turn on **Use balance** for each model that can use your balance. Studio uses eligible plans first. Only models with this switch on can use your balance when you have no plan or run out of credit.
 
 Select **Balance and plans** on the Models page or open **Settings → Account**. You can check your balance, remaining credit, plan expiration dates, three most recent orders, and usage over the last 30 days.
 
 ![Balance, plan usage, recent orders, and usage totals in Account settings](../../../images/studio/en/account-plans.png)
 
-The example shows credit used and remaining for each period. Open **My orders** or **Payment history** for the full records in the Console.
-
-- **Set priority**: Open **Billing settings**, find the model in the Console, reorder the plans, and save. Changing which plan pays doesn’t change the conversation model.
-- **Use your balance**: Topping up doesn’t enable balance billing. To use your balance when no plan is available, turn on **Use balance when out of quota** for that model. Other models keep their own settings.
-- **Manage orders**: In **My orders**, pay or cancel an unpaid order. If you’ve paid but the plan isn’t active, retry the original order instead of placing another. **Payment history** lists payments and refunds.
+Monthly plans show the credit used and remaining for each period. Open **My orders** to pay or cancel a pending order. If you’ve paid but the plan isn’t active, retry the original order to avoid a duplicate purchase. **Payment history** lists payments and refunds.
 
 ## Project permissions
 
