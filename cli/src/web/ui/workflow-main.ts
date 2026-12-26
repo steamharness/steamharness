@@ -617,7 +617,9 @@ addEventListener('message', event => {
     reportWorkbench();
   }
   else if (message?.type === 'connection') {
-    const restored = !connected && message.status === 'connected'; connected = message.status === 'connected'; controls(); if (restored) { resolve(); }
+    const restored = !connected && message.status === 'connected'; connected = message.status === 'connected';
+    outputPager.setConnected(connected); output.setConnected(connected);
+    controls(); if (restored) { resolve(); }
     openScheduledRun();
     reportWorkbench();
     if (!connected) { lastSelection = undefined; dialogs.close(); }

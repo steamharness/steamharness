@@ -102,15 +102,13 @@ export class ChildConversationStatus {
   private readonly meta = document.createElement('p');
   private readonly note = document.createElement('p');
   private readonly error = document.createElement('pre');
-  private readonly connection = document.createElement('p');
 
   constructor() {
     this.root.className = 'child-work-status'; this.root.hidden = true;
     this.root.setAttribute('role', 'status'); this.root.setAttribute('aria-live', 'polite');
     this.title.className = 'child-work-title'; this.meta.className = 'subagent-meta'; this.error.className = 'subagent-error';
     this.note.textContent = t('The request result is unknown. This task has not been verified as complete.');
-    this.connection.textContent = t('Connection lost. Showing the last known task state.');
-    this.root.append(this.title, this.meta, this.note, this.error, this.connection);
+    this.root.append(this.title, this.meta, this.note, this.error);
   }
 
   update(task: ConversationSubagent | undefined, connected: boolean): void {
@@ -121,7 +119,7 @@ export class ChildConversationStatus {
     setText(this.meta, taskMeta(task));
     this.note.hidden = task.status !== 'needs_review';
     this.error.hidden = !task.error; setText(this.error, taskError(task));
-    this.connection.hidden = connected;
+    this.root.title = connected ? '' : t('Showing the last known task state.');
   }
 }
 interface TaskView {
@@ -136,7 +134,6 @@ export class ConversationSubagents {
   readonly panel = document.createElement('section');
   private readonly label = document.createElement('span');
   private readonly chevron = document.createElement('span');
-  private readonly connection = document.createElement('p');
   private readonly list = document.createElement('div');
   private readonly rows = new Map<number, TaskView>();
   private state?: ConversationSubagentsState;
@@ -154,9 +151,8 @@ export class ConversationSubagents {
     this.panel.addEventListener('keydown', event => {
       if (event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); this.expand(false); this.button.focus(); }
     });
-    this.summary.className = 'subagents-summary'; this.connection.className = 'subagents-connection';
-    this.connection.textContent = t('Connection lost. Showing the last known task state.');
-    this.list.className = 'subagents-list'; this.panel.append(this.connection, this.list);
+    this.summary.className = 'subagents-summary';
+    this.list.className = 'subagents-list'; this.panel.append(this.list);
   }
 
   private expand(open: boolean): void {
@@ -175,8 +171,7 @@ export class ConversationSubagents {
       .filter(status => counts.has(status)).map(status => t('{0} {1}', counts.get(status)!, statusLabel(status)));
     setText(this.label, t('Subagents · {0}', parts.join(t(', '))));
     this.button.dataset.state = counts.has('failed') ? 'failed' : counts.has('running') ? 'running' : 'settled';
-    this.button.title = state.connected ? t('View subagent execution details') : this.connection.textContent!;
-    this.connection.hidden = state.connected;
+    this.button.title = state.connected ? t('View subagent execution details') : t('Showing the last known task state.');
     if (!this.panel.hidden) this.renderRows();
   }
 

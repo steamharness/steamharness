@@ -40,6 +40,19 @@ async function fixture(inline = true) {
   return { receive, last, reply, refresh };
 }
 
+it('waits for reconnection instead of announcing a failed automatic preview read', async () => {
+  const f = await fixture();
+  const first = f.last().requestId;
+  f.receive({ type: 'connection', status: 'reconnecting' });
+  await f.reply({ type: 'error', connectionError: true, message: 'Connection interrupted.' });
+  expect(document.querySelector('[role=alert]')).toBeNull();
+  f.receive({ type: 'connection', status: 'connected' });
+  expect(f.last()).toMatchObject({ type: 'resource-data', id: 'original', reference });
+  expect(f.last().requestId).not.toBe(first);
+  await f.reply({ type: 'error', message: 'Access denied' });
+  expect(document.querySelector('[role=alert]')?.textContent).toBe('Access denied');
+});
+
 it.each([true, false])('uses the conversation toolbar only for inline Kanban (inline: %s)', async inline => {
   const f = await fixture(inline);
   await f.reply({ type: 'resource-data', data: {

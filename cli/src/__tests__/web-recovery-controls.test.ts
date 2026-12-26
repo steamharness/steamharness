@@ -13,7 +13,7 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-it('provides immediate Retry feedback and confirms or retries a scoped stop while disconnected', async () => {
+it('keeps background recovery out of the conversation and confirms or retries a scoped stop while disconnected', async () => {
   vi.useFakeTimers();
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {} }));
@@ -46,20 +46,10 @@ it('provides immediate Retry feedback and confirms or retries a scoped stop whil
   emit({ type: 'connection', status: 'reconnecting' });
   expect(send.disabled).toBe(false); expect(send.ariaLabel).toBe('Stop');
 
-  const connection = document.querySelector<HTMLElement>('.message-connection:not([hidden])')!;
-  const retry = connection.querySelector<HTMLButtonElement>('.connection-retry')!;
-  retry.click();
-  expect(retry.disabled).toBe(true); expect(retry.getAttribute('aria-busy')).toBe('true');
-  expect(retry.textContent).toBe('Reconnecting...');
-  expect(host.postMessage).toHaveBeenCalledWith({ type: 'reconnect' });
-  emit({ type: 'connection', status: 'reconnecting', manual: false, retryFailed: true });
-  expect(retry.disabled).toBe(false); expect(retry.textContent).toBe('Retry');
-  expect(connection.textContent).toContain('Reconnection failed.');
-  host.postMessage.mockImplementationOnce(() => { throw new Error('Host unavailable'); });
-  retry.click();
-  expect(retry.disabled).toBe(false); expect(connection.textContent).toContain('Reconnection failed.');
-  retry.click(); emit({ type: 'connection', status: 'connected' });
-  expect(connection.hidden).toBe(true); expect(textarea.value).toBe('Keep this next draft');
+  expect(document.querySelector('.message-connection')).toBeNull();
+  expect(document.querySelector<HTMLButtonElement>('.retry-message')!.hidden).toBe(true);
+  emit({ type: 'connection', status: 'connected' });
+  expect(textarea.value).toBe('Keep this next draft');
   emit({ type: 'connection', status: 'reconnecting' });
 
   send.click(); send.click();

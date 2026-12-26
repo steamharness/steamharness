@@ -34,6 +34,17 @@ it('keeps internal recovery in the running presentation until success or a termi
   const session: ConversationSession = { id: 'session', title: 'Recovery', activeRunId: 'run', messages: [message] };
   const emit = (data: object) => window.dispatchEvent(new MessageEvent('message', { data }));
   const render = async () => { emit({ type: 'state', project, sessions: [session], activeId: session.id, running: message.status === 'running' }); await vi.advanceTimersByTimeAsync(1); };
+  emit({ type: 'state', project, sessions: [{ ...session, activeRunId: undefined, messages: [] }], activeId: session.id, running: false });
+  await vi.advanceTimersByTimeAsync(1);
+  const transcript = document.querySelector('#transcript')!;
+  const empty = transcript.textContent;
+  for (const status of ['reconnecting', 'connecting', 'reconnecting', 'connected']) {
+    emit({ type: 'connection', status });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(transcript.textContent).toBe(empty);
+    expect(transcript.querySelector('.connection-retry')).toBeNull();
+    expect(document.querySelector<HTMLElement>('#error')!.hidden).toBe(true);
+  }
   await render();
   const error = document.querySelector<HTMLElement>('.message-error')!, actions = document.querySelector<HTMLElement>('.message-actions')!;
   expect(error.hidden).toBe(true); expect(error.textContent).toBe(''); expect(actions.hidden).toBe(true);
@@ -41,10 +52,10 @@ it('keeps internal recovery in the running presentation until success or a termi
   expect(document.querySelector('.message-output .pending')).not.toBeNull();
   expect(document.querySelector('[data-kind="retry"]')).toBeNull();
   emit({ type: 'connection', status: 'reconnecting' });
-  expect(document.querySelector<HTMLElement>('.message-connection')!.hidden).toBe(false);
+  expect(transcript.querySelector('.message-connection')).toBeNull();
   expect(error.hidden).toBe(true); expect(actions.hidden).toBe(true);
   emit({ type: 'connection', status: 'connected' });
-  expect(document.querySelector<HTMLElement>('.message-connection')!.hidden).toBe(true);
+  expect(document.querySelector('.message-output .pending')).not.toBeNull();
   message.status = 'failed'; message.error = 'Model connection lost after 10 retries';
   await render();
   expect(error.hidden).toBe(false); expect(actions.hidden).toBe(false);

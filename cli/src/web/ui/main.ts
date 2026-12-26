@@ -40,7 +40,7 @@ import { ConversationFileMenu } from './conversation-file-menu';
 import { FileIcons } from './file-icons';
 import { activeAgentActivity } from './agent-activity';
 import { ComposerOutput, composerOutputItems } from './output-display';
-import { requestConversationImage, type ConnectionState } from './connection';
+import { requestConversationImage } from './connection';
 import { StateRevisions } from './state-revisions';
 import { iconHtml as icon, escapeHtml as escape, iconButton, updateIcon } from './ui';
 import { conversationHistoryStatus, updateConversationRunningCount } from './history-status';
@@ -74,7 +74,7 @@ interface AttachmentDetails { name: string; details: string; path?: string; down
 function initialize(): void {
   const app = document.querySelector<HTMLDivElement>('#app')!;
   if (app.dataset.initialized === 'true') { return; }
-  const vscode = acquireProjectHost({ connectionBanner: false, conversationPage: true });
+  const vscode = acquireProjectHost({ conversationPage: true });
   const fileIcons = new FileIcons(message => { void vscode.postMessage(message); });
   const embeddedConversation = document.querySelector<HTMLMetaElement>('meta[name=steamharness-conversation-view]')?.content;
   const viewQuery = new URLSearchParams(embeddedConversation ? `projectView=embedded&conversationId=${encodeURIComponent(embeddedConversation)}` : location.search);
@@ -145,7 +145,6 @@ function initialize(): void {
     message: ConversationMessage; output?: ConversationOutput;
     attachments: HTMLDivElement; promptRoot: HTMLDivElement; prompt?: InputPrompt;
     extrasSignature?: string;
-    connection?: HTMLDivElement;
     configureModel?: HTMLButtonElement;
     cards?: ConversationMessageCards;
     previous?: HTMLDetailsElement;
@@ -169,9 +168,6 @@ function initialize(): void {
   let parameterRequest: { id: number; signature: string; manual: boolean; timer: ReturnType<typeof setTimeout> } | undefined;
   const parameterCache = new Map<string, { signature: string; states: Record<string, ParamState> }>();
   let connectionAvailable = true;
-  let connectionStatus: ConnectionState = 'connected';
-  let manualReconnect = false;
-  let reconnectFailed = false;
   interface StopRequest { projectUri: string; sessionId: string; requestId: string; runId?: string; agentOwner?: string; serverInstanceId?: string; taskIds?: number[]; phase: 'pending' | 'accepted' | 'failed'; error?: string; timer?: ReturnType<typeof setTimeout> }
   const stopRequests = new Map<string, StopRequest>();
   window.addEventListener('pagehide', () => { for (const request of stopRequests.values()) { clearTimeout(request.timer); } stopRequests.clear(); });
@@ -669,8 +665,6 @@ function initialize(): void {
     pendingDrops.set(requestId, undefined); uploading++; updateControls();
     post({ type: 'select-paths', kind, target: dropScope(), requestId });
   });
-  const emptyConnection = connectionFeedback();
-  transcript.append(emptyConnection);
   const stopFeedback = document.createElement('div'); stopFeedback.id = 'stop-feedback'; stopFeedback.hidden = true;
   document.querySelector('.composer-area')!.prepend(stopFeedback);
   const parameterActions = new ParameterActions(document.querySelector('#parameter-actions')!, {
@@ -1192,7 +1186,7 @@ function initialize(): void {
     if (!navigationNeeded && (!updates.length || draftTimer !== undefined)) { return; }
     navigationRequest = { requestId: ++navigationSequence, activeId: state.activeId, updates, refreshParameters: !navigationReady() };
     vscode.postMessage({ type: 'navigate', projectUri: state.project.uri, id: navigationRequest.activeId, requestId: navigationRequest.requestId, deferConflictingDrafts: true, updates: navigationRequest.updates });
-    updateControls(); updateConnectionFeedback();
+    updateControls(); updateMessageRetries();
   }
 
   let flushId: string | undefined;
@@ -1278,46 +1272,12 @@ function initialize(): void {
       conversationAccess: activeId === next.activeId ? next.conversationAccess : undefined };
   }
 
-  function connectionFeedback(): HTMLDivElement {
-    const root = document.createElement('div'); root.className = 'message-connection'; root.hidden = true;
-    const label = document.createElement('span'); label.className = 'message-connection-status'; label.setAttribute('role', 'status');
-    const retry = iconButton('refresh', t("Retry"), async () => {
-      if (manualReconnect) { return; }
-      manualReconnect = true; reconnectFailed = false; updateConnectionFeedback();
-      try { await vscode.postMessage({ type: 'reconnect' }); }
-      catch {
-        manualReconnect = false; reconnectFailed = true; updateConnectionFeedback();
-      }
-    });
-    retry.classList.add('connection-retry');
-    const title = document.createElement('span'); title.textContent = t("Retry"); retry.append(title);
-    root.append(label, retry);
-    return root;
-  }
-
-  function updateConnectionFeedback(): void {
-    const target = [...(currentSession()?.messages ?? [])].reverse().find(message => message.role === 'assistant');
-    const interrupted = connectionStatus !== 'connected';
-    const label = connectionStatus === 'connecting' ? t("Connecting to project") : connectionStatus === 'expired' ? `${t("Project connection expired")}. ${t("Reopen using the project's run URL.")}`
-      : connectionStatus === 'offline' ? `${t("Connection interrupted")}. ${t("Reconnection will start when the network is available.")}`
-        : reconnectFailed ? t("Reconnection failed. Retrying automatically; you can retry now.") : `${t("Connection interrupted")} \u00b7 ${t("Reconnecting...")}`;
-    const update = (root: HTMLDivElement, visible: boolean) => {
-      root.hidden = !interrupted || !visible;
-      root.querySelector('.message-connection-status')!.textContent = label;
-      const retry = root.querySelector<HTMLButtonElement>('button')!;
-      retry.disabled = manualReconnect || connectionStatus === 'offline' || connectionStatus === 'expired';
-      retry.classList.toggle('refreshing', manualReconnect);
-      retry.setAttribute('aria-busy', String(manualReconnect));
-      retry.title = retry.ariaLabel = manualReconnect ? t("Reconnecting...") : t("Retry");
-      retry.querySelector('span:last-child')!.textContent = retry.title;
-    };
-    update(emptyConnection, !target);
+  function updateMessageRetries(): void {
     for (const view of messages.values()) {
-      if (view.connection) { update(view.connection, !view.previous && view.message.id === target?.id); }
       const retry = view.root.querySelector<HTMLButtonElement>('.retry-message');
       if (retry) {
         const submission = submissions.forMessage(view.message);
-        retry.hidden = hostHistory() || interrupted || !!submission && submission.phase !== 'failed';
+        retry.hidden = hostHistory() || !connectionAvailable || !!submission && submission.phase !== 'failed';
         retry.disabled = readOnly() || !!state?.running || pendingSend() || !!view.message.pendingInput || !!retryingMessage || !submission && !navigationReady();
       }
     }
@@ -1534,10 +1494,9 @@ function initialize(): void {
           submissions.retry(submission.input.id); render(state!, false); persist(); syncNavigation(); dispatchSubmissions(); return;
         }
         if (!connectionAvailable || !navigationReady() || state?.running || retryingMessage || view.message.pendingInput) { return; }
-        retryingMessage = view.message.id; updateConnectionFeedback(); post({ type: 'retry', messageId: view.message.id });
+        retryingMessage = view.message.id; updateMessageRetries(); post({ type: 'retry', messageId: view.message.id });
       });
       retry.classList.add('retry-message'); exportButton.classList.add('export-message'); actions.append(retry, exportButton);
-      view.connection = connectionFeedback(); actions.before(view.connection);
     }
     return view;
   }
@@ -1901,7 +1860,7 @@ function initialize(): void {
     messageIndex.update(indexedMessages);
     contentSearch.refresh();
     if (fromServer) { retryingMessage = undefined; }
-    updateConnectionFeedback();
+    updateMessageRetries();
     if (switching || editingChanged || formKey !== `${next.project.uri}:${next.activeId}:${entrypoint.value}`
       || renderedParameterDefinition !== JSON.stringify(currentParameters())) { renderParameters(); }
     else if (JSON.stringify(previous?.parameterValues) !== JSON.stringify(next.parameterValues)) {
@@ -2329,9 +2288,6 @@ function initialize(): void {
     if (queueView.receive(message)) return;
     if (message.type === 'connection') {
       const restored = !connectionAvailable && message.status === 'connected';
-      connectionStatus = message.status;
-      manualReconnect = !!message.manual;
-      reconnectFailed = !!message.retryFailed;
       connectionAvailable = message.status === 'connected';
       if (!connectionAvailable) takeoverRequest = undefined;
       for (const view of messages.values()) view.output?.setConnected(connectionAvailable);
@@ -2344,7 +2300,7 @@ function initialize(): void {
       }
       if (!connectionAvailable) { paramsNeedInit ||= resolving; cancelParameterRequest(); dialogs.close(); }
       updateControls();
-      updateConnectionFeedback(); syncTranscriptLayout();
+      updateMessageRetries(); syncTranscriptLayout();
       if (restored && state) { parameterCache.clear(); syncNavigation(); dispatchSubmissions(); paramsNeedInit = true; requestParams({ kind: 'init' }); }
       return;
     }
@@ -2397,7 +2353,7 @@ function initialize(): void {
           }
         }
       }
-      persist(); syncNavigation(); dispatchSubmissions(); updateControls(); updateConnectionFeedback(); reportChat();
+      persist(); syncNavigation(); dispatchSubmissions(); updateControls(); updateMessageRetries(); reportChat();
       if ((refreshParameters || paramsNeedInit) && navigationReady()) { paramsNeedInit = true; requestParams(pendingParameterTrigger ?? { kind: 'init' }); }
       return;
     }
@@ -2413,7 +2369,7 @@ function initialize(): void {
       }
       navigationRequest = undefined;
       if (!message.connectionError) { avoidOccupiedOnOpen = false; }
-      updateControls(); updateConnectionFeedback();
+      updateControls(); updateMessageRetries();
       if (!message.connectionError) { showError(message.message); }
       else if (connectionAvailable) { syncNavigation(); }
       return;
@@ -2604,7 +2560,7 @@ function initialize(): void {
       uploading = Math.max(0, uploading - 1);
       if (message.requestType === 'resume') { messages.get(message.messageId)?.prompt?.setBusy(false, message.message); }
       updateControls();
-      updateConnectionFeedback();
+      updateMessageRetries();
       if (!message.silent) {
         const view = message.messageId && messages.get(message.messageId);
         if (view && message.requestType === 'retry') { renderRequestError(view.error, message.message); }

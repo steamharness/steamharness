@@ -87,7 +87,8 @@ it('retains last known state offline, disables navigation, and uses the current 
   const row = root.querySelector<HTMLDetailsElement>('[data-task-id="10"]')!; row.open = true;
   render(frame, 'success', false);
   const link = row.querySelector<HTMLButtonElement>('.subagent-open')!; expect(link.disabled).toBe(true); link.click(); expect(open).not.toHaveBeenCalled();
-  expect(root.querySelector<HTMLElement>('.subagents-connection')!.hidden).toBe(false);
+  expect(root.querySelector('.subagents-connection')).toBeNull();
+  expect(root.querySelector<HTMLButtonElement>('.subagents-button')!.title).toBe('Showing the last known task state.');
   frame.ownerId = 'replacement'; render(frame, 'success'); expect(row.open).toBe(true); expect(link.disabled).toBe(false);
   link.click(); expect(open).toHaveBeenLastCalledWith(2, 'replacement');
   render(frame, 'success', true, 3); expect(root.querySelector<HTMLElement>('.subagents-panel')!.hidden).toBe(true);
@@ -189,6 +190,8 @@ it.each(['en', 'zh-CN'] as const)('shows the authoritative business receipt in c
   expect(childConversationSubagent(frame, 3, true)).toBeUndefined();
   expect(childConversationSubagent(frame, 1, true)).toBeUndefined();
   expect(childConversationSubagent(undefined, 2, true)).toBeUndefined();
-  banner.update(task, false); expect(banner.root.textContent).toContain(language === 'en' ? 'Connection lost' : '连接已断开');
+  const receipt = banner.root.textContent;
+  banner.update(task, false); expect(banner.root.textContent).toBe(receipt);
+  expect(banner.root.title).toBe(language === 'en' ? 'Showing the last known task state.' : '当前显示最近一次的任务状态。');
   banner.update(undefined, true); expect(banner.root.hidden).toBe(true);
 });

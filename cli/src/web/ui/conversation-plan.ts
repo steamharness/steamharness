@@ -59,7 +59,6 @@ export class ConversationPlan {
   private readonly current = document.createElement('span');
   private readonly progress = document.createElement('progress');
   private readonly status = document.createElement('p');
-  private readonly connection = document.createElement('p');
   private readonly list = document.createElement('ol');
   private readonly rows = new Map<string, PlanRow>();
 
@@ -82,10 +81,9 @@ export class ConversationPlan {
     this.panel.addEventListener('keydown', escape); this.button.addEventListener('keydown', escape);
     this.status.className = 'plan-status';
     this.progress.setAttribute('aria-label', t('Plan progress'));
-    this.connection.className = 'plan-connection'; this.connection.textContent = t('Connection lost. Showing the last known task state.');
     const header = document.createElement('div'); header.className = 'plan-header'; header.append(this.status, this.progress);
     this.list.className = 'plan-list'; this.list.tabIndex = 0; this.list.setAttribute('aria-label', t('Plan items'));
-    this.panel.append(header, this.connection, this.list);
+    this.panel.append(header, this.list);
   }
 
   private expand(open: boolean): void {
@@ -106,7 +104,7 @@ export class ConversationPlan {
     this.button.ariaLabel = title; this.button.title = `${t('View task plan')}\n${title}`;
     this.panel.dataset.state = this.button.dataset.state = status;
     setText(this.status, [t('{0}/{1} completed', completed, state.items.length), phase].filter(Boolean).join(' · '));
-    this.progress.max = state.items.length; this.progress.value = completed; this.connection.hidden = connected;
+    this.progress.max = state.items.length; this.progress.value = completed;
     const keep = new Set<string>();
     state.items.forEach((item, index) => {
       keep.add(item.id);

@@ -30,8 +30,29 @@ it('follows new pages, keeps an older page while output arrives and ignores obso
 it('preserves displayed content when a page read fails and allows retry', async () => {
   const f = fixture(); f.pager.update('run', 201, 1); await vi.advanceTimersByTimeAsync(100);
   f.pager.receive({ runId: 'run', requestId: f.request.mock.calls.at(-1)![0].requestId, error: 'Read failed' } as never);
+  f.pager.setConnected(false); f.pager.setConnected(true); await vi.advanceTimersByTimeAsync(100);
+  expect(f.request).toHaveBeenCalledOnce();
   expect(f.root.children[4].textContent).toBe('Read failed'); expect(f.root.children[5].hidden).toBe(false); expect(f.render).not.toHaveBeenCalled();
   f.root.children[5].onclick!(); await vi.advanceTimersByTimeAsync(100); f.receive(201, 3); expect(f.render).toHaveBeenCalledOnce();
+});
+
+it('resumes an interrupted read on the selected page without a transport error or a stale timeout', async () => {
+  const f = fixture();
+  f.pager.update('run', 201, 1); await vi.advanceTimersByTimeAsync(100); f.receive(201, 3);
+  f.root.children[0].onclick!(); await vi.advanceTimersByTimeAsync(100);
+  const previous = f.request.mock.lastCall![0].requestId;
+  f.pager.setConnected(false);
+  f.pager.fail(previous, 'Connection interrupted.');
+  f.pager.update('run', 203, 2); await vi.advanceTimersByTimeAsync(16_000);
+  expect(f.request).toHaveBeenCalledTimes(2);
+  expect(f.root.children[0].disabled).toBe(true); expect(f.root.children[2].disabled).toBe(true);
+  expect(f.root.children[4].textContent).toBe(''); expect(f.root.children[5].hidden).toBe(true);
+  f.pager.setConnected(true); await vi.advanceTimersByTimeAsync(100);
+  expect(f.request).toHaveBeenCalledTimes(3);
+  expect(f.root.children[0].disabled).toBe(false); expect(f.root.children[2].disabled).toBe(false);
+  expect(f.request.mock.lastCall![0]).toMatchObject({ runId: 'run', page: 2 });
+  f.receive(201, 2, previous); expect(f.render).toHaveBeenCalledOnce();
+  f.receive(203, 2); expect(f.render).toHaveBeenCalledTimes(2);
 });
 
 it('times out a lost transport response and ignores late replies until an explicit retry', async () => {

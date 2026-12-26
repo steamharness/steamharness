@@ -13,6 +13,7 @@ vi.mock('../web/ui/output-follow', () => ({ OutputFollow: class { setScope = fol
 vi.mock('../web/ui/conversation-output', () => ({ ConversationOutput: class {
   constructor(_root: unknown, options: unknown) { outputOptions(options); }
   update() {}
+  setConnected() {}
 } }));
 vi.mock('../web/ui/conversation-tools', () => ({ ConversationTools: class { closeUsage() {} close() {} skillsResult() {} } }));
 vi.mock('../web/ui/project-configurations', () => ({ projectConfigurationsButton: () => '', mountProjectConfigurations: () => {} }));

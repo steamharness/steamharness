@@ -245,7 +245,7 @@ it('requests a full project reload from the toolbar and leaves the current previ
   expect(button.disabled).toBe(false);
 });
 
-it.each(['en', 'zh-CN'] as const)('keeps the map mounted and stabilizes connection feedback through repeated interruptions (%s)', async language => {
+it.each(['en', 'zh-CN'] as const)('keeps the map mounted and automatic reconnects silent after loading (%s)', async language => {
   const { sources, sendState } = await fixture(language);
   sendState(1);
   const frame = document.querySelector<HTMLIFrameElement>('#kanban-preview')!, preview = frame.src;
@@ -261,19 +261,63 @@ it.each(['en', 'zh-CN'] as const)('keeps the map mounted and stabilizes connecti
 
   sources[1].onerror!();
   await vi.advanceTimersByTimeAsync(750);
-  expect(banner.hidden).toBe(false);
-  expect(banner.textContent).toContain(language === 'en' ? 'Reconnecting...' : '正在重新连接...');
+  expect(banner.hidden).toBe(true);
+  expect(document.getElementById('preview-offline')!.hidden).toBe(false);
   await vi.advanceTimersByTimeAsync(1_250);
   expect(sources).toHaveLength(3); sendState(3);
   await vi.advanceTimersByTimeAsync(500);
-  expect(banner.hidden).toBe(false);
+  expect(banner.hidden).toBe(true);
+  expect(document.getElementById('preview-offline')!.hidden).toBe(true);
   sources[2].onerror!();
   await vi.advanceTimersByTimeAsync(1_000);
-  expect(banner.hidden).toBe(false); expect(frame.src).toBe(preview);
+  expect(banner.hidden).toBe(true); expect(frame.src).toBe(preview);
   await vi.advanceTimersByTimeAsync(1_000);
   expect(sources).toHaveLength(4); sendState(4);
   await vi.advanceTimersByTimeAsync(1_000);
   expect(banner.hidden).toBe(true); expect(frame.src).toBe(preview);
+});
+
+it('avoids a stale offline banner when the browser comes back online', async () => {
+  const { sendState } = await fixture('zh-CN');
+  sendState(1);
+  const banner = document.getElementById('connection-status')!;
+  window.dispatchEvent(new Event('offline'));
+  await vi.advanceTimersByTimeAsync(500);
+  window.dispatchEvent(new Event('online'));
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(banner.hidden).toBe(true);
+  sendState(2);
+  window.dispatchEvent(new Event('offline'));
+  await vi.advanceTimersByTimeAsync(750);
+  expect(banner.hidden).toBe(false);
+  expect(banner.textContent).toContain('网络恢复后将自动重连。');
+  expect(banner.textContent).not.toContain('连接已中断');
+  expect(banner.querySelector('button')!.hidden).toBe(true);
+  window.dispatchEvent(new Event('online'));
+  expect(banner.hidden).toBe(true);
+});
+
+it('offers recovery during a stalled first load and explains an expired session without an unusable retry', async () => {
+  const { sources, sendState, fetcher } = await fixture('en');
+  const banner = document.getElementById('connection-status')!;
+  const retry = banner.querySelector('button')!;
+  await vi.advanceTimersByTimeAsync(750);
+  expect(banner.hidden).toBe(false);
+  expect(banner.textContent).toContain('Connecting to project');
+  retry.click();
+  expect(retry.disabled).toBe(true); expect(retry.getAttribute('aria-busy')).toBe('true');
+  expect(banner.textContent).toContain('Reconnecting...');
+  await vi.advanceTimersByTimeAsync(0);
+  sources.at(-1)!.onerror!();
+  expect(retry.disabled).toBe(false); expect(banner.textContent).toContain('Reconnection failed.');
+  retry.click(); await vi.advanceTimersByTimeAsync(0); sendState(1);
+  expect(banner.hidden).toBe(true);
+  sources.at(-1)!.onerror!();
+  fetcher.mockResolvedValue({ ok: false, status: 401, json: async () => ({ messages: [] }) });
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(banner.hidden).toBe(false);
+  expect(banner.textContent).toContain("Reopen using the project's run URL.");
+  expect(retry.hidden).toBe(true);
 });
 
 it('publishes one current method catalog for a burst of map registrations and stops publishing after page departure', async () => {

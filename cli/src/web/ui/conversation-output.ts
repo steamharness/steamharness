@@ -78,6 +78,7 @@ export class ConversationOutput {
   private plan?: ConversationPlan;
   private planState?: ConversationPlanState;
   private connected = true;
+  private readonly inlineLoaders = new WeakMap<HTMLElement, () => void>();
   private readonly progressSummary = document.createElement('div');
   private process?: { root: HTMLDetailsElement; list: HTMLDivElement };
   private readonly resourceTheme = new MutationObserver(() => this.syncResourceTheme());
@@ -93,6 +94,8 @@ export class ConversationOutput {
     if (!card) { return; }
     const preview = card.querySelector<HTMLElement>('.resource-inline')!;
     if (reply.type !== 'error' && !(reply.type === 'resource-preview' && reply.action === 'inline')) { return; }
+    if (reply.type === 'error' && reply.connectionError && !this.connected) return;
+    delete card.dataset.requestId;
     const refresh = card.querySelector<HTMLButtonElement>('[data-action="refresh"]');
     if (refresh) { refresh.disabled = false; updateIcon(refresh, 'refresh'); }
     if (reply.type === 'error') { preview.textContent = reply.message; preview.setAttribute('role', 'alert'); }
@@ -207,7 +210,7 @@ export class ConversationOutput {
       // Don't stringify megabytes of image bytes again on every following text delta.
       const images = activity?.images, previous = images && this.activities.get(entry.key)?.images;
       const imageChanged = images && (images.length !== previous?.length || images.some(({ src, path }, i) => src !== previous[i].src || path !== previous[i].path));
-      // Only a process log derives its status from the turn. Keep mounted previews alive across retries.
+      // A run status change updates process logs, but must not remount an unchanged preview.
       const processLog = entry.item?.metadata?.kind === 'process-log' && !activity && !entry.card;
       const signature = JSON.stringify([images ? [activity.title, activity.sections] : content, activity?.status, processLog ? message.status : undefined, message.submittingInput?.requestId === entry.answer?.requestId, displaySignature]);
       let view = this.views.get(entry.key);
@@ -416,6 +419,10 @@ export class ConversationOutput {
     if (this.connected === connected) return;
     this.connected = connected;
     if (this.planState) this.plan?.update(this.planState, connected);
+    // Only incomplete, still-open previews need a fresh read after recovery.
+    if (connected) {
+      for (const card of this.root.querySelectorAll<HTMLElement>('.resource-card[data-request-id]')) this.inlineLoaders.get(card)?.();
+    }
   }
 
   moveSubagentsTo(output: ConversationOutput): void {
@@ -785,8 +792,9 @@ export class ConversationOutput {
     const loadInline = () => {
       if (refresh) { refresh.disabled = true; updateIcon(refresh, 'loading'); }
       const requestId = crypto.randomUUID(); root.dataset.requestId = requestId; preview.textContent = t('Loading...'); preview.setAttribute('role', 'status');
-      this.options.resource(card, 'inline', requestId);
+      if (this.connected) this.options.resource(card, 'inline', requestId);
     };
+    this.inlineLoaders.set(root, loadInline);
     const refresh = kanban ? iconButton('refresh', t('Refresh'), loadInline) : undefined;
     const toggle = iconButton('eye', t('Show in conversation'), () => {
       preview.hidden = !preview.hidden; toggle.setAttribute('aria-expanded', String(!preview.hidden));

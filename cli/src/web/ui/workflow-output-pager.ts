@@ -13,6 +13,7 @@ export class WorkflowOutputPager {
   private viewedTotal = 0;
   private sequence = 0;
   private pending?: number;
+  private connected = true;
   private fetched = '';
   private timer?: ReturnType<typeof setTimeout>;
   private deadline?: ReturnType<typeof setTimeout>;
@@ -50,11 +51,22 @@ export class WorkflowOutputPager {
     this.controls(); this.schedule();
   }
   get followingLatest(): boolean { return this.page === undefined; }
+  setConnected(connected: boolean): void {
+    if (this.connected === connected) return;
+    this.connected = connected;
+    if (!connected) {
+      // The transport cancels in-flight reads. Keep the current page and any real read error.
+      clearTimeout(this.timer); this.timer = undefined;
+      clearTimeout(this.deadline);
+      if (this.pending !== undefined) { this.pending = undefined; this.fetched = ''; }
+    }
+    this.controls(); this.schedule();
+  }
   private select(page: number): void { this.options.followChanged?.(false); this.page = Math.min(page, Math.max(1, Math.ceil(this.total / 100))); this.viewedTotal = this.total; this.invalidate(); }
   private invalidate(): void { ++this.sequence; this.pending = undefined; this.fetched = ''; this.error = ''; clearTimeout(this.timer); clearTimeout(this.deadline); this.timer = undefined; this.controls(); this.schedule(); }
   private signature(): string { return `${this.runId}:${this.page ?? 'latest'}:${this.revision}`; }
   private schedule(): void {
-    if (!this.runId || this.error || this.pending !== undefined || this.timer || this.fetched === this.signature()) return;
+    if (!this.connected || !this.runId || this.error || this.pending !== undefined || this.timer || this.fetched === this.signature()) return;
     this.timer = setTimeout(() => {
       this.timer = undefined; this.pending = ++this.sequence; this.fetched = this.signature(); this.controls();
       const requestId = this.pending;
@@ -82,7 +94,8 @@ export class WorkflowOutputPager {
     const selected = this.page ?? pages;
     this.root.hidden = !this.runId || this.total <= 100 && !this.error;
     this.label.textContent = t('Page {0} of {1} · {2} outputs', selected, pages, this.total);
-    this.previous.disabled = selected <= 1; this.next.disabled = selected >= pages;
+    this.previous.disabled = !this.connected || selected <= 1; this.next.disabled = !this.connected || selected >= pages;
+    this.latest.disabled = this.retry.disabled = !this.connected;
     const added = Math.max(0, this.total - this.viewedTotal);
     this.latest.hidden = this.page === undefined;
     this.latest.textContent = added ? t('{0} new · Latest', added) : t('Latest');

@@ -2,6 +2,7 @@ import { t } from '../localization';
 import './style.css';
 import './resource-preview.css';
 import { acquireProjectHost } from './host';
+import { ConnectionError } from './connection';
 import { iconButton, markdownFor, updateIcon } from './ui';
 import { setDocumentMarkdown } from './markdown-links';
 import type { ResourcePreviewData } from '../resource-preview';
@@ -48,7 +49,7 @@ async function pollMethods(session: NonNullable<typeof methodSession>): Promise<
   finally { if (session === methodSession) methodTimer = setTimeout(() => void pollMethods(session), 1_000); }
 }
 function request(message: Message): Promise<Message> {
-  if (!connected) { return Promise.reject(new Error(t('Connection interrupted.'))); }
+  if (!connected) { return Promise.reject(new ConnectionError(t('Connection interrupted.'))); }
   const requestId = crypto.randomUUID();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { pending.delete(requestId); reject(new Error(t('The request timed out. Check the current status.'))); },
@@ -109,7 +110,11 @@ async function load(): Promise<void> {
   const generation = ++epoch; status.hidden = false; status.textContent = t('Loading...'); status.setAttribute('role', 'status');
   closeMethods(); clearTimeout(readyTimer); frame = undefined; content.replaceChildren(); refresh.disabled = true; updateIcon(refresh, 'loading');
   try { const reply = await request({ type: data ? 'resource-refresh' : 'resource-data', reference }); if (generation === epoch) { id = reply.id ?? id; render(reply.data); } }
-  catch (error) { if (generation === epoch) { content.replaceChildren(); fail(error); } }
+  catch (error) {
+    // A missing preview is loaded again on reconnect. Explicit refresh errors stay visible.
+    if (generation !== epoch || !data && !connected && error instanceof ConnectionError) return;
+    fail(error);
+  }
   finally { if (generation === epoch) { refresh.disabled = false; updateIcon(refresh, 'refresh'); } }
 }
 const refresh = iconButton('refresh', t('Refresh'), () => void load());
@@ -137,7 +142,11 @@ addEventListener('message', event => {
   }
   if (event.source !== null || !message) { return; }
   const waiting = pending.get(message.requestId);
-  if (waiting) { pending.delete(message.requestId); clearTimeout(waiting.timer); message.type === 'error' ? waiting.reject(new Error(message.message)) : waiting.resolve(message); }
+  if (waiting) {
+    pending.delete(message.requestId); clearTimeout(waiting.timer);
+    if (message.type === 'error') waiting.reject(message.connectionError ? new ConnectionError(message.message) : new Error(message.message));
+    else waiting.resolve(message);
+  }
   if (message.type === 'connection') { connected = message.status === 'connected'; if (connected && !data) { void load(); } }
   if (message.type === 'state') {
     if (authRevision !== undefined && authRevision !== message.authenticationRevision
