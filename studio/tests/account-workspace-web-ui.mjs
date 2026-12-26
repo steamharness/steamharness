@@ -155,7 +155,8 @@ try {
     const view = launchpad(page).locator('#lp-page-profile');
     const approval = await popup(page, () => view.getByRole('button', { name: 'Sign in', exact: true }).click());
     await approval.getByRole('button', { name: 'Approve fixture' }).click();
-    await view.getByText(`Fixture ${user}`, { exact: true }).waitFor(); await approval.close();
+    await launchpad(page).locator('.lp-account').getByText(`Fixture ${user}`, { exact: true }).waitFor();
+    await approval.close();
     return view;
   };
   const page = await open();
