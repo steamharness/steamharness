@@ -185,25 +185,20 @@ async function registerPlatformProfile(vscode, context, account) {
 
 async function openProfile(page) {
   const home = page.locator('.studio-launchpad');
-  // The regression only affected accounts after platform mode was enabled.
-  await home.getByRole('button', { name: 'Web console', exact: true }).waitFor({ timeout: 60_000 });
-  await home.getByRole('tab', { name: 'Library', exact: true }).click();
-  const url = page.url(), tabs = page.context().pages().length;
-  await home.getByRole('button', { name: 'Studio account', exact: true }).click();
+  const collaboration = home.locator('#lp-tab-profile');
+  const tabs = page.context().pages().length;
+  await collaboration.click({ timeout: 60_000 });
   const profile = home.locator('#lp-page-profile');
-  assert.deepEqual({
-    selected: await home.getByRole('tab', { name: 'Collaboration', exact: true }).getAttribute('aria-selected'),
-    visible: await profile.isVisible(),
-    settings: await page.locator('.studio-launchpad-settings').isVisible(),
-    url: page.url(), tabs: page.context().pages().length,
-  }, { selected: 'true', visible: true, settings: false, url, tabs }, 'The account avatar should open Collaboration in the current Launchpad.');
+  await profile.waitFor();
+  assert.equal(await collaboration.getAttribute('aria-current'), 'page');
+  assert.equal(page.context().pages().length, tabs);
   return profile;
 }
 
 async function checkPlatformProfile(page, issuer) {
   const signIn = profile => profile.getByRole('button', { name: 'Sign in', exact: true });
   let profile = await openProfile(page);
-  console.log('[OK] Platform avatar switches to Collaboration without opening Settings or a new tab');
+  console.log('[OK] Collaboration opens in the current Launchpad');
   const approval = await openTab(page, () => signIn(profile).click({ timeout: 60_000 }));
   await approval.getByRole('button', { name: 'Approve test sign-in' }).click();
   await profile.getByText('Fixture account', { exact: true }).waitFor();
@@ -244,7 +239,31 @@ async function checkPlatformProfile(page, issuer) {
   };
   const group = ['conversation_id', 'fixture-chat&archive'];
   const bot = ['conversation_id', 'bot-chat'];
-  const first = await openTab(page, () => chat.click());
+  const tabs = page.context().pages().length;
+  const inline = profile.locator('.lp-inline-chat-frame:visible > iframe.webview').contentFrame().frameLocator('#active-frame');
+  await chat.click();
+  await inline.getByRole('heading', { name: 'Fixture chat' }).waitFor();
+  await inline.getByRole('textbox').fill('Group draft');
+  await profile.getByRole('button', { name: /Fixture bot/ }).click();
+  await inline.getByRole('heading', { name: 'Fixture bot' }).waitFor();
+  await chat.click();
+  await inline.getByRole('heading', { name: 'Fixture chat' }).waitFor();
+  assert.equal(await inline.getByRole('textbox').inputValue(), 'Group draft');
+  await profile.getByRole('tab', { name: 'Contacts & friends', exact: true }).click();
+  await profile.getByRole('button', { name: 'Fixture friend' }).click();
+  await profile.getByRole('button', { name: 'Send message' }).click();
+  await inline.getByRole('heading', { name: 'Fixture friend' }).waitFor();
+  assert.equal(page.context().pages().length, tabs);
+  assert.equal(page.url(), url);
+  await profile.getByRole('tab', { name: 'Recent chats', exact: true }).click();
+
+  // Explicit IM links remain standalone and can still be opened without the Launchpad.
+  const directChat = async target => {
+    const tab = await page.context().newPage();
+    await tab.goto(new URL('?' + new URLSearchParams([['im', 'chat'], target]), url).href, { waitUntil: 'domcontentloaded' });
+    return tab;
+  };
+  const first = await directChat(group);
   await waitForChat(first, 'Fixture chat', group);
   const groupUrl = first.url();
   const narrow = { width: 420, height: 680 };
@@ -252,13 +271,12 @@ async function checkPlatformProfile(page, issuer) {
   await until(async () => await fillsViewport(first) && await content(first).locator('footer').evaluate((composer, height) =>
     composer.getBoundingClientRect().bottom === height && composer.previousElementSibling.getBoundingClientRect().height > 0, narrow.height),
   'The message area and composer did not follow the resized IM tab.', 5_000);
-  const second = await openTab(page, () => profile.getByRole('button', { name: /Fixture bot/ }).click());
+  const second = await directChat(bot);
   await waitForChat(second, 'Fixture bot', bot);
   assert.equal(await first.locator('.studio-chat-window[aria-label="Fixture chat"]').isVisible(), true);
   assert.equal(page.url(), url);
   assert.equal(await chat.isVisible(), true);
-  await profile.getByRole('tab', { name: 'Contacts & friends', exact: true }).click();
-  const contact = await openTab(page, () => profile.getByRole('button', { name: 'Fixture friend' }).click());
+  const contact = await directChat(['user_id', 'friend']);
   await waitForChat(contact, 'Fixture friend', ['user_id', 'friend']);
   await contact.close();
   // Reload the opener away from the profile; each chat owns its own preview and session.
@@ -275,11 +293,13 @@ async function checkPlatformProfile(page, issuer) {
   await waitForChat(second, 'Fixture bot', bot);
   const missing = await page.context().newPage();
   await missing.goto(new URL('?im=chat&conversation_id=missing', url).href, { waitUntil: 'domcontentloaded' });
-  await missing.getByRole('status').filter({ hasText: 'This conversation is unavailable to the current account.' }).waitFor();
+  await missing.getByRole('alert').filter({ hasText: 'This conversation is unavailable to the current account.' }).waitFor();
   assert.equal(await webview(missing).count(), 0);
   await missing.close();
   console.log('[OK] IM group, Bot and friend URLs · independent tabs · direct visit and reload · full viewport');
-  await page.locator('.studio-launchpad').getByRole('button', { name: 'Settings', exact: true }).click();
+  await chat.click();
+  await inline.getByRole('heading', { name: 'Fixture chat' }).waitFor();
+  await page.locator('.studio-launchpad .lp-account').click();
   const accountSection = '#settings-navigation [data-section="account"]';
   const settings = await until(async () => {
     for (const frame of page.frames()) {
@@ -289,14 +309,15 @@ async function checkPlatformProfile(page, issuer) {
   await settings.locator(accountSection).click();
   await settings.getByRole('button', { name: 'Sign out', exact: true }).click();
   await Promise.all([second, direct].map(async tab => {
-    await tab.getByRole('status').filter({ hasText: 'Your IM session ended.' }).waitFor({ timeout: 15_000 });
+    await tab.getByRole('alert').filter({ hasText: 'Your IM session ended.' }).waitFor({ timeout: 15_000 });
     assert.equal(await webview(tab).count(), 0);
   }));
   await page.getByRole('button', { name: 'Close Settings', exact: true }).click();
   await Promise.all([signIn(profile).waitFor(), signIn(otherProfile).waitFor({ timeout: 10_000 })]);
   assert.equal(await chat.count(), 0);
+  assert.equal(await profile.locator('.lp-inline-chat-frame').count(), 0);
   await direct.reload({ waitUntil: 'domcontentloaded' });
-  await direct.getByRole('status').filter({ hasText: 'Sign in to Studio.' }).waitFor();
+  await direct.getByRole('alert').filter({ hasText: 'Sign in to Studio.' }).waitFor();
   assert.equal(await webview(direct).count(), 0);
   await direct.close();
   await second.close();

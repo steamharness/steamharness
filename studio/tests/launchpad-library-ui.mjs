@@ -844,7 +844,8 @@ export async function checkLibraryExperience({ page, language, hasAccountService
     await latest.getByText('Team: Review the plan').waitFor();
     assert.equal(await home.locator('.lp-chat-launch').count(), 0);
     await page.evaluate(()=>window.imError='offline'); await latest.click();
-    const warning=page.locator('.lp-dialog'); await warning.getByText(/offline/).waitFor(); await warning.locator('.lp-primary').click();
+    await home.locator('.lp-inline-chat-status').getByText(/offline/).waitFor();
+    await home.locator('.lp-back-home').click();
     assert.equal(await page.locator('.part.editor').isVisible(),false); assert.equal(page.context().pages().length,1);
     await page.evaluate(()=>{window.imError='';window.socialFailure='unsupported';window.socialGate=new Promise(resolve=>window.resumeSocial=resolve);});
     await tab('profile').click(); const profile=home.locator('#lp-page-profile');
@@ -858,9 +859,12 @@ export async function checkLibraryExperience({ page, language, hasAccountService
     assert.deepEqual(await page.evaluate(() => window.actions.findLast(([id]) => id === 'studio.changeLaunchpadConversation')?.[1]), { id: 'group-team', setting: 'star', value: false });
     await team.locator('.codicon-star-full').waitFor({state:'detached'});
     await profile.locator('.lp-conversation-meta .lp-social-badge').getByText('Bot').waitFor();
-    const opened=page.waitForEvent('popup'); await team.click(); const popup=await opened;
-    const frame=popup.frameLocator('iframe').frameLocator('#project-frame'); await frame.getByText('group-team',{exact:true}).waitFor();
+    await team.click();
+    const frame=profile.frameLocator('.lp-inline-chat-frame:visible iframe').frameLocator('#project-frame');
+    await frame.getByText('group-team',{exact:true}).waitFor();
+    assert.equal(page.context().pages().length, 1);
     assert.ok(await home.isVisible()); await frame.getByLabel('draft').fill('kept');
+    await home.locator('.lp-back-home').click();
     assert.deepEqual(await profile.locator('.lp-profile-identity small').allTextContents(), ['me@example.test']);
     assert.equal(await profile.getByText(t('Server Connected','服务器已连接'),{exact:true}).count(),0);
     await checkProfileSections({page,profile,frame,t,screenshot}); assert.equal(loads(),7);
@@ -872,7 +876,8 @@ export async function checkLibraryExperience({ page, language, hasAccountService
     const settings=page.frameLocator(`.webview-overlay-content iframe[title="${t('Settings','设置')}"]`); await settings.locator('#profile #display-name').getByText('My account').waitFor();
     await page.locator('.studio-launchpad-app-close').click(); await home.waitFor();
     assert.equal(await settingsButton.evaluate(button=>button===document.activeElement),true);
-    const closed=popup.waitForEvent('close'); await page.evaluate(()=>{window.guest=true;window.signOut();}); await closed;
+    await page.evaluate(()=>{window.guest=true;window.signOut();});
+    await profile.locator('.lp-inline-chat-frame').waitFor({state:'detached'});
     assert.equal(await latest.isVisible(),false);
     assert.equal(await profile.getByText('Saved message').count(),0); await profile.getByRole('button',{name:t('Sign in','登录'),exact:true}).click();
     await tab('library').click();

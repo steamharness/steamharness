@@ -1,4 +1,18 @@
 import assert from 'node:assert/strict';
+import capabilities from '../config/capabilities.json' with { type: 'json' };
+
+function inlineChat(profile) {
+  return profile.frameLocator('.lp-inline-chat-frame:visible iframe').frameLocator('#project-frame');
+}
+
+async function expectChat(profile, target, t) {
+  const frame = inlineChat(profile);
+  await frame.getByText(target, { exact: true }).waitFor();
+  assert.equal(await frame.locator('html').evaluate(el => new URL(el.ownerDocument.URL).searchParams.get('studio-language')), t('en', 'zh-cn'));
+  assert.equal(await profile.locator('.lp-inline-chat-frame:visible').count(), 1);
+  assert.equal(profile.page().context().pages().length, 1, 'opening a chat keeps the same Launchpad window');
+  return frame;
+}
 
 async function checkBotBadge(row) {
   await row.locator('.lp-avatar img').evaluate(img => img.decode());
@@ -51,11 +65,13 @@ async function checkRecentToolbar({ page, panel, names, t, openWindow, screensho
   const creator = await openWindow(create, '/create-group');
   const openGroup = popupFrame(creator).getByRole('button', { name: 'Open new group' });
   await page.evaluate(() => window.imError = 'offline'); await openGroup.click();
-  const warning = page.locator('.lp-dialog'); await warning.getByText(/offline/).waitFor();
+  await panel.locator('.lp-inline-chat-status').getByText(/offline/).waitFor();
   assert.equal(creator.isClosed(), false, 'a failed chat open keeps the creation window available');
-  await warning.locator('.lp-primary').click(); await page.evaluate(() => window.imError = '');
+  await page.evaluate(() => window.imError = '');
   const closed = creator.waitForEvent('close');
-  await (await openWindow(openGroup, 'group_created')).close(); await closed;
+  await openGroup.click(); await closed;
+  await expectChat(panel, 'group_created', t);
+  await page.locator('.lp-back-home').click();
 }
 
 const unreadNotice = (row, t) => row.getByRole('button', { name: t('Mark read', '标为已读'), exact: true })
@@ -197,13 +213,26 @@ export async function checkProfileSections({ page, profile, frame, t, screenshot
   await checkBotBadge(rows.filter({ hasText: 'Build Bot' }));
   assert.equal(await alice.locator('.lp-social-badge').count(), 0);
   const friendRow = alice.getByRole('button');
-  const friendWindow = await openWindow(friendRow, 'alice', 'Enter');
+  const back = page.locator('.lp-back-home');
+  await friendRow.press('Enter');
+  const info = panel.getByRole('region', { name: t('Friend info', '好友资料') });
+  await info.getByText('Alice', { exact: true }).waitFor();
+  assert.equal(await panel.locator('.lp-inline-chat-frame:visible').count(), 0);
+  await button(info, 'Send message', '发消息').click();
+  await expectChat(profile, 'alice', t);
+  await back.click(); await info.waitFor();
+  await back.click();
+  assert.ok(await friendRow.evaluate(row => row === document.activeElement));
+  await tab('Recent chats', '最近会话').click();
+  await rows.filter({ hasText: 'Team' }).getByRole('button').click();
   await frame.getByText('group-team', { exact: true }).waitFor();
   assert.equal(await frame.getByLabel('draft').inputValue(), 'kept');
-  await friendRow.click();
-  assert.equal(page.context().pages().length, 3, 'reopening the same conversation only focuses it');
-  await friendWindow.close();
-  await (await openWindow(group.getByRole('button'), 'group_unlisted')).close();
+  await friends.click();
+  await group.getByRole('button').click();
+  const groupInfo = panel.getByRole('region', { name: t('Group info', '群聊信息') });
+  await button(groupInfo, 'Open group chat', '进入群聊').click();
+  await expectChat(profile, 'group_unlisted', t);
+  await back.click(); await back.click();
   const beforeBurst = await readCount();
   await page.evaluate(() => { window.socialFailure = 'offline'; for (let i = 0; i < 5; i++) window.refreshSocial(); });
   await retry.waitFor(); assert.deepEqual(await names(), directoryNames); assert.equal(await readCount(), beforeBurst + 1);
@@ -225,7 +254,6 @@ export async function checkProfileSections({ page, profile, frame, t, screenshot
   const menu = (en, zh) => page.getByRole('menuitem', { name: t(en, zh), exact: true });
   const remove = async () => { await friendRow.click({ button: 'right' }); await menu('Remove friend…', '删除好友…').click({ delay: 150 }); };
   await friendRow.press('Shift+F10'); await menu('View friend info', '查看好友资料').click({ delay: 150 });
-  const info = page.getByRole('dialog', { name: t('Friend info', '好友资料') });
   await info.getByText('Alice', { exact: true }).waitFor(); await page.keyboard.press('Escape');
   await remove();
   await button(page.locator('.lp-dialog'), 'Cancel', '取消').click(); assert.deepEqual(await actions(), []);
@@ -384,13 +412,11 @@ export async function checkProfileRowInteractions({ page, profile, t, hasAccount
   assert.equal(await row('Old request').locator('time').count(), 0, 'a notice without a timestamp does not acquire a fake one');
   assert.equal(await direct.getByRole('button').count(), 1);
   assert.equal(await summary.getByRole('button').count(), 1);
-  const openChat = async (control, id) => {
-    const opening = page.waitForEvent('popup'); await control.click();
-    const popup = await opening;
-    await popup.frameLocator('iframe').frameLocator('#project-frame').getByText(id, { exact: true }).waitFor();
-    await popup.close();
-  };
-  await openChat(direct.getByRole('button'), 'solo');
+  assert.deepEqual(capabilities.launchpadCollaboration, { inlineChat: true, contactInfo: true, groupInfo: true, favoritePreview: true });
+  const back = page.locator('.lp-back-home');
+  await direct.getByRole('button').click();
+  await expectChat(profile, 'solo', t);
+  await back.click();
   await unread(direct).waitFor({ state: 'detached' });
   await summary.getByRole('button').click();
   assert.equal(await tab('Recent chats', '最近会话').getAttribute('aria-selected'), 'true');
@@ -415,9 +441,17 @@ export async function checkProfileRowInteractions({ page, profile, t, hasAccount
   const saved = row('Saved message');
   assert.equal(await saved.locator('time').getAttribute('datetime'), new Date(time).toISOString());
   assert.equal(await saved.getByRole('button').count(), 1);
-  await openChat(saved.getByRole('button'), 'group-team');
+  const opens = () => page.evaluate(() => window.actions.filter(([id]) => id === 'studio.openLaunchpadInbox').length);
+  const before = await opens();
+  await saved.getByRole('button').click();
+  const favorite = panel.getByRole('region', { name: t('Favorite preview', '收藏预览') });
+  await favorite.getByText('Saved message', { exact: true }).waitFor();
+  assert.equal(await favorite.locator('time').getAttribute('datetime'), new Date(time).toISOString());
+  await screenshot('favorite-preview');
+  await back.click();
   const stored = entry('Favorite without conversation'); await stored.press('Space');
-  await page.getByRole('dialog', { name: t('Favorite details', '收藏详情') }).getByText('Stored message content').waitFor();
+  await favorite.getByText('Stored message content').waitFor();
+  assert.equal(await opens(), before, 'previewing either kind of favorite must not request a chat');
   await page.keyboard.press('Escape');
   await saved.getByRole('button').press('Shift+F10');
   await menu('Remove from favorites', '取消收藏').click({ delay: 150 });
@@ -425,4 +459,67 @@ export async function checkProfileRowInteractions({ page, profile, t, hasAccount
   await tab('Contacts & friends', '通讯录与好友').click();
   await entry('Dana').waitFor();
   await entry('Alice').click({ button: 'right' }); await menu('View friend info', '查看好友资料').waitFor(); await page.keyboard.press('Escape');
+  await entry('Alice').press('Enter');
+  const friend = panel.getByRole('region', { name: t('Friend info', '好友资料') });
+  await friend.getByText('Alice', { exact: true }).waitFor();
+  assert.equal(await opens(), before);
+  await screenshot('friend-detail');
+  await friend.getByRole('button', { name: t('Send message', '发消息') }).click();
+  await expectChat(profile, 'alice', t);
+  await back.click(); await friend.waitFor();
+  await back.click();
+  assert.ok(await entry('Alice').evaluate(row => row === document.activeElement));
+  await page.setViewportSize({ width: 360, height: 640 });
+  await entry('Unlisted group').click();
+  const group = panel.getByRole('region', { name: t('Group info', '群聊信息') });
+  await group.getByText(t('5 members', '5 位成员')).waitFor();
+  assert.equal(await panel.locator('.lp-profile-list').isVisible(), false);
+  await screenshot('group-detail-narrow');
+  await group.getByRole('button', { name: t('Open group chat', '进入群聊') }).click();
+  await expectChat(profile, 'group_unlisted', t);
+  assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await back.click(); await group.waitFor(); await back.click();
+  await entry('Unlisted group').waitFor();
+  await page.setViewportSize(viewport);
+  await tab('Recent chats', '最近会话').click();
+  await page.evaluate(() => { window.imError = 'offline'; });
+  await entry('Team').click();
+  const error = panel.getByRole('alert');
+  await error.getByText('offline').waitFor();
+  await page.evaluate(() => { window.imError = ''; });
+  await error.getByRole('button', { name: t('Retry', '重试') }).click();
+  const team = await expectChat(profile, 'group-team', t);
+  await team.getByLabel('draft').fill('kept');
+  await page.evaluate(() => window.updateAccount({ status: 'checking' }));
+  await profile.locator('.lp-profile-account-state').waitFor();
+  await page.evaluate(() => window.updateAccount({ status: 'authenticated' }));
+  assert.equal(await team.getByLabel('draft').inputValue(), 'kept', 'same-account verification preserves the active chat');
+  await screenshot('inline-chat');
+  await page.evaluate(() => { window.delayOpen = true; });
+  await entry('Solo').click();
+  await panel.locator('.lp-inline-chat-status .studio-loading').waitFor();
+  await page.waitForFunction(() => window.finishOpening);
+  await page.evaluate(() => { window.delayOpen = false; });
+  await entry('Team').click();
+  await expectChat(profile, 'group-team', t);
+  await page.evaluate(() => { window.finishOpening(); window.refreshInbox(); });
+  assert.equal(await team.getByLabel('draft').inputValue(), 'kept');
+  assert.equal(await entry('Team').getAttribute('aria-current'), 'true');
+  await entry('Build Bot').click();
+  const bot = await expectChat(profile, 'bot-chat', t);
+  await bot.locator('main').evaluate(el => el.ownerDocument.defaultView.parent.postMessage({
+    type: 'steamharness:web-app-open-conversation', nonce: 'fixture', conversation: 'solo',
+  }, '*'));
+  const solo = await expectChat(profile, 'solo', t);
+  assert.equal(await entry('Solo').getAttribute('aria-current'), 'true');
+  await solo.locator('main').evaluate(el => el.ownerDocument.defaultView.parent.postMessage({
+    type: 'steamharness:web-app-close', nonce: 'fixture',
+  }, '*'));
+  await panel.locator('.lp-profile-detail').waitFor({ state: 'hidden' });
+  assert.ok(await entry('Solo').evaluate(row => row === document.activeElement));
+  await entry('Team').click();
+  await expectChat(profile, 'group-team', t);
+  await page.evaluate(() => window.updateAccount({ scopeKey: 'b'.repeat(64) }));
+  await profile.locator('.lp-inline-chat-frame').first().waitFor({ state: 'detached' });
+  assert.equal(await profile.locator('.lp-profile-detail').isVisible(), false);
 }
