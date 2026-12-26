@@ -30,8 +30,23 @@ async function checkBotBadge(row) {
   }), { label: 'Bot', image: false, glyph: true, neutral: true, decorative: true });
 }
 
-async function checkRecentToolbar({ page, panel, names, t, openWindow, screenshot }) {
-  const create = panel.getByRole('button', { name: t('Start a group chat', '发起群聊'), exact: true });
+async function openDialog(page, trigger, create, t) {
+  const name = create ? t('Start a group chat', '发起群聊') : t('Add friend', '添加朋友');
+  await trigger.click();
+  const menu = page.getByRole('menu', { name: t('Add', '添加'), exact: true });
+  await menu.waitFor();
+  assert.equal(await menu.getByRole('menuitem').count(), 2);
+  await menu.getByRole('menuitem', { name, exact: true }).click();
+  const dialog = page.getByRole('dialog', { name, exact: true });
+  const frame = dialog.frameLocator('iframe').frameLocator('#project-frame');
+  await frame.getByText(create ? '/create-group' : '/add-contact', { exact: true }).waitFor();
+  assert.equal(page.context().pages().length, 1);
+  assert.equal(await frame.locator('html').evaluate(el => new URL(el.ownerDocument.URL).searchParams.get('studio-language')), t('en', 'zh-cn'));
+  return { dialog, frame };
+}
+
+async function checkRecentToolbar({ page, panel, names, t, screenshot }) {
+  const create = panel.getByRole('button', { name: t('Add', '添加'), exact: true });
   const input = panel.getByRole('searchbox', { name: t('Search recent chats', '搜索最近会话') });
   const match = name => panel.locator('.lp-social-text strong').getByText(name, { exact: true });
   const noMatch = panel.getByText(t('No matching chats.', '没有匹配的会话。'), { exact: true });
@@ -55,17 +70,17 @@ async function checkRecentToolbar({ page, panel, names, t, openWindow, screensho
   }
   await page.setViewportSize(viewport);
 
-  const popupFrame = popup => popup.frameLocator('iframe').frameLocator('#project-frame');
-  const cancelled = await openWindow(create, '/create-group', 'Enter');
-  const closing = cancelled.waitForEvent('close'); await popupFrame(cancelled).getByRole('button', { name: 'Cancel' }).click(); await closing;
-  const creator = await openWindow(create, '/create-group');
-  const openGroup = popupFrame(creator).getByRole('button', { name: 'Open new group' });
+  const cancelled = await openDialog(page, create, true, t);
+  await cancelled.frame.getByRole('button', { name: 'Cancel' }).click();
+  await cancelled.dialog.waitFor({ state: 'hidden' });
+  const creator = await openDialog(page, create, true, t);
+  const openGroup = creator.frame.getByRole('button', { name: 'Open new group' });
   await page.evaluate(() => window.imError = 'offline'); await openGroup.click();
-  await panel.locator('.lp-inline-chat-status').getByText(/offline/).waitFor();
-  assert.equal(creator.isClosed(), false, 'a failed chat open keeps the creation window available');
+  await creator.dialog.getByRole('alert').waitFor();
+  assert.ok(await creator.dialog.isVisible(), 'a failed chat open keeps the selection available');
   await page.evaluate(() => window.imError = '');
-  const closed = creator.waitForEvent('close');
-  await openGroup.click(); await closed;
+  await openGroup.click();
+  await creator.dialog.waitFor({ state: 'hidden' });
   await expectChat(panel, 'group_created', t);
   await page.locator('.lp-back-home').click();
 }
@@ -175,26 +190,19 @@ export async function checkProfileSections({ page, profile, frame, t, screenshot
   const readCount = () => page.evaluate(() => window.actions.filter(([id, , view]) => id === 'studio.getSocialSnapshot' && view !== 'notices').length);
   const actions = () => page.evaluate(() => window.actions.filter(([id]) => id === 'studio.changeSocial').map(([, a]) => a));
   const button = (where, en, zh) => where.getByRole('button', { name: t(en, zh), exact: true });
-  const addFriend = button(panel, 'Add friend', '添加好友');
+  const addFriend = button(panel, 'Add', '添加');
   const search = panel.getByRole('searchbox', { name: t('Search friends and groups', '搜索好友和群聊') });
   const checkPeopleToolbar = async () => {
     const [field, action] = await Promise.all([panel.locator('.lp-social-actions .lp-search-field').boundingBox(), addFriend.boundingBox()]);
     assert.ok(field && action && field.x + field.width <= action.x &&
       Math.abs(field.y + field.height / 2 - action.y - action.height / 2) < 1, 'Add friend must be to the right of the search field on the same row');
   };
-  async function openWindow(control, expected, key) {
-    const opening = page.waitForEvent('popup');
-    if (key) { await control.press(key); } else { await control.click(); }
-    const popup = await opening;
-    const chat = popup.frameLocator('iframe').frameLocator('#project-frame');
-    await chat.getByText(expected, { exact: true }).waitFor();
-    assert.equal(await chat.locator('html').evaluate(el => new URL(el.ownerDocument.URL).searchParams.get('studio-language')), t('en', 'zh-cn'));
-    return popup;
-  }
-  await checkRecentToolbar({ page, panel, names, t, openWindow, screenshot });
+  await checkRecentToolbar({ page, panel, names, t, screenshot });
   await friends.click(); assert.equal(await profile.getByRole('tablist').getAttribute('aria-orientation'), 'horizontal');
   await checkPeopleToolbar();
-  await (await openWindow(addFriend, '/add-contact')).close();
+  const invitation = await openDialog(page, addFriend, false, t);
+  await invitation.dialog.press('Escape');
+  await invitation.dialog.waitFor({ state: 'hidden' });
   await statusText(t('Loading…', '正在加载…')).waitFor(); assert.equal(await empty.isVisible(), false);
   await page.evaluate(() => { window.resumeSocial(); delete window.socialGate; });
   await statusText(/server version|服务器版本/).waitFor(); assert.equal(await empty.isVisible(), false);
@@ -407,7 +415,7 @@ export async function checkProfileRowInteractions({ page, profile, t, hasAccount
   assert.equal(await row('Old request').locator('time').count(), 0, 'a notice without a timestamp does not acquire a fake one');
   assert.equal(await direct.getByRole('button').count(), 1);
   assert.equal(await summary.getByRole('button').count(), 1);
-  assert.deepEqual(capabilities.launchpadCollaboration, { inlineChat: true, resizableList: true, restoreLastChat: true, cachedStartup: true, reuseChatView: true, messageContextMenu: true, contactInfo: true, groupInfo: true, favoritePreview: true });
+  assert.deepEqual(capabilities.launchpadCollaboration, { inlineChat: true, modalActions: true, resizableList: true, restoreLastChat: true, cachedStartup: true, reuseChatView: true, messageContextMenu: true, contactInfo: true, groupInfo: true, favoritePreview: true });
   const back = page.locator('.lp-back-home');
   await direct.getByRole('button').click();
   await expectChat(profile, 'solo', t);
@@ -487,6 +495,20 @@ export async function checkProfileRowInteractions({ page, profile, t, hasAccount
   await error.getByRole('button', { name: t('Retry', '重试') }).click();
   const team = await expectChat(profile, 'group-team', t);
   await team.getByLabel('draft').fill('kept');
+  const add = panel.getByRole('button', { name: t('Add','添加'), exact: true });
+  await add.press('Enter');
+  const actionMenu = page.getByRole('menu', { name: t('Add','添加') });
+  await actionMenu.waitFor();
+  await screenshot('inbox-menu');
+  await actionMenu.getByRole('menuitem').first().press('Escape');
+  const invitation = await openDialog(page, add, false, t);
+  await invitation.dialog.press('Escape');
+  await invitation.dialog.waitFor({ state: 'hidden' });
+  const groupDialog = await openDialog(page, add, true, t);
+  await groupDialog.frame.getByRole('button', { name: 'Cancel' }).click();
+  await groupDialog.dialog.waitFor({ state: 'hidden' });
+  assert.equal(await team.getByLabel('draft').inputValue(), 'kept');
+
   await page.locator('#lp-tab-community').click();
   await page.locator('#lp-tab-profile').click();
   await expectChat(profile, 'group-team', t);

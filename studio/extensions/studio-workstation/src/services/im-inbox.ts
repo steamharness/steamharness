@@ -147,6 +147,8 @@ export function inboxEvent(value: unknown, userId: string): 'ready' | 'change' |
   if (typeof message.conversation_id !== 'string' || !message.conversation_id) return;
   // Read and mute changes are reconciled from Server as well; the push is an invalidation, not an unread counter.
   if (message.type === 'clear-conversation-unreadCount' || message.type === 'read_msg') return 'change';
+  // A group created in the picker also belongs in the creator's recent list.
+  if (message.type === 'system' && message.action === 'join-group') return 'change';
   if (incoming(message, userId) || message.type === 'revoke_msg') return 'change';
 }
 

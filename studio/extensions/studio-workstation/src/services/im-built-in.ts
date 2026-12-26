@@ -546,7 +546,7 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
           target.title = name;
         } else {
           await verifyImSession(candidate.session, signal);
-          if (checkTarget && target.id === 'add-contact') target.title = local(['添加好友', 'Add friend']);
+          if (checkTarget && target.id === 'add-contact') target.title = local(['添加朋友', 'Add friend']);
           if (checkTarget && target.id === 'create-group') target.title = local(['发起群聊', 'Start a group chat']);
         }
       } catch (error) {

@@ -54,7 +54,6 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import { TestThemeService } from './src/vs/platform/theme/test/common/testThemeService.ts';
   import { QuickInputService } from './src/vs/workbench/services/quickinput/browser/quickInputService.ts';
   import { OverlayWebview } from './src/vs/workbench/contrib/webview/browser/overlayWebview.ts';
-  import { BrowserAuxiliaryWindowService } from './src/vs/workbench/services/auxiliaryWindow/browser/auxiliaryWindowService.ts';
   import { WebviewViewService } from './src/vs/workbench/contrib/webviewView/browser/webviewViewService.ts';
   import { Sash, Orientation } from './src/vs/base/browser/ui/sash/sash.ts';
   import './src/vs/base/browser/ui/splitview/splitview.css';
@@ -503,7 +502,6 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const changed = () => window.events['vscode:studioProjectWindowsChanged']();
   window.startLaunchpad = () => {
     root.classList.add('studio-launchpad-window');
-    const auxiliary = new BrowserAuxiliaryWindowService(layout, dialogs, {getValue:()=>undefined}, {publicLog2(){}}, {onDidChangeFullScreen:Event.None,focus(){}}, {}, {});
     const noticeStorage = window.homeStorage ?? new InMemoryStorageService();
     if (window.testHome && !window.homeStorage) {
       window.homeStorage = noticeStorage;
@@ -640,7 +638,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       recent.workspaces=[...entries,...recent.workspaces.filter(row=>!paths.has((row.folderUri??row.workspace.configPath).path))]; historyChange.fire();
     },removeRecentlyOpened:async ([uri])=>{
       window.actions.push(['forget',uri.path]); recent.workspaces=recent.workspaces.filter(row=>(row.folderUri??row.workspace.configPath).path!==uri.path); historyChange.fire();
-    }},layout,commands,dialogs,{error:e=>{if(window.builtinErrors && /built-in project release|内置项目的发行文件/.test(e.message)) window.builtinErrors.push(e.message); else throw e;}},opener,webviews,contextKeys,trust,files,storage,webviewViews,auxiliary,menus,hover,{writeText:async text=>window.actions.push(['copy',text])},
+    }},layout,commands,dialogs,{error:e=>{if(window.builtinErrors && /built-in project release|内置项目的发行文件/.test(e.message)) window.builtinErrors.push(e.message); else throw e;}},opener,webviews,contextKeys,trust,files,storage,webviewViews,menus,hover,{writeText:async text=>window.actions.push(['copy',text])},
     {profiles: [{ globalStorageHome: profileStorage.with({ scheme: 'vscode-userdata' }) }]}, noticeStorage, {}, undefined, quickInput, {createInstance:()=>({ready:Promise.resolve(),layout(){},dispose(){}})});
     window.addSearchProject=()=>{
       window.testSearch=[{id:crypto.randomUUID(),title:zh?'开发计划':'Development plan',updatedAt:Date.now()-90000},
@@ -658,7 +656,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       root.removeEventListener('keydown', dispatchQuickInputKey);
       projectCenter?.dispose();projectCenter?.element.remove();projectLabels.forEach(label=>label.dispose());menuService.dispose();
       controller.dispose();quickInput.dispose();root.querySelector('.quick-input-widget')?.remove();
-      instantiation.dispose();lists.dispose();quickKeys.dispose();hover.dispose();menus.dispose();contextView.dispose();auxiliary.dispose();notices.dispose();projectNotices.dispose();
+      instantiation.dispose();lists.dispose();quickKeys.dispose();hover.dispose();menus.dispose();contextView.dispose();notices.dispose();projectNotices.dispose();
       for (const notifications of [launchpadNotifications,projectNotifications]) {
         for (const item of [...notifications.model.notifications]) item.close();
         notifications.dispose();

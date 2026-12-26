@@ -75,9 +75,11 @@ window.addEventListener('message',event=>{
     }
   }` : ''}
   ${route !== undefined ? `// The webview preload replaces window.parent with window before running this script.
-  const switchChat=event.data?.type==='studio-launchpad-switch-chat'&&window.parent===window&&event.source!==window&&event.source!==frame.contentWindow;
-  if((event.source===window.parent||switchChat)&&event.origin===window.origin&&validRequestId(event.data?.requestId)){
+  const fromHost=window.parent===window&&event.source!==window&&event.source!==frame.contentWindow&&
+    (event.data?.type==='studio-launchpad-switch-chat'||event.data?.type==='studio-launchpad-focus-search');
+  if((event.source===window.parent||fromHost)&&event.origin===window.origin&&validRequestId(event.data?.requestId)){
     const {type,requestId,ok,command}=event.data;
+    ${route === '/add-contact' || route === '/create-group' ? `if(type==='studio-launchpad-focus-search')frame.contentWindow?.focus();` : ''}
     if(type==='studio-launchpad-switch-chat'){
       const {conversation,user,title}=event.data;
       if(typeof conversation==='string'&&conversation.length>0&&conversation.length<=256){
