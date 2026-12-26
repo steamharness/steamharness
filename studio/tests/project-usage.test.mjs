@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { build } from 'esbuild';
+import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
 
 const source = new URL('../extensions/studio-workstation/src/', import.meta.url);
 const { outputFiles } = await build({ stdin: { contents: `export { readProjectUsage } from './project-usage-reader';
@@ -26,12 +27,16 @@ const doc = entries => ({ id: projectId, name: 'Local project', version: '1.0.0'
 
 async function fixture(t) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'studio-project-usage-')));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const openDatabases = [];
+  t.after(async () => {
+    for (const db of openDatabases) db.close();
+    await rm(root, { recursive: true, force: true });
+  });
   const project = path.join(root, 'project #1');
   const storage = path.join(root, 'studio');
   await mkdir(project);
   const uri = pathToFileURL(project).href;
-  return { root, project, uri, storage, read: (part, extra) => readProjectUsage({ uri, storage, part, ...extra }) };
+  return { root, project, uri, storage, openDatabases, read: (part, extra) => readProjectUsage({ uri, storage, part, ...extra }) };
 }
 
 async function write(filename, content) {
@@ -48,7 +53,7 @@ const register = (directory, entryId, projectType, id = projectId) => write(path
 
 async function putMemory(file, count, entryId = 'agent') {
   await mkdir(path.dirname(file), { recursive: true });
-  const db = new DatabaseSync(file);
+  const db = new DatabaseSync(sqliteFilename(file));
   try {
     db.exec('CREATE TABLE bot_memories(project_id TEXT, entry_id TEXT)');
     const insert = db.prepare('INSERT INTO bot_memories VALUES (?, ?)');
@@ -62,7 +67,7 @@ async function putMemory(file, count, entryId = 'agent') {
 async function history(root, rows, wal = true) {
   const file = path.join(root, 'runtime', 'history.sqlite');
   await mkdir(path.dirname(file), { recursive: true });
-  const db = new DatabaseSync(file);
+  const db = new DatabaseSync(sqliteFilename(file));
   if (wal) db.exec('PRAGMA journal_mode=WAL');
   db.exec('CREATE TABLE history(kind TEXT, key TEXT, scope TEXT, revision INTEGER, deleted INTEGER, record TEXT, PRIMARY KEY(kind,key))');
   const insert = db.prepare("INSERT INTO history VALUES (?, ?, 'scope', 1, ?, ?)");
@@ -92,7 +97,7 @@ test('counts committed WAL rows and cold databases without initializing missing 
   const conversations = await history(data(f.storage, 'agent'), [
     ['conversation', { messages: [{}, {}, {}] }], ['conversation', { messages: [{}] }, 1], ['workflow', {}],
   ]);
-  t.after(() => conversations.db.close());
+  f.openDatabases.push(conversations.db);
   conversations.db.exec("BEGIN IMMEDIATE; INSERT INTO history VALUES ('conversation', 'uncommitted', 'scope', 1, 0, '{\"messages\":[{}]}')");
   const runs = await history(data(f.storage, 'task'), [['run', { state: { createdAt: timestamp } }],
     ['run', { state: { createdAt: timestamp - 10 } }], ['run', { state: { createdAt: timestamp + 10 } }, 1]]);
@@ -123,7 +128,7 @@ test('corrupt, linked, or busy history never looks like an empty history', async
   const botHistory = path.join(data(f.storage, 'agent'), 'runtime', 'history.sqlite');
   await write(botHistory, 'not a database');
   const locked = await history(data(f.storage, 'task'), [['run', { state: { createdAt: timestamp } }]], false);
-  t.after(() => locked.db.close());
+  f.openDatabases.push(locked.db);
   locked.db.exec("BEGIN EXCLUSIVE; UPDATE history SET record='{}'");
   const { usage } = await f.read('runtime');
   assert.equal(usage.state, 'partial');

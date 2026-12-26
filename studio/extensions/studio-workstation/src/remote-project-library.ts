@@ -107,11 +107,11 @@ export function registerRemoteProjectLibrary(
     const workspace = account.workspace();
     return workspace?.owner === 'local' ? undefined : workspace;
   };
-  const importIntoLibrary = async () => {
+  const importIntoLibrary = async (supplied?: string) => {
     if (connectingFromLaunchpad) return;
     connectingFromLaunchpad = true;
     try {
-      const value = await promptForLink();
+      const value = typeof supplied === 'string' ? supplied : await promptForLink();
       if (!value?.trim()) return;
       let connection = account.getConnection() ?? await account.connect();
       if (!connection) {

@@ -1,19 +1,8 @@
 import type { AgentEffort } from "./types";
 import { AGENT_EFFORT_LEVELS, DEFAULT_AGENT_EFFORT } from "./types";
 
-/**
- * The reasoning level handed to pi. Kept as a local union (rather than an
- * import from the SDK) so this module stays free of pi values — the package
- * loads the SDK on demand and only its types are used at compile time.
- */
-export type AgentThinkingLevel =
-  | "off"
-  | "minimal"
-  | "low"
-  | "medium"
-  | "high"
-  | "xhigh"
-  | "max";
+/** The host translates "persistent" into a Responses deadline before pi-ai sees it. */
+export type AgentThinkingLevel = typeof AGENT_EFFORT_LEVELS[number];
 
 /**
  * `ultra` is not a pi level. OpenCode exposes it as an extension of the same
@@ -58,6 +47,8 @@ export function formatAgentEffortLabel(value: string): string {
       return "High";
     case "xhigh":
       return "Extra high";
+    case "persistent":
+      return "Persistent";
     case "max":
     case "ultra":
       return "Max";

@@ -35,7 +35,7 @@ try {
     });
     await page.addScriptTag({ content: js });
 
-    const assistant = { id: 'assistant', title: zh ? '小助手' : 'Project Assistant', type: 'bot', builtin: true, visible: true };
+    const assistant = { id: 'assistant', title: zh ? 'steamharness 助手' : 'steamharness assistant', type: 'bot', builtin: true, visible: true };
     const builtin = { id: 'builtin-board', title: zh ? '内置看板' : 'Built-in Board', type: 'kanban', builtin: true, visible: true };
     const board = { id: 'board', title: zh ? '团队看板' : 'Team Board', directory: '/fixtures/team-board', type: 'kanban', builtin: false, visible: true };
     const builtins = [assistant, builtin];

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
 import { settingsFixture, settingsThemeCss, selectSettingsOption } from './settings-ui-fixture.mjs';
+import inventory from '../config/capabilities.json' with { type: 'json' };
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const extension = path.join(root, 'extensions/studio-workstation');
@@ -26,6 +27,96 @@ const setting = key => page.locator(`[data-setting-input="${key}"]`);
 const category = id => page.locator(`#settings-navigation [data-section="${id}"]`);
 const last = type => page.evaluate(type => window.messages.filter(message => message.type === type).at(-1), type);
 const account = { status: 'authenticated', revision: 1, aiConfigured: true, serverUrl: 'https://server.example.test', user: { userId: 'user-id', displayName: 'SteamHarness Admin', email: 'admin@steamharness.local' } };
+const grantRows = Array.from({ length: 80 }, (_, index) => ({
+  id: index.toString(16).padStart(64, '0'), name: index < 3 ? 'Notes' : `Project ${index}`,
+  directory: `/projects/${'a'.repeat(160)}/build-${Math.max(index, 1)}/project`,
+  capability: ['system', 'account', 'custom', 'background'][index % 4], temporary: index % 4 === 1,
+}));
+
+async function checkProjectAccess(language, theme, width) {
+  const zh = language === 'zh-cn';
+  const grants = page.locator('#settings-grants');
+  const manage = grants.getByRole('button', { name: zh ? '管理授权' : 'Manage access' });
+  const dialog = grants.getByRole('dialog', { name: zh ? '项目授权' : 'Project access' });
+  const search = dialog.getByRole('searchbox');
+  const projects = dialog.locator('details:visible');
+  const filter = async value => {
+    await search.fill(value);
+    await search.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+  };
+  const position = () => page.locator('.settings-radio-choice').first().evaluate(node => node.getBoundingClientRect().top);
+  const status = grants.locator('> [role=status]');
+  assert.equal(await status.textContent(), zh ? '加载中...' : 'Loading...');
+  await send('project-grants', {});
+  assert.equal(await status.textContent(), zh ? '无法读取项目授权。' : 'Cannot read project permissions.');
+  await grants.getByRole('button', { name: zh ? '重试' : 'Retry' }).click();
+  assert.deepEqual(await last('refresh-project-grants'), { type: 'refresh-project-grants' });
+  await send('project-grants', { rows: grantRows.slice(0, 1) });
+  const top = await position();
+  await send('project-grants', { rows: grantRows });
+  assert.equal(await status.textContent(), zh ? '始终允许 60 项 · 本次会话 20 项' : '60 always allowed · 20 this session');
+  assert.equal(await position(), top, 'Adding grants must not push the permission policy down');
+  assert.ok(top < 680, 'The first permission option stays in view');
+  assert.equal(await grants.locator('details').count(), 0, 'Do not build the list until opened');
+  await manage.click();
+  assert.equal(await search.evaluate(input => document.activeElement === input), true);
+  assert.equal(await projects.count(), grantRows.length - 1);
+  const list = dialog.locator('.settings-grant-list');
+  assert.ok(await list.evaluate(node => node.scrollHeight > node.clientHeight && node.scrollWidth <= node.clientWidth));
+  await list.evaluate(node => { node.scrollTop = 200; });
+  await send('project-grants', { rows: grantRows.slice(0, -1) });
+  assert.equal(await list.evaluate(node => node.scrollTop), 200, 'Background updates keep the list position');
+  await send('project-grants', { rows: grantRows });
+  assert.equal(await search.evaluate(input => document.activeElement === input), true);
+  await filter('NOTES');
+  assert.equal(await projects.count(), 2, 'Same name in different folders must remain distinguishable');
+  await filter('missing');
+  assert.equal(await dialog.getByText(zh ? '无匹配结果' : 'No matching results').isVisible(), true);
+  await filter(zh ? '项目账号' : 'Project account');
+  assert.equal(await projects.first().locator('.grant-capabilities > span:visible').count(), 1);
+  assert.equal(await dialog.getByRole('status').textContent(), zh ? '20 / 80' : '20 of 80');
+  await filter('build-1/');
+  assert.equal(await projects.count(), 1);
+  await projects.locator('summary').press('Enter');
+  const directory = projects.locator('.grant-directory');
+  assert.equal(await directory.textContent(), grantRows[0].directory);
+  assert.ok(await directory.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight + 1));
+  assert.equal(await projects.locator('.grant-permission').count(), 2);
+  assert.match(await projects.innerText(), zh ? /项目账号 · 本次会话/ : /Project account · This session/);
+  await fits();
+  if ([1440, 360].includes(width)) {
+    await filter('');
+    const name = `settings-grants-${language}-${theme}-${width}.png`;
+    await page.screenshot({ path: path.join(output, name) }); screenshots.push(name);
+    await filter('build-1/');
+  }
+  const revoke = projects.getByRole('button', { name: zh ? '撤销授权' : 'Revoke access' }).last();
+  await revoke.click();
+  assert.deepEqual(await last('revoke-project-grant'), { type: 'revoke-project-grant', id: grantRows[1].id });
+  await send('project-grants', { rows: grantRows });
+  assert.equal(await projects.locator('button').last().isDisabled(), true, 'Refreshing must not resubmit a revoke');
+  await send('project-grant-revoke-failed', { id: grantRows[1].id });
+  await revoke.click();
+  await send('project-grants', { rows: grantRows.filter((_, index) => index !== 1) });
+  assert.equal(await search.inputValue(), 'build-1/');
+  assert.equal(await projects.locator('button:visible').count(), 1, 'Keep the expanded project and remaining grant');
+  await filter(zh ? '自定义模型' : 'Custom models');
+  assert.equal(await projects.count(), 20);
+  await dialog.locator('summary:visible').first().press('Escape');
+  assert.equal(await manage.evaluate(el => document.activeElement === el), true);
+  await manage.click();
+  assert.equal(await search.inputValue(), '');
+  await send('project-grants-reset', {});
+  assert.equal(await dialog.isVisible(), false, 'A new account never sees the previous list');
+  await send('project-grants', { rows: grantRows.slice(0, 1) });
+  await manage.click();
+  assert.equal(await projects.getAttribute('open'), '', 'A single project opens directly to the permission controls');
+  await revoke.click();
+  await send('project-grants', { rows: [] });
+  assert.equal(await dialog.isVisible(), false);
+  assert.equal(await manage.isVisible(), false);
+  assert.equal(await status.textContent(), zh ? '暂无已授权的项目。' : 'No project permissions granted.');
+}
 async function fits() {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Settings must fit the editor width');
   const overflow = await page.evaluate(() => [...document.querySelectorAll('button,input,select,h1,h2,.setting-label')].filter(node => node.getClientRects().length).filter(node => {
@@ -35,6 +126,7 @@ async function fits() {
 }
 
 try {
+  assert.deepEqual(inventory.projectAccess, { groupBy: ['name', 'directory'], searchableDialog: true, revokeIndividual: true });
   for (const language of ['en', 'zh-cn']) {
     for (const theme of ['light', 'dark', 'contrast']) {
       for (const width of theme === 'contrast' ? [701, 700, 640] : [1440, 960, 640, 360, 280]) {
@@ -43,7 +135,7 @@ try {
         await page.setContent(`<!doctype html><html lang="${language}"><head><meta charset="utf-8"><style>${settingsThemeCss(theme)}\n${iconCss}\n${css}</style></head><body data-platform="true"><main id="account-app"></main><script id="studio-localization" type="application/json">${JSON.stringify({ locale: language, bundle }).replace(/</g, '\\u003c')}</script></body></html>`);
         await page.evaluate(() => { window.messages = []; window.acquireVsCodeApi = () => ({ postMessage: message => window.messages.push(message), setState: state => { window.savedState = state; } }); });
         await page.addScriptTag({ content: js });
-        let state = { ...settingsFixture(language, [], 'user', true), sidebar: { items: [], canAdd: true },
+        let state = { ...settingsFixture(language, [], 'user', true), projectGrantsAvailable: true, sidebar: { items: [], canAdd: true },
           desktopNotificationStatus: { platform: 'macos', permission: 'unknown', appName: 'SteamHarness Dev' } };
         await send('settings', { state });
         await send('account', { state: { status: 'signed-out', serverUrl: account.serverUrl, revision: 0 } });
@@ -242,14 +334,7 @@ try {
         const radios = permissions.locator('input[type="radio"]');
         const radio = value => permissions.locator(`input[type="radio"][value="${value}"]`);
         assert.equal(await permissions.isVisible(), true);
-        const grant = {id:'1'.repeat(64), name:'Notes', directory:'/projects/notes', capability:'system', temporary:false};
-        await send('project-grants', { rows:[grant] });
-        const grants = permissions.locator('#settings-grants');
-        assert.equal(await grants.locator('h2').textContent(), language === 'en' ? 'Project access' : '项目授权');
-        await grants.getByRole('button', {name: language === 'en' ? 'Revoke access' : '撤销授权'}).click();
-        assert.deepEqual(await last('revoke-project-grant'), {type:'revoke-project-grant',id:grant.id});
-        await send('project-grants', {rows:[]});
-        assert.equal(await grants.locator('button').count(), 0);
+        await checkProjectAccess(language, theme, width);
         assert.equal(await page.locator('#settings-title').textContent(), language === 'en' ? 'Permissions' : '权限');
         assert.equal(await page.locator('#settings-scope').isVisible(), false);
         assert.equal(await radios.count(), 3);
@@ -287,6 +372,8 @@ try {
           await page.screenshot({ path: path.join(output, name), fullPage: true }); screenshots.push(name);
         }
         await page.locator('#settings-search').fill(permissionKey);
+        assert.equal(await page.locator('#settings-grants').isVisible(), false, 'Unrelated results exclude project access');
+        assert.equal(await page.locator('#settings-search').evaluate(el=>getComputedStyle(el).outlineStyle),'none');
         assert.equal(await permissions.isVisible(), true); assert.equal(await page.locator('#settings-editor').isVisible(), false);
         await page.locator('#settings-search').fill(state.items.find(item => item.key === permissionKey).options.find(option => option.value === 'read-only').label);
         assert.equal(await permissions.isVisible(), true, 'Permission option labels are searchable');
@@ -406,7 +493,56 @@ try {
             await languageChoice.press('Escape');
           }
         }
-        checks.push(`${language}/${theme}/${width}: navigation, scopes, saves, reset, search, account, providers, expiry, layout`);
+        await send('settings',{state:{...state,archiveAvailable:true}});
+        await send('settings-navigate',{state:{section:'archive'}});
+        await category('archive').waitFor();
+        const answer = async result => send('settings-archive-result',{requestId:(await last('settings-archive')).requestId,result});
+        const archive = page.locator('#settings-archive');
+        const scope = 'local';
+        const rows = [{groupId:'group',id:'chat',title:'Review the project settings',name:'Workspace',archived:Date.now()}];
+        await answer({scope,rows,policy:{keep:30,purge:0}});
+        assert.ok(await archive.locator('#archive-keep').isChecked());
+        assert.equal(await archive.locator('#archive-keep-count').inputValue(),'30');
+        assert.equal(await archive.locator('#archive-purge').isChecked(),false);
+        assert.equal(await archive.locator('#archive-purge-count').isDisabled(),true);
+        await fits();
+        if(language==='zh-cn' && theme==='dark' && width===1440) await page.screenshot({path:path.join(output,'archived-chats.png')});
+        await archive.locator('#archive-purge').check();
+        await archive.locator('#archive-purge-count').fill('50');
+        await archive.locator('button[type=submit]').click();
+        assert.equal((await last('settings-archive')).purge,50);
+        await answer({scope,rows,policy:{keep:30,purge:50}});
+        await archive.locator('input[type=search]').fill('nothing');
+        assert.equal(await archive.locator('li button').count(),0);
+        await archive.locator('input[type=search]').fill('Workspace');
+        await archive.locator('li button').click();
+        assert.equal((await last('settings-archive')).action,'restore');
+        assert.equal((await last('settings-archive')).id,'chat');
+        await answer({scope,rows:[],policy:{keep:30,purge:50}});
+        assert.equal(await archive.locator('li button').count(),0);
+        await archive.locator('[data-kind=workflow]').click();
+        assert.equal((await last('settings-archive')).kind,'workflow');
+        const runs=[{groupId:'workflow',id:'run-id',title:language==='zh-cn'?'每周报告':'Weekly report',name:'Build',archived:Date.now()}];
+        await answer({scope,kind:'workflow',rows:runs,policy:{keep:30,purge:0}});
+        assert.equal(await archive.locator('#archive-keep-count').inputValue(),'30');
+        assert.equal(await archive.locator('#archive-purge').isChecked(),false);
+        assert.equal(await archive.locator('li button').textContent(),language==='zh-cn'?'恢复运行记录':'Restore run');
+        await fits();
+        if (language==='zh-cn') await page.screenshot({path:path.join(output,'archived-runs-'+theme+'-'+width+'.png')});
+        await archive.locator('#archive-keep-count').fill('15');
+        await archive.locator('button[type=submit]').click();
+        const edit=await last('settings-archive');
+        assert.deepEqual([edit.kind,edit.keep,edit.purge],['workflow',15,0]);
+        await answer({scope,kind:'workflow',rows:runs,policy:{keep:15,purge:0}});
+        await archive.locator('input[type=search]').fill('run-id');
+        await archive.locator('li button').click();
+        const restore=await last('settings-archive');
+        assert.deepEqual([restore.kind,restore.action,restore.groupId,restore.id],['workflow','restore','workflow','run-id']);
+        await answer({scope,kind:'workflow',rows:[],policy:{keep:15,purge:0}});
+        await archive.locator('[data-kind=bot]').click();
+        await answer({scope,kind:'bot',rows:[],policy:{keep:30,purge:50}});
+        assert.ok(await archive.locator('#archive-purge').isChecked());
+        checks.push(`${language}/${theme}/${width}: navigation, scopes, saves, reset, search, account, providers, expiry, archive policy, restore, layout`);
       }
     }
   }

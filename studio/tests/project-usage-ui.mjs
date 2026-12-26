@@ -57,7 +57,7 @@ try {
       const unusedQuickInput = { createQuickPick() { throw new Error('Project details do not invoke Launchpad search.'); } };
       const projects = ['Aggregate', 'Other'].map(name => ({ name, kind: 'folder', uri: `file:///${name}`, path: `/${name}`, distribution: 'source',
         projectId: name, projectType: 'bot', version: '1.2.3', entries: [{ entryId: 'agent', type: 'bot', name: 'Agent', primary: true }] }));
-      const assistant = { name: 'Project Assistant', kind: 'folder', uri: 'file:///Assistant', path: '/Assistant', distribution: 'release', builtin: true,
+      const assistant = { name: 'steamharness assistant', kind: 'folder', uri: 'file:///Assistant', path: '/Assistant', distribution: 'release', builtin: true,
         projectId: 'a3aca697-b086-459b-84e4-d357ad2d9fb2', entries: [{ entryId: 'main', type: 'bot', name: 'Assistant', primary: true },
           { entryId: 'studio-control', type: 'workflow', name: 'Studio Control' }] };
       const requests = window.requests = [], cancelled = window.cancelled = [], clipboard = window.clipboard = [];
@@ -138,7 +138,7 @@ try {
               if (event.source !== frame.contentWindow) return;
               const message = event.data;
               const post = value => frame.contentWindow.postMessage(value, '*');
-              if (message.type === 'init') post({ type: 'init', kind, status: 'ready', name: 'Project Assistant' });
+              if (message.type === 'init') post({ type: 'init', kind, status: 'ready', name: 'steamharness assistant' });
               if (message.type === 'ready') {
                 if (window.deferManagement) { window.releaseManagement = () => modal.ready(); } else { modal.ready(); }
               }
@@ -181,7 +181,7 @@ try {
           if (command !== 'studio.internalDesktopBotCredentialAction' || !id) throw Error('Desktop manager invoked an unexpected command');
           if (input.action === 'open') {
             const pair = await crypto.subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1,0,1]), hash: 'SHA-256' }, true, ['wrapKey','unwrapKey']);
-            return { name: 'Project Assistant', outlet: window.desktopOutlet, publicKey: await crypto.subtle.exportKey('jwk', pair.publicKey) };
+            return { name: 'steamharness assistant', outlet: window.desktopOutlet, publicKey: await crypto.subtle.exportKey('jwk', pair.publicKey) };
           }
           if (input.action === 'prepare') return { status: 'ready' };
           if (input.action === 'delete') desktopRows.splice(desktopRows.findIndex(slot => slot.name === input.name && slot.kind === input.kind), 1);
@@ -319,7 +319,7 @@ try {
     await page.evaluate(() => window.showCredentialFixture());
     const credentialTitle = zh ? '凭据管理' : 'Credential management';
     const details = page.locator('.lp-project-details:visible');
-    await details.getByRole('heading', { name: 'Project Assistant' }).waitFor();
+    await details.getByRole('heading', { name: 'steamharness assistant' }).waitFor();
     const management = details.getByRole('region', { name: zh ? 'Bot 管理' : 'Bot management', exact: true });
     const credentialButton = management.getByRole('button', { name: credentialTitle, exact: true });
     assert.equal(await page.evaluate(() => window.credentialRequests.length), 0);
@@ -394,7 +394,7 @@ try {
     await page.keyboard.press('Escape');
     await credentialDialog.waitFor({ state: 'detached' });
     assert.equal(await credentialButton.evaluate(button => button === document.activeElement), true);
-    assert.equal(await details.getByRole('heading', { name: 'Project Assistant' }).isVisible(), true);
+    assert.equal(await details.getByRole('heading', { name: 'steamharness assistant' }).isVisible(), true);
 
     const settingsButton = management.getByRole('button', { name: zh ? '变量与绑定' : 'Variables and bindings', exact: true });
     await page.evaluate(() => { window.deferManagement = true; });

@@ -76,7 +76,7 @@ test('an installed extension symlink uses monorepo dependencies with tools scope
     { entryId: 'main', name: 'Assistant', type: 'bot', root: '.', entry: 'index.ts' },
     { entryId: 'studio-control', name: 'Studio Control', type: 'workflow', root: 'studio-control', entry: 'index.ts' },
   ]  };
-  await writeProjectFixture(path.join(template, 'package.json'), JSON.stringify({ ...manifest, testInspectionError: 'Workflow "Project Assistant" script validation failed.' }));
+  await writeProjectFixture(path.join(template, 'package.json'), JSON.stringify({ ...manifest, testInspectionError: 'Workflow "steamharness assistant" script validation failed.' }));
   await writeFile(path.join(template, 'index.ts'), 'export const executor = steamharness.defineExecutor({});');
   const controlTemplate = path.join(template, 'studio-control');
   await mkdir(controlTemplate,{recursive:true});
@@ -117,7 +117,7 @@ test('an installed extension symlink uses monorepo dependencies with tools scope
   const assistant = inspection.projects[0];
   assert.notEqual(assistant.folderPath, path.join(apps, failedApp), 'Retry must prepare the updated template after a failed inspection.');
   assert.equal(JSON.parse(await readFile(path.join(apps, failedApp, 'package.json'), 'utf8')).testInspectionError,
-    'Workflow "Project Assistant" script validation failed.', 'Existing cached applications remain immutable.');
+    'Workflow "steamharness assistant" script validation failed.', 'Existing cached applications remain immutable.');
   assert.equal(assistant.id, 'a3aca697-b086-459b-84e4-d357ad2d9fb2');
   assert.equal(assistant.assistant.standalone, true);
   assert.equal(assistant.assistant.workdir, workdir);

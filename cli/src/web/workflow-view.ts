@@ -34,11 +34,12 @@ export function createRunView(options: {
   const snapshot = () => {
     const state = actions.state({ id: selected });
     if (pinned && !state.run) throw new Error('Run no longer exists.');
-    const own = state.occupiedId === selected;
+    const own = !!selected && state.occupiedIds.includes(selected);
     return options.publicState({ ...state, type: 'state', project, serverInstanceId: options.serverInstanceId,
       stateRevision: ++revision, authenticationRevision: options.revision(), runtimeStorage: { ready: true },
       ...(pinned && { runs: [], drafts: {}, history: { total: 0, hasMore: false }, running: own, runningCount: Number(own),
-        occupiedId: own ? selected : undefined, occupiedRun: own ? state.run : undefined }) });
+        occupiedId: own ? selected : undefined, occupiedRun: own ? state.run : undefined,
+        occupiedIds: own ? [selected] : [], occupiedRuns: own ? [state.run] : [] }) });
   };
   return {
     async request(message) {
@@ -49,13 +50,15 @@ export function createRunView(options: {
         if (pinned && (!['ready','workflow-output-page','workflow-stop','workflow-resume','upload'].includes(message.type)
           || message.type === 'workflow-resume' && message.id !== selected
           || ['workflow-output-page','upload'].includes(message.type) && message.runId !== selected
-          || message.type === 'workflow-stop' && controller.occupied?.id !== selected)) throw new Error('Workflow view target changed.');
+          || message.type === 'workflow-stop' && (!selected || !controller.isOccupied(selected)
+            || message.id !== undefined && message.id !== selected))) throw new Error('Workflow view target changed.');
         if (message.type === 'workflow-select') {
           if (message.id && !controller.runs.some(run => run.id === message.id)) throw new Error('Run no longer exists.');
           selected = message.id;
           return [snapshot()];
         }
-        const replies = await actions.handle(message);
+        // An unqualified native stop means stop-all; a pinned view owns only its selected run.
+        const replies = await actions.handle(pinned && message.type === 'workflow-stop' ? {...message,id:selected} : message);
         check();
         if (message.type === 'workflow-run' || message.type === 'workflow-rerun') selected = controller.workspace.selectedId;
         if (message.type === 'workflow-output-page') return options.publicState(replies);

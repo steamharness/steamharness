@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { buildStudioNode as build } from '../scripts/node-extension-build.mjs';
 import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -10,10 +10,13 @@ import { runInNewContext } from 'node:vm';
 const require = createRequire(import.meta.url);
 const compiled = await build({ entryPoints: ['extensions/studio-workstation/src/workflow-runtime-node.ts'],
   bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
+let directory;
+after(async () => {
+  if (directory) await rm(directory, { recursive: true, force: true });
+});
 
 test('runtime changes isolate new services and recovery keeps the original runtime snapshot', async t => {
-  const directory = await realpath(await mkdtemp(path.join(tmpdir(), 'Studio 会话 Node-')));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  directory = await realpath(await mkdtemp(path.join(tmpdir(), 'Studio 会话 Node-')));
   const nodes = [];
   for (const name of ['bundled', 'local']) {
     const bin = path.join(directory, name); await mkdir(bin);

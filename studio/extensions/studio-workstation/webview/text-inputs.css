@@ -1,0 +1,9 @@
+/* The webview host also supplies an outline for focused fields. Keep the field's own border. */
+:root :is(input:read-write, textarea, [contenteditable="true"], [contenteditable="plaintext-only"]):focus {
+  outline: none;
+  caret-color: currentColor;
+}
+
+:root :is(input:read-write, textarea):focus::placeholder {
+  color: var(--vscode-input-foreground, currentColor);
+}

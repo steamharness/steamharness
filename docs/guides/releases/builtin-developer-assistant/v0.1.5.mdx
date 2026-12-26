@@ -1,9 +1,9 @@
 ---
-title: "开发者小助手 v0.1.5"
-description: "开发者小助手 v0.1.5 的更新说明。"
+title: "steamharness 助手 v0.1.5"
+description: "steamharness 助手 v0.1.5 的更新说明。"
 ---
 
-# 开发者小助手 v0.1.5
+# steamharness 助手 v0.1.5
 
 2026-09-01 · Tag `builtin-developer-assistant/v0.1.5` · 内置项目更新
 
@@ -12,7 +12,7 @@ description: "开发者小助手 v0.1.5 的更新说明。"
 
 #### 新特性
 
-- **Desktop Control 标准 MCP**：小助手固定挂载该 MCP，直接操作主题、语言、更新、项目与 KV。 {/* note: entry-1 */}
+- **Desktop Control 标准 MCP**：steamharness 助手固定挂载该 MCP，直接操作主题、语言、更新、项目与 KV。 {/* note: entry-1 */}
 - **OpenAI Responses 适配**：复用 OpenCode 的多轮文本、图片、模型校验与流式输出，结果写入 `opencode-answer`。 {/* note: entry-2 */}
 - **OpenCode Permission 快捷参数**：快捷参数可在 `read-only`、`workspace` 与默认 `auto` 之间切换。 {/* note: entry-3 */}
 
@@ -20,7 +20,7 @@ description: "开发者小助手 v0.1.5 的更新说明。"
 
 - Generator 停止生成全局 KV、`.workflow` 存储作用域与 Kanban `dataSources`，改用当前项目、会话与关联项目 API。 {/* note: entry-4 */}
   迁移：已有项目的 `context.kv`、`persistentValue` 与 `dataSources` 调用改写为当前项目、会话或 `projectInfo.relatedProjects` API。
-- 小助手工作区清单只接受 schema v2 与通用关联资源类型，不再兼容旧版清单和缺少清单的旧 Desktop。 {/* note: entry-5 */}
+- steamharness 助手工作区清单只接受 schema v2 与通用关联资源类型，不再兼容旧版清单和缺少清单的旧 Desktop。 {/* note: entry-5 */}
   迁移：旧版项目关联清单先转为 schema v2，宿主升级到声明 `minDesktopVersion` 的 Desktop。
 
 #### 新增

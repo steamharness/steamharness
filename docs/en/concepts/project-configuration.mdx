@@ -56,7 +56,7 @@ Removing a declaration or visiting another source version retains saved values, 
 
 ### Revision conflicts and storage
 
-Writes check `revision` and commit atomically. Changes from another window or the assistant update committed state. Unsaved drafts keep their original version and content, with a conflict message. Refresh and discard the draft before editing again. Failed requests do not partially write data.
+Writes check `revision` and commit atomically. Changes from another window or steamharness assistant update committed state. Unsaved drafts keep their original version and content, with a conflict message. Refresh and discard the draft before editing again. Failed requests do not partially write data.
 
 Studio, standalone CLI and CLI Web share user-level configuration storage, strictly isolated by `projectId + entryId`. Installations of the same entry share profiles; different entries never overwrite each other. Server also separates accounts. Execution pins a snapshot; edits apply on the next execution and recovery retains the original snapshot. Register the configuration file relative to the entry code root.
 
@@ -103,7 +103,7 @@ To allow only system AI, explicitly declare the model field in the project's sou
 }
 ```
 
-Omitting the option or setting it to `true` keeps both sources available. With `false`, Studio, CLI Web, and the Console hide the source selector and third-party form. Direct saves, imports and assistant CRUD reject third-party entries; imported definitions cannot relax the project's declaration. Existing third-party entries remain available for inspection, full backups, deletion or replacement with system AI, but are excluded from runtime options. The first available system entry becomes the default.
+Omitting the option or setting it to `true` keeps both sources available. With `false`, Studio, CLI Web, and the Console hide the source selector and third-party form. Direct saves, imports and steamharness assistant CRUD reject third-party entries; imported definitions cannot relax the project's declaration. Existing third-party entries remain available for inspection, full backups, deletion or replacement with system AI, but are excluded from runtime options. The first available system entry becomes the default.
 
 Core also rejects explicit URLs, API keys and injected model collections; remove custom direct-endpoint branches from the project. The rule freezes with the execution snapshot, including waiting-run recovery. Publishing the model field includes the rule without automatically including personal values. This is a source declaration, so someone holding a source copy can still edit the code.
 
@@ -113,11 +113,11 @@ Publication drafts, previews and downloaded templates all honor the source restr
 
 Every entry has a unique `id`, `name`, `model` and `source`. System entries use `source: "system"` and `credentialId`; third-party entries use `source: "third-party"`, `apiKind`, `baseUrl` and `apiKey`. The `model` input parameter stores the list entry ID, which the runtime maps to the actual model ID. System execution verifies that the current account still has that subscription and model and never falls back to another subscription. Third-party execution calls its configured endpoint without requiring system AI sign-in.
 
-Lists belong to named profiles and freeze with execution snapshots. Saving another profile preserves the execution selection; the next turn or run reads the selected profile. Model lists share import/export, revision checks, permissions and assistant CRUD with other configuration fields. Automatically added fields publish their structure without values by default, so keys are not automatically included in templates. Complete backups still contain keys and must be kept private.
+Lists belong to named profiles and freeze with execution snapshots. Saving another profile preserves the execution selection; the next turn or run reads the selected profile. Model lists share import/export, revision checks, permissions and steamharness assistant CRUD with other configuration fields. Automatically added fields publish their structure without values by default, so keys are not automatically included in templates. Complete backups still contain keys and must be kept private.
 
 ### Switch models in a conversation
 
-Bot and Studio Assistant support switching models within the same conversation. Editing, deleting or replacing configured models preserves completed replies and the model names recorded for those turns. Subsequent messages use the currently selected available model and retain conversation context. If the new model fails to start, that send operation returns the error while completed replies remain visible.
+Bot and steamharness assistant support switching models within the same conversation. Editing, deleting or replacing configured models preserves completed replies and the model names recorded for those turns. Subsequent messages use the currently selected available model and retain conversation context. If the new model fails to start, that send operation returns the error while completed replies remain visible.
 
 ## Subagent model selection
 
@@ -147,7 +147,7 @@ Explicit snapshots are also persisted by `runId`: resuming without `configuratio
 
 Business configuration does not load `.env`, use `.env.example`, or fall back to process variables. Existing project env and old Kanban profiles are not migrated. Enter values again in the panel. Server deployment, CI and Studio transport variables remain host managed.
 
-## CLI and assistant tools
+## CLI and steamharness assistant tools
 
 Use the same local storage without a UI through JSON input/output:
 
@@ -196,7 +196,7 @@ The publication editors in the Console, Studio, and CLI Web group profiles and t
 
 ### JSON path permissions
 
-Object paths use JSON Pointer: encode `/` as `~1` and `~` as `~0`. Children inherit parent rules, with more specific rules taking precedence. Excluding an entire field excludes all its descendants. Arrays are indivisible. The panel offers property controls and raw JSON editing; the service checks actual changes at every path. Parent replacement, clearing, imports and assistant operations cannot bypass locks. Invalid batches are rejected atomically with `CONFIGURATION_FORBIDDEN` (HTTP 403). Required locked fields need a published value.
+Object paths use JSON Pointer: encode `/` as `~1` and `~` as `~0`. Children inherit parent rules, with more specific rules taking precedence. Excluding an entire field excludes all its descendants. Arrays are indivisible. The panel offers property controls and raw JSON editing; the service checks actual changes at every path. Parent replacement, clearing, imports and steamharness assistant operations cannot bypass locks. Invalid batches are rejected atomically with `CONFIGURATION_FORBIDDEN` (HTTP 403). Required locked fields need a published value.
 
 When an excluded JSON parent explicitly publishes a child, that child retains its inherited value inclusion and editing rules. Filtering the parent does not remove the child's lock.
 
@@ -214,7 +214,7 @@ Publication copies referenced attachments into immutable version files and exclu
 
 When source changes to an unverified template, configuration reads and writes require downloading that version online first. Personal values stay intact, and running tasks can resume their original snapshots. Attachment uploads use the current verified version's permissions, independently of permission changes in the latest version.
 
-### API and assistant access
+### API and steamharness assistant access
 
 - `GET /api/projects/:id/configurations` returns personal profiles, `fieldCapabilities` and lock reasons; authors also receive `publication` and the current `sourceHash`.
   For v2 projects, non-managers default to the latest published template even when they may read source drafts. Unpublished role-controlled configurations require publishing a template first.

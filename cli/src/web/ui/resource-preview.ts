@@ -2,7 +2,8 @@ import { t } from '../localization';
 import './style.css';
 import './resource-preview.css';
 import { acquireProjectHost } from './host';
-import { iconButton, markdownHtml, updateIcon } from './ui';
+import { iconButton, markdownFor, updateIcon } from './ui';
+import { setDocumentMarkdown } from './markdown-links';
 import type { ResourcePreviewData } from '../resource-preview';
 import type { ResourceCardReference } from '../resource-cards';
 import { createKanbanMethodSession, KANBAN_PREVIEW_READY_MESSAGE, KANBAN_BRIDGE_REQUEST_MESSAGE, KANBAN_BRIDGE_RESPONSE_MESSAGE,
@@ -96,7 +97,12 @@ function render(next: ResourcePreviewData): void {
     return;
   }
   const value = next.content as any;
-  if (next.format === 'markdown') { const article = document.createElement('article'); article.className = 'markdown'; article.innerHTML = markdownHtml(typeof value === 'string' ? value : value.markdown); content.append(article); }
+  if (next.format === 'markdown') {
+    const article = document.createElement('article'); article.className = 'markdown message-content';
+    setDocumentMarkdown(article, markdownFor(article, typeof value === 'string' ? value : value.markdown), next.markdownImages ?? [],
+      url => host.postMessage({ type: 'open-url', url }));
+    content.append(article);
+  }
   else { const pre = document.createElement('pre'); pre.textContent = typeof value === 'string' ? value : JSON.stringify(value, null, 2); content.append(pre); }
 }
 async function load(): Promise<void> {

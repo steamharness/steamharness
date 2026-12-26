@@ -13,21 +13,23 @@ export class ConversationState {
   private readonly agents = new WeakMap<NonNullable<ConversationSession['agent']>, NonNullable<ConversationSession['agent']>>();
   private readonly reports = new WeakMap<Report, { report: Report; nodes: Map<unknown, Record<string, unknown>> }>();
 
-  sessions(sessions: ConversationSession[]): ConversationSession[] {
-    return sessions.map(session => {
-      let input: ConversationMessage['input'];
-      const messages = session.messages.map(message => {
-        const view = this.message(message);
-        if (message.role === 'user') input = message.input;
-        // Histories can also arrive through cross-window refresh. Recover old
-        // selection IDs from that turn's saved options, without changing storage.
-        else if (input && (!message.model || message.model === input.params.model)) {
-          view.model = conversationModelName(input) ?? message.model;
-        }
-        return view;
-      });
-      return { ...session, ...(session.agentParameters && { agentParameters: { ...session.agentParameters, folderBotProfile: undefined } }), agent: this.agent(session.agent), messages };
+  sessions<T = ConversationSession>(sessions: ConversationSession[], project?: (session: ConversationSession, build: () => ConversationSession) => T): T[] {
+    return sessions.map(session => project ? project(session, () => this.session(session)) : this.session(session) as unknown as T);
+  }
+
+  session(session: ConversationSession): ConversationSession {
+    let input: ConversationMessage['input'];
+    const messages = session.messages.map(message => {
+      const view = this.message(message);
+      if (message.role === 'user') input = message.input;
+      // Histories can also arrive through cross-window refresh. Recover old
+      // selection IDs from that turn's saved options, without changing storage.
+      else if (input && (!message.model || message.model === input.params.model)) {
+        view.model = conversationModelName(input) ?? message.model;
+      }
+      return view;
     });
+    return { ...session, ...(session.agentParameters && { agentParameters: { ...session.agentParameters, folderBotProfile: undefined } }), agent: this.agent(session.agent), messages };
   }
 
   private agent(agent: ConversationSession['agent']): ConversationSession['agent'] {

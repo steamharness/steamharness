@@ -8,7 +8,8 @@ import { HarnessError } from "../workflow/errors";
 import type { AgentModelAttributes } from "./types";
 import { toAgentModelAttributes } from "../provider/llm/model-attributes";
 export { toAgentModelAttributes } from "../provider/llm/model-attributes";
-import { type ConfigurationValues } from "@steamharness/project-configuration";
+import { offersPersistentReasoning, supportsPersistentReasoning, type ConfigurationValues } from "@steamharness/project-configuration";
+import { getUserSettings } from "../user-settings";
 import { agentConfiguredModels } from "./model-settings";
 
 /**
@@ -241,7 +242,16 @@ export function createAgentProjectParamResolver(options: { modelSource?: "user-s
     const configured = agentConfiguredModels(context.config, options.modelSource);
     const models = configured.models.filter(model => !configured.systemOnly || model.source === "system");
     const selected = models.find(model => model.id === context.paramValues?.model) ?? models[0];
+    // A project-only reference has no display catalogue. Its live credential
+    // still decides whether the requested mode can be dispatched.
+    const persistent = selected && (configured.fromUser
+      ? offersPersistentReasoning(selected, getUserSettings().agent.modelAttributes?.[selected.id])
+      : supportsPersistentReasoning(selected.source === "system" ? "openai-responses" : selected.apiKind, selected.model));
     return { params: {
+      effort: {
+        options: { persistent: { visible: !!persistent } },
+        ...(!persistent && context.paramValues?.effort === "persistent" && { value: "high" }),
+      },
       // Kept as a hidden wire parameter for existing inline Agent declarations.
       provider: { value: null, visible: false, disabled: true, resolvedOptions: [] },
       model: {

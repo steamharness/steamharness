@@ -44,7 +44,7 @@ import {
   createAgentPlanApprovalRequest,
   createAgentStreamRetryText,
   parseAgentMode,
-  readAgentPlanDecision,
+  checkedPlanDecision,
   readRuntimeLocaleSafe,
 } from "./plan";
 import { createAgentRuntime, resolveAgentWorkdir, type AgentRuntimeInternalOptions } from "./runtime";
@@ -277,10 +277,15 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
     let credentialTool: AgentTool | undefined;
     let credentialUseTool: AgentTool | undefined;
     try {
-      runInput = await resolvePlanResume(context, system.input) ?? system.input;
-      // A revision can itself pause for a question. Keep its submission ID and
-      // only resume answers that belong to that revision, never an earlier one.
-      if (!runInput.planResume?.approved) runInput = await resolveAskResume(context, runInput) ?? runInput;
+      runInput = system.input;
+      // Reattaching a Build owner may reuse a Plan run ID and all its old answers.
+      if (input.hostInput === undefined && parseAgentMode(input.agent ?? this.options.mode) === 'plan') {
+        runInput = await resolvePlanResume(context, runInput) ?? runInput;
+        // Revisions can pause for questions of their own.
+        if (!runInput.planResume?.approved) runInput = await resolveAskResume(context, runInput) ?? runInput;
+      }
+      // Only pass the effective mode back to project hooks, never resolved model credentials.
+      bot?.setRunMode?.(parseAgentMode(runInput.agent ?? this.options.mode));
       const permissionPolicy = resolveAgentPermissionPolicySetting(runInput.permissionPolicy ?? this.options.permissionPolicy);
       if (input.hostInput === undefined && agentToolApprovalsAreAutomatic(permissionPolicy)) context = autoApproveEnabledTools(context);
       botFiles = bot ? resolveBotFiles(context) : undefined;
@@ -485,7 +490,7 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
           case "session": {
             const lifecycle = botNodeLifecycle(this);
             if (lifecycle && (runInput.agent ?? this.options.mode) !== "plan" && context.conversation.conversationId && agentSessionLease(context.conversation.conversationId)) {
-              try { await lifecycle.completed(event.snapshot, input, context); }
+              try { await lifecycle.completed(event.snapshot, { ...input, agent: mode, planResume: runInput.planResume }, context); }
               catch (error) {
                 yield* createAgentNoticeChunks({ id: `bot-completion-${event.snapshot.revision}`, title: readRuntimeLocaleSafe() === "zh-CN" ? "Bot 完成通知" : "Bot completion notification",
                   content: error instanceof Error ? error.message : String(error) });
@@ -795,7 +800,7 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
       ...runtimeOptions,
       modelResolved: true,
       // Restarting a parked turn requires the original question and its identity.
-      askUser: context.conversation?.enabled ? request => requestAgentAskAnswers(context, request, input.planResume?.requestId) : undefined,
+      askUser: durable && context.userInput ? request => requestAgentAskAnswers(context, request, input.planResume?.requestId) : undefined,
     });
   }
 }
@@ -938,7 +943,7 @@ async function requestAgentPlanApproval(
   const request = createAgentPlanApprovalRequest({ requestId: options.requestId, plan: options.plan });
   const resolved = await userInput.getResolvedInput(options.requestId, request);
   if (resolved !== undefined) {
-    return readAgentPlanDecision(resolved);
+    return checkedPlanDecision(resolved, options.requestId);
   }
 
   // Persisted before the pause, so the run that resumes still has the plan.
@@ -981,7 +986,7 @@ async function resolvePlanResume(
     return undefined;
   }
 
-  const decision = readAgentPlanDecision(resolved);
+  const decision = checkedPlanDecision(resolved, pending.requestId);
   return {
     ...input,
     requestId: `${input.requestId}:plan:${decision.requestId}`,

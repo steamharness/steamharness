@@ -22,6 +22,8 @@ import { parseConfigurationDefinition, type ProjectConfigurationDefinition } fro
 import { readProjectCardMetadata } from "@steamharness/project-card-metadata";
 import { projectRuntimeDirectory, projectRuntimePackages, projectRuntimeSpec } from "../project-runtime-packages";
 import { readBundledProjectRuntime } from "@steamharness/runtime-compatibility/node";
+import { requireStudioRuntime } from "../studio-runtime";
+import { readInstalledProjectCoreVersion } from "../local";
 
 export interface ProjectReleaseResult { directory: string; archive: string; buildId: string; entries: string[]; cached: boolean }
 export interface ReleaseOptions { signal?: AbortSignal; progress?: (message: string) => void }
@@ -38,13 +40,13 @@ async function sourceFiles(root: string, prefix = ""): Promise<string[]> {
   }
   return files.sort();
 }
-async function fingerprint(root: string): Promise<string> {
+async function fingerprint(root: string, studio: boolean): Promise<string> {
   const hash = createHash("sha256");
   hash.update("steamharness.release:1:compiler:2\n");
   hash.update(await readFile(fileURLToPath(import.meta.url)));
   hash.update(await readFile(createRequire(import.meta.url).resolve("esbuild/package.json")));
-  hash.update(packageVersion(root, "steamharness"));
-  hash.update(await readFile(new URL(resolveModule("steamharness", pathToFileURL(path.join(root, "package.json")).href))));
+  hash.update(studio ? readInstalledProjectCoreVersion() : packageVersion(root, "steamharness"));
+  hash.update(await readFile(new URL(resolveModule("steamharness", studio ? import.meta.url : pathToFileURL(path.join(root, "package.json")).href))));
   for (const file of await sourceFiles(root)) {
     const content = createHash("sha256");
     for await (const chunk of createReadStream(path.join(root, file))) content.update(chunk);
@@ -179,7 +181,8 @@ export async function buildProjectRelease(directory: string, options: ReleaseOpt
     const defaultEntry = config.defaultEntry ?? declaration.defaultEntry;
     if (!selected.some(entry => entry.entryId === defaultEntry)) throw new Error("The release must include its defaultEntry.");
     const pkg = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
-    const inputHash = await fingerprint(root);
+    const studio = requireStudioRuntime(pkg);
+    const inputHash = await fingerprint(root, studio);
     const archive = path.join(root, PROJECT_RELEASE_BASE_DIRECTORY, `${String(pkg.name ?? declaration.name).replace(/[^a-zA-Z0-9_-]/g, "-")}-${declaration.version}.tgz`);
     let previous: ProjectReleaseManifest | undefined;
     try { previous = readProjectReleaseSync(output); } catch { /* An invalid output is rebuilt, never distributed. */ }
@@ -195,14 +198,14 @@ export async function buildProjectRelease(directory: string, options: ReleaseOpt
     const sourceManifest = await readProjectDocument(root);
     const { release: _release, entries: _entries, defaultEntry: _default, builtinRelease: _builtin, ...identity } = sourceManifest;
     await writeJson(stage, "steamharness.json", { ...identity, defaultEntry, entries: selected.map(entry => ({ entryId: entry.entryId, root: `entries/${entry.entryId}` })) });
-    const externals = config.externals ?? [];
+    const externals = (config.externals ?? []).filter(name => !studio || !projectRuntimePackages.some(runtime => runtime.name === name));
     const devDependencies: Record<string, string> = {};
-    for (const { name, file } of projectRuntimePackages) {
+    for (const { name, file } of studio ? [] : projectRuntimePackages) {
       devDependencies[name] = bundledRuntime ? projectRuntimeSpec(file) : packageVersion(root, name);
       if (bundledRuntime) await copyAsset(root, stage, `${projectRuntimeDirectory}/${file}`);
     }
     const dependencies = Object.fromEntries(externals.map(name => [name, devDependencies[name] ?? packageVersion(root, name)]));
-    await writeJson(stage, "package.json", { name: pkg.name ?? "steamharness-project", version: declaration.version, type: "module", private: true, ...(pkg.engines ? { engines: pkg.engines } : {}), devDependencies, ...(externals.length ? { dependencies } : {}) });
+    await writeJson(stage, "package.json", { name: pkg.name ?? "steamharness-project", version: declaration.version, type: "module", private: true, ...(pkg.engines ? { engines: pkg.engines } : {}), ...(studio ? { steamharnessRuntimeSource: "studio" } : { devDependencies }), ...(externals.length ? { dependencies } : {}) });
     const entries: ProjectReleaseManifest["entries"] = [];
     for (const entry of selected) {
       options.signal?.throwIfAborted(); options.progress?.(i18n.language.startsWith("zh") ? `正在编译发行入口：${entry.entryId}` : `Compiling release entry: ${entry.entryId}`);
@@ -258,7 +261,7 @@ export async function buildProjectRelease(directory: string, options: ReleaseOpt
       entries.push({ entryId, root: targetRoot, entry: targetEntry, structure: `${targetRoot}/structure.json`, ...(configuration ? { configuration: "configuration.json" } : {}), ...(override.profiles ? { profiles: override.profiles } : {}) });
     }
     for (const file of await selectedAssets(root, config.files ?? [], selected.some(entry => entry.type === "bot"))) await copyAsset(root, stage, file);
-    if (await fingerprint(root) !== inputHash) throw new Error("Project inputs changed during release generation. Save the project and retry.");
+    if (await fingerprint(root, studio) !== inputHash) throw new Error("Project inputs changed during release generation. Save the project and retry.");
     options.signal?.throwIfAborted();
     const buildId = releaseHash(inputHash + JSON.stringify(entries));
     sealProjectRelease(stage, { kind: "steamharness.project.release", version: 1, projectId: declaration.projectId, projectVersion: declaration.version, inputHash, buildId, entries });

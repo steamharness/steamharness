@@ -1,0 +1,32 @@
+---
+title: "Studio v0.1.19"
+---
+
+# Studio v0.1.19
+
+#### 新特性
+
+- 新增 **HTML 预览**，从 CLI Web Markdown 的本地 `.html` 或 `.htm` 链接打开时默认进入 Studio 的 HTML 预览，也可从资源管理器右键菜单或编辑器标题栏打开预览，并切换到查看源码或刷新，单个文件上限 10 MB，页面在沙箱 iframe 中运行。 {/* note: studio-html-preview */}
+- 项目库改为响应式卡片和列表布局，列表显示完整路径，新增更新筛选和数量提示，并在项目行与详情中显示可安装的 Store 更新版本，可单独或批量更新。 {/* note: studio-project-library-updates */}
+- 侧栏新增 Downloads 入口，集中显示安装、更新、打包和源码操作的字节进度，支持取消、重试、确认安装和打开，完成记录按账号隔离并可清除已完成项。 {/* note: studio-downloads */}
+- Bot 对话可在首条消息前选择工作目录，桌面宿主也能导入普通文件夹，工作台会显示目录名称和路径，可从侧栏、标题栏或对话打开，并记住每个项目上次使用的工作目录。 {/* note: studio-bot-working-folders */}
+- 工作台的 Bot 对话和文件夹可在右侧工具区打开文件预览、Trace 和助手工具实例，也可从标题栏和侧栏直接打开工作目录。 {/* note: studio-workbench-right-tools */}
+- Bot 的 Effort 菜单会为支持的模型显示 Persistent（24 小时），模型设置中可查看并配置持续推理能力，系统模型需要服务端明确开启，接口不支持托管 `clock` 工具时会给出说明。 {/* note: studio-persistent-reasoning */}
+- 设置页的项目授权改为可按名称、路径或权限搜索的对话框，按项目名称和目录分组，显示始终允许与本次会话的数量，并可逐项撤销。 {/* note: studio-project-access-dialog */}
+- 新建项目对话框改进了名称和目录校验：输入项目名称时即时提示前导点、尾随点、路径分隔符、保留名称和 120 字符上限限制，显示创建路径预览，避免未操作时提前报错，并在后端校验时按错误码定位到名称或目录字段，支持输入法选词与按 Enter 提交。 {/* note: studio-new-project-dialog-validation */}
+- 新建项目模板新增「本地开发服务工作流」示例，内置无需额外依赖的本地 Web 开发服务，支持配置端口、自定义命令和工作目录，运行时持续显示日志并可在停止后释放端口。 {/* note: studio-workflow-dev-server-template */}
+
+#### 变更
+
+- **Vortex Core（涡心）品牌标志已更新**，Studio 在 macOS、Windows 和 Linux 的应用图标、托盘图标、浏览器图标，以及开始页、设置页、文档站、Server 登录与邮件、Store 和官网统一改用新的「涡心」六叶标志，macOS 菜单栏使用对应的单色轮廓。 {/* note: studio-vortex-core-brand */}
+- Windows 更新会先在后台下载，重启时由安装程序显示进度并接管安装，文件替换成功后才会重新打开 Studio 并保留当前会话，安装程序不可用或准备失败时保持工作区打开。 {/* note: studio-windows-update-restart */}
+- 安装包随附 [Core v0.2.23](/guides/releases/core/v0.2.23/) 和 [CLI v0.2.23](/guides/releases/cli/v0.2.23/)。 {/* note: studio-bundled-runtime-0-2-23 */}
+
+#### 修复
+
+- 工作台侧栏切换历史时不再让项目行跳动、误选文字或丢失焦点，正在运行的对话保持挂载，最近对话改为单行显示，项目行去掉多余类型标签，“新建任务”和“导入”固定在滚动区域上方。 {/* note: studio-workbench-sidebar-fixes */}
+- 移除工作台项目时会保留确认步骤，只有项目仍在运行时才再次询问，已停止的项目不再重复提示。 {/* note: studio-workbench-remove-confirm */}
+- 对话卡片的悬停信息会显示开始时间、结束时间（或更新时间）和运行时长，运行中的对话会实时更新时长。 {/* note: studio-workbench-hover-timing */}
+- Store 项目更新安装期间，工作台会让目标会话保持过渡状态并保护其他运行中的对话，取消或失败后恢复到原会话，不会误切到其他项目。 {/* note: studio-store-install-transition */}
+- Studio 工作台与 CLI Web 共用的历史行会显示正在运行的 Bot 和 Workflow 状态标记。 {/* note: studio-shared-history-indicators */}
+- 修复切换账号或项目时，下载和安装操作误用上一个选择、进度字节不准确或完成记录清理到其他账号的问题，传输操作会绑定到发起时的项目和账号。 {/* note: studio-transfer-account-scope */}

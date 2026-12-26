@@ -516,6 +516,7 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
       this.downloadProgress = message; this.operations.fire(); this.publish();
     };
     const scope = transferId && this.account.getAccountScopeKey?.();
+    const owner = this.account.workspace?.()?.owner ?? null;
     const controller = new AbortController();
     const send = async (stage: NonNullable<ProjectTransferProgress['stage']> | 'complete' | 'failed' | 'cancelled', reason?: string) => {
       if (!scope || !transferId || !current()) return false;
@@ -553,8 +554,14 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
       if (!result || !current()) return;
       const { root, message } = result, label = t('Open Project');
       if (inLibrary && scope && transferId) {
-        const ready = () => {
-          this.sharedDownloads.set(transferId, { scope, open: () => openProjectFolder(vscode.Uri.file(root.directory), current) });
+        const uri = vscode.Uri.file(root.directory);
+        const openInWorkbench = (reveal: boolean) => vscode.commands.executeCommand<boolean>('studio.internalAddToWorkbench', owner, uri.toString(), reveal).then(Boolean, () => false);
+        const ready = async () => {
+          await openInWorkbench(false);
+          if (!current()) return false;
+          this.sharedDownloads.set(transferId, { scope, open: async () => {
+            if (current() && !await openInWorkbench(true)) await openProjectFolder(uri, current);
+          } });
           return send('complete');
         };
         if (result.recorded) await ready();

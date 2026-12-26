@@ -16,7 +16,7 @@ const helper = await readFile(path.join(root, 'upstream/vscode/src/vs/workbench/
 
 function fixture() {
   const listeners = new Map(), messages = [];
-  const code = ts.transpileModule(helper.replace(/^import .*;\n/gm, '').replace('export class StudioWebviewDrop', 'class StudioWebviewDrop') + '\nglobalThis.Drop = StudioWebviewDrop;', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const code = ts.transpileModule(helper.replace(/^import .*;\r?\n/gm, '').replace('export class StudioWebviewDrop', 'class StudioWebviewDrop') + '\nglobalThis.Drop = StudioWebviewDrop;', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   class Disposable {
     items = []; _register(item) { this.items.push(item); return item; }
     dispose() { for (const item of this.items) item.dispose(); }
@@ -86,13 +86,13 @@ test('the integrated drag bridge patch reverses and reapplies against the pinned
     await mkdir(path.dirname(path.join(directory, filename)), { recursive: true });
     await writeFile(path.join(directory, filename), original[index]);
   }
-  for (const filename of [localBridgePatch, patch]) {
-    execFileSync('git', ['apply', '--reverse', '--check', filename], { cwd: directory });
-    execFileSync('git', ['apply', '--reverse', filename], { cwd: directory });
-  }
-  for (const filename of [patch, localBridgePatch]) {
-    execFileSync('git', ['apply', '--check', filename], { cwd: directory });
-    execFileSync('git', ['apply', filename], { cwd: directory });
-  }
+  const apply = async (filename, ...flags) => {
+    const input = (await readFile(filename, 'utf8')).replace(/\r\n/g, '\n');
+    for (const check of [['--check'], []]) {
+      execFileSync('git', ['-c', 'core.autocrlf=false', 'apply', ...flags, ...check, '-'], { cwd: directory, input });
+    }
+  };
+  for (const filename of [localBridgePatch, patch]) await apply(filename, '--reverse');
+  for (const filename of [patch, localBridgePatch]) await apply(filename);
   assert.deepEqual(await Promise.all(files.map(filename => readFile(path.join(directory, filename)))), original);
 });

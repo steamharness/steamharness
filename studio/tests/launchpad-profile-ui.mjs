@@ -51,9 +51,9 @@ async function checkRecentToolbar({ page, panel, names, t, openWindow, screensho
   const creator = await openWindow(create, '/create-group');
   const openGroup = popupFrame(creator).getByRole('button', { name: 'Open new group' });
   await page.evaluate(() => window.imError = 'offline'); await openGroup.click();
-  const warning = page.locator('.native-message'); await warning.getByText(/offline/).waitFor();
+  const warning = page.locator('.lp-dialog'); await warning.getByText(/offline/).waitFor();
   assert.equal(creator.isClosed(), false, 'a failed chat open keeps the creation window available');
-  await warning.getByRole('button').click(); await page.evaluate(() => window.imError = '');
+  await warning.locator('.lp-primary').click(); await page.evaluate(() => window.imError = '');
   const closed = creator.waitForEvent('close');
   await (await openWindow(openGroup, 'group_created')).close(); await closed;
 }
@@ -180,7 +180,7 @@ export async function checkProfileSections({ page, profile, frame, t, screenshot
     return popup;
   }
   await checkRecentToolbar({ page, panel, names, t, openWindow, screenshot });
-  await friends.click(); assert.equal(await profile.getByRole('tablist').getAttribute('aria-orientation'), 'vertical');
+  await friends.click(); assert.equal(await profile.getByRole('tablist').getAttribute('aria-orientation'), 'horizontal');
   await checkPeopleToolbar();
   await (await openWindow(addFriend, '/add-contact')).close();
   await statusText(t('Loading…', '正在加载…')).waitFor(); assert.equal(await empty.isVisible(), false);
@@ -217,7 +217,7 @@ export async function checkProfileSections({ page, profile, frame, t, screenshot
     await search.fill(keyword); await noMatch.waitFor(); assert.deepEqual(await names(), []);
   }
   const reads = await readCount();
-  await friends.focus(); await page.keyboard.press('ArrowDown'); await panel.getByText('Saved message').waitFor();
+  await friends.focus(); await page.keyboard.press('ArrowRight'); await panel.getByText('Saved message').waitFor();
   await page.keyboard.press('End'); assert.equal(await notices.getAttribute('aria-selected'), 'true');
   await friends.click(); assert.equal(await search.inputValue(), 'Former friend'); await noMatch.waitFor();
   assert.equal(await readCount(), reads, 'switching between cached sections does not re-fetch or reset the search');
@@ -228,7 +228,7 @@ export async function checkProfileSections({ page, profile, frame, t, screenshot
   const info = page.getByRole('dialog', { name: t('Friend info', '好友资料') });
   await info.getByText('Alice', { exact: true }).waitFor(); await page.keyboard.press('Escape');
   await remove();
-  await button(page.locator('.native-message'), 'Cancel', '取消').click(); assert.deepEqual(await actions(), []);
+  await button(page.locator('.lp-dialog'), 'Cancel', '取消').click(); assert.deepEqual(await actions(), []);
   await notices.click();
   const dana = rows.filter({ hasText: 'Dana' }).locator('.lp-avatar');
   await dana.locator('img').evaluate(img => img.decode());
@@ -278,7 +278,7 @@ export async function checkProfileSections({ page, profile, frame, t, screenshot
   await page.keyboard.press('ArrowLeft'); assert.equal(await friends.getAttribute('aria-selected'), 'true');
   await friendRow.click({trial:true}); await friends.click(); assert.equal(await friends.evaluate(el => getComputedStyle(el).outlineStyle), 'none');
   await screenshot('profile-friends-narrow'); await page.setViewportSize({ width:1120, height:680 });
-  await remove(); await button(page.locator('.native-message'), 'Remove friend', '移除好友').click(); await alice.waitFor({state:'detached'});
+  await remove(); await button(page.locator('.lp-dialog'), 'Remove friend', '移除好友').click(); await alice.waitFor({state:'detached'});
   await search.fill('Alice'); await noMatch.waitFor();
   // A response authorised for A must not paint after switching to B, even when A's fetch finishes last.
   await page.evaluate(() => { window.socialGate = new Promise(resolve => window.resumeSocial = resolve); });

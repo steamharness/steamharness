@@ -4,12 +4,27 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { create } from "tar";
 import { afterEach, expect, it } from "vitest";
-import { BUNDLED_PROJECT_RUNTIME_FILES } from "../index";
+import { BUNDLED_PROJECT_RUNTIME_FILES, projectUsesStudioRuntime } from "../index";
 import { readBundledProjectRuntime, readProjectRuntimeDependencies } from "../node";
 
 const [core, cli] = BUNDLED_PROJECT_RUNTIME_FILES;
 const manifest = { devDependencies: { steamharness: `file:./${core}`, "@steamharness/cli": `file:./${cli}` } };
 const roots: string[] = [];
+it("follows only an explicit Studio runtime and reads the active host version each time", async () => {
+  expect(projectUsesStudioRuntime({})).toBe(false);
+  const pkg = { steamharnessRuntimeSource: "studio" };
+  expect(() => projectUsesStudioRuntime({ ...pkg, ...manifest })).toThrow(/cannot also declare/);
+  expect(() => projectUsesStudioRuntime({ ...pkg, dependencies: { steamharness: "1.0.0" } })).toThrow();
+  const root = await mkdtemp(path.join(tmpdir(), "studio-runtime-"));
+  roots.push(root);
+  await writeFile(path.join(root, "package.json"), JSON.stringify(pkg));
+  for (const installed of ["0.2.4", "0.2.5"]) {
+    expect(await readProjectRuntimeDependencies(root, undefined, async () => installed)).toEqual([
+      { name: "steamharness", source: "studio", installed },
+      { name: "@steamharness/cli", source: "studio", installed },
+    ]);
+  }
+});
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 
 async function fixture() {

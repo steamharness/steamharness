@@ -1,4 +1,5 @@
 import { t } from '../localization';
+import { persistentRejection } from '@steamharness/project-configuration';
 
 export interface ModelNotice { summary: string; hint: string; attempts?: number; projectAccess?: 'cancelled' | 'denied' }
 
@@ -26,6 +27,13 @@ export function modelNotice(raw: string): ModelNotice | undefined {
   }
   const codes = [error?.code, error?.type, error?.reason].filter((v): v is string => typeof v === 'string').map(v => v.toUpperCase());
   const has = (...values: string[]) => values.some(value => codes.includes(value));
+  const persistent = api ? persistentRejection(status, error) : undefined;
+  if (persistent === 'PERSISTENT_CLOCK_UNSUPPORTED') {
+    return notice(t('Persistent reasoning unavailable'), t('This endpoint rejected the hosted clock tool. Choose a fixed effort such as Max, or select a compatible endpoint.'));
+  }
+  if (persistent || text.startsWith('Persistent reasoning requires GPT-6.3 Astra on an OpenAI Responses endpoint')) {
+    return notice(t('Persistent reasoning unavailable'), t('Choose a fixed effort or switch to an OpenAI Responses endpoint that supports Persistent.'));
+  }
   if (status === 403 && has('STUDIO_PROJECT_ACCESS_CANCELLED')) return { ...notice(t('Model authorization cancelled'), t('Send the message again and allow model access when prompted.')), projectAccess:'cancelled' };
   if (status === 403 && has('STUDIO_PROJECT_ACCESS_DENIED')) return { ...notice(t('Project access denied'), t('Review model access in project permissions before retrying.')), projectAccess:'denied' };
   if (has('STUDIO_PROJECT_ACCESS_STORAGE')) return notice(t('Cannot read project permissions'), t('Check that Studio can access its data folder.'));

@@ -169,6 +169,14 @@ export class FolderBots {
     }, confirm) === confirm;
   }
 
+  private assistantDirectories(): VscodeUri[] {
+    const { context, vscode } = this.host;
+    if (!context?.extensionUri) return [];
+    // Use the packaged declaration without starting or preparing a Bot runtime.
+    const assistant = vscode.Uri.joinPath(context.extensionUri, 'dist', 'developer-assistant');
+    return [vscode.Uri.joinPath(assistant, 'project'), assistant];
+  }
+
   private async templateIcon(...directories: VscodeUri[]) {
     const { projects, vscode } = this.host;
     for (const directory of directories) {
@@ -181,11 +189,10 @@ export class FolderBots {
   }
 
   private async create(uri: unknown) {
-    const directory = await localDirectory(uri), { vscode, projects, context } = this.host;
+    const directory = await localDirectory(uri), { vscode, projects } = this.host;
     if (!directory || !projects.localAssistantDirectory || !vscode.window.showQuickPick) return;
-    // Read the packaged declaration, not the assistant's prepared runtime copy.
-    const assistant = context.extensionUri && vscode.Uri.joinPath(context.extensionUri, 'dist', 'developer-assistant');
-    const assistantIcon = assistant ? this.templateIcon(vscode.Uri.joinPath(assistant, 'project'), assistant) : this.templateIcon();
+    const directories = this.assistantDirectories();
+    const assistantIcon = this.templateIcon(...directories);
     // Once history is account-scoped, native/browser history can still contain the previous account's projects.
     const history = this.host.account?.workspace?.() ? [] : await vscode.commands.executeCommand<string[]>('studio.internalSidebarHistory');
     void this.store;
@@ -202,7 +209,7 @@ export class FolderBots {
       for (const template of batch) if (template) candidates.set(template.source.directory, template);
     }
     const templates: BotTemplate[] = [
-      { label: this.t('项目小助手', 'Project Assistant'), detail: localPath(assistant?.toString()),
+      { label: this.t('steamharness 助手', 'steamharness assistant'), detail: localPath(directories.at(-1)?.toString()),
         iconPath: await assistantIcon, source: { kind: 'assistant' } }, ...candidates.values(),
     ];
     const nameCounts = new Map<string, number>();
@@ -290,7 +297,7 @@ export class FolderBots {
     if (await window.showWarningMessage(`${this.t('导入 Bot 模板', 'Import Bot template')}: ${template.name}`, { modal: true,
       detail: folderBotProfileSummary(template.profile, (zh, en) => this.t(zh, en)) }, confirm) !== confirm) return;
     const sourceMode = await window.showQuickPick([{ label: this.t('本地 Bot 项目', 'Local Bot project'), kind: 'project' },
-      { label: this.t('项目小助手', 'Project Assistant'), kind: 'assistant' }], { title: this.t('选择源 Bot', 'Choose the source Bot') });
+      { label: this.t('steamharness 助手', 'steamharness assistant'), kind: 'assistant' }], { title: this.t('选择源 Bot', 'Choose the source Bot') });
     if (!sourceMode) return;
     let source: FolderBotSource = { kind: 'assistant' };
     if (sourceMode.kind === 'project') {
@@ -380,7 +387,8 @@ export class FolderBots {
     const [rows, workspaces] = await Promise.all([this.store.list(), this.store.workspaceIds()]);
     const active = new Set(rows.map(row => row.id));
     const parents = await this.parentUris(rows, recent);
-    const projects = await Promise.all(rows.map(async row => ({ ...await this.workspaceDetails(row),
+    const assistant = rows.some(row => row.source.kind === 'assistant') ? this.assistantIdentity() : undefined;
+    const projects = await Promise.all(rows.map(async row => ({ ...await this.workspaceDetails(row, assistant),
       parentUri: parents.get(row.directory) ?? this.uri(row.directory),
       missing: await canonicalDirectory(row.directory).catch(() => undefined) !== row.directory,
     })));
@@ -392,10 +400,19 @@ export class FolderBots {
     return { projects, hiddenUris: [...hiddenUris] };
   }
 
-  private async workspaceDetails(row: FolderBot): Promise<FolderBotWorkspace> {
+  private async workspaceDetails(row: FolderBot, assistant?: Promise<Pick<FolderBotWorkspace, 'avatarUrl' | 'artwork'>>): Promise<FolderBotWorkspace> {
     return { uri: this.uri(this.store.workspace(row.id)), kind: 'workspace', managed: true, projectType: 'bot',
       name: row.name, path: row.directory, description: this.t('文件夹 Bot 分身', 'Folder Bot'),
-      ...(row.source.kind === 'project' && { projectId: row.source.projectId, ...await this.libraryIdentity(this.uri(row.source.directory)) }) };
+      ...(row.source.kind === 'project' ? { projectId: row.source.projectId, ...await this.libraryIdentity(this.uri(row.source.directory)) }
+        : await (assistant ?? this.assistantIdentity())) };
+  }
+
+  private async assistantIdentity() {
+    for (const directory of this.assistantDirectories()) {
+      const identity = await this.libraryIdentity(directory.toString());
+      if (identity.avatarUrl) return identity;
+    }
+    return {};
   }
 
   private async libraryIdentity(uri: string) {

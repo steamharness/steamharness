@@ -4,7 +4,39 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Controller } from '../web/workflow-controller';
 import { EntryWorkflows } from '../web/entry-workflows';
+import { createRunView } from '../web/workflow-view';
 import type { Project, Runtime } from '../web/workflow-types';
+
+it('scopes concurrent runs to the binding and never stops siblings from a pinned view', async () => {
+  const project = {entryId:'jobs',defaultEntrypoint:'work',fields:[],entrypoints:[{id:'work',fields:[]}]} as unknown as Project;
+  const blockers = new Map<string,()=>void>();
+  const runtime = {
+    async run({runId}:{runId:string}) {
+      await new Promise<void>(resolve=>blockers.set(runId,resolve));
+      return {status:'aborted',nodes:[]};
+    },
+    cancel(id:string) { blockers.get(id)?.(); },
+  } as unknown as Runtime;
+  const controller = new Controller(project,runtime,{}, {save:async()=>{},changed(){},log(){}});
+  const client = new EntryWorkflows(controller,project,runtime);
+  const call = (binding:string,action:string,fields:object={}) => client.invoke({entryId:'jobs',action,...fields},
+    'caller',false,undefined,{conversationId:'same'},['caller'],binding);
+  const start = async (binding:string,requestId:string) =>
+    (await call(binding,'start',{entrypointId:'work',params:{},requestId}) as {id:string}).id;
+  try {
+    const first=await start('one','first'), second=await start('one','second'), other=await start('two','first');
+    expect(await call('one','list')).toMatchObject({activeRunId:second,activeRunIds:[second,first],total:2});
+    expect(await call('two','list')).toMatchObject({activeRunId:other,activeRunIds:[other],total:1});
+    const view=createRunView({project,controller,runtime,target:{entryId:'jobs',mode:'run',viewId:'view',runId:first},
+      assets:'',language:'en',current:()=>true,revision:()=>1,changed(){},publicState:value=>value,serverInstanceId:'server'});
+    expect(await view.request({type:'ready'})).toMatchObject([{occupiedIds:[first],occupiedRuns:[{id:first}],runningCount:1}]);
+    await expect(view.request({type:'workflow-stop',id:other})).rejects.toThrow('target changed');
+    await view.request({type:'workflow-stop'});
+    expect(controller.occupiedIds).toEqual([other,second]);
+    await call('one','stop',{runId:second});
+    expect(controller.occupiedIds).toEqual([other]);
+  } finally { await controller.stop(); }
+});
 
 it('partitions durable receipts, list counts and every run operation by the source binding',async()=>{
   const project = {entryId:'job',fields:[],entrypoints:[{id:'work',fields:[]}]} as unknown as Project;

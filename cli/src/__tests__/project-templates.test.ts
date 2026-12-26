@@ -1,4 +1,6 @@
 import { offlineModel } from "./offline-model";
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -24,13 +26,41 @@ async function linkCore(directory: string) {
 }
 
 describe('project templates', () => {
+  it('inspects every Studio template offline and runs both source and release without a local SDK', async () => {
+    const parentDirectory = await parent();
+    const entry = fileURLToPath(new URL('../../dist/index.js', import.meta.url));
+    for (const template of await listProjectTemplates()) {
+      const { directory } = await createProjectFromTemplate({ templateId: template.id, name: template.id, parentDirectory, dependencyMode: 'studio' });
+      const run = async (cwd: string, ...args: string[]) => JSON.parse((await promisify(execFile)(process.execPath, [entry, ...args], {
+        cwd, env: { ...process.env, STEAMHARNESS_STUDIO_RUNTIME: '1', HOME: parentDirectory, USERPROFILE: parentDirectory }, timeout: 30_000,
+      })).stdout);
+      const check = async (root: string) => {
+        const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+        expect(pkg.steamharnessRuntimeSource).toBe('studio');
+        expect(pkg.devDependencies).toBeUndefined();
+        expect(pkg.scripts?.dev).toBeUndefined();
+        expect(await readdir(root)).not.toContain('node_modules');
+        expect(await readdir(root)).not.toContain('vendor');
+        const inspected = await run(root, 'web', '.', '--inspect', '--json', '--no-open');
+        expect(inspected.errors).toEqual([]);
+        expect(inspected.projects[0].projectType).toBe(template.projectType);
+      };
+      await check(directory);
+      if (template.id !== 'workflow-hello') continue;
+      expect((await run(directory, 'json', '.')).status).toBe('success');
+      const release = await run(directory, 'release', '.', '--json');
+      await check(release.directory);
+      expect((await run(release.directory, 'json', '.')).status).toBe('success');
+      expect(await readdir(directory)).not.toContain('node_modules');
+    }
+  }, 90_000);
   it('ships both Bot engines as starters alongside Workflow and Kanban templates', async () => {
     const templates = await listProjectTemplates();
     expect(templates.filter(template => template.kind === 'starter').map(template => template.id)).toEqual([
       'workflow-starter', 'bot-starter', 'bot-llm', 'kanban-starter',
     ]);
     expect(templates.filter(template => template.projectType === 'bot').map(template => template.id)).toEqual(['bot-starter', 'bot-llm']);
-    expect(templates.filter(template => template.kind === 'example').map(template => template.id)).toEqual(['workflow-hello']);
+    expect(templates.filter(template => template.kind === 'example').map(template => template.id)).toEqual(['workflow-hello', 'workflow-dev-server']);
     expect(templates.every(template => template.name.en && template.name['zh-CN'] && template.description.en && template.description['zh-CN'])).toBe(true);
   });
 
@@ -64,6 +94,7 @@ describe('project templates', () => {
       expect(JSON.stringify(manifest)).not.toMatch(/link:|file:|workspace:|\/Users\//);
       const card = manifest.projectCard;
       expect(card.icon).toBe(defaultProjectCardIcon(template.projectType));
+      expect(manifest.entries[0].projectCard).toEqual(card);
       expect(getProjectCardColorContrastRatio(card.iconColor, card.iconBackgroundColor)).toBeGreaterThanOrEqual(4.5);
       for (const filename of template.files) { expect((await readFile(path.join(created.directory, filename))).length).toBeGreaterThan(0); }
       await linkCore(created.directory);
@@ -78,6 +109,32 @@ describe('project templates', () => {
         expect(project.entries.find(entry => entry.entryId === project.defaultEntry)?.folderContext).toBe(folderContext);
         expect(project.aggregateProjectCard).toMatchObject(card);
         if (template.projectType === 'kanban') { continue; }
+        if (template.id === 'workflow-dev-server') {
+          let detectedUrl = '';
+          let settled: { status?: string; error?: unknown; logs?: string } | undefined;
+          const running = runtime.run({ project: { ...project, conversation: undefined }, conversationId: 'dev-server-demo', runId: 'dev-server-run',
+            entrypointId: project.defaultEntrypoint, args: ['--port', '0'] }, event => {
+            const chunk = event.type === 'node_chunk' ? event.chunk as { type?: string; delta?: unknown } | undefined : undefined;
+            if (chunk?.type === 'output_item_delta' && typeof chunk.delta === 'string') {
+              const match = chunk.delta.match(/http:\/\/localhost:\d+\//);
+              if (match && !detectedUrl) detectedUrl = match[0];
+            }
+          }).then(report => { settled = report; return report; }, error => { settled = { error: String(error) }; throw error; });
+          const deadline = Date.now() + 10_000;
+          while (!detectedUrl && !settled && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 40));
+          expect(detectedUrl, JSON.stringify(settled)).toMatch(/^http:\/\/localhost:\d+\/$/);
+          const ping = await fetch(`${detectedUrl}api/ping`).then(res => res.json()) as { ok: boolean };
+          expect(ping.ok).toBe(true);
+          runtime.cancel('dev-server-run');
+          await running.catch(() => undefined);
+          let closed = false;
+          for (let attempt = 0; attempt < 30; attempt++) {
+            try { await fetch(`${detectedUrl}api/ping`); await new Promise(resolve => setTimeout(resolve, 50)); }
+            catch { closed = true; break; }
+          }
+          expect(closed).toBe(true);
+          continue;
+        }
         const execute = (round: number) => runtime.run({ project: { ...project, conversation: undefined }, conversationId: 'persistent-chat', runId: `round-${round}`,
           entrypointId: project.defaultEntrypoint, args: template.projectType === 'bot' ? ['--message', 'Local reply'] : [] }, () => {});
         const first = await execute(1); expect(first.status).toBe('success');
@@ -96,7 +153,7 @@ describe('project templates', () => {
         }
       } finally { runtime.dispose(); }
     }
-    expect(ids.size).toBe(5);
+    expect(ids.size).toBe(6);
     } finally { await connection.close(); await model.close(); }
   }, 60_000);
 

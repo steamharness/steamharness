@@ -78,7 +78,7 @@ async function checkPairedBundleCache(browser, local, origin) {
 }
 
 async function checkLocalProfile(home, zh = false) {
-  await home.getByRole('tab', { name: zh ? '我的' : 'My Studio', exact: true }).click();
+  await home.getByRole('tab', { name: zh ? '协作' : 'Collaboration', exact: true }).click();
   const profile = home.locator('#lp-page-profile');
   await profile.getByText(zh ? '本机用户' : 'Local profile', { exact: true }).waitFor();
   await profile.getByRole('tab', { name: zh ? '通知' : 'Notifications', exact: true }).waitFor();
@@ -192,18 +192,18 @@ async function openProfile(page) {
   await home.getByRole('button', { name: 'Studio account', exact: true }).click();
   const profile = home.locator('#lp-page-profile');
   assert.deepEqual({
-    selected: await home.getByRole('tab', { name: 'My Studio', exact: true }).getAttribute('aria-selected'),
+    selected: await home.getByRole('tab', { name: 'Collaboration', exact: true }).getAttribute('aria-selected'),
     visible: await profile.isVisible(),
     settings: await page.locator('.studio-launchpad-settings').isVisible(),
     url: page.url(), tabs: page.context().pages().length,
-  }, { selected: 'true', visible: true, settings: false, url, tabs }, 'The account avatar should open My Studio in the current Launchpad.');
+  }, { selected: 'true', visible: true, settings: false, url, tabs }, 'The account avatar should open Collaboration in the current Launchpad.');
   return profile;
 }
 
 async function checkPlatformProfile(page, issuer) {
   const signIn = profile => profile.getByRole('button', { name: 'Sign in', exact: true });
   let profile = await openProfile(page);
-  console.log('[OK] Platform avatar switches to My Studio without opening Settings or a new tab');
+  console.log('[OK] Platform avatar switches to Collaboration without opening Settings or a new tab');
   const approval = await openTab(page, () => signIn(profile).click({ timeout: 60_000 }));
   await approval.getByRole('button', { name: 'Approve test sign-in' }).click();
   await profile.getByText('Fixture account', { exact: true }).waitFor();
@@ -808,7 +808,7 @@ regression: try {
         assert.ok(await home.evaluate(element => element.scrollWidth <= element.clientWidth));
         await launchpad.setViewportSize({ width: 1280, height: 900 });
       }
-      await home.getByRole('button', { name: zh ? '打开项目…' : 'Open project…' }).click();
+      await home.press('Control+o');
       await home.getByRole('button', { name: zh ? '打开工作区…' : 'Open workspace…' }).click();
       const picker = launchpad.locator('.quick-input-widget');
       const input = picker.locator('input').first();

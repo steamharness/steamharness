@@ -15,7 +15,9 @@ Studio can inject user permission snapshots and updates into CLI Web, using a ca
 
 Quick menus bound to user models show model choices first and keep **Add model** available while loading or running work. Choices that cannot currently change remain disabled. With no available models, the control shows **Configure model** with setup guidance and opens model settings directly; adding a model restores the selection list. A model parameter named `inherit` is an ordinary model ID, not a permission inheritance marker; reset the model parameter to follow the user default.
 
-Model and effort use separate Quick controls in the default Agent and assistant. Model choices group built-ins above custom models, with Add model fixed at the bottom. Custom project parameter groups remain supported.
+With GPT-6.3 Astra on an OpenAI Responses endpoint that supports the hosted `clock` tool, choose **Persistent** in **Effort** or pass `--effort persistent` on the command line. All tool calls in one task share a 24-hour deadline. After switching to an unsupported model, choose a fixed effort. See [Persistent reasoning](/en/core-api/agent/models#persistent).
+
+Model and effort use separate Quick controls in the default Agent and steamharness assistant. Model choices group built-ins above custom models, with Add model fixed at the bottom. Custom project parameter groups remain supported.
 
 CLI Web accepts host user model snapshots and updates. Bind a model parameter with `userSetting: { key: "agent.model", mode: "default" }` to open available choices before **Add model** opens Studio settings. Explicit choices become conversation overrides; resetting follows the user default. Entries may also use project model configuration APIs; standalone CLI does not persist Studio user models. Third-party keys are excluded from page state, ordinary history and exports, and durable sessions adopt changes after active work finishes. See [user settings](/en/core-api/user-settings#user-models-and-agents-without-connection-configuration).
 
@@ -41,7 +43,9 @@ Creating a branch only changes saved conversation records: it does not call AI, 
 
 If your Agent Bot supports `/plan`, turn on Plan mode and send your task. The Bot can pause to ask questions as it investigates. Submit your answers to continue planning. Even with **Auto approve** enabled, the Bot waits for you to approve the plan.
 
-The **Plan** card previews Markdown headings, lists and other formatting. Click the preview or the expand button to read the full plan. The toolbar also lets you copy the full Markdown or download it as `plan.md`.
+The Bot writes directly in the **Plan** card, with Markdown headings, lists and other formatting. The card follows the latest text as it arrives. Scroll up to review earlier steps.
+
+Once the plan is ready, click the preview or the expand button to read it in full. The toolbar also lets you copy the full Markdown or download it as `plan.md`.
 
 Choose what happens next at the bottom of the conversation:
 
@@ -85,7 +89,9 @@ Reopening unfinished business work does not rerun its batch automatically: expli
 
 With input queuing enabled, send consecutive messages without waiting for earlier delivery confirmations. New input after failure or Stop submits directly. Unconsumed background reports alone do not block an idle conversation. Older queued messages still wait for a successful user turn; background reports do not release them.
 
-Clicking **Send now** or × immediately removes that pending row. Failed actions restore the original message with a retry control. Withdrawing local pending input while a new conversation is being created prevents it from being sent when creation finishes.
+Queued messages appear above the composer. Open **…** at the end of a row and choose **Edit queued message**. When all messages are still in the local queue, drag the handle on the left to reorder them or choose **Move up** or **Move down** from the menu.
+
+Choose **Send now** to send a message or click the trash icon to withdraw it. The row disappears immediately. If the action fails, the original message returns with a retry button. A message withdrawn while a new conversation is being created stays withdrawn after creation finishes.
 
 Composer **Stop** cancels the current conversation's entire execution tree, including background batches and subagents, while excluding independent forks. Background work keeps Stop available. Unexpected execution worker crashes first recover the existing tree under the current host. Queued input stays paused during recovery and successful replies remain successful. After automatic recovery is exhausted or the host itself is forcibly closed, explicit input first clears the old tree and adopts updated configuration at an idle boundary; project recovery tools can then resume business batches. Use `cancel scope=foreground` in Tasks/Trace when only foreground work should stop.
 

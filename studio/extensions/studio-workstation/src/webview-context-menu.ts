@@ -9,6 +9,10 @@ const ownerBindings = new WeakMap<MenuOwner, () => void>();
 
 /** Native menus route back to the exact webview and the captured right-click target. */
 export function webviewContextMenu(context: vscode.ExtensionContext, owner: MenuOwner): string {
+  return `<meta name="studio-context-menu" content="${webviewContextMenuId(context, owner)}">`;
+}
+
+export function webviewContextMenuId(context: vscode.ExtensionContext, owner: MenuOwner): string {
   ownerBindings.get(owner)?.();
   let bindings = registries.get(context);
   if (!bindings) {
@@ -37,5 +41,5 @@ export function webviewContextMenu(context: vscode.ExtensionContext, owner: Menu
   const cleanup = (): void => { bindings!.delete(id); receive.dispose(); dispose.dispose(); ownerBindings.delete(owner); };
   const dispose = owner.onDidDispose(cleanup);
   ownerBindings.set(owner, cleanup);
-  return `<meta name="studio-context-menu" content="${id}">`;
+  return id;
 }

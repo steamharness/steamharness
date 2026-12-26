@@ -83,7 +83,7 @@ test('restored panels keep their project URI through delayed discovery and reser
 });
 
 test('deserialization without saved state still restores rather than creating another tool session', async t => {
-  const f = fixture(t), restored = f.panel('studio.tool.assistant', 'Assistant 2');
+  const f = fixture(t), restored = f.panel('studio.tool.assistant', 'steamharness assistant 2');
   await f.serializers.get(restored.viewType).deserializeWebviewPanel(restored, undefined);
   assert.equal(f.instances[0].restored, true);
   await f.manager.open('assistant'); assert.equal(f.instances[1].restored, false);

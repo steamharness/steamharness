@@ -4,15 +4,16 @@ import { createTempDirectory } from '@steamharness/project-manifest/filesystem';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
-import { register } from 'tsx/esm/api';
 import { resolve } from 'import-meta-resolve';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createWorkerTransport } from './worker-transport.mjs';
+import { registerStudioRuntime } from '../studio-runtime.ts';
 let ts;
 let assistantScopeDirectory;
 let agentHost;
 let runtimePersistence;
 let ownerDisconnected = false;
+let forceStopped = false;
 let shutdownTimer;
 let handleAgentControl;
 const pendingAgentControls = [];
@@ -85,7 +86,12 @@ const shutdown = (suspend = false) => {
   // Uncooperative project tools must not keep a dead owner's worker, sockets
   // or execution lease alive forever. Normal cleanup gets a bounded grace period.
   for (const waiting of [...pendingEntryCalls.values()]) waiting.finish(new Error('The entry caller disconnected.'));
-  shutdownTimer ??= setTimeout(() => process.exit(1), 5_000).unref();
+  const graceMs = suspend ? 5_000 : 1_500;
+  if (!suspend) {
+    forceStopped = true;
+    if (shutdownTimer) { clearTimeout(shutdownTimer); shutdownTimer = undefined; }
+  }
+  shutdownTimer ??= setTimeout(() => process.exit(1), graceMs).unref();
   if (suspend && agentHost) agentHost.suspend();
   else { agentHost?.close(); controller.abort(new Error(suspend ? 'Owner disconnected.' : 'Stopped.')); }
 };
@@ -112,7 +118,8 @@ process.on('message', message => {
     waiting?.finish(message.error ? Object.assign(new Error(message.error),{code:message.code}) : undefined, message.value);
     return;
   }
-  if (message?.type === 'shutdown') disconnectOwner();
+  if (message?.type === 'cancel') shutdown(false);
+  else if (message?.type === 'shutdown') disconnectOwner();
   else if (message?.type === 'agent-control') {
     if (handleAgentControl) dispatchAgentControl(message);
     else pendingAgentControls.push(message);
@@ -120,13 +127,14 @@ process.on('message', message => {
 });
 
 
-async function requiresSystemAi(directory) {
+async function requiresSystemAi(directory, coreUrl) {
   const skipped = new Set(['node_modules', 'vendor', 'dist', 'out', 'build', 'test', 'tests', '__tests__', 'fixtures']);
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     if (entry.name.startsWith('.') || skipped.has(entry.name.toLowerCase())) { continue; }
     const file = path.join(directory, entry.name);
-    if (entry.isDirectory()) { if (await requiresSystemAi(file)) { return true; } continue; }
+    if (entry.isDirectory()) { if (await requiresSystemAi(file, coreUrl)) { return true; } continue; }
     if (!entry.isFile() || !/\.[cm]?[jt]sx?$/.test(entry.name) || /(?:\.d|\.test|\.spec)\.[cm]?[jt]sx?$/.test(entry.name) || (await stat(file)).size > 1024 * 1024) { continue; }
+    ts ??= (await import(resolve('typescript', coreUrl))).default;
     const source = ts.createSourceFile(file, await readFile(file, 'utf8'), ts.ScriptTarget.Latest, true);
     let required = false;
     const visit = (node) => {
@@ -154,7 +162,8 @@ try {
   const runtimeProjectDir = path.resolve(request.runtimeProjectDir ?? projectDir);
   let coreUrl;
   // An assistant's executor is separate from the project that owns its runtime.
-  try { coreUrl = resolve('steamharness', pathToFileURL(path.join(runtimeProjectDir, 'package.json')).href); }
+  const coreBase = process.env.STEAMHARNESS_STUDIO_RUNTIME === '1' ? import.meta.url : pathToFileURL(path.join(runtimeProjectDir, 'package.json')).href;
+  try { coreUrl = resolve('steamharness', coreBase); }
   catch { throw new Error('Install steamharness in the project before starting steamharness web.'); }
   const harnessPath = fileURLToPath(coreUrl);
   let manifestDir = path.dirname(harnessPath);
@@ -169,9 +178,12 @@ try {
     manifestDir = parent;
   }
   if (!coreManifest) { throw new Error('Cannot identify the project steamharness version.'); }
-  ts = (await import(resolve('typescript', coreUrl))).default;
-  const tsconfig = path.join(projectDir, 'tsconfig.json');
-  register({ tsconfig: await stat(tsconfig).then(() => tsconfig, () => false) });
+  if (['inspect', 'run', 'resolve', 'skills'].includes(request.method) || import.meta.url.includes('/src/web/')) {
+    const { register } = await import('tsx/esm/api');
+    const tsconfig = path.join(projectDir, 'tsconfig.json');
+    register({ tsconfig: await stat(tsconfig).then(() => tsconfig, () => false) });
+    registerStudioRuntime();
+  }
   const {  inspectLocalProjectStructure, resolveLocalProjectParams, runLocalProjectWithReport, createKanbanArtifactEntryPath,
   createLocalProjectFileStore, createServerProjectFileStore, createProjectFileStore,
 } = await import(coreUrl);
@@ -237,7 +249,7 @@ try {
           kanban: structure.kanban ? { artifactDir: structure.kanban.artifactDir, entry: structure.kanban.entry } : undefined,
           projectInfo: readProjectInfo(registration),
           conversation: structure.conversation,
-          requiresLogin: await requiresSystemAi(path.resolve(folderPath, registration.root)),
+          requiresLogin: await requiresSystemAi(path.resolve(folderPath, registration.root), coreUrl),
         });
         }
       } catch (error) {
@@ -251,15 +263,25 @@ try {
     const dataDir = runtimeDataDirectory(request.storageDir, request.project, request.folderBot?.id);
     if (request.project.assistant) {
       const assistant = request.project.assistant;
-      const primary = assistant.roots.find(root => root.folderPath === assistant.workdir);
-      if (!primary) { throw new Error('Assistant working directory is not an opened workspace folder.'); }
+      const requestedWorkdir = typeof request.workdir === 'string' && path.isAbsolute(request.workdir) ? request.workdir : undefined;
+      const selectedWorkdir = requestedWorkdir ?? assistant.workdir;
+      const matchingRoot = assistant.roots.find(root => root.folderPath === selectedWorkdir);
+      if (!requestedWorkdir && !matchingRoot) { throw new Error('steamharness assistant working directory is not an opened workspace folder.'); }
       await mkdir(dataDir, { recursive: true });
       assistantScopeDirectory = await createTempDirectory(dataDir, 'scope-');
       const manifestPath = path.join(assistantScopeDirectory, 'workspace.json');
-      await writeFile(manifestPath, JSON.stringify({ schemaVersion: 2, primaryTarget: { kind: 'folder', folderId: primary.uri }, warnings: [],
-        roots: assistant.roots.map(root => ({ target: { kind: 'folder', folderId: root.uri }, name: root.name, rootPath: root.folderPath, role: root === primary ? 'primary' : 'linked', depth: root === primary ? 0 : 1 })) }));
+      const useAssistantRoots = !!matchingRoot && selectedWorkdir === assistant.workdir;
+      const manifest = useAssistantRoots
+        ? { schemaVersion: 2, primaryTarget: { kind: 'folder', folderId: matchingRoot.uri }, warnings: [],
+          roots: assistant.roots.map(root => ({ target: { kind: 'folder', folderId: root.uri }, name: root.name, rootPath: root.folderPath, role: root === matchingRoot ? 'primary' : 'linked', depth: root === matchingRoot ? 0 : 1 })) }
+        : (() => {
+          const target = { kind: 'folder', folderId: pathToFileURL(selectedWorkdir).href };
+          return { schemaVersion: 2, primaryTarget: target, warnings: [],
+            roots: [{ target, name: path.basename(selectedWorkdir) || selectedWorkdir, rootPath: selectedWorkdir, role: 'primary', depth: 0 }] };
+        })();
+      await writeFile(manifestPath, JSON.stringify(manifest));
       process.env.STEAMHARNESS_DEVELOPER_ASSISTANT_HOST = 'vscode';
-      process.env.STEAMHARNESS_DEVELOPER_ASSISTANT_WORKDIR = assistant.workdir;
+      process.env.STEAMHARNESS_DEVELOPER_ASSISTANT_WORKDIR = selectedWorkdir;
       process.env.STEAMHARNESS_DEVELOPER_ASSISTANT_WORKSPACE_MANIFEST = manifestPath;
     }
     const runtimeWorkspace = { kind: request.project.assistant ? 'assistant' : 'local', projectId: request.project.id, entryId: request.project.entryId,
@@ -278,12 +300,14 @@ try {
     if (runtimePersistence && request.method === 'run' && request.resumeAgent) {
       const deadline = Date.now() + 35_000;
       const acquire = async operation => {
+        let retryDelay = 25;
         while (true) {
           controller.signal.throwIfAborted();
           try { return await operation(); }
           catch (error) {
             if (error.code !== 'RUNTIME_STORAGE_OWNER_CONFLICT' || Date.now() >= deadline) throw error;
-            await wait(250, undefined, { signal: controller.signal });
+            await wait(retryDelay, undefined, { signal: controller.signal });
+            retryDelay = Math.min(retryDelay * 2, 250);
           }
         }
       };
@@ -344,13 +368,13 @@ try {
       let runFinished = false;
       let runFailure;
       if (request.project.conversation?.durable?.enabled || request.project.conversation?.recovery?.enabled) {
-        const agent = await import(resolve('steamharness/agent', pathToFileURL(path.join(runtimeProjectDir, 'package.json')).href));
+        const agent = await import(resolve('steamharness/agent', coreBase));
         controller.signal.throwIfAborted();
         agentHost = agent.createAgentSessionHost(request.conversationId, { resume: request.resumeAgent === true, interrupt: request.interruptAgent === true });
         if (ownerDisconnected) agentHost.suspend();
       }
       if (request.project.conversation?.durable?.enabled) {
-        const agent = await import(resolve('steamharness/agent', pathToFileURL(path.join(runtimeProjectDir, 'package.json')).href));
+        const agent = await import(resolve('steamharness/agent', coreBase));
         agentControl = async ({ command, scopeId, attachments }) => core.withProjectConfiguration(configuration, async () => {
           if (typeof scopeId !== 'string' || !command || typeof command.requestId !== 'string') throw new Error('Invalid agent command.');
           if(!['cancel','fork'].includes(command.type))await core.assertProjectConfigurationAccess(projectDir,configuration, request.project.entryId);
@@ -398,6 +422,7 @@ try {
         entryCall: request.entryCall,
         readOnly: request.readOnly === true,
         expectedBotEngine: request.project.conversation?.engine,
+        workdir: request.workdir,
         configuration,
         configurationRunId: request.configurationRunId,
         projectDir: request.project.folderPath,
@@ -543,10 +568,19 @@ try {
 } finally {
   // Startup failures still owe receipts to controls admitted during loading.
   // Flush those replies before closing IPC, so callers get the real failure.
-  while (activeAgentControls.size) await Promise.all([...activeAgentControls]);
+  if (activeAgentControls.size) {
+    const flush = (async () => { while (activeAgentControls.size) await Promise.all([...activeAgentControls]); })();
+    if (forceStopped) {
+      let timer;
+      await Promise.race([flush, new Promise(resolve => { timer = setTimeout(resolve, 300); timer.unref?.(); })]);
+      clearTimeout(timer);
+    } else {
+      await flush;
+    }
+  }
   agentHost?.close();
   await runtimePersistence?.close();
-  if (assistantScopeDirectory) { await rm(assistantScopeDirectory, { recursive: true, force: true }); }
+  if (assistantScopeDirectory) { await rm(assistantScopeDirectory, { recursive: true, force: true }).catch(() => undefined); }
   // Cleanup has joined the durable scheduler and released its storage owner.
   // A disconnected worker has no further jobs; an unfinished HTTP body must
   // not keep this orphan alive and prevent the next owner from taking over.

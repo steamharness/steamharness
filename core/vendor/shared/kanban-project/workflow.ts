@@ -41,7 +41,7 @@ export interface WorkflowRunHandle {
   dispose(): void;
 }
 export interface RunOperations {
-  list(options?: {offset?: number; limit?: number}): Promise<{runs: KanbanWorkflowRun[]; total: number; activeRunId?: string; nextOffset?: number}>;
+  list(options?: {offset?: number; limit?: number}): Promise<{runs: KanbanWorkflowRun[]; total: number; activeRunId?: string; activeRunIds?: string[]; nextOffset?: number}>;
   call(operation: string, params?: WorkflowParams, options?: { requestId?: string }): Promise<unknown>;
   start(operation: string, params?: WorkflowParams, options?: { requestId?: string; title?: string }): Promise<WorkflowRunHandle>;
   open(runId: string): Promise<WorkflowRunHandle>;

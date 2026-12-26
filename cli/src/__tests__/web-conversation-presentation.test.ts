@@ -186,6 +186,8 @@ it('scopes identical board previews to their owner and keeps embedded run links 
   const getCard = () => view.root.querySelector<HTMLElement>('.resource-card')!;
   const original = getCard();
   expect(original.dataset.requestId).toBeTruthy();
+  view.update({...first,status:'running'});
+  expect(getCard()).toBe(original);
   view.update(first);
   expect(getCard()).toBe(original);
   view.update({...first,id:'second'});

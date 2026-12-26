@@ -82,7 +82,7 @@ export class ProjectProcessManager {
     throw new Error(t('Could not connect to the local project manager. Reopen the project to try again.'));
   }
 
-  async launch(launch: ProcessLaunch, signal: AbortSignal) {
+  async launch(launch: ProcessLaunch, signal: AbortSignal, focused = false) {
     const events = new EventEmitter<{ error: [Error]; close: [number | null, NodeJS.Signals | null]; retired: [] }>();
     const stdout = new PassThrough(), stderr = new PassThrough();
     let exit: { code: number | null; signal: NodeJS.Signals | null } | undefined;
@@ -108,7 +108,7 @@ export class ProjectProcessManager {
       write(chunk, _encoding, callback) {
         try {
           const message = JSON.parse(String(chunk));
-          if (configure) { configure = false; send(socket, { type: 'attach', launch, configuration: message }); }
+          if (configure) { configure = false; send(socket, { type: 'attach', launch, configuration: message, focused }); }
           else if (message.type !== 'close') send(socket, { type: 'input', message });
           callback();
         } catch (error) { callback(error as Error); }
@@ -165,7 +165,7 @@ export class ProjectProcessManager {
     const connection = await this.connect(signal, value => { if (value.type === 'ok') { reply?.(value); done(); } }, start);
     if (!connection) return;
     const { socket, runtimeHold } = connection;
-    // An older manager may outlive the Studio window. Its broad hold would stop the Assistant.
+    // An older manager may outlive the Studio window. Its broad hold would stop the steamharness assistant.
     if ((frame.type === 'hold-runtime' && !runtimeHold) || (frame.type === 'hold-store' && !connection.storeHold)) {
       socket.end();
       throw new Error(t('An older Studio project manager is still running. Reopen Studio after it exits.'));

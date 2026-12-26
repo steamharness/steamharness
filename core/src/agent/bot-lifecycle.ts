@@ -1,10 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { NodeContext } from "../types/index";
-import type { AgentInput } from "./types";
+import type { AgentInput, AgentMode } from "./types";
 import type { AgentSessionSnapshot } from "./session-types";
 
 export interface BotNodeLifecycle {
   memoryDefaultEnabled: boolean;
+  setRunMode?(mode: AgentMode): void;
   prepare(input: AgentInput, context: NodeContext): Promise<AgentInput>;
   readPreparedInput?(requestId: string, context: NodeContext): Promise<AgentInput | undefined>;
   completed(snapshot: AgentSessionSnapshot, input: AgentInput, context: NodeContext): Promise<void>;

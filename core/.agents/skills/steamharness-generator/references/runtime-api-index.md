@@ -137,6 +137,7 @@
 - `steamharness.createOutputItemChunk(...)`
 - `steamharness.createOutputNode(...)`
 - `steamharness.createOutputPayload(...)`
+- `steamharness.createProcessNode(...)`
 - `steamharness.createQuestionClassifierNode(...)`
 - `steamharness.createSkillTools(...)`
 - `steamharness.createUserInputNode(...)`

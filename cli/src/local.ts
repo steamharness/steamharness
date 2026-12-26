@@ -29,6 +29,7 @@ import {
   type RepositoryMode,
 } from "@steamharness/runtime-compatibility";
 import { readBundledProjectRuntime } from "@steamharness/runtime-compatibility/node";
+import { requireStudioRuntime } from "./studio-runtime";
 import { prepareCliInvocation } from "./locale";
 import { CLI_VERSION } from "./version";
 import { formatOnlineHelp, parseOnlineOptions, resolveOnlineAccountKey, resolveOnlineConnections } from './online';
@@ -457,6 +458,9 @@ export async function assertLocalCliCoreCompatible(
 
   const projectDirectory = path.resolve(projectDir);
   const projectManifest = readJsonFile(path.join(projectDirectory, "package.json"), "Workflow package.json");
+  if (requireStudioRuntime(projectManifest)) {
+    return { cliRequiredCoreVersion, projectRequiredCoreVersion: hostCoreVersion };
+  }
   const bundled = (await readBundledProjectRuntime(projectDirectory, projectManifest, options.signal))?.version;
   if (bundled !== undefined) {
     if (bundled !== hostCoreVersion) {

@@ -219,6 +219,35 @@ describe('resource previews', () => {
     expect(result.data.content).toBe(content);
   });
 
+  it('resolves referenced Markdown images relative to the file and keeps access scoped to the preview', async () => {
+    const { previews, card, owner, board, logout } = await fixture();
+    const docs = path.join(board.folderPath, 'docs');
+    await mkdir(docs);
+    const image = path.join(board.folderPath, '图 A&B.png');
+    await writeFile(image, 'preview');
+    await writeFile(path.join(docs, 'notes.md'), [
+      '![plot][figure]', '', '[figure]: ../图%20A&amp;B.png?v=1', '',
+      '![outside](../../private.png)', '![http](https://example.org/logo.png)', '![absolute](/api/private.png)',
+      '![text](notes.md)', '`![inline](hidden.png)`', '', '```', '![code](hidden.png)', '```',
+    ].join('\n'));
+    const result = await previews.open(card('file', { source: 'local', projectId: board.id, filePath: 'docs/notes.md' }));
+    expect(result.data.markdownImages).toHaveLength(1);
+    const link = result.data.markdownImages![0];
+    expect(link.href).toBe('../图%20A&B.png?v=1');
+    const url = new URL(link.url, 'http://localhost');
+    expect(url.pathname).toMatch(new RegExp(`^/resource-assets/${result.id}/`));
+    expect((await previews.asset(url))?.content).toEqual(Buffer.from('preview'));
+    expect(await previews.asset(new URL('hidden.png', url))).toBeUndefined();
+    const other = path.join(owner.folderPath, 'outside.png');
+    await writeFile(other, 'private');
+    await rm(image); await symlink(other, image);
+    expect(await previews.asset(url)).toBeUndefined();
+    await rm(image); await writeFile(image, 'updated');
+    expect((await previews.asset(url))?.content).toEqual(Buffer.from('updated'));
+    logout();
+    expect(await previews.asset(url)).toBeUndefined();
+  });
+
   it('serves a large assistant workspace image as original bytes through a scoped asset URL', async () => {
     const { previews, card, owner, board } = await fixture();
     owner.assistant = { workdir: board.folderPath, roots: [{ uri: 'file:///map', folderPath: board.folderPath, name: 'Map' }] };

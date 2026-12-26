@@ -23,7 +23,7 @@ Click **Stop** to show stopping progress immediately in the reply and task plan.
 
 Connected pages send Stop directly. If disconnected, the page restores the connection before trying to stop. Failed requests show an error and can be retried.
 
-In the main Bot composer, type `@` to select **Skills**, **Files** or **Project entries**, or keep typing a name to search across them. Skills come from the current entry's configured directories. Files are searched from the project root, or Assistant's bound working directory. Git projects respect ignore rules; dependencies, build output, runtime data and `.env` configuration are excluded.
+In the main Bot composer, type `@` to select **Skills**, **Files** or **Project entries**, or keep typing a name to search across them. Skills come from the current entry's configured directories. Files are searched from the project root, or steamharness assistant's bound working directory. Git projects respect ignore rules; dependencies, build output, runtime data and `.env` configuration are excluded.
 
 Use ↑/↓ to select, Enter or Tab to insert, Esc to dismiss, and Shift+Enter for a new line. Inserted `@skill:…`, `@file:…` and `@entry:…` references are highlighted in the composer. File references display only the file name, with full paths on hover and automatic quoting for names containing spaces. Stored and sent messages retain full paths. References remain message text when restoring drafts, editing queued messages or resending.
 
@@ -55,7 +55,7 @@ When an Agent calls `sleep`, the activity row shows its expected end time. Expan
 
 When all subagents have ended and their queue is empty, an internal status input resumes the parent and can end sleep early. It creates no user bubble or pending input row, including after history replay. Normal assistant continuations remain visible. The notification does not independently unpause the user queue.
 
-In Studio, a file or folder reference in a reply or plan becomes a link once Studio verifies the path. Relative paths resolve from the current project or the Assistant's bound working directory. File references also support `file://` and line and column positions such as `src/main.ts:12:3` and `src/main.ts#L12C3`.
+In Studio, a file or folder reference in a reply or plan becomes a link once Studio verifies the path. Relative paths resolve from the current project or the steamharness assistant's bound working directory. File references also support `file://` and line and column positions such as `src/main.ts:12:3` and `src/main.ts#L12C3`.
 
 If Studio cannot find the file or folder, you can still copy the path as text. Standalone CLI Web displays local paths as text. Web links open in the browser.
 

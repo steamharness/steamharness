@@ -22,6 +22,20 @@ describe('custom tool resource cards', () => {
     content: { type: 'tool', tool, status, input: {}, output },
   });
 
+  it('only creates a file card for an explicit open, not a tool reading the same path', () => {
+    const filePath = 'src/example.js';
+    const metadata = { kind: 'agent-part', partType: 'tool' };
+    const read = { id: 'read', metadata, content: { tool: 'read', status: 'success', input: { filePath } } };
+    const open = { id: 'open', metadata,
+      content: { tool: 'workflow-desktop_open_dock_tool', status: 'success', input: { tool: 'files', filePath } } };
+    expect(conversationResourceCards([read], projectId, 'main', conversationId)).toEqual([]);
+    const text = JSON.stringify({ details: { resourceCard: { kind: 'file', target: { filePath } } } });
+    expect(conversationResourceCards([item('read', { content: [{ type: 'text', text }] })], projectId, 'main', conversationId)).toEqual([]);
+    expect(conversationResourceCards([open, read], projectId, 'main', conversationId)).toMatchObject([
+      { itemId: 'open', kind: 'file', target: { filePath } },
+    ]);
+  });
+
   it('extracts a map card from custom tool details with its stable card id', () => {
     const presentation = { action: 'upsert', cardId: 'map-2d', kind: 'project', title: 'Map',
       target: { source: 'local', projectId, entryId: 'map-2d' }, preview: true, pinned: true };

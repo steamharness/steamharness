@@ -20,8 +20,14 @@ export function projectParamEffectiveValue(field: Field, value?: ParamValue): Pa
   return field.userSetting && (field.userSetting.mode === 'fixed' || raw === '') ? field.userSettingValue ?? (field.userSetting.key === 'agent.model' ? '' : 'auto') : raw;
 }
 
+export function isEffortSelector(field: Field): boolean {
+  return field.name === 'effort' && field.flag === '--effort' && field.type === 'string' && field.control === 'select'
+    && !field.multiple && !!field.options?.some(option => option.value === 'high');
+}
+
 export function projectParamValue(field: Field, value: ParamValue = field.defaultValue ?? ''): ParamValue {
   if (field.userSetting && (field.userSetting.mode === 'fixed' || field.userSetting.key === 'agent.permissionPolicy' && value === 'inherit')) { return ''; }
+  if ((value === '' || value === 'off') && isEffortSelector(field)) return 'high';
   if (field.type === 'file' || field.control === 'audio' || !(field.multiple || field.control === 'checkboxes') || Array.isArray(value)) { return value; }
   if (!value.trim()) { return []; }
   try {

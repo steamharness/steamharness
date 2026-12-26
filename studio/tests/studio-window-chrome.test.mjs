@@ -12,6 +12,7 @@ function nativeTitlebarFixture({ isMacintosh = false, isWindows = false } = {}) 
   let zoom = 1;
   class BrowserTitlebarPart { layout() {} get hasStudioModeSwitcher() { return true; } get minimumHeight() { return 35; } }
   const common = { BrowserTitlebarPart, BrowserTitleService: class {}, isMacintosh, isWindows, SIDE_BAR_FOREGROUND: 'sideBar.foreground',
+    STUDIO_LAUNCHPAD_BAR_HEIGHT: 38, foreground: 'foreground',
     getWindow: () => ({}), getWindowId: () => 7, getZoomFactor: () => zoom, useWindowControlsOverlay: () => true,
     studioModeState: mode, studioWindowChrome: chrome };
   const service = () => () => {};
@@ -23,6 +24,27 @@ function nativeTitlebarFixture({ isMacintosh = false, isWindows = false } = {}) 
   native.nativeHostService = { updateWindowControls: options => updates.push(options) };
   return { native, mode, updates, setZoom: value => { zoom = value; } };
 }
+
+test('launchpad controls use a compact height and Windows shows the same surface through the overlay', () => {
+  for (const isWindows of [true, false]) {
+    const { native, updates, setZoom } = nativeTitlebarFixture({ isWindows, isMacintosh: !isWindows });
+    native.isStudioLaunchpad = true;
+    assert.equal(native.minimumHeight, 38);
+    for (const zoom of [1, 1.25, 1.5]) {
+      setZoom(zoom);
+      native.layout(1280, native.minimumHeight);
+      assert.equal(updates.at(-1).height, Math.round(38 * zoom));
+    }
+    if (isWindows) {
+      for (const color of ['#242424', '#ddddee']) {
+        native.getColor = key => key === 'foreground' ? color : undefined;
+        native.updateWindowControlStyles();
+        assert.equal(updates.at(-1).backgroundColor, '#00000000');
+        assert.equal(updates.at(-1).foregroundColor, color);
+      }
+    }
+  }
+});
 
 test('native macOS controls use the embedded header height at every zoom and restore the IDE height', () => {
   const { native, mode, updates, setZoom } = nativeTitlebarFixture({ isMacintosh: true });

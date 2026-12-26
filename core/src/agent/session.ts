@@ -2,6 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { copyJson, type JsonValue } from "@earendil-works/chord";
 import { Type, clampThinkingLevel, type AssistantMessage, type Models, type Usage } from "@earendil-works/pi-ai";
+import { AGENT_EFFORT_LEVELS } from "./types";
+import { durableThinkingLevel, supportsPersistentModel, unsupportedPersistent } from "./persistent-reasoning";
 import {
   AgentDoc, CompactionTask, GenerationTask, InboxDoc, LiveDoc, ProviderDoc, ToolTask, UsageDoc, configure, defineDoc, defineExtension, defineTask, hook,
   type Conversation, type ConversationId, type ConversationWatch, type EntryDraft, type EntryId, type EntryRecord,
@@ -11,7 +13,7 @@ import {
 import type { RunOutputItemInput } from "../node/output/index";
 import type { TokenUsageAggregate } from "../token-usage/index";
 import { estimateAgentContextOccupancy, readAgentContextUsage } from "./compaction";
-import { durableContextMessages } from "./durable-context";
+import { durableContextMessages, withStreamingMessage } from "./durable-context";
 import { botArtifactItem, BOT_ARTIFACT_TOOL } from "./bot-artifact";
 import { createAgentRetryChunks, formatAgentSearchSources } from "./output-items";
 import { createAgentStreamRetryText } from "./plan";
@@ -105,6 +107,8 @@ export class DurableAgentSession {
   private stopping = new AbortController();
   private pending = false;
   private dirty = false;
+  private timerDelay = 0;
+  private dirtyDelay = 50;
   private timer?: ReturnType<typeof setTimeout>;
   private notify?: () => void;
   private readonly planDoc;
@@ -113,12 +117,16 @@ export class DurableAgentSession {
   private readonly replays = new Map<string, "safe" | "never">();
   private readonly submissions = new Map<number, SubmissionRecord>();
   private readonly tables = new Map<number, { entries: Map<number, EntryRecord>; tasks: Map<number, TaskRecord<JsonValue, JsonValue, JsonValue>> }>();
+  private readonly contextCache = new Map<number, { signature: string; baseMessages: readonly import("@earendil-works/pi-agent-core").AgentMessage[]; baseTokens: number }>();
+  private readonly settledTurns = new Map<string, AgentSessionTurn>();
+  private readonly terminalTaskProgress = new Map<string, { completed: number; total: number; phase?: string } | null>();
+  private lastRootContextVersion?: string;
   private unsubscribe?: () => void;
   private unsubscribeRegistry?: () => void;
   tools: ToolRegistration[] = [];
 
   constructor(private readonly harness: Harness, private readonly root: Conversation, private readonly options: AgentSessionOptions,
-    private readonly publish: (snapshot: AgentSessionSnapshot) => Promise<void>, private readonly report: (error: unknown) => void,
+    private readonly publish: (snapshot: AgentSessionSnapshot, rootContextVersion?: string) => Promise<void>, private readonly report: (error: unknown) => void,
     private readonly models: Models, private readonly storage: Storage, private readonly registry: RegistryReader,
     private readonly resources: (loaded: readonly string[]) => AgentSessionResources,
     private readonly contextWindow: (provider: string, model: string) => number | undefined = (provider, model) => models.getModel(provider, model)?.contextWindow,
@@ -141,7 +149,7 @@ export class DurableAgentSession {
         || !validConcurrency(definition.maxConcurrency)
         || !validWorkRetry(definition.retry) || definition.requireProgress !== undefined && typeof definition.requireProgress !== "boolean"
         || !this.options.subagents?.model && definition.model && !this.allowedChildModel(definition.model)
-        || definition.effort && !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(definition.effort)) {
+        || definition.effort && !AGENT_EFFORT_LEVELS.some(level => level === definition.effort)) {
         throw new Error(`Invalid agent role definition: ${definition.id}`);
       }
     }
@@ -385,9 +393,13 @@ export class DurableAgentSession {
               child ??= await tx.createConversation({ ownership: { kind: "task", taskId: task.id } });
               const childModel = model ?? parentAgent.model!;
               const registered = this.models.getModel(childModel.provider, childModel.modelId);
-              const effort = (definition?.effort ?? parentAgent.thinkingLevel ?? "off") as "medium";
+              const effort = AGENT_EFFORT_LEVELS.find(level => level === (definition?.effort ?? parentAgent.thinkingLevel)) ?? "off";
+              const persistent = effort === "persistent" && registered && supportsPersistentModel(registered);
+              if (definition?.effort === "persistent" && !persistent) throw unsupportedPersistent();
+              const fixed = effort === "persistent" ? "high" : effort;
+              const thinkingLevel = persistent ? durableThinkingLevel("persistent") : registered ? clampThinkingLevel(registered, fixed) : fixed;
               await configure(tx, child.id, { tools: tools as ToolRegistration[], modelTools: tools as ToolRegistration[],
-                model: childModel, thinkingLevel: registered ? clampThinkingLevel(registered, effort) : effort,
+                model: childModel, thinkingLevel,
                 ...(parentAgent.cwd ? { cwd: parentAgent.cwd } : {}) });
               if (definition) {
                 const role = await tx.doc(AgentRoleDoc, child.id);
@@ -692,14 +704,22 @@ export class DurableAgentSession {
     this.unsubscribeRegistry = this.registry.subscribe(() => this.schedule());
     const changes = new Map<number, SubmissionRecord>();
     this.unsubscribe = this.harness.subscribeCommits(publication => {
+      let structural = false;
       for (const change of publication.changes) {
         if (change.type === "submission") {
+          structural = true;
           this.submissions.set(change.value.id, change.value); changes.set(change.value.id, change.value);
+        } else if (change.type === "entry") {
+          structural = true;
+          this.tables.get(change.value.conversationId)?.entries.set(change.value.id, change.value);
+        } else if (change.type === "task") {
+          structural = true;
+          this.tables.get(change.value.conversationId)?.tasks.set(change.value.id, change.value);
+        } else if (change.type !== "document" || change.record.kind !== "pi.live") {
+          structural = true;
         }
-        if (change.type === "entry") this.tables.get(change.value.conversationId)?.entries.set(change.value.id, change.value);
-        if (change.type === "task") this.tables.get(change.value.conversationId)?.tasks.set(change.value.id, change.value);
       }
-      if (publication.changes.length) this.schedule();
+      if (publication.changes.length) this.schedule(structural ? 40 : 120);
     });
     for (const record of await scanAll(cursor => this.storage.scanSubmissions({}, 200, cursor, context))) {
       this.submissions.set(record.id, changes.get(record.id) ?? record);
@@ -778,27 +798,42 @@ export class DurableAgentSession {
     if (this.watches.has(conversation.id)) return;
     const watch = await conversation.watch(context);
     this.watches.set(conversation.id, watch);
-    watch.start(async () => { this.notify?.(); this.schedule(); });
+    watch.start(async () => { this.notify?.(); this.schedule(120); });
   }
 
-  private schedule(): void {
+  private schedule(delayMs = 40): void {
     if (this.stopped) return;
     this.dirty = true;
-    if (this.pending) return;
+    this.dirtyDelay = this.pending ? Math.min(this.dirtyDelay, delayMs) : delayMs;
+    if (this.pending) {
+      // Upgrade a slower streaming partial timer when a structural update arrives.
+      if (this.timer && delayMs < this.timerDelay) {
+        clearTimeout(this.timer); this.timer = undefined; this.pending = false;
+      } else return;
+    }
     this.pending = true;
+    this.timerDelay = delayMs;
+    this.dirtyDelay = 120;
     this.timer = setTimeout(() => {
       this.timer = undefined; this.dirty = false;
-      void this.emit().catch(error => this.report(error)).finally(() => {
+      void this.emit(false).catch(error => this.report(error)).finally(() => {
         this.pending = false;
-        if (this.dirty) this.schedule();
+        if (this.dirty) this.schedule(this.dirtyDelay);
       });
-    }, 50);
+    }, delayMs);
   }
 
-  emit(): Promise<void> {
+  emit(force = true): Promise<void> {
     const next = this.snapshots.then(async () => {
+      if (this.stopped && !force) return;
       for (let attempt = 0; ; attempt++) {
-        try { await this.publish(await this.snapshot()); return; }
+        if (this.stopped && !force) return;
+        try {
+          const snapshot = await this.snapshot();
+          if (this.stopped && !force) return;
+          await this.publish(snapshot, this.lastRootContextVersion);
+          return;
+        }
         catch (error) {
           // Snapshots are replaceable projections. Retrying delivery never replays
           // a model request or a committed tool, and never drops a final failure.
@@ -837,7 +872,15 @@ export class DurableAgentSession {
     this.commands = next.then(() => undefined, () => undefined);
     // Waiting for work must not hold the command line: stop/send remain usable.
     return next.then(async receipt => {
-      if (command.type === "snapshot") { await this.emit(); return receipt; }
+      if (command.type === "snapshot") { await this.emit(true); return receipt; }
+      if (command.type === "cancel" && command.scope === "all") {
+        clearTimeout(this.timer); this.timer = undefined; this.dirty = false; this.pending = false;
+        const flushed = this.emit(true).catch(error => this.report(error));
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([flushed, new Promise<void>(resolve => { timer = setTimeout(resolve, 150); timer.unref?.(); })]);
+        clearTimeout(timer);
+        return receipt;
+      }
       if (command.type !== "subagent" || command.action !== "wait" || !receipt.taskId) return receipt;
       await this.harness.waitForTask(receipt.taskId as TaskId, context);
       return { ...receipt, agents: (await this.agentWorks(receipt.conversationId as ConversationId)).filter(item => item.taskId === receipt.taskId) };
@@ -962,15 +1005,21 @@ export class DurableAgentSession {
       case "configure": {
         const current = await this.harness.snapshot(SessionDoc, target.id, context);
         if (command.expectedVersion !== (current?.configurationVersion ?? 0)) throw new Error("The agent configuration changed. Refresh before editing.");
-        if (command.effort && !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(command.effort)) throw new Error("Invalid reasoning effort.");
-        if (command.model && !this.models.getModel(command.model.provider, command.model.modelId)) throw new Error("Unknown agent model.");
+        const effort = AGENT_EFFORT_LEVELS.find(level => level === command.effort);
+        if (command.effort !== undefined && !effort) throw new Error("Invalid reasoning effort.");
+        const targetAgent = await target.agent(context);
+        const ref = command.model ?? targetAgent.model;
+        const selected = ref && this.models.getModel(ref.provider, ref.modelId);
+        if (command.model && !selected) throw new Error("Unknown agent model.");
+        if ((effort ?? targetAgent.thinkingLevel) === "persistent" && (!selected || !supportsPersistentModel(selected))) {
+          throw unsupportedPersistent();
+        }
         const record = await this.harness.commit(tx => tx.conversation(target.id), context);
         if (command.model && record?.owner) {
-          const agent = await target.agent(context);
-          if ((agent.model?.provider !== command.model.provider || agent.model.modelId !== command.model.modelId) && !this.allowedChildModel(command.model)) throw this.childModelError();
+          if ((targetAgent.model?.provider !== command.model.provider || targetAgent.model.modelId !== command.model.modelId) && !this.allowedChildModel(command.model)) throw this.childModelError();
         }
         await target.commit(async tx => {
-          await configure(tx, target.id, { ...(command.model ? { model: command.model } : {}), ...(command.effort ? { thinkingLevel: command.effort as "medium" } : {}) });
+          await configure(tx, target.id, { ...(command.model ? { model: command.model } : {}), ...(effort ? { thinkingLevel: durableThinkingLevel(effort) } : {}) });
           (await tx.doc(SessionDoc, target.id)).configurationVersion++;
           await tx.appendEntry(target.id, { kind: "project.configuration", data: { version: command.expectedVersion + 1 } });
           await save(tx);
@@ -1021,13 +1070,16 @@ export class DurableAgentSession {
   }
 
   async snapshot(): Promise<AgentSessionSnapshot> {
-    const agents = await this.agentWorks(this.root.id);
+    const rootTable = !this.stopped ? this.tables.get(this.root.id) : undefined;
+    const hasDelegations = !rootTable || [...rootTable.tasks.values()].some(task => task.kind === "project.delegation");
+    const agents = hasDelegations ? await this.agentWorks(this.root.id) : [];
     const workByTask = new Map(agents.map(item => [item.taskId, item]));
     // All table reads precede document creation and share the Session mutation line.
     const frame = await this.harness.commit(async tx => {
       // A final failure snapshot is read after live subscriptions have stopped.
       if (this.stopped) {
         this.tables.clear(); this.submissions.clear();
+        this.contextCache.clear(); this.settledTurns.clear(); this.terminalTaskProgress.clear();
         for (const record of await scanAll(cursor => this.storage.scanSubmissions({}, 200, cursor, context))) this.submissions.set(record.id, record);
       }
       const conversations = await scanAll(cursor => tx.scanConversations({}, 100, cursor));
@@ -1098,13 +1150,21 @@ export class DurableAgentSession {
       if (deleted.has(record.id)) continue;
       const conversation = (await this.harness.conversation(record.id, context))!;
       if (this.graph) await this.attach(conversation);
-      if (record.id === this.root.id) { rootLive = live; epoch = entries.filter(entry => entry.kind === "pi.reset").length; }
+      const entrySignature = entries.length ? `${entries.length}:${entries[entries.length - 1]!.id}` : "0";
+      if (record.id === this.root.id) { rootLive = live; epoch = entries.filter(entry => entry.kind === "pi.reset").length; this.lastRootContextVersion = entrySignature; }
       infos.push({ id: record.id, ...(record.owner ? { parentId: record.owner.conversationId } : record.parent ? { parentId: record.parent.conversationId, forkEntryId: record.parent.at } : {}),
         title: info?.title || (record.id === this.root.id ? "Main" : "Subagent"), background: info?.background ?? false });
       usage.push({ conversationId: record.id, ...(record.owner ? { parentId: record.owner.conversationId } : {}), models: plain(spend?.models ?? {}), tools: plain(spend?.tools ?? {}) });
-      const view = await conversation.context(context);
+      let cachedContext = this.contextCache.get(record.id);
+      if (!cachedContext || cachedContext.signature !== entrySignature) {
+        const view = await conversation.context(context);
+        const baseMessages = durableContextMessages(view);
+        cachedContext = { signature: entrySignature, baseMessages, baseTokens: estimateAgentContextOccupancy(baseMessages) };
+        this.contextCache.set(record.id, cachedContext);
+      }
+      const streaming = live.generation?.message as AssistantMessage | undefined;
       const contextUsage = readAgentContextUsage({
-        used: estimateAgentContextOccupancy(durableContextMessages(view, live.generation?.message as AssistantMessage | undefined)),
+        used: streaming ? estimateAgentContextOccupancy(withStreamingMessage(cachedContext.baseMessages, streaming)) : cachedContext.baseTokens,
         contextWindow: agent.model && this.contextWindow(agent.model.provider, agent.model.modelId),
       });
       contexts.push({ conversationId: record.id, foreground: !!live.run, backgroundCount: 0, epoch: entries.filter(entry => entry.kind === "pi.reset").length,
@@ -1150,8 +1210,17 @@ export class DurableAgentSession {
           ...(workByTask.has(task.id) ? { agent: workByTask.get(task.id)!, status: workByTask.get(task.id)!.status,
             label: workByTask.get(task.id)!.label, attempt: workByTask.get(task.id)!.attempt } : {}),
         };
-        const progress = await this.harness.snapshot(AgentWorkProgressDoc, record.id, String(task.id), context);
-        if (progress?.total) descriptor.progress = { completed: progress.completed, total: progress.total, ...(progress.phase ? { phase: progress.phase } : {}) };
+        if (!task.kind.startsWith("pi.")) {
+          const progressKey = `${record.id}:${task.id}`;
+          let progress: { completed: number; total: number; phase?: string } | null | undefined =
+            task.state.status === "terminal" ? this.terminalTaskProgress.get(progressKey) : undefined;
+          if (progress === undefined) {
+            const doc = await this.harness.snapshot(AgentWorkProgressDoc, record.id, String(task.id), context);
+            progress = doc?.total ? { completed: doc.completed, total: doc.total, ...(doc.phase ? { phase: doc.phase } : {}) } : null;
+            if (task.state.status === "terminal") this.terminalTaskProgress.set(progressKey, progress);
+          }
+          if (progress) descriptor.progress = progress;
+        }
         (task.state.status === "terminal" ? history : tasks).push(descriptor);
       }
       for (const submission of submitted) {
@@ -1170,6 +1239,8 @@ export class DurableAgentSession {
         const partial = submission.status === "placed" ? live?.generation?.message as unknown as AssistantMessage | undefined : undefined;
         const failure = [...visible].reverse().find(entry => entry.kind === "project.failure" &&
           (object(entry.data).requestId === undefined || object(entry.data).requestId === submission.requestId));
+        const planAnswer = data.planMode !== true || failure ? undefined
+          : submission.status === "done" ? submission.answer : partial ? "partial" : undefined;
         const detail = failure ? object(failure.data).message : submission.status === "unanswered" ? submission.detail : undefined;
         // Input timestamps are stamped when placed, independently of when a
         // client first opens the conversation. Task spans also survive reopen.
@@ -1180,15 +1251,26 @@ export class DurableAgentSession {
           return task?.kind === "pi.generation" && task.endedAt !== undefined ? [task.endedAt] : [];
         });
         const endedAt = (failure || submission.status === "done" || submission.status === "unanswered") && ends.length ? Math.max(...ends) : undefined;
-        turns.push({ requestId: submission.requestId, conversationId: record.id, prompt: typeof prompt === "string" ? prompt : prompt.filter(block => block.type === "text").map(block => block.text).join(""), mode, status: failure ? "unanswered" : submission.status,
+        const turnTerminal = (submission.status === "done" || submission.status === "unanswered")
+          && [...runTaskIds].every(id => tasksById.get(id)?.state.status === "terminal");
+        const turnCacheKey = turnTerminal
+          ? `${record.id}:${submission.id}:${submission.status}:${submission.entry ?? ""}:${end ?? ""}:${visible.length}:${visible.at(-1)?.id ?? ""}:${mode}:${planAnswer ?? ""}:${failure?.id ?? ""}:${endedAt ?? ""}`
+          : undefined;
+        const cachedTurn = turnCacheKey ? this.settledTurns.get(turnCacheKey) : undefined;
+        if (cachedTurn) {
+          turns.push(cachedTurn);
+          continue;
+        }
+        const turn: AgentSessionTurn = { requestId: submission.requestId, conversationId: record.id, prompt: typeof prompt === "string" ? prompt : prompt.filter(block => block.type === "text").map(block => block.text).join(""), mode, status: failure ? "unanswered" : submission.status,
           ...(data.hiddenInput === true ? { hiddenInput: true } : {}),
           ...(startedAt === undefined ? {} : { startedAt }), ...(endedAt === undefined ? {} : { endedAt }),
           epoch: entries.filter(entry => entry.kind === "pi.reset" && entry.id < (submission.entry ?? Infinity)).length,
           ...(submission.entry === undefined ? {} : { entryId: submission.entry }), ...(submission.status === "done" ? { answerId: submission.answer } : {}),
           ...(failure ? { reason: typeof object(failure.data).reason === "string" ? String(object(failure.data).reason) : "model_error" } : submission.status === "unanswered" ? { reason: submission.reason } : {}),
-          ...(typeof detail === "string" ? { detail } : {}), items: mode === "steer" ? [] : projectSessionEntries(visible, partial, submission.requestId, allTasks, live?.tools,
-            data.planMode === true && !failure && submission.status === "done" ? submission.answer : undefined),
-          ...(mode === "steer" ? {} : { usage: projectSessionUsage(visible, submission.requestId) }) });
+          ...(typeof detail === "string" ? { detail } : {}), items: mode === "steer" ? [] : projectSessionEntries(visible, partial, submission.requestId, allTasks, live?.tools, planAnswer),
+          ...(mode === "steer" ? {} : { usage: projectSessionUsage(visible, submission.requestId) }) };
+        if (turnCacheKey) this.settledTurns.set(turnCacheKey, turn);
+        turns.push(turn);
       }
       for (const entry of entries) if (entry.kind.startsWith("project.") || entry.kind === "pi.reset" || entry.kind === "pi.compaction") {
         const data = plain(entry.data);
@@ -1255,7 +1337,7 @@ function aggregateUsage(usages: readonly Usage[]): TokenUsageAggregate {
 
 /** Reuse the existing output contract: answers stay flat; reasoning and tools stay details. */
 export function projectSessionEntries(entries: readonly EntryRecord[], partial: AssistantMessage | undefined, scope: string,
-  tasks: readonly TaskRecord<JsonValue, JsonValue, JsonValue>[] = [], liveTools: readonly { taskId?: number; details?: unknown }[] = [], planAnswerId?: number): RunOutputItemInput[] {
+  tasks: readonly TaskRecord<JsonValue, JsonValue, JsonValue>[] = [], liveTools: readonly { taskId?: number; details?: unknown }[] = [], planAnswerId?: number | "partial"): RunOutputItemInput[] {
   const items: RunOutputItemInput[] = [];
   const calls = new Map<string, RunOutputItemInput>();
   const deliveries = new Set<string>();
@@ -1275,8 +1357,10 @@ export function projectSessionEntries(entries: readonly EntryRecord[], partial: 
       title: "Web search", content: { tool: "web_search", input: activity.query ? { query: activity.query } : {},
         output: { sources: activity.sources }, status: activity.status, ...(activity.error ? { error: activity.error } : {}) },
       contentType: "json", collapsed: true, metadata: { kind: "agent-part", partType: "tool", status: activity.status } });
-    // Rebuild the same single card on every snapshot, including after Build takes over.
-    const plan = planAnswerId !== undefined && id === String(planAnswerId) && status === "success"
+    // A live draft is presentation only. A tool call turns its preamble back
+    // into ordinary text; only the committed answer can become a final plan.
+    const plan = planAnswerId !== undefined && id === String(planAnswerId)
+      && message.stopReason !== "error" && message.stopReason !== "aborted"
       && !message.content.some(block => block.type === "toolCall")
       ? message.content.map(block => block.type === "text" ? block.text : "").join("") : "";
     for (const [index, block] of message.content.entries()) {

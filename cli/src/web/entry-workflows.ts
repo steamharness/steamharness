@@ -58,9 +58,9 @@ export class EntryWorkflows {
     if (input.action === 'list') {
       const offset = Number(input.offset ?? 0), limit = Number(input.limit ?? 50);
       const runs = this.controller.runs.filter(visible);
-      const active = this.controller.occupied;
+      const activeRunIds = this.controller.occupiedRuns.filter(visible).map(run => run.id);
       return { runs: runs.slice(offset, offset + limit).map(summary), total: runs.length,
-        activeRunId: active && visible(active) ? active.id : undefined,
+        activeRunId: activeRunIds[0], activeRunIds,
         nextOffset: offset + limit < runs.length ? offset + limit : undefined };
     }
     if (input.action === 'start' || input.action === 'call') {
@@ -105,7 +105,7 @@ export class EntryWorkflows {
     if (!run) throw new Error('Run no longer exists.');
     if (input.action === 'snapshot') return summary(run);
     if (input.action === 'stop') {
-      if (this.controller.occupied?.id === run.id) await this.controller.stop();
+      if (this.controller.isOccupied(run.id)) await this.controller.stopRun(run.id);
       return summary(run);
     }
     if (input.action === 'page') {

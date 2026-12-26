@@ -2,7 +2,7 @@ import { activityRecord, activityRecordFiles, renderActivityRecord } from './act
 import { t, locale } from '../localization';
 import type { ConversationMessage, Attachment, OutputItem, ResolvedInput, TimerRecord } from '../workflow-types';
 import { conversationResourceCards, type ResourceCard } from '../resource-cards';
-import { captureSelection, escapeHtml, iconHtml, iconButton, markdownHtml, mediaUrl, updateIcon } from './ui';
+import { captureSelection, escapeHtml, iconHtml, iconButton, markdownFor, mediaUrl, updateIcon } from './ui';
 import { agentActivity, activeAgentActivity, activityGroupSummary, activityValueText, retryStatus, visibleConversationItem, type AgentActivity } from './agent-activity';
 import { diagnosticText } from './model-notice';
 import { RingOutput, ringOutputContent } from './output-display';
@@ -12,11 +12,13 @@ import { ConversationSubagents, type ConversationSubagentsState } from './conver
 import { ConversationPlan, conversationPlan, type ConversationPlanState } from './conversation-plan';
 import { renderResultCard } from './result-card';
 import { imageKey, ReplyImages, reuseMarkdownImages, type LoadReplyImage } from './reply-images';
+import { extractLocalUrls, stripAnsi } from './process-log';
 
 interface OutputOptions {
   entryLinks?: boolean;
   composer?: boolean;
   runningIconOnly?: boolean;
+  neutralActivities?: boolean;
   displayText?(text: string): string;
   copy(text: string, button: HTMLButtonElement): void;
   plan(text: string): void;
@@ -68,7 +70,8 @@ export class ConversationOutput {
   private readonly activities = new Map<string, AgentActivity>();
   private readonly replyImages: ReplyImages;
   private readonly displays = new Map<HTMLElement, RingOutput>();
-  private readonly planObservers = new Map<HTMLElement, ResizeObserver>();
+  private readonly planCards = new Map<HTMLElement, { update(text: string, streaming: boolean): void; observer?: ResizeObserver }>();
+  private readonly processCards = new Map<HTMLElement, { update(item: OutputItem, runStatus?: string): void }>();
   private pending?: HTMLDivElement;
   private activeRetry?: ActiveRetry;
   private subagents?: ConversationSubagents;
@@ -110,7 +113,8 @@ export class ConversationOutput {
   };
   constructor(private readonly root: HTMLElement, private readonly options: OutputOptions) {
     this.replyImages = new ReplyImages(options.loadImage, image => this.imageFallback(image));
-    root.className = 'message-output'; window.addEventListener('message', this.resourceReply);
+    root.className = options.neutralActivities ? 'message-output neutral-activities' : 'message-output';
+    window.addEventListener('message', this.resourceReply);
     this.resourceTheme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     this.processToggle = document.createElement('button'); this.processToggle.type = 'button';
     this.processToggle.className = 'icon-button conversation-process-toggle'; this.processToggle.hidden = true;
@@ -128,8 +132,9 @@ export class ConversationOutput {
     this.subagents?.remove();
     this.plan?.remove(); this.progressSummary.remove();
     for (const display of this.displays.values()) { display.dispose(); } this.displays.clear();
-    for (const observer of this.planObservers.values()) observer.disconnect();
-    this.planObservers.clear();
+    for (const card of this.planCards.values()) card.observer?.disconnect();
+    this.planCards.clear();
+    this.processCards.clear();
   }
 
   private syncProcessToggle(): void {
@@ -140,7 +145,8 @@ export class ConversationOutput {
 
   private release(root: HTMLElement): void {
     this.displays.get(root)?.dispose(); this.displays.delete(root);
-    this.planObservers.get(root)?.disconnect(); this.planObservers.delete(root);
+    this.planCards.get(root)?.observer?.disconnect(); this.planCards.delete(root);
+    this.processCards.delete(root);
   }
 
   update(message: ConversationMessage, projectId: string, entryId: string, conversationId: string, files: Attachment[], storageSource: 'local' | 'server' = 'local', filesSignature = attachmentSignature(files), collapseIntermediate = false, displaySignature = '', progressMessage = message): void {
@@ -190,24 +196,49 @@ export class ConversationOutput {
         }
       } else { blocks.push(entry); }
     }
+    let planIndex = 0;
     const renderEntry = (entry: OutputEntry): HTMLElement => {
+      // Committing a draft replaces its temporary item ID with a ledger ID.
+      // Keep the card stable without changing the IDs used by input receipts.
+      const plan = entry.item?.metadata?.plan === true && (entry.item.metadata.status !== 'running' || message.status === 'running');
+      if (plan) entry.key = `plan-card:${planIndex++}`;
       active.add(entry.key);
       const { activity, ...content } = entry;
       // Don't stringify megabytes of image bytes again on every following text delta.
       const images = activity?.images, previous = images && this.activities.get(entry.key)?.images;
       const imageChanged = images && (images.length !== previous?.length || images.some(({ src, path }, i) => src !== previous[i].src || path !== previous[i].path));
-      const signature = JSON.stringify([images ? [activity.title, activity.sections] : content, activity?.status, message.submittingInput?.requestId === entry.answer?.requestId, displaySignature]);
+      // Only a process log derives its status from the turn. Keep mounted previews alive across retries.
+      const processLog = entry.item?.metadata?.kind === 'process-log' && !activity && !entry.card;
+      const signature = JSON.stringify([images ? [activity.title, activity.sections] : content, activity?.status, processLog ? message.status : undefined, message.submittingInput?.requestId === entry.answer?.requestId, displaySignature]);
       let view = this.views.get(entry.key);
       const entryFilesSignature = entry.item && activityRecord(entry.item) ? attachmentSignature(activityRecordFiles(entry.item, files)) : filesSignature;
       const changed = !view || imageChanged || view.signature !== signature || view.filesSignature !== entryFilesSignature;
       const display = view && this.displays.get(view.root);
-      if (view && display && entry.item && !activity && !entry.card && ringOutputContent(entry.item)) {
+      if (plan && entry.item) {
+        if (!view) {
+          view = { root: this.planCard(), signature, filesSignature: entryFilesSignature };
+          this.views.set(entry.key, view);
+        }
+        if (changed) {
+          this.planCards.get(view.root)!.update(String(entry.item.content ?? ''), entry.item.metadata?.status === 'running');
+          view.signature = signature;
+        }
+      } else if (processLog && entry.item) {
+        if (!view) {
+          view = { root: this.processCard(), signature, filesSignature: entryFilesSignature };
+          this.views.set(entry.key, view);
+        }
+        if (changed) {
+          this.processCards.get(view.root)!.update(entry.item, message.status);
+          view.signature = signature;
+        }
+      } else if (view && display && entry.item && !activity && !entry.card && ringOutputContent(entry.item)) {
         if (changed) { display.update(entry.item); view.signature = signature; }
       } else if (view?.root instanceof HTMLDetailsElement && view.root.classList.contains('agent-activity-item') && activity && !activity.images) {
-        if (changed) { this.updateActivity(view.root, activity, entry.card); view.signature = signature; }
+        if (changed) { this.updateActivity(view.root, activity); view.signature = signature; }
       } else if (!view || changed) {
         const root = entry.answer ? this.answer(entry.answer, message.submittingInput?.requestId === entry.answer.requestId)
-          : entry.timer ? this.timer(entry.timer) : activity ? this.activity(activity, entry.key, entry.card) : entry.card ? this.card(entry.card, entry.item) : entry.item ? this.item(entry.item, files) : this.markdown(entry.text ?? '', files);
+          : entry.timer ? this.timer(entry.timer) : activity ? this.activity(activity, entry.key) : entry.card ? this.card(entry.card, entry.item) : entry.item ? this.item(entry.item, files) : this.markdown(entry.text ?? '', files);
         if (view?.root instanceof HTMLDetailsElement && root instanceof HTMLDetailsElement) { root.open = view.root.open; }
         if (view) {
           reuseMarkdownImages(view.root, root);
@@ -288,7 +319,7 @@ export class ConversationOutput {
           const list = document.createElement('div'); list.className = 'activity-list'; root.append(list);
           group = { root, list }; this.groups.set(block.key, group);
         }
-        const summary = activityGroupSummary(block.entries.map((entry) => entry.activity!));
+        const summary = activityGroupSummary(block.entries.map((entry) => entry.activity!), this.options.neutralActivities);
         group.root.dataset.state = summary.status;
         if (retry && block.entries.length > 1 && group.root.classList.contains('single-activity') && !group.list.querySelector('details[open]')) group.root.open = false;
         if (retry) group.root.dataset.kind = 'retries';
@@ -424,6 +455,10 @@ export class ConversationOutput {
     if (focused?.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
   }
 
+  needsTick(): boolean {
+    return !!this.subagents || !!this.activeRetry;
+  }
+
   tick(): void {
     this.subagents?.tick();
     if (this.activeRetry) {
@@ -443,12 +478,12 @@ export class ConversationOutput {
     }
   }
 
-  private activity(activity: AgentActivity, key: string, card?: ResourceCard): HTMLElement {
+  private activity(activity: AgentActivity, key: string): HTMLElement {
     const root = document.createElement('details'); root.className = 'agent-activity-item'; root.dataset.itemId = key;
     root.innerHTML = '<summary><span class="activity-icon" aria-hidden="true"></span><span class="activity-title"></span><span class="activity-chevron" aria-hidden="true"></span><span class="activity-state" aria-hidden="true"></span></summary><div class="activity-body"></div>';
     root.querySelector('.activity-chevron')!.innerHTML = iconHtml('chevron-right');
     root.addEventListener('toggle', () => { if (root.open) { this.activityDetails(root, root.dataset.itemId!); } });
-    this.updateActivity(root, activity, card);
+    this.updateActivity(root, activity);
     if (!activity.images) return root;
     const row = document.createElement('div'); row.className = 'viewed-image-entry';
     for (const { src, path } of activity.images) {
@@ -462,24 +497,19 @@ export class ConversationOutput {
     row.append(root); return row;
   }
 
-  private updateActivity(root: HTMLDetailsElement, activity: AgentActivity, card?: ResourceCard): void {
+  private updateActivity(root: HTMLDetailsElement, activity: AgentActivity): void {
     this.activities.set(root.dataset.itemId!, activity);
     root.dataset.kind = activity.kind; root.dataset.state = activity.status;
     updateIcon(root.querySelector<HTMLElement>('.activity-icon')!, activity.icon);
     const summary = root.querySelector('summary')!;
-    summary.title = activity.title; summary.setAttribute('aria-label', activity.title);
-    const title = root.querySelector<HTMLElement>('.activity-title')!;
-    if (activity.kind === 'read' && card?.kind === 'file') {
-      if (!title.querySelector('button')) {
-        title.replaceChildren(document.createElement('span'));
-        const file = document.createElement('button'); file.type = 'button'; file.className = 'activity-file';
-        title.append(file);
-      }
-      title.querySelector('span')!.textContent = activity.label;
-      const file = title.querySelector('button')!; file.textContent = activity.target ?? card.title; file.title = t("Open {0}", card.title);
-      file.onclick = (event) => { event.preventDefault(); event.stopPropagation(); this.options.resource(card); };
-    } else { title.textContent = activity.title; }
-    updateIcon(root.querySelector<HTMLElement>('.activity-state')!, activity.status === 'running' ? 'loading' : activity.status === 'failed' ? 'error' : activity.status === 'waiting' ? 'question' : activity.status === 'stopped' ? 'circle-slash' : undefined);
+    const command = this.options.neutralActivities && activity.kind === 'command'
+      && activity.status !== 'waiting' && activity.status !== 'stopped';
+    const heading = command ? t('Ran {0}', activity.target ?? activity.action).replace(/\s+/g, ' ').trim() : activity.title;
+    summary.title = heading; summary.setAttribute('aria-label', heading);
+    root.querySelector('.activity-title')!.textContent = heading;
+    updateIcon(root.querySelector<HTMLElement>('.activity-state')!, activity.status === 'running' ? 'loading'
+      : activity.status === 'failed' && !this.options.neutralActivities ? 'error'
+        : activity.status === 'waiting' ? 'question' : activity.status === 'stopped' ? 'circle-slash' : undefined);
     if (root.open) { this.activityDetails(root, root.dataset.itemId!); }
   }
 
@@ -527,7 +557,7 @@ export class ConversationOutput {
     if (image.dataset.workflowImage || image.closest('.viewed-image-entry')) image.addEventListener('error', () => this.imageFallback(image), { once: true });
     const open = () => { if (image.src) this.options.image(image.src, image.alt); };
     image.addEventListener('click', open);
-    image.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } });
+    image.addEventListener('keydown', event => { if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.isComposing && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); open(); } });
   }
 
   private imageFallback(image: HTMLImageElement): void {
@@ -541,12 +571,12 @@ export class ConversationOutput {
   }
 
   private markdown(text: string, files: Attachment[]): HTMLDivElement {
-    const root = document.createElement('div'); root.className = 'message-content'; root.innerHTML = markdownHtml(text, files, true);
+    const root = document.createElement('div'); root.className = 'message-content'; root.innerHTML = markdownFor(root, text, files, true);
     if (this.options.displayText && /@[a-z][a-z0-9_-]*:/.test(text)) {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const node = walker.currentNode as Text;
-        if (node.parentElement?.closest('pre,code,a')) continue;
+        if (node.parentElement?.closest('pre,code,a,kbd,.katex,.math-source')) continue;
         const value = this.options.displayText(node.data);
         if (value !== node.data) node.data = value;
       }
@@ -563,7 +593,8 @@ export class ConversationOutput {
     return root;
   }
 
-  private planCard(text: string): HTMLElement {
+  private planCard(): HTMLElement {
+    let text = '', streaming = false, follow = true;
     const card = document.createElement('section'); card.className = 'plan-card';
     const header = document.createElement('header');
     const label = document.createElement('span'); label.className = 'plan-caption';
@@ -577,21 +608,101 @@ export class ConversationOutput {
     header.append(copy, expand);
     const preview = document.createElement('div'); preview.className = 'plan-preview';
     const article = document.createElement('article'); article.className = 'message-content plan-markdown';
-    article.innerHTML = markdownHtml(text);
-    // The preview opens the full document. Do not leave clipped links in the tab order.
-    for (const image of article.querySelectorAll('img')) image.replaceWith(image.alt);
-    for (const link of article.querySelectorAll('a')) link.removeAttribute('href');
-    for (const summary of article.querySelectorAll('summary')) summary.tabIndex = -1;
     preview.append(article); card.append(header, preview);
+    preview.addEventListener('scroll', () => {
+      if (streaming) follow = preview.scrollHeight - preview.clientHeight - preview.scrollTop <= 24;
+    });
     preview.addEventListener('click', event => {
       event.preventDefault();
-      if (window.getSelection()?.isCollapsed === false) return;
+      if (streaming || window.getSelection()?.isCollapsed === false) return;
       expand.focus({ preventScroll: true }); this.options.plan(text);
     });
-    if (typeof ResizeObserver !== 'undefined') {
-      const observer = new ResizeObserver(() => preview.classList.toggle('clipped', article.offsetHeight > preview.clientHeight));
-      observer.observe(preview); observer.observe(article); this.planObservers.set(card, observer);
-    }
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
+      preview.classList.toggle('clipped', article.offsetHeight > preview.clientHeight);
+      if (streaming && follow) preview.scrollTop = preview.scrollHeight;
+    });
+    observer?.observe(preview); observer?.observe(article);
+    this.planCards.set(card, { observer, update(next, busy) {
+      if (busy !== streaming) {
+        streaming = busy; follow = true;
+        card.setAttribute('aria-busy', String(streaming));
+        for (const button of header.querySelectorAll('button')) button.disabled = streaming;
+        if (!streaming) preview.scrollTop = 0;
+      }
+      if (text === next) return;
+      text = next;
+      article.innerHTML = markdownFor(article, text);
+      // The preview opens the full document. Do not leave clipped links in the tab order.
+      for (const image of article.querySelectorAll('img')) image.replaceWith(image.alt);
+      for (const link of article.querySelectorAll('a')) link.removeAttribute('href');
+      for (const summary of article.querySelectorAll('summary')) summary.tabIndex = -1;
+    } });
+    return card;
+  }
+
+  private processCard(): HTMLElement {
+    let text = '', urlsSignature = '', iconName = '';
+    const card = document.createElement('section'); card.className = 'process-log-card';
+    const header = document.createElement('header'); header.className = 'process-log-header';
+    const caption = document.createElement('span'); caption.className = 'process-log-caption';
+    const icon = document.createElement('span'); icon.className = 'process-log-icon';
+    const title = document.createElement('span'); title.className = 'process-log-title';
+    const command = document.createElement('code'); command.className = 'process-log-command'; command.hidden = true;
+    caption.append(icon, title, command);
+    const statusLabel = document.createElement('span'); statusLabel.className = 'process-log-status';
+    const copy = iconButton('copy', t('Copy logs'), () => this.options.copy(text, copy));
+    header.append(caption, statusLabel, copy);
+    const urlsRow = document.createElement('div'); urlsRow.className = 'process-log-urls'; urlsRow.hidden = true;
+    const pre = document.createElement('pre'); pre.className = 'process-log-output';
+    card.append(header, urlsRow, pre);
+    this.processCards.set(card, {
+      update: (item, runStatus) => {
+        const meta = item.metadata ?? {};
+        const rawStatus = typeof meta.status === 'string' ? meta.status : undefined;
+        let effective = rawStatus ?? (runStatus === 'running' ? 'running' : 'success');
+        if (effective === 'running' && runStatus && runStatus !== 'running') {
+          effective = runStatus === 'failed' || runStatus === 'timed_out' ? 'failed'
+            : runStatus === 'aborted' || runStatus === 'interrupted' ? 'stopped' : 'success';
+        }
+        card.dataset.status = effective;
+        card.setAttribute('aria-busy', String(effective === 'running'));
+        const nextIcon = effective === 'running' ? 'loading' : effective === 'failed' ? 'error' : effective === 'stopped' ? 'debug-stop' : 'pass';
+        if (nextIcon !== iconName) {
+          iconName = nextIcon;
+          icon.innerHTML = iconHtml(nextIcon);
+        }
+        const nextTitle = item.title || t('Live logs');
+        if (title.textContent !== nextTitle) title.textContent = nextTitle;
+        const nextCommand = typeof meta.command === 'string' ? meta.command : '';
+        command.hidden = !nextCommand || nextCommand === nextTitle;
+        if (command.textContent !== nextCommand) command.textContent = command.title = nextCommand;
+        const nextStatus = effective === 'running' ? t('Running') : effective === 'stopped' ? t('Stopped')
+          : effective === 'failed' ? t('Failed') : t('Completed');
+        if (statusLabel.textContent !== nextStatus) statusLabel.textContent = nextStatus;
+        const nextText = stripAnsi(typeof item.content === 'string' ? item.content : JSON.stringify(item.content, null, 2) ?? '');
+        if (nextText !== text) {
+          text = nextText;
+          pre.textContent = nextText || (effective === 'running' ? t('Running...') : t('No logs'));
+          pre.classList.toggle('is-empty', !nextText);
+        }
+        const metaUrls = Array.isArray(meta.urls) ? meta.urls.filter((entry): entry is string => typeof entry === 'string' && /^https?:\/\//i.test(entry)) : [];
+        const urls = metaUrls.length ? metaUrls : extractLocalUrls(nextText);
+        const nextUrlsSignature = JSON.stringify(urls);
+        if (nextUrlsSignature !== urlsSignature) {
+          urlsSignature = nextUrlsSignature;
+          urlsRow.hidden = urls.length === 0;
+          urlsRow.replaceChildren(...urls.map(url => {
+            const link = document.createElement('button');
+            link.type = 'button';
+            link.className = 'process-log-url';
+            link.title = t('Open {0}', url);
+            link.innerHTML = `${iconHtml('globe')}<span>${escapeHtml(url)}</span>`;
+            link.onclick = () => this.options.browser?.(url);
+            return link;
+          }));
+        }
+      },
+    });
     return card;
   }
 
@@ -606,7 +717,6 @@ export class ConversationOutput {
       const display = new RingOutput(item); this.displays.set(display.root, display); return display.root;
     }
     const text = typeof item.content === 'string' ? item.content : JSON.stringify(item.content, null, 2) ?? '';
-    if (item.metadata?.plan === true) return this.planCard(text);
     if (!item.collapsed && ['markdown', 'text', undefined].includes(item.contentType)) {
       if (item.contentType === 'text') {
         const root = document.createElement('div'); root.className = 'message-content plain-output'; root.textContent = this.options.displayText?.(text) ?? text;

@@ -175,6 +175,26 @@ test("restored failed responses never display unexecuted tool calls as running",
   assert.equal(items.filter(item => item.metadata?.partType === "tool").length, 0);
 });
 
+test("only live Plan prose streams as a single card, separate from reasoning, tools and failed output", () => {
+  const draft = ai.fauxAssistantMessage([ai.fauxThinking("Check"), ai.fauxText("# Scope"), ai.fauxText("\n\n1. Inspect")], { stopReason: "pending" });
+  const preview = (message: typeof draft) => projectSessionEntries([], message, "planning", [], [], "partial");
+  const items = preview(draft);
+  assert.equal(items.length, 2);
+  assert.equal(items[0]?.metadata?.partType, "reasoning");
+  assert.equal(items[1]?.content, "# Scope\n\n1. Inspect");
+  assert.equal(items[1]?.metadata?.plan, true);
+  assert.equal(items[1]?.metadata?.status, "running");
+  assert.ok(!projectSessionEntries([], draft, "build").some(item => item.metadata?.plan));
+  for (const message of [
+    ai.fauxAssistantMessage([ai.fauxThinking("Check")]),
+    ai.fauxAssistantMessage("  "),
+    ai.fauxAssistantMessage([ai.fauxText("Checking"), ai.fauxToolCall("ls", {})]),
+    ai.fauxAssistantMessage([ai.fauxText("Question"), ai.fauxToolCall("ask_user", {})]),
+    ai.fauxAssistantMessage("Incomplete", { stopReason: "error" }),
+    ai.fauxAssistantMessage("Stopped", { stopReason: "aborted" }),
+  ]) assert.ok(!preview(message).some(item => item.metadata?.plan));
+});
+
 test("durable turns restore one artifact card for each successful delivery receipt", () => {
   const artifact = { id: "ba_0123456789abcdef0123456789abcdef", name: "report.md", title: "Report", size: 6 };
   const result = (id: number, toolName: string, isError = false) => ({ id, kind: "pi.toolResult", model: [{
@@ -1407,3 +1427,37 @@ for (const adapter of ["agent", "native"] as const) for (const failure of ["thro
     assert.equal(f.snapshot().turns.find(turn => turn.requestId === f.instance.requestId)?.status, "done");
   });
 }
+
+test("warm session stays reusable after cancelling a retrying first turn and settles snapshot on receipt", { timeout: 5000 }, async t => {
+  const f = session({ compaction: { enabled: false } });
+  let calls = 0;
+  const streamSimple = f.instance.models.streamSimple.bind(f.instance.models);
+  f.instance.models.streamSimple = (...args) => {
+    calls++;
+    if (calls === 1) {
+      throw Object.assign(new Error("Too many requests"), { status: 429, headers: new Headers({ "Retry-After": "60" }) });
+    }
+    return streamSimple(...args);
+  };
+  f.faux.setResponses([ai.fauxAssistantMessage("Recovered cleanly")]);
+  f.instance.requestId = "warm-cancel-retry";
+  const run = f.instance.prompt("First attempt");
+  t.after(async () => { f.lease.resolve(); await run; await f.instance.close(); });
+  await until(() => !!f.snapshot()?.records.some(record => record.kind === "project.retry"));
+  const started = Date.now();
+  const receipt = await f.instance.control({ type: "cancel", scope: "all", requestId: "stop-during-retry" });
+  const elapsed = Date.now() - started;
+  assert.equal(receipt.status, "accepted");
+  assert.ok(elapsed < 1000, `Expected cancel during retry to settle promptly, took ${elapsed}ms`);
+  assert.equal(calls, 1);
+  assert.equal(f.snapshot()?.foreground, false);
+  assert.deepEqual(f.snapshot()?.tasks, []);
+  const followUp = await f.instance.control({ type: "submit", requestId: "after-warm-cancel", prompt: "Second try", mode: "followUp" });
+  assert.equal(followUp.status, "accepted");
+  await until(() => f.snapshot()?.turns.some(turn => turn.requestId === "after-warm-cancel" && turn.status === "done"));
+  assert.equal(f.snapshot().turns.find(turn => turn.requestId === "after-warm-cancel")?.items.map(item => item.content).join(""), "Recovered cleanly");
+  assert.equal(f.instance.state.errorMessage, undefined);
+  f.lease.resolve();
+  await run;
+  assert.equal(f.instance.state.errorMessage, undefined);
+});

@@ -108,13 +108,15 @@ CLI Web 在参数刷新和发送时校验累积的动态选项与执行命令是
 
 `conversation.userInput` 是通用用户输入交互配置，必须写为静态对象。`hideComposer` 默认 `true`：当前会话存在待回答问题或审批时隐藏整个底部输入区，运行时确认答案或请求停止后恢复，草稿和附件不清空；设为 `false` 可保留输入区。`effects` 按声明顺序应用，使用 `when.type` 匹配请求的 `metadata.type`、`when.nodeName` 匹配节点名、`when.values` 匹配提交值，可组合且须全部匹配；至少声明一个条件。
 
+`conversation.folderSelection: { enabled: true }` 为 Bot 开启输入框上方的可选工作目录选择器。它只在新会话发送第一条消息前出现，可选择已登记的本地项目或文件夹；桌面宿主也可以把电脑中的普通文件夹导入 SteamHarness 管理的存储。选定目录会固定到当前会话，并作为 Bot 的执行工作目录。不选择时继续使用 Bot 默认目录。这个选择不会创建文件夹 Bot 分身，也不会改变 Bot 项目身份。
+
 答案匹配值支持 string、有限 number、boolean 和 string 数组，数组按顺序精确匹配。`params` 是非空的已有参数名到字符串或字符串数组的映射，boolean 使用 `"true"` / `"false"`；它更新当前会话后续输入的参数，Slash 菜单、Quick 和底部文字同步刷新并持久化。当前运行仍按原始参数恢复，不会因参数更新重放已执行步骤。
 
 每个请求确认后只应用一次，失败提交不应用，迟到的参数刷新不能覆盖它；多个规则写同一参数时后项生效。例如，普通审核节点也可以声明 `{ when: { nodeName: "review", values: { accepted: true } }, params: { webSearch: "false" } }`，无需宿主为业务添加判断。
 
 如果 Agent Bot 的 `plan` 参数可切换，且未声明 `conversation.userInput.effects`，批准计划后，输入框会自动关闭 Plan，后续消息使用 Build。自定义 `effects` 会替换这条默认规则。要保留自动切换，请把上例中的 `agent-plan-approval` 规则也放入数组。
 
-小助手默认 Build，只有一个 `/plan` 开关：开启时 `createInput` 把 `paramValues.plan === "true"` 映射为 `agent: "plan"`，底部显示“Plan 模式”；再次执行恢复 Build 并隐藏提示。`/export` 导出当前会话的全部消息和执行记录；`/compact` 立即调用 Core Agent 的真实上下文总结，显示“正在执行中”及完成或失败状态，摘要持久化为后续回合使用的上下文，原对话正文仍保留。
+steamharness 助手默认 Build，只有一个 `/plan` 开关：开启时 `createInput` 把 `paramValues.plan === "true"` 映射为 `agent: "plan"`，底部显示“Plan 模式”；再次执行恢复 Build 并隐藏提示。`/export` 导出当前会话的全部消息和执行记录；`/compact` 立即调用 Core Agent 的真实上下文总结，显示“正在执行中”及完成或失败状态，摘要持久化为后续回合使用的上下文，原对话正文仍保留。
 
 ## `ParamStatePatch`
 

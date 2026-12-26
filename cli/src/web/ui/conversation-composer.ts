@@ -5,6 +5,7 @@ export interface SlashToken { start: number; end: number; query: string }
 export type SlashCommand = { command: string; label: string; description?: string; disabled: boolean } & (
   | { kind: 'param'; name: string; value: string; selected: boolean }
   | { kind: 'action' }
+  | { kind: 'refresh' }
 );
 interface ComposerState {
   scope: string;
@@ -14,11 +15,39 @@ interface ComposerState {
   states: Record<string, ParamState>;
   footer?: ConversationFooterItem[];
   commands?: ConversationCommandDefinition[];
+  refresh?: { disabled: boolean; retry: boolean; run(): void };
   commandDisabled?: boolean;
   disabled: boolean;
   loading: boolean;
 }
 interface ComposerOptions { current(): ComposerState | undefined; onChange(name: string, value: string): void; onCommand(command: string): boolean }
+
+function commandIcon(entry: SlashCommand): string {
+  if (entry.kind === 'refresh') return 'refresh';
+  switch (entry.command) {
+    case 'plan': return 'lightbulb';
+    case 'export': return 'export';
+    case 'compact':
+    case 'summarize': return 'fold';
+    case 'search': return 'search';
+    case 'build': return 'tools';
+    default: return entry.kind === 'param' ? 'settings' : 'terminal';
+  }
+}
+
+function composerCommands(state: ComposerState): SlashCommand[] {
+  const entries = conversationSlashCommands(state.parameters, state.values, state.states, state.commands, state.commandDisabled);
+  if (state.refresh) {
+    // A project can already own /refresh. Never shadow its parameter or action.
+    const names = new Set(entries.map(entry => entry.command));
+    let command = names.has('refresh') ? 'refresh-params' : 'refresh';
+    for (let i = 2; names.has(command); i++) command = `refresh-params-${i}`;
+    entries.push({ kind: 'refresh', command, disabled: state.refresh.disabled,
+      label: t(state.refresh.retry ? 'Retry loading parameters' : 'Refresh parameters'),
+      description: t('Reload the current Bot’s parameter options.') });
+  }
+  return entries;
+}
 
 function localizedText(fallback: string, translations?: Record<string, string>, language: string = locale()): string {
   const normalized = language.toLowerCase().replaceAll('_', '-');
@@ -105,7 +134,10 @@ export class ConversationComposer {
     document.addEventListener('pointerdown', event => { if (event.target !== textarea && !popup.contains(event.target as Node)) { this.close(true); } });
     textarea.addEventListener('blur', () => this.close(true));
     window.addEventListener('resize', () => this.position());
-    window.addEventListener('scroll', () => this.position(), true);
+    window.addEventListener('scroll', event => {
+      if (event.target === popup) this.updateOverflow();
+      else this.position();
+    }, true);
     new ResizeObserver(() => this.position()).observe(textarea.closest('.composer') ?? textarea);
   }
 
@@ -121,9 +153,11 @@ export class ConversationComposer {
       this.footer.replaceChildren(...texts.map(text => { const span = document.createElement('span'); span.textContent = text; return span; }));
     }
     this.footer.hidden = texts.length === 0;
+    // Dismiss only this occurrence, not a new slash typed at the same position.
+    if (this.dismissed !== undefined && this.dismissed !== this.tokenKey()) this.dismissed = undefined;
     const token = composerSlashToken(this.textarea.value, this.textarea.selectionStart, this.textarea.selectionEnd);
-    if (!state?.enabled || state.disabled || state.loading || this.composing || document.activeElement !== this.textarea || !token || this.dismissed === this.tokenKey()) { this.close(); return; }
-    const entries = conversationSlashCommands(state.parameters, state.values, state.states, state.commands, state.commandDisabled).filter(entry =>
+    if (!state?.enabled || state.disabled || state.loading || this.composing || document.activeElement !== this.textarea || !token || this.dismissed !== undefined) { this.close(); return; }
+    const entries = composerCommands(state).filter(entry =>
       entry.command.includes(token.query) || entry.label.toLowerCase().includes(token.query));
     if (!entries.length) { this.close(); return; }
     const signature = JSON.stringify(entries);
@@ -131,28 +165,37 @@ export class ConversationComposer {
     if (!this.token || token.start !== this.token.start || token.query !== this.token.query) { this.active = -1; }
     this.token = token;
     this.entries = entries;
-    if (signature !== this.menuSignature || this.popup.hidden) {
+    const refresh = signature !== this.menuSignature || !!this.popup.hidden;
+    if (refresh) {
       this.menuSignature = signature;
       this.active = this.active >= 0 ? entries.findIndex(entry => entry.command === previous && !entry.disabled) : -1;
       this.popup.replaceChildren(...entries.map((entry, index) => {
         const row = document.createElement('button'); row.type = 'button'; row.tabIndex = -1; row.className = 'slash-command'; row.id = `${this.popup.id}-${index}`;
         row.setAttribute('role', 'option'); row.disabled = entry.disabled;
         row.dataset.command = entry.command;
+        const icon = document.createElement('span'); icon.className = `codicon codicon-${commandIcon(entry)}`;
+        icon.setAttribute('aria-hidden', 'true');
         const label = document.createElement('span'); label.className = 'slash-command-label'; label.textContent = entry.label;
         const description = document.createElement('span'); description.className = 'slash-command-description'; description.textContent = entry.description ?? '';
-        const command = document.createElement('small'); command.className = 'slash-command-name'; command.textContent = `/${entry.command}`;
-        row.append(label, description, command);
+        row.append(icon, label, description);
         row.title = [entry.label, entry.description, `/${entry.command}`].filter(Boolean).join(' - ');
-        row.addEventListener('pointermove', () => { if (!entry.disabled) { this.active = index; this.highlight(); } });
+        row.setAttribute('aria-label', row.title);
+        row.addEventListener('pointermove', () => {
+          if (!entry.disabled && this.active !== index) { this.active = index; this.highlight(false); }
+        });
         row.addEventListener('click', () => this.choose(entry.command));
         return row;
       }));
     }
-    if (this.active < 0 || entries[this.active]?.disabled) { this.active = entries.findIndex(entry => !entry.disabled); }
+    if (this.active < 0 || entries[this.active]?.disabled) {
+      // An exact /refresh must not execute a longer project command such as /refresh-cache.
+      const exact = entries.findIndex(entry => entry.command === token.query);
+      this.active = exact < 0 ? entries.findIndex(entry => !entry.disabled) : entries[exact].disabled ? -1 : exact;
+    }
     this.popup.hidden = false;
     this.textarea.setAttribute('aria-controls', this.popup.id);
     this.textarea.setAttribute('aria-expanded', 'true');
-    this.highlight(); this.position();
+    this.position(); this.highlight(refresh || previous !== entries[this.active]?.command);
   }
 
   handleKeydown(event: KeyboardEvent): boolean {
@@ -175,13 +218,12 @@ export class ConversationComposer {
     event.preventDefault(); event.stopPropagation(); return true;
   }
 
-  submitCommand(): boolean {
+  submitCommand(allowProjectCommands = true): boolean {
     const match = /^\/([a-z][a-z0-9_-]*)$/i.exec(this.textarea.value.trim());
     const state = this.options.current();
     if (!match || !state?.enabled) { return false; }
-    const entry = conversationSlashCommands(state.parameters, state.values, state.states, state.commands, state.commandDisabled)
-      .find(entry => entry.command === match[1].toLowerCase());
-    if (!entry) { return false; }
+    const entry = composerCommands(state).find(entry => entry.command === match[1].toLowerCase());
+    if (!entry || !allowProjectCommands && entry.kind !== 'refresh') { return false; }
     if (!entry.disabled && !state.disabled && !state.loading) {
       this.textarea.focus();
       const end = this.textarea.value.trimEnd().length;
@@ -194,7 +236,7 @@ export class ConversationComposer {
   private choose(command: string): void {
     const state = this.options.current();
     const token = composerSlashToken(this.textarea.value, this.textarea.selectionStart, this.textarea.selectionEnd);
-    const entry = state && conversationSlashCommands(state.parameters, state.values, state.states, state.commands, state.commandDisabled).find(entry => entry.command === command);
+    const entry = state && composerCommands(state).find(entry => entry.command === command);
     if (!state?.enabled || state.scope !== this.scope || state.disabled || state.loading || this.composing || !token || !entry || entry.disabled) { return; }
     const end = token.end + (this.textarea.value[token.end] === ' ' ? 1 : 0);
     const original = this.textarea.value;
@@ -206,6 +248,8 @@ export class ConversationComposer {
     if (entry.kind === 'param') { this.options.onChange(entry.name, entry.value); }
     this.textarea.focus();
     this.textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    // Read the cleaned draft and supersede any debounced input resolution.
+    if (entry.kind === 'refresh') state.refresh?.run();
     this.update();
   }
 
@@ -221,14 +265,19 @@ export class ConversationComposer {
     this.textarea.dispatchEvent(new Event('input', { bubbles: true })); this.update(); return true;
   }
 
-  private highlight(): void {
+  private highlight(reveal = true): void {
     Array.from(this.popup.children).forEach((row, index) => { row.setAttribute('aria-selected', String(index === this.active)); });
     const row = this.popup.children[this.active] as HTMLElement | undefined;
     if (row) {
       this.textarea.setAttribute('aria-activedescendant', row.id);
+      if (!reveal) return;
       const top = row.offsetTop, bottom = top + row.offsetHeight;
-      if (top < this.popup.scrollTop) { this.popup.scrollTop = top; }
-      else if (bottom > this.popup.scrollTop + this.popup.clientHeight) { this.popup.scrollTop = bottom - this.popup.clientHeight; }
+      // Keep the keyboard selection clear of the scroll fade without moving the list under the pointer.
+      const inset = Math.min(22, Math.max(0, this.popup.clientHeight - row.offsetHeight));
+      if (this.active === 0) { this.popup.scrollTop = 0; }
+      else if (top < this.popup.scrollTop) { this.popup.scrollTop = top; }
+      else if (bottom + inset > this.popup.scrollTop + this.popup.clientHeight) { this.popup.scrollTop = bottom + inset - this.popup.clientHeight; }
+      this.updateOverflow();
     } else { this.textarea.removeAttribute('aria-activedescendant'); }
   }
 
@@ -240,11 +289,16 @@ export class ConversationComposer {
     }
   }
 
+  private updateOverflow(): void {
+    this.popup.dataset.more = String(this.popup.scrollHeight - this.popup.scrollTop - this.popup.clientHeight > 1);
+  }
+
   private position(): void {
     if (this.popup.hidden) { return; }
     const rect = (this.textarea.closest('.composer') ?? this.textarea).getBoundingClientRect();
     const width = Math.min(rect.width, Math.max(0, window.innerWidth - 24));
     Object.assign(this.popup.style, { width: `${width}px`, left: `${Math.max(12, Math.min(rect.left, window.innerWidth - width - 12))}px`,
-      bottom: `${Math.max(8, window.innerHeight - rect.top + 8)}px`, maxHeight: `${Math.min(320, Math.max(0, rect.top - 16))}px` });
+      bottom: `${Math.max(8, window.innerHeight - rect.top + 4)}px`, maxHeight: `${Math.min(320, Math.max(0, rect.top - 12))}px` });
+    this.updateOverflow();
   }
 }

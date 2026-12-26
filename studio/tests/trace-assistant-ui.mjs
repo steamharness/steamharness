@@ -37,7 +37,7 @@ async function worker(phase) {
   finally { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); await exit; } }
 }
 const decisions = [], sessionId = crypto.randomUUID(); let unexpectedRuns = 0;
-const project = { id: crypto.randomUUID(), uri: pathToFileURL(directory).href, folderPath: directory, name: 'Actual Project Assistant', projectType: 'bot',
+const project = { id: crypto.randomUUID(), uri: pathToFileURL(directory).href, folderPath: directory, name: 'Actual steamharness assistant', projectType: 'bot',
   fields: [], entrypoints: [], conversation: { durable: { enabled: true }, recovery: { enabled: true }, userInput: { hideComposer: false } } };
 const runtime = { available: true, inspect: async () => ({ projects: [project], errors: [] }), resolveParams: async () => ({ params: {} }),
   run: async () => { unexpectedRuns++; throw new Error('This proof must not execute an additional model.'); },
@@ -117,7 +117,7 @@ try {
   await cli.locator(`#session-list [data-session-id="${otherId}"]`).click();
   assert.equal(await cli.locator('#message').inputValue(), 'Another draft'); assert.equal(unexpectedRuns, 0);
   const proof = path.join(root, '.studio/trace-agent'); await mkdir(proof, { recursive: true }); await page.screenshot({ path: path.join(proof, 'actual-assistant-cli-trace.png') });
-  assert.deepEqual(errors, []); console.log(JSON.stringify({ headless: true, workflow: 'actual built-in developer assistant', provider: 'offline faux', bridge: 'actual CLI UI + HTTP/SSE + Trace store + Trace UI', checks: ['plan', 'revision', 'approved', 'reopened', 'inline-history', 'no-cli-task-panel', 'open-conversation', 'preserve-draft'], modelCallsOnReopen: reopened.calls, unexpectedRuns }));
+  assert.deepEqual(errors, []); console.log(JSON.stringify({ headless: true, workflow: 'actual built-in steamharness assistant', provider: 'offline faux', bridge: 'actual CLI UI + HTTP/SSE + Trace store + Trace UI', checks: ['plan', 'revision', 'approved', 'reopened', 'inline-history', 'no-cli-task-panel', 'open-conversation', 'preserve-draft'], modelCallsOnReopen: reopened.calls, unexpectedRuns }));
 } catch (error) {
   console.error(JSON.stringify({ status: store.state().status, selection: store.selection, snapshot: !!store.state().snapshot, errors,
     frames: await page?.locator('iframe').evaluateAll(frames => frames.map(frame => ({ id: frame.id, src: frame.src }))),

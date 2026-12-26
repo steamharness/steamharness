@@ -1,3 +1,4 @@
+import { MODEL_THINKING_LEVELS } from '@steamharness/project-configuration';
 import { t } from './localization';
 import { hydrateUserSettings } from './user-settings';
 import { createHash } from 'node:crypto';
@@ -14,7 +15,7 @@ import {
   applyOutputChunk, outputText, validateProjectValues, projectParameters, projectParamArgs, projectParamValue, resolvedProjectValues, projectFormValue, sessionRunning, messageSettled, conversationModelName, conversationMessageRequestId, archivedConversation, compactionInput,
   type ConversationSession, type ConversationMessage, type ConversationQueuedInput, type ConversationDraftUpdate, type Attachment,
   type Project, type Runtime, type Run, type ParamValues, type OutputItem,
-  type InputRequest, type ResolvedInput,
+  planHandoffActive, requirePlanDecision, type InputRequest, type ResolvedInput,
   type TimerRecord,
 } from './workflow-types';
 
@@ -32,11 +33,11 @@ interface ControllerOptions {
   independent?(session: ConversationSession): (() => void) | Promise<() => void>;
   /** Capture mutable inputs synchronously, before returning the save promise. */
   save(sessions: ConversationSession[], activeId: string): Promise<void>;
-  changed(): void;
+  changed(sessionId?: string): void;
   log(message: string): void;
 }
 type CredentialPolicy = UserSettings['agent']['permissionPolicy'];
-interface RunTask { sessionId: string; credentialInput?: true; credentialPolicy?: CredentialPolicy; credentialRequests?: Set<string>; cancelled: boolean; stopping?: boolean; parking?: true; agentReady?: true; admittedInputs?: WeakSet<ConversationQueuedInput>; finished: Promise<void> }
+interface RunTask { sessionId: string; credentialInput?: true; credentialPolicy?: CredentialPolicy; credentialRequests?: Set<string>; cancelled: boolean; stopping?: boolean; cancelConfirmed?: boolean; parking?: true; agentReady?: true; admittedInputs?: WeakSet<ConversationQueuedInput>; finished: Promise<void> }
 interface PendingSave { promise: Promise<void>; resolve(): void; reject(error: unknown): void }
 const isLiveInput = (request?: InputRequest): boolean => !!(request?.credential || request?.credentialUse) || request?.metadata?.type === 'tool-approval' && request.metadata.live === true;
 type ForkIsolation = { replacements: { from: string; to: string }[]; files: Attachment[]; empty?: true };
@@ -47,7 +48,7 @@ function pendingAgentInput(turn: AgentSessionSnapshot['turns'][number]): boolean
 }
 function agentWorkActive(owner: ConversationSession): boolean {
   const agent = owner.agent;
-  return agent ? !!agent.tasks.length || agent.foreground || agent.turns.some(pendingAgentInput) : !!owner.activeRunId;
+  return agent ? !!agent.tasks.length || agent.foreground || agent.turns.some(pendingAgentInput) || planHandoffActive(owner) : !!owner.activeRunId;
 }
 function forkReferences<T>(value: T, result: ForkIsolation): T {
   const replacements = [...result.replacements].sort((a, b) => b.from.length - a.from.length);
@@ -91,6 +92,7 @@ export class ConversationController {
   private readonly draining = new Map<string, { input: ConversationQueuedInput; done: Promise<void> }>();
   private readonly promoting = new Map<string, { id: string; done: Promise<void> }>();
   private readonly stopVersions = new WeakMap<ConversationSession, number>();
+  private readonly sessionRevisions = new WeakMap<ConversationSession, number>();
   private readonly isolating = new Map<string, Promise<ForkIsolation | undefined>>();
   private readonly agentWaiters = new Map<string, { ownerId: string; targetId?: number; requestId: string; promise: Promise<AgentSessionReceipt>; resolve(receipt: AgentSessionReceipt): void; reject(error: Error): void }>();
   private agentSave?: ReturnType<typeof setTimeout>;
@@ -138,6 +140,7 @@ export class ConversationController {
         if (this.clearLiveInput(message) && !message.pendingInput && ['waiting_for_input', 'running'].includes(message.status ?? '')) {
           message.status = 'aborted'; message.recovering = false; message.error = t("Run interrupted");
         }
+        if (message.planHandoffId && !message.cancelRequested && message.status === 'waiting_for_input') message.status = 'running';
         if (message.status === 'running') {
           if (interrupted) { message.status = 'aborted'; message.recovering = false; message.error = t('Run interrupted'); continue; }
           if (message.cancelRequested) { message.status = 'aborted'; message.pendingInput = undefined; }
@@ -254,7 +257,21 @@ export class ConversationController {
       if (anchor && (!this.options.canRun || this.options.canRun(entry))) this.start(entry, { id: anchor.id!, text: '', params: {}, attachments: [], createdAt: anchor.createdAt ?? Date.now() }, anchor);
     }
   }
-  private changed(): void { if (!this.disposed) { this.options.changed(); } }
+  sessionRevision(session: ConversationSession): number { return this.sessionRevisions.get(session) ?? 0; }
+  private bumpSession(session: ConversationSession): void {
+    this.sessionRevisions.set(session, (this.sessionRevisions.get(session) ?? 0) + 1);
+  }
+  private changed(session?: ConversationSession): void {
+    if (session) {
+      this.bumpSession(session);
+      if (!session.agentOwnerId) {
+        for (const child of this.sessions) if (child.agentOwnerId === session.id) this.bumpSession(child);
+      }
+    } else {
+      for (const entry of this.sessions) this.bumpSession(entry);
+    }
+    if (!this.disposed) { this.options.changed(session?.id); }
+  }
   private currentUserSettings(): UserSettings { return parseUserSettings(this.options.userSettings?.() ?? getUserSettings()); }
   private settingsChanged(owner: ConversationSession, profile = this.options.folderBotProfile?.()): boolean {
     if (!owner.agentParameters) return false;
@@ -368,7 +385,7 @@ export class ConversationController {
       const task = entry.activeRunId && this.tasks.get(entry.activeRunId);
       // Offline deletion cancels persisted work directly; reopening a settled
       // workflow just to stop it can require unavailable models or approvals.
-      if (task || entry.messages.some(message => message.pendingInput || message.cancelRequested || message.recovering)) await this.stop(entry);
+      if (task || entry.messages.some(message => message.pendingInput || message.cancelRequested || message.recovering)) await this.stop(entry, undefined, { terminateWorker: true });
       for (const child of this.sessions.filter(session => session.agentOwnerId === entry.id)) {
         await this.runtime.deleteConversation(this.project, child.id);
         this.sessions.splice(this.sessions.indexOf(child), 1);
@@ -384,6 +401,7 @@ export class ConversationController {
     const entry = this.sessions.find((entry) => entry.id === id);
     if (!entry) { return; }
     entry.draft = { text: text.slice(0, 100_000), attachments, ...(references?.length ? { references } : {}), editingQueueId: editingQueueId ?? entry.draft?.editingQueueId };
+    this.bumpSession(entry);
     await this.persist();
   }
   async recordCommand(command: string, content: string, entry = this.current): Promise<void> {
@@ -419,6 +437,15 @@ export class ConversationController {
     if (isolation) input = forkReferences(input, isolation);
     if (this.project.projectType !== 'bot' && input.text) { this.rawArgs(input.text); }
     if (this.project.projectType === 'bot' && !input.text.trim() && !input.attachments.length && !input.references?.length) { return; }
+    if (this.project.conversation?.folderSelection?.enabled) {
+      if (entry.messages.length && input.workdir && input.workdir !== entry.workdir) {
+        throw new Error(t('The conversation folder is already fixed. Start a new conversation to choose another folder.'));
+      }
+      if (!entry.messages.length && input.workdir) entry.workdir = input.workdir;
+      if (entry.workdir) input = { ...input, workdir: entry.workdir };
+    } else if (input.workdir) {
+      delete input.workdir;
+    }
     const id = requestId ?? globalThis.crypto.randomUUID();
     const queued: ConversationQueuedInput = { ...input, id, requestId: id, createdAt: Date.now(), params: { ...input.params }, attachments: [...input.attachments] };
     if (entry.messages.some(message => message.id === id || message.sessionRequestId === id || message.input?.requestId === id)
@@ -537,8 +564,11 @@ export class ConversationController {
     if (existing && existing.sessionId !== entry.id) throw new Error('The request ID is already running in another conversation.');
     if (this.options.canRun && !this.options.canRun(entry)) throw new Error(t('This conversation is open or running in another window. You can read it here or start a new conversation.'));
     const resumeConfiguration = !!answer && !input.configurationSelection;
+    if (answer?.submittingInput?.request?.metadata?.type === 'agent-plan-approval' && this.project.conversation?.durable?.enabled) {
+      answer.planHandoffId = answer.submittingInput.requestId;
+    }
     const resumeAgent = !!answer && this.project.conversation?.durable?.enabled === true && !!entry.agent?.turns.length
-      && !answer.pendingInput && !answer.submittingInput;
+      && !answer.pendingInput && !answer.submittingInput && !answer.planHandoffId;
     const parameters = projectParameters(this.project, input.entrypointId);
     const args = projectParamArgs(parameters.fields, input.params, input.states);
     if (this.project.projectType === 'bot') {
@@ -575,15 +605,16 @@ export class ConversationController {
       configurationSelection,
       resumeConfiguration,
       configurationRunId: this.project.conversation?.durable?.enabled ? `${answer.runId}:configuration:${entry.agentParameters?.configurationRevision ?? 0}${configurationSelection ? ':'+configurationSelection.id : ''}` : undefined,
+      workdir: entry.workdir,
       project: this.project, conversationId: entry.id, args: resumeAgent && entry.agentParameters && answer.args?.includes('--message')
         ? [...entry.agentParameters.args, ...answer.args.slice(answer.args.indexOf('--message'))] : answer.args ?? args, runId: answer.runId,
       entrypointId: answer.entrypointId, toolPermissionPolicies: entry.toolPermissionPolicies,
       resolvedInputs: [...(answer.resolvedInputs ?? []), ...(answer.submittingInput ? [answer.submittingInput] : [])].map(({ resultCard: _display, ...receipt }) => receipt),
-      resumeAfterRequestId: answer.submittingInput?.requestId,
+      resumeAfterRequestId: answer.submittingInput?.requestId ?? answer.planHandoffId,
       agentCommands: this.sessions.filter(session => (session.agentOwnerId ?? session.id) === entry.id).flatMap(session => session.agentCommands ?? []),
     };
     const settled = entry.agent?.turns.some(turn => turn.requestId === answer.sessionRequestId && (turn.status === 'done' || turn.status === 'unanswered'));
-    if (!settled) { answer.status = 'running'; answer.error = undefined; delete answer.durationMs; }
+    if (!settled || answer.planHandoffId) { answer.status = 'running'; answer.error = undefined; delete answer.durationMs; }
     if (!answer.submittingInput) { answer.pendingInput = undefined; }
     entry.updatedAt = Date.now();
     entry.activeRunId = answer.runId;
@@ -643,6 +674,31 @@ export class ConversationController {
           && typeof event.executionId === 'string') { modelExecutionId = event.executionId; }
         const chunk = event.type === 'node_chunk' ? event.chunk as any : undefined;
         const sessionFrame = chunk?.item?.metadata?.kind === 'agent-session' || chunk?.itemId === 'agent-session';
+        if (task.stopping) {
+          if (event.type === 'agent_command_receipt') {
+            this.acknowledgeAgent(entry, event.receipt as unknown as AgentSessionReceipt);
+            this.changed(entry);
+          } else if (event.type === 'agent_command_failed') {
+            const id = String(event.requestId);
+            const target = event.targetId ?? entry.agent?.conversationId;
+            const error = Object.assign(new Error(String(event.message)), { code: event.code, status: event.status });
+            if (!retryableAgentCommandError(error)) {
+              for (const session of this.sessions.filter(session => (session.agentOwnerId ?? session.id) === entry.id)) session.agentCommands = session.agentCommands?.filter(item => item.command.requestId !== id || (item.command.targetId ?? entry.agent?.conversationId) !== target);
+              for (const [key, waiter] of this.agentWaiters) if (waiter.ownerId === entry.id && waiter.requestId === id && (waiter.targetId ?? entry.agent?.conversationId) === target) {
+                waiter.reject(error); this.agentWaiters.delete(key);
+              }
+            }
+            this.changed(entry);
+          } else if (event.type === 'node_chunk' && chunk?.type === 'output_item_start' && chunk.item?.metadata?.kind === 'agent-session') {
+            const snapshot = chunk.item.content as AgentSessionSnapshot | undefined;
+            if (snapshot && !snapshot.foreground && !snapshot.tasks.length && !snapshot.turns.some(pendingAgentInput)) {
+              this.projectAgent(entry, snapshot);
+              if (entry.agent === snapshot) task.agentReady = true;
+              this.changed(entry);
+            }
+          }
+          return;
+        }
         // Full session frames already live in entry.agent; retaining each frame grows every saved trace.
         if (!sessionFrame && !historical) (answer.events ??= []).push(event);
         if (event.type === 'node_chunk' && !historical) answer.recovering = false;
@@ -682,7 +738,7 @@ export class ConversationController {
           const timer = event.timer as TimerRecord;
           answer.timers = [...(answer.timers ?? []).filter((entry) => entry.timerId !== timer.timerId), timer];
         }
-        this.changed();
+        this.changed(entry);
       };
       const report = await (llmBot ? this.runtime.run(request, onEvent, snapshot => {
         if (this.disposed || this.tasks.get(answer.runId!) !== task || !modelExecutionId) return;
@@ -708,7 +764,7 @@ export class ConversationController {
         }
         return;
       }
-      const primaryDone = entry.agent?.turns.some(turn => turn.requestId === answer.sessionRequestId && turn.status === 'done');
+      const primaryDone = !answer.planHandoffId && entry.agent?.turns.some(turn => turn.requestId === answer.sessionRequestId && turn.status === 'done');
       answer.report = report; answer.status = primaryDone && report.status !== 'waiting_for_input' && report.status !== 'failed' ? 'success' : report.status;
       // A durable owner can outlive many replies; its report measures the
       // worker lifetime, while each projected turn already owns its duration.
@@ -754,7 +810,7 @@ export class ConversationController {
         restart = !this.disposed && answer.recoveryAttempts <= 3;
         for (const session of this.sessions.filter(session => (session.agentOwnerId ?? session.id) === entry.id)) session.queuePaused = true;
         const settled = entry.agent?.turns.some(turn => turn.requestId === answer.sessionRequestId && (turn.status === 'done' || turn.status === 'unanswered'));
-        if (!historical && !settled) {
+        if (!historical && (!settled || answer.planHandoffId)) {
           answer.status = managed && !restart ? 'aborted' : this.disposed || restart ? 'running' : 'failed';
           answer.recovering = restart || !managed;
           answer.error = restart || this.disposed ? undefined : t("Run interrupted");
@@ -767,7 +823,7 @@ export class ConversationController {
       } else {
         answer.recovering = false;
         answer.error = error instanceof Error ? error.message : String(error);
-        const primaryDone = entry.agent?.turns.some(turn => turn.requestId === answer.sessionRequestId && turn.status === 'done');
+        const primaryDone = !answer.planHandoffId && entry.agent?.turns.some(turn => turn.requestId === answer.sessionRequestId && turn.status === 'done');
         answer.status = task.cancelled && primaryDone ? 'success' : task.cancelled ? 'aborted' : answer.submittingInput && pending ? 'waiting_for_input' : 'failed';
         if (task.cancelled && primaryDone) answer.error = undefined;
         if (answer.status === 'waiting_for_input') { answer.pendingInput = pending; }
@@ -796,10 +852,13 @@ export class ConversationController {
           ? { ...timer, status: 'cleared', endedAt: new Date().toISOString(), durationMs: Math.max(0, Date.now() - new Date(timer.startedAt).getTime()) }
           : timer);
       }
-      if (!historical && answer.status !== 'running' && !answer.recovering) delete answer.submittingInput;
+      if (!historical && answer.status !== 'running' && !answer.recovering) {
+        delete answer.submittingInput;
+        delete answer.planHandoffId;
+      }
       if (task.cancelled && answer.cancelRequested) {
         try {
-          if (this.project.conversation?.recovery?.enabled) await this.runtime.cancelConversation(this.project, entry.id);
+          if (this.project.conversation?.recovery?.enabled && !task.cancelConfirmed) await this.runtime.cancelConversation(this.project, entry.id);
           delete answer.cancelRequested;
         } catch (error) { if (!historical) answer.error = String(error); this.options.log(`Workflow cancellation: ${String(error)}`); }
       }
@@ -842,6 +901,7 @@ export class ConversationController {
     });
     const fork: ConversationSession = {
       ...this.blank(id), historyCopy:source.historyCopy, origin:owner.origin, title: `${source.title} · ${t('Fork')}`, forkSource: { sessionId: source.id },
+      ...(source.workdir && { workdir: source.workdir }),
       parameterValues: structuredClone(source.parameterValues ?? {}), toolPermissionPolicies: structuredClone(source.toolPermissionPolicies ?? {}),
     };
     const release = await this.options.independent?.(fork);
@@ -919,7 +979,7 @@ export class ConversationController {
     if (input.states?.[field.name]?.visible === false) return true;
     const value = projectParamValue(field, input.params[field.name]);
     const effort = value === '' ? 'off' : value === 'ultra' ? 'max' : value;
-    if (typeof effort !== 'string' || !['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) return false;
+    if (typeof effort !== 'string' || !MODEL_THINKING_LEVELS.some(level => level === effort)) return false;
     const key = createHash('sha256').update(requestId).digest('hex');
     let configuration = owner.agent?.contexts.find(context => context.conversationId === fork.id)?.configuration;
     if (!configuration) {
@@ -970,7 +1030,9 @@ export class ConversationController {
   }
   private createAgentView(owner: ConversationSession, source: ConversationSession, info: AgentSessionSnapshot['conversations'][number]): ConversationSession {
     const id = this.runtime.isolateAgentConversation && info.forkEntryId !== undefined ? forkSessionId([owner.id, info.id]) : undefined;
+    const inheritedWorkdir = source.workdir ?? owner.workdir;
     const child = { ...this.blank(id), historyCopy:owner.historyCopy, origin: owner.origin, title: info.title, agentOwnerId: owner.id, agentConversationId: info.id, agent: owner.agent,
+      ...(inheritedWorkdir && { workdir: inheritedWorkdir }),
       parameterValues: JSON.parse(JSON.stringify(source.parameterValues ?? {})), toolPermissionPolicies: JSON.parse(JSON.stringify(source.toolPermissionPolicies ?? {})) };
     if (info.forkEntryId !== undefined) {
       child.forkSource = { sessionId: source.id, entryId: info.forkEntryId };
@@ -1032,7 +1094,6 @@ export class ConversationController {
         if (!restore && turn.mode !== 'report' && !turn.hiddenInput && oldTurn?.status !== turn.status && ['done', 'unanswered'].includes(turn.status)) {
           if (turn.status === 'done' && !entry.agentInterrupted) {
             delete entry.queuePaused;
-            queueMicrotask(() => this.drain(entry));
           } else entry.queuePaused = true;
         }
         if (turn.status === 'unanswered' && entry.agentInputs) delete entry.agentInputs[turn.requestId];
@@ -1041,6 +1102,11 @@ export class ConversationController {
         const continuation = anchors.find(message => turn.requestId === (message.agentAnchorRequestId ?? message.runId) || turn.requestId.startsWith(`${message.agentAnchorRequestId ?? message.runId}:`));
         const outputTurns = continuation ? turns.filter(part => (part.requestId === (continuation.agentAnchorRequestId ?? continuation.runId) || part.requestId.startsWith(`${continuation.agentAnchorRequestId ?? continuation.runId}:`)) && part.status !== 'queued' && (part.status !== 'unanswered' || part.entryId !== undefined)) : [turn];
         if (turn !== outputTurns.at(-1)) continue;
+        if (continuation?.planHandoffId) {
+          // A completed plan is not evidence that its approved Build or revision ran.
+          if (!outputTurns.some(part => part.requestId.endsWith(`:plan:${continuation.planHandoffId}`))) continue;
+          delete continuation.planHandoffId;
+        }
         let answer = continuation ?? entry.messages.find(message => message.role === 'assistant' && message.sessionRequestId === turn.requestId);
         if (continuation) continuation.sessionRequestId = turn.requestId;
         if (!answer && turn.mode !== 'steer') {
@@ -1115,6 +1181,9 @@ export class ConversationController {
         answer.items = [...outputTurns.flatMap(part => part.items), ...extras]; answer.content = outputText(answer.items);
         if (answer.pendingInput) answer.status = 'waiting_for_input';
       }
+      // An answer can commit one snapshot before its worker goes idle. Recheck
+      // the queue on the idle snapshot even when no turn changed status.
+      if (!restore && entry.queuedInputs?.length && !this.agentBusy(entry)) queueMicrotask(() => this.drain(entry));
       // Steered input joins an existing answer instead of creating a new one.
       // Keep its bubble before that answer as it streams, including when
       // repairing checkpoints that previously appended the bubble at the end.
@@ -1396,6 +1465,7 @@ export class ConversationController {
   private agentBusy(entry: ConversationSession): boolean {
     const owner = this.owner(entry), agent = owner.agent;
     if (!agent) return !!owner.activeRunId;
+    if (planHandoffActive(owner)) return true;
     const id = entry.agentConversationId ?? agent.conversationId;
     return (agent.contexts.find(context => context.conversationId === id)?.foreground ?? (id === agent.conversationId && agent.foreground))
       || agent.turns.some(turn => turn.conversationId === id && pendingAgentInput(turn)) || this.admitted(entry)
@@ -1428,14 +1498,14 @@ export class ConversationController {
       catch (error) { entry.queuedInputs!.unshift(input); this.options.log(String(error)); this.changed(); }
     }
   }
-  async stop(entry = this.current, requestId: string = globalThis.crypto.randomUUID()): Promise<void> {
+  async stop(entry = this.current, requestId: string = globalThis.crypto.randomUUID(), options?: { terminateWorker?: boolean }): Promise<void> {
     for (const session of this.sessions) {
       if (session !== entry && session.agentOwnerId !== entry.id) continue;
       this.stopVersions.set(session, (this.stopVersions.get(session) ?? 0) + 1);
     }
-    return this.stopRun(entry, requestId);
+    return this.stopRun(entry, requestId, options);
   }
-  private async stopRun(entry: ConversationSession, requestId: string = globalThis.crypto.randomUUID()): Promise<void> {
+  private async stopRun(entry: ConversationSession, requestId: string = globalThis.crypto.randomUUID(), options?: { terminateWorker?: boolean }): Promise<void> {
     if (archivedConversation(this.project, entry)) return;
     // Root cancellation must mark the run synchronously, before late chunks
     // or completion events can land in the same turn of the event loop.
@@ -1444,12 +1514,17 @@ export class ConversationController {
     const commandOwner = this.owner(entry);
     const runId = entry.activeRunId;
     const task = runId && this.tasks.get(runId);
+    const canDurableControl = this.project.conversation?.durable?.enabled === true && !!entry.agent
+      && (entry !== commandOwner || sessionRunning(entry))
+      && !planHandoffActive(commandOwner) && !entry.messages.some(message => message.pendingInput)
+      && (entry !== commandOwner || !task || !!task.agentReady);
     if (task) {
-      task.cancelled = true; task.stopping = true;
+      task.stopping = true;
+      if (!canDurableControl || options?.terminateWorker === true) task.cancelled = true;
       this.abortCredentialPrompts(runId!);
       const answer = entry.messages.find(message => message.runId === runId);
       if (answer) answer.cancelRequested = true;
-      this.changed();
+      this.changed(entry);
     }
     const stoppedSessions = this.sessions.filter(session => session.id === entry.id
       || entry === commandOwner && (session.agentOwnerId ?? session.id) === entry.id);
@@ -1464,25 +1539,27 @@ export class ConversationController {
       session.agentCommands = session.agentCommands?.filter(item => item.command.type === 'cancel');
     }
     let controlError: unknown;
+    let controlCompleted = false;
     if (entry === commandOwner && entry.agent && !commandOwner.activeRunId) {
       // Cancelling stored work must remain possible after credentials expire;
       // it does not require restarting the model that owned the last turn.
       await this.runtime.cancelConversation(this.project, entry.id);
       // A confirmation checkpoint can outlive its worker. No callback remains to retire it after cancel.
       for (const session of stoppedSessions) for (const answer of session.messages) {
-        if (!answer.pendingInput && !answer.submittingInput && !answer.cancelRequested) continue;
-        delete answer.pendingInput; delete answer.submittingInput; delete answer.cancelRequested;
+        if (!answer.pendingInput && !answer.submittingInput && !answer.cancelRequested && !answer.planHandoffId) continue;
+        delete answer.pendingInput; delete answer.submittingInput; delete answer.cancelRequested; delete answer.planHandoffId;
         answer.status = 'aborted'; answer.error = t('Stopped'); answer.recovering = false;
         this.finishDuration(answer);
       }
       this.settleStoppedAgent(entry);
-      this.changed(); await this.persist(); return;
+      this.changed(entry); await this.persist(); return;
     }
-    if (this.project.conversation?.durable?.enabled && entry.agent && (entry !== commandOwner || sessionRunning(entry)) && !entry.messages.some(message => message.pendingInput)) {
+    if (canDurableControl) {
       const owner = this.owner(entry);
       let deadline: ReturnType<typeof setTimeout> | undefined;
       try {
-        const control = this.agentCommand(entry.id, { type: 'cancel', requestId, scope: 'all' }, undefined, undefined, task && entry === owner ? runId : undefined);
+        const control = this.agentCommand(entry.id, { type: 'cancel', requestId, scope: 'all' }, undefined, undefined, task && entry === owner ? runId : undefined)
+          .then(receipt => { controlCompleted = true; return receipt; });
         // Root Stop owns this worker. Give its durable cancellation a short
         // head start, then interrupt it even if its command line is stalled.
         // A child Stop must keep the shared owner's other conversations alive.
@@ -1495,8 +1572,25 @@ export class ConversationController {
       }
       finally { clearTimeout(deadline); }
       if (entry !== owner) return;
+      // If durable cancel settled the whole ownership tree cleanly, keep the
+      // warm worker idle so the next turn starts immediately without cold spawn.
+      if (controlCompleted && !controlError && !options?.terminateWorker && task && runId
+        && this.tasks.get(runId) === task && entry.activeRunId === runId && !this.disposed && !agentWorkActive(entry)) {
+        task.stopping = false;
+        for (const session of stoppedSessions) for (const message of session.messages) {
+          delete message.cancelRequested;
+          if (message.status === 'running' && message.runId === runId) {
+            message.status = 'aborted'; message.error = t('Stopped'); message.recovering = false;
+            this.finishDuration(message);
+          }
+        }
+        this.settleStoppedAgent(entry);
+        this.changed(entry); await this.persist(); return;
+      }
     }
     if (task && runId) {
+      task.cancelled = true;
+      if (controlCompleted && !controlError) task.cancelConfirmed = true;
       const saved = this.persist();
       this.runtime.cancel(runId);
       try { await saved; }
@@ -1516,7 +1610,7 @@ export class ConversationController {
           try { await this.persist(); }
           finally {
             if (this.project.conversation?.recovery?.enabled) await this.runtime.cancelConversation(this.project, entry.id);
-            delete answer.cancelRequested; delete answer.pendingInput; delete answer.submittingInput;
+            delete answer.cancelRequested; delete answer.pendingInput; delete answer.submittingInput; delete answer.planHandoffId;
           }
         } finally {
           delete entry.activeRunId; this.changed();
@@ -1643,7 +1737,7 @@ export class ConversationController {
     })().catch(() => this.failCredentialUse(runId, task, request));
   }
   private async failCredentialUse(runId: string, task: RunTask, request: InputRequest): Promise<void> {
-    const active = () => !this.disposed && !task.cancelled && this.tasks.get(runId) === task;
+    const active = () => !this.disposed && !task.cancelled && !task.stopping && this.tasks.get(runId) === task;
     if (!active()) return;
     try {
       if (!this.runtime.resolveLiveInput) throw credentialUnavailable();
@@ -1660,7 +1754,8 @@ export class ConversationController {
     if (request.credential || request.credentialUse) throw credentialUnavailable();
     const live = isLiveInput(request);
     if (live ? !entry.activeRunId || entry.activeRunId !== answer.runId || !this.runtime.resolveLiveInput
-        || this.tasks.get(entry.activeRunId)?.cancelled || !!answer.submittingInput : !!entry.activeRunId) return;
+        || this.tasks.get(entry.activeRunId)?.cancelled || this.tasks.get(entry.activeRunId)?.stopping || !!answer.submittingInput : !!entry.activeRunId) return;
+    requirePlanDecision(request, values);
     const allowed = Object.fromEntries(request.params.map((field) => [field.name, values[field.name] ?? request.defaultValues?.[field.name] ?? field.defaultValue ?? '']));
     const form: ParamValues = Object.fromEntries(request.params.map((field) => [field.name, projectFormValue(field, allowed[field.name])]));
     const typedValues = resolvedProjectValues(request.params, form);
@@ -1673,7 +1768,12 @@ export class ConversationController {
       catch (error) { if (answer.submittingInput === resolved) delete answer.submittingInput; this.changed(); throw error; }
       return;
     }
-    this.start(entry, { id: messageId, text: '', params: {}, entrypointId: answer.entrypointId, attachments: [], createdAt: Date.now() }, answer);
+    try {
+      this.start(entry, { id: messageId, text: '', params: {}, entrypointId: answer.entrypointId, attachments: [], createdAt: Date.now() }, answer);
+    } catch (error) {
+      delete answer.submittingInput; delete answer.planHandoffId;
+      throw error;
+    }
     await this.persist();
   }
 
@@ -1694,7 +1794,7 @@ export class ConversationController {
   /** Start at most one native interaction without blocking the private host control pipe. */
   processHostCredential(entry: ConversationSession, answer: ConversationMessage, request: InputRequest, host: BotCredentialHost) {
     const runId = entry.activeRunId, task = runId && this.tasks.get(runId);
-    if (entry.origin !== 'host' || entry.agentOwnerId || !task || !task.credentialInput || task.cancelled || answer.runId !== runId
+    if (entry.origin !== 'host' || entry.agentOwnerId || !task || !task.credentialInput || task.cancelled || task.stopping || answer.runId !== runId
       || answer.pendingInput !== request || !!request.credential === !!request.credentialUse) return 'unavailable';
     if (this.project.conversation?.durable?.enabled) {
       const id = answer.sessionRequestId ?? answer.id;
@@ -1737,7 +1837,7 @@ export class ConversationController {
     const runId = entry.activeRunId;
     const task = runId ? this.tasks.get(runId) : undefined;
     const authorized = answer.allowBotCredentialInput === true || this.owner(entry).agentParameters?.allowBotCredentialInput === true;
-    if (!authorized || !!slot === !!use || use && !credentialUseSupported || !runId || answer.runId !== runId || !task || task.cancelled
+    if (!authorized || !!slot === !!use || use && !credentialUseSupported || !runId || answer.runId !== runId || !task || task.cancelled || task.stopping
       || this.disposed || (hosted ? entry.origin !== 'host' : !!entry.origin) || !this.runtime.resolveLiveInput || !silent && (answer.submittingInput || answer.pendingInput !== request)) throw credentialUnavailable();
     const promptKey = JSON.stringify([runId, requestId]);
     if (this.credentialPrompts.has(promptKey)) throw new Error(t('A secure credential prompt is already open. Try again after closing it.'));
@@ -1756,7 +1856,7 @@ export class ConversationController {
           reply = { status: 'failed', reason: 'storage-unavailable' };
         }
       }
-      if (abort.signal.aborted || task.cancelled || this.disposed || this.tasks.get(runId) !== task || entry.activeRunId !== runId
+      if (abort.signal.aborted || task.cancelled || task.stopping || this.disposed || this.tasks.get(runId) !== task || entry.activeRunId !== runId
         || !silent && answer.pendingInput !== request) throw credentialUnavailable();
       if ((approval?.mode === 'auto' || approval?.mode === 'reuse') && reply === 'approval-required') {
         if (approval.mode === 'reuse' || this.credentialUsePolicy(request, task) !== 'auto') return false;
@@ -1941,7 +2041,7 @@ export class ConversationController {
     clearTimeout(this.agentSave); this.agentSave = undefined;
     void this.persist().catch(error => this.options.log(String(error)));
     for (const owner of this.sessions.filter(session => !session.agentOwnerId)) this.rejectAgentWaiters(owner.id, Object.assign(new Error('The agent host closed.'), { code: 'STEAMHARNESS_WORKER_INTERRUPTED' }));
-    if (!this.project.conversation?.recovery?.enabled) for (const entry of this.sessions) void this.stop(entry).catch(error => this.options.log(String(error)));
+    if (!this.project.conversation?.recovery?.enabled) for (const entry of this.sessions) void this.stop(entry, undefined, { terminateWorker: true }).catch(error => this.options.log(String(error)));
   }
 }
 

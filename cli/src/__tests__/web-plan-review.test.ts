@@ -10,6 +10,37 @@ const request: InputRequest = { requestId: 'plan', nodeName: 'plan-approval', ti
 
 afterEach(() => { document.body.replaceChildren(); initI18n({ preference: 'en' }); });
 
+it('streams the draft into one plan card and enables actions on the completed Markdown only', () => {
+  const root = document.createElement('div'), plan = vi.fn(), copy = vi.fn(), downloadPlan = vi.fn();
+  document.body.append(root);
+  const output = new ConversationOutput(root, { plan, copy, downloadPlan, file() {}, image() {}, resource() {} });
+  const update = (content: string, done = false) => output.update({ id: 'answer', role: 'assistant', content: '',
+    status: done ? 'waiting_for_input' : 'running', pendingInput: done ? request : undefined, items: [
+      { id: done ? 'agent-session-turn-42-1' : 'agent-session-turn-partial-1', content, contentType: 'markdown',
+        metadata: { kind: 'agent-notice', plan: true, status: done ? 'success' : 'running' } },
+    ] }, 'bot', 'main', 'session', []);
+  try {
+    update('# Scope');
+    const card = root.querySelector<HTMLElement>('.plan-card')!;
+    expect(card.querySelector('h1')?.textContent).toBe('Scope');
+    expect(root.querySelector(':scope > .message-content')).toBeNull();
+    expect(card.querySelector('button:enabled')).toBeNull();
+    card.querySelector('h1')!.click(); expect(plan).not.toHaveBeenCalled();
+    update('# Scope\n\n1. Inspect');
+    expect(root.querySelector('.plan-card')).toBe(card);
+    expect(card.querySelector('li')?.textContent).toBe('Inspect');
+    const final = '# Scope\n\n1. Inspect\n2. Test';
+    update(final, true);
+    expect(root.querySelectorAll('.plan-card')).toHaveLength(1);
+    expect(root.querySelector('.plan-card')).toBe(card);
+    expect(card.querySelectorAll('li')).toHaveLength(2);
+    const [download, clipboard, expand] = card.querySelectorAll('button');
+    download.click(); clipboard.click(); expand.click();
+    expect(downloadPlan).toHaveBeenCalledWith(final); expect(copy).toHaveBeenCalledWith(final, clipboard);
+    expect(plan).toHaveBeenCalledExactlyOnceWith(final);
+  } finally { output.dispose(); }
+});
+
 it('renders a sanitized plan, folds investigation and keeps the entire original available for each action', () => {
   const root = document.createElement('div'), plan = vi.fn(), copy = vi.fn(), downloadPlan = vi.fn();
   document.body.append(root);
@@ -67,6 +98,41 @@ it('retains explicit choices across question steps and submits free text with th
   root.querySelector<HTMLButtonElement>('.prompt-steps button:last-child')!.click();
   expect(root.querySelector('textarea')?.value).toBe('Details');
   root.querySelector<HTMLButtonElement>('.prompt-primary')!.click(); expect(submit).toHaveBeenCalledWith({ scope: 'one', note: 'Details' });
+});
+
+it('focuses the missed free-text question without discarding later answers', () => {
+  const submit = vi.fn();
+  const { root } = new InputPrompt({ ...request, metadata: { type: 'agent-ask' }, params: [
+    { name: 'question_1', label: 'Where?', step: 1, type: 'string', control: 'textarea', required: true },
+    { name: 'question_2', step: 2, type: 'string', control: 'textarea', required: true },
+  ] }, { submit, stop() {} });
+  document.body.append(root);
+  const next = () => root.querySelector<HTMLButtonElement>('.prompt-steps button:last-child')!.click();
+  next();
+  const input = root.querySelector('textarea')!; input.value = 'Keep'; input.dispatchEvent(new Event('input'));
+  root.querySelector<HTMLButtonElement>('.prompt-primary')!.click();
+  expect(submit).not.toHaveBeenCalled();
+  expect(root.querySelector('.prompt-steps > span')?.textContent).toBe('1 / 2');
+  expect(document.activeElement).toBe(root.querySelector('textarea'));
+  next(); expect(root.querySelector('textarea')!.value).toBe('Keep');
+});
+
+it('requires a selected custom answer and never submits its discarded draft', () => {
+  const submit = vi.fn();
+  const { root } = new InputPrompt({ ...request, metadata: { type: 'agent-ask' }, params: [
+    { name: 'question_1', type: 'string', required: true, options: [{ value: 'option:0' }, { value: 'custom' }] },
+    { name: 'question_1_custom', label: 'Your answer', type: 'string', control: 'textarea' },
+  ] }, { submit, stop() {} });
+  document.body.append(root);
+  const send = () => root.querySelector<HTMLButtonElement>('.prompt-primary')!.click();
+  root.querySelector<HTMLInputElement>('input[value=custom]')!.click(); send();
+  expect(submit).not.toHaveBeenCalled(); expect(root.querySelector('[role=alert]')?.textContent).toContain('Your answer');
+  const input = root.querySelector('textarea')!;
+  expect(document.activeElement).toBe(input);
+  input.value = 'Old text'; input.dispatchEvent(new Event('input', { bubbles: true }));
+  expect(root.querySelector('[role=alert]')).toBeNull();
+  root.querySelector('input')!.click(); expect(input.parentElement!.hidden).toBe(true); send();
+  expect(submit).toHaveBeenCalledExactlyOnceWith({ question_1: 'option:0' });
 });
 
 it.each([false, true])('keeps the tool arguments visible for review and submits approved=%s', approved => {

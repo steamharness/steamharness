@@ -1,0 +1,18 @@
+---
+title: "CLI v0.2.22"
+---
+
+# CLI v0.2.22
+
+#### 新增
+
+- 在 Studio 中编译「跟随 Studio」的项目时，CLI 使用 Studio 自带的 Core，并在发行包中保留依赖方式。用独立 CLI 运行此类项目时，会提示你在 Studio 中打开。 {/* note: cli-studio-runtime-build */}
+
+#### 变更
+
+- Bot 对话中，返回非零退出码的命令也计入已执行步骤。展开执行记录仍可查看退出码和错误详情。 {/* note: cli-bot-command-records */}
+
+#### 修复
+
+- 选择 Bot 模型时，如果选项没有变化，收到新消息后菜单会保留鼠标悬停位置、键盘焦点和滚动位置。 {/* note: cli-bot-model-picker */}
+- Bot 回复中的 `console.log`、`dbCmd.in` 等代码不再被识别为网址。文件路径和网页链接仍可点击。 {/* note: cli-inline-code-links */}

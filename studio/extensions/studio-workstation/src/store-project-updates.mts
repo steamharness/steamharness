@@ -48,6 +48,51 @@ interface StoreUpdateHost<Registration> {
 export function registerStoreProjectUpdates<Registration>(host: StoreUpdateHost<Registration>) {
   const detect = createStoreUpdateDetector(host.getServer);
   const active = new Map<string, { status: StoreUpgradeStatus; resume?: () => void }>();
+  // A retry owns a fresh job but keeps its original release, target and install policy.
+  async function upgrade(target: unknown, retry?: (interaction: StoreUpgradeInteraction) => Promise<boolean>): Promise<boolean> {
+    const directory = host.directory(target);
+    if (!directory) return false;
+    const options = target as { waitForInstall?: boolean; install?: boolean };
+    const previous = active.get(directory);
+    if (options.install === true) {
+      previous?.resume?.();
+      return false;
+    }
+    if (previous) return false;
+    const job: { status: StoreUpgradeStatus; resume?: () => void } = { status: { phase: 'downloading' } };
+    const report = (phase: StoreUpgradePhase, version?: string) => {
+      job.status = { phase, version };
+      host.publish(target, job.status);
+    };
+    active.set(directory, job);
+    try {
+      report('downloading');
+      if (!retry && !host.signedIn()) await host.signIn();
+      if (!host.signedIn()) return false;
+      const interaction: StoreUpgradeInteraction = {
+        report,
+        retry: start => upgrade(target, start),
+        waitForInstall: options.waitForInstall === true ? async signal => {
+          signal.throwIfAborted();
+          await new Promise<void>((resolve, reject) => {
+            const abort = () => reject(signal.reason);
+            signal.addEventListener('abort', abort, { once: true });
+            job.resume = () => {
+              job.resume = undefined;
+              signal.removeEventListener('abort', abort);
+              resolve();
+            };
+          });
+        } : undefined,
+      };
+      return await (retry ? retry(interaction) : host.upgrade(directory, interaction));
+    } catch (error) { host.warn(error); return false; }
+    finally {
+      active.delete(directory);
+      host.publish(target, null);
+    }
+  }
+
   return [
     host.register('studio.internalGetStoreProjectUpdate', async target => {
       const directory = host.directory(target);
@@ -57,46 +102,6 @@ export function registerStoreProjectUpdates<Registration>(host: StoreUpdateHost<
       const directory = host.directory(target);
       return directory ? active.get(directory)?.status : undefined;
     }),
-    host.register('studio.upgradeStoreInstallation', async target => {
-      const directory = host.directory(target);
-      if (!directory) return false;
-      const options = target as { waitForInstall?: boolean; install?: boolean };
-      const previous = active.get(directory);
-      if (options.install === true) {
-        previous?.resume?.();
-        return false;
-      }
-      if (previous) return false;
-      const job: { status: StoreUpgradeStatus; resume?: () => void } = { status: { phase: 'downloading' } };
-      const report = (phase: StoreUpgradePhase, version?: string) => {
-        job.status = { phase, version };
-        host.publish(target, job.status);
-      };
-      active.set(directory, job);
-      try {
-        report('downloading');
-        if (!host.signedIn()) await host.signIn();
-        if (!host.signedIn()) return false;
-        return await host.upgrade(directory, {
-          report,
-          waitForInstall: options.waitForInstall === true ? async signal => {
-            signal.throwIfAborted();
-            await new Promise<void>((resolve, reject) => {
-              const abort = () => reject(signal.reason);
-              signal.addEventListener('abort', abort, { once: true });
-              job.resume = () => {
-                job.resume = undefined;
-                signal.removeEventListener('abort', abort);
-                resolve();
-              };
-            });
-          } : undefined,
-        });
-      } catch (error) { host.warn(error); return false; }
-      finally {
-        active.delete(directory);
-        host.publish(target, null);
-      }
-    }),
+    host.register('studio.upgradeStoreInstallation', target => upgrade(target)),
   ];
 }

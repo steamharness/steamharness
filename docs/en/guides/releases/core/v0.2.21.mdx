@@ -1,0 +1,15 @@
+---
+title: "Core v0.2.21"
+---
+
+# Core v0.2.21
+
+#### Added
+
+- Added a shared Kanban Bot client that opens local Bot sessions, subscribes to snapshots and manages sessions and queues. Approvals and sensitive input remain in the native interface. {/* note: core-kanban-bot-client */}
+
+#### Fixed
+
+- Model rate-limit responses now honor `Retry-After` in either delay-seconds or HTTP-date form, preserving the earliest retry time while waiting. Requests stop retrying automatically when usage is exhausted or the service asks for a wait longer than 120 seconds. {/* note: core-model-rate-limit-and-quota-retry */}
+- Model request retry budgets stay within the same turn. Errors left over from an earlier generation no longer consume a new round, and explicit access cancellations, denials and quota decisions are not treated as transient network failures. {/* note: core-isolated-generation-retries */}
+- Restored durable CLI Web sessions keep Plan questions, plan approval and Build handoff waiting and proceeding as expected. A new input after an interruption runs ahead of queued follow-up messages. {/* note: core-bot-plan-and-queue-recovery */}

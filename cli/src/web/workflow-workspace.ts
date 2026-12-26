@@ -49,6 +49,7 @@ export interface WorkspaceContract {
   drafts: Record<string, Draft>;
   selectedId?: string;
   occupiedId?: string;
+  occupiedIds?: string[];
   migratedConversations?: boolean;
 }
 export interface StartInput {

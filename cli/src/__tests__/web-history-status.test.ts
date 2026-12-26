@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AgentSessionSnapshot } from 'steamharness/agent';
 import type { ConversationSession } from '../web/workflow-types';
-import { conversationHistoryStatus, updateConversationRunningCount, updateHistoryStatus, workflowHistoryStatus } from '../web/ui/history-status';
+import { conversationHistoryStatus, updateConversationRunningCount } from '../web/ui/history-status';
+import { historyBusy, historyResult } from '../web/ui/history-row';
 
 class Element {
   hidden = false; className = ''; textContent = ''; title = ''; ariaLabel = '';
@@ -30,33 +30,21 @@ function agent(): AgentSessionSnapshot {
     tasks: [], history: [], receipts: [], records: [], usage: [], conversations: [], contexts: [], turns: [] };
 }
 
-it('shows conversation status as a labeled icon and keeps its spinning glyph through streamed changes', () => {
-  const root = element(), current = session('running', { activeRunId: 'run' });
-  updateHistoryStatus(root, conversationHistoryStatus(current));
-  const glyph = root.firstElementChild!;
-  expect(root.textContent).toBe(''); expect(root.title).toBe('Running'); expect(root.ariaLabel).toBe('Running');
-  expect(glyph.className).toContain('codicon-loading');
-  for (let index = 0; index < 4; index++) {
-    updateHistoryStatus(root, conversationHistoryStatus({ ...current, title: `Title ${index}`, updatedAt: index }));
-    expect(root.firstElementChild).toBe(glyph);
-  }
-  current.messages.push({ role: 'assistant', content: '', pendingInput: { requestId: 'approval', nodeName: 'approval', title: 'Review', params: [] } });
-  updateHistoryStatus(root, conversationHistoryStatus(current));
-  expect(root.firstElementChild).toBe(glyph); expect(glyph.className).toContain('codicon-question');
-  expect(root.ariaLabel).toBe('Pending approval');
-  updateHistoryStatus(root, conversationHistoryStatus(session('idle'))); expect(root.hidden).toBe(true);
-  const css = readFileSync(new URL('../web/ui/style.css', import.meta.url), 'utf8');
-  const glyphRule = css.match(/\.running-count > \.codicon, \.history-status > \.codicon\s*\{([^}]+)\}/)![1];
-  expect(glyphRule).toContain('width: 16px'); expect(glyphRule).toContain('height: 16px');
-  expect(css).toMatch(/\.history-status > \.codicon-loading\s*\{ animation: spin 1\.2s linear infinite;/);
+it.each(['success', undefined])('keeps idle %s history rows quiet', status => {
+  expect(historyResult(status, en => en)).toBeUndefined();
+  expect(historyBusy(status)).toBe(false);
 });
 
-it.each(['running', 'waiting_for_input', 'success', 'failed', 'aborted', 'timed_out', 'interrupted'])(
-  'keeps %s workflow status accessible without visible status text', status => {
-    const root = element(); updateHistoryStatus(root, workflowHistoryStatus(status));
-    expect(root.hidden).toBe(false); expect(root.textContent).toBe(''); expect(root.ariaLabel).toBeTruthy();
-    expect(root.title).toBe(root.ariaLabel); expect(root.firstElementChild!.className).toContain('codicon-');
-    expect(root.dataset.status).toBe(status);
+it.each([['running', 'Running', '正在运行'], ['background', 'Background task', '后台任务']])(
+  'labels %s activity in both hosts', (status, english, chinese) => {
+    expect(historyBusy(status)).toBe(true);
+    expect(historyResult(status, en => en)).toBe(english);
+    expect(historyResult(status, (_, zh) => zh)).toBe(chinese);
+  });
+
+it.each([['waiting_for_input', '待处理'], ['waiting', '待处理'], ['failed', '失败'], ['aborted', '已停止'], ['timed_out', '已超时'], ['interrupted', '已中断']])(
+  'shows the same %s result in both hosts', (status, label) => {
+    expect(historyResult(status, (_, zh) => zh)).toBe(label);
   });
 
 it('counts all running conversations while excluding idle durable owners and respecting child contexts', () => {
@@ -77,8 +65,9 @@ it('counts all running conversations while excluding idle durable owners and res
   expect(root.hidden).toBe(true); expect(root.firstElementChild).toBe(glyph);
 });
 
-it('preserves approval, background-task and failure details in conversation icon tooltips', () => {
+it('distinguishes background activity from failed and pending sessions', () => {
   const snapshot = agent(); snapshot.backgroundCount = 2;
-  expect(conversationHistoryStatus(session('background', { agent: snapshot }))).toMatchObject({ icon: 'server-process', label: 'Background tasks: 2' });
-  expect(conversationHistoryStatus(session('failed', { messages: [{ role: 'assistant', content: '', status: 'failed' }] }))).toMatchObject({ icon: 'error', label: 'Failed' });
+  expect(conversationHistoryStatus(session('background', { agent: snapshot }))).toBe('background');
+  expect(conversationHistoryStatus(session('failed', { messages: [{ role: 'assistant', content: '', status: 'failed' }] }))).toBe('failed');
+  expect(conversationHistoryStatus(session('waiting', { messages: [{ role: 'assistant', content: '', pendingInput: { requestId: 'approval', nodeName: 'approval', title: 'Review', params: [] } }] }))).toBe('waiting_for_input');
 });

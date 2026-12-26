@@ -13,9 +13,10 @@ export type StoreUpgradePhase = 'downloading' | 'ready' | 'confirming' | 'instal
 export interface StoreUpgradeInteraction {
   report(phase: StoreUpgradePhase, version: string): void;
   waitForInstall?(signal: AbortSignal): Promise<void>;
+  retry?(start: (interaction: StoreUpgradeInteraction) => Promise<boolean>): Promise<boolean>;
 }
 
-type ImportStage = 'downloading' | 'verifying' | 'extracting' | 'preparing' | 'complete' | 'failed' | 'cancelled';
+type ImportStage = StoreUpgradePhase | 'verifying' | 'extracting' | 'preparing' | 'complete' | 'failed' | 'cancelled';
 type Report = (stage: ImportStage, received: number) => void;
 interface Installation { origin: string; entryId: string; releaseId: string }
 interface AssistantTransfer {
@@ -182,7 +183,7 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
   const zh = vscode.env.language.toLowerCase().startsWith('zh');
   const active = new Map<string, Promise<boolean>>();
 
-  const controls = new Map<string, { scope?: string; serverUrl: string; cancel?(): void; retry?(): Promise<boolean>; open?(): PromiseLike<unknown> }>();
+  const controls = new Map<string, { scope?: string; serverUrl: string; cancel?(): void; install?(): PromiseLike<unknown>; retry?(): Promise<boolean>; open?(): PromiseLike<unknown> }>();
   const changed = account?.onDidChange?.(() => {
     for (const [id, row] of controls) if (row.scope !== account.getAccountScopeKey?.() || row.serverUrl !== account.getConnection?.()?.serverUrl) {
       row.cancel?.(); controls.delete(id);
@@ -260,6 +261,7 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
         if (assistant && selected && await realpath(selected) !== selected) throw new StudioHttpError(409);
       }
       const upgrading = replacement && isNewerStoreVersion(release.version, JSON.parse(replacement.manifest).version);
+      const kind = action === 'save' ? 'package' : upgrading ? 'update' : 'install';
       const id = retryId ?? randomUUID();
       let stage: ImportStage | undefined;
       let last = 0;
@@ -269,19 +271,20 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
       let updates = Promise.resolve();
       const report: Report = (next, bytes) => {
         received = bytes;
-        if (action !== 'import' || !scope) return;
+        if (!scope) return;
         const now = Date.now();
         if (stage === next && now - last < 100 && bytes !== release.size) return;
-        const reveal = !stage && !upgrading;
+        const reveal = !stage && !retryId && !assistant && kind === 'install';
         stage = next; last = now;
-        const progress = { id, scope, title: item.title, version: release.version, stage, controllable: true, received: bytes, total: release.size, ...(failure ? { reason: failure } : {}) };
+        const progress = { id, scope, kind, title: item.title, version: release.version, stage, controllable: controls.has(id), received: bytes, total: release.size, ...(failure ? { reason: failure } : {}) };
         updates = updates.then(() => vscode.commands.executeCommand('studio.internalProjectTransfer', progress, reveal)).then(() => undefined, () => undefined);
       };
       const controller = new AbortController();
       const signal = assistant ? AbortSignal.any([assistant.signal, controller.signal]) : controller.signal;
       const listener = account?.onDidChange?.(() => { try { auth.check(); } catch { controller.abort(); } });
       const check = () => { signal.throwIfAborted(); assistant?.check(); auth.check(); };
-      if (action === 'import') controls.set(id, { scope, serverUrl, cancel: () => controller.abort() });
+      const cancel = () => controller.abort();
+      controls.set(id, { scope, serverUrl, cancel });
       let folder: string | undefined;
       try {
         upgrade?.report('downloading', release.version);
@@ -293,13 +296,15 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
           signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
         }, readDownloadError);
         if (action === 'save') {
-          const bytes = await readRelease(archive, release, auth.check);
+          const bytes = await readRelease(archive, release, check, report);
           const temporary = path.join(path.dirname(destination.fsPath), `.steamharness-${id}.tmp`);
           try {
             await writeFile(temporary, bytes, { flag: 'wx', mode: 0o600 });
-            auth.check();
+            check();
             await rename(temporary, destination.fsPath);
           } finally { await rm(temporary, { force: true }); }
+          controls.delete(id);
+          report('complete', release.size);
         } else {
           const parent = replacement ? path.dirname(replacement.directory) : destination.fsPath;
           const project = await installStoreArchive(archive, release, parent, check, report, {
@@ -307,10 +312,11 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
           }, readArchive);
           folder = project.folder;
           check();
-          report('preparing', release.size);
-          await updates;
           if (!projects?.prepareDownloadedProject) throw new Error(zh ? '当前 Studio 无法准备项目运行环境。' : 'Project runtime preparation is unavailable in this Studio.');
           const finish = async (directory: string) => {
+            check();
+            report('preparing', release.size);
+            await updates;
             check();
             await projects.prepareDownloadedProject!({ directory, id: project.projectId, version: release.version }, signal,
               line => output?.appendLine(line.trimEnd()));
@@ -327,9 +333,18 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
             const original = replacement.directory;
             if (upgrading) {
               upgrade?.report('ready', release.version);
-              if (upgrade?.waitForInstall) await upgrade.waitForInstall(signal);
+              if (upgrade?.waitForInstall) {
+                const uri = vscode.Uri.file(original).toString();
+                controls.set(id, { scope, serverUrl, cancel, install: () => vscode.commands.executeCommand('studio.upgradeStoreInstallation', { uri, install: true }) });
+                report('ready', release.size);
+                await upgrade.waitForInstall(signal);
+                controls.set(id, { scope, serverUrl, cancel });
+              }
               check();
               upgrade?.report('confirming', release.version);
+              report('confirming', release.size);
+              await updates;
+              check();
               const install = zh ? '关闭并安装' : 'Close and Install';
               const selection = await vscode.window.showWarningMessage(
                   zh ? `「${item.title}」${release.version} 已下载` : `${item.title} ${release.version} is ready to install`,
@@ -338,6 +353,7 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
               if (selection !== install) controller.abort();
               check();
               upgrade?.report('installing', release.version);
+              report('installing', release.size);
             }
             const lockPath = path.join(parent, `.${path.basename(original)}.studio-store.lock`);
             const lock = await open(lockPath, 'wx', 0o600);
@@ -383,15 +399,20 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
           folder = undefined;
           assistant?.installed?.({ projectDir: uri.fsPath, projectId: project.projectId, version: release.version, releaseId: release.id });
           controls.delete(id);
-          if (scope) controls.set(id, { scope, serverUrl, open: () => vscode.commands.executeCommand('vscode.openFolder', uri, { forceNewWindow: true }) });
+          const openInWorkbench = (reveal: boolean) => vscode.commands.executeCommand<boolean>('studio.internalAddToWorkbench', workspaceOwner ?? null, uri.toString(), reveal).then(Boolean, () => false);
+          if (!upgrading) await openInWorkbench(false);
+          if (scope) controls.set(id, { scope, serverUrl, open: async () => {
+            if (!await openInWorkbench(true)) await vscode.commands.executeCommand('vscode.openFolder', uri, { forceNewWindow: true });
+          } });
           report('complete', release.size);
           if (!scope) void vscode.window.showInformationMessage(zh ? `项目已就绪：${item.title}` : `Project ready: ${item.title}`);
         }
         return true;
       } catch (error) {
         if (folder) await rm(folder, { recursive: true, force: true });
-        if (!assistant && action === 'import' && scope && scope === account?.getAccountScopeKey?.() && serverUrl === account.getConnection?.()?.serverUrl) {
-          controls.set(id, { scope, serverUrl, retry: () => transfer(entryId, { releaseId: release.id }, 'import', id, upgradeDirectory) });
+        if (!assistant && scope && scope === account?.getAccountScopeKey?.() && serverUrl === account.getConnection?.()?.serverUrl) {
+          const retry = (interaction?: StoreUpgradeInteraction) => transfer(entryId, { releaseId: release.id }, action, id, upgradeDirectory, interaction);
+          controls.set(id, { scope, serverUrl, retry: () => upgrade?.retry ? upgrade.retry(retry) : retry() });
         } else controls.delete(id);
         if (signal.aborted) { report('cancelled', received); return false; }
         const message = (error instanceof StoreDownloadError ? error.describe(zh) : error instanceof Error ? error.message : String(error))
@@ -413,6 +434,7 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
       const row = controls.get(id);
       if (!row || row.scope !== scope || row.serverUrl !== account.getConnection?.()?.serverUrl) return;
       if (action === 'cancel') row.cancel?.();
+      if (action === 'install') await row.install?.();
       if (action === 'dismiss' && !row.cancel) controls.delete(id);
       if (action === 'open') await row.open?.();
       if (action === 'retry' && row.retry) await row.retry();

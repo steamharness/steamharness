@@ -1,4 +1,4 @@
-import { readRuntimeLocaleSafe } from "./plan";
+import { AGENT_PLAN_REQUEST_ID_PREFIX, readRuntimeLocaleSafe } from "./plan";
 import { agentSessionLease, agentSessionResuming } from "./session-control";
 import { currentBotRequestId, withBotRequest } from "./bot-lifecycle";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -8,7 +8,8 @@ import { localProjectDirectory, prepareLocalDirectory } from '@steamharness/proj
 import { resolveExecutionAccountDirectory } from '../local-storage-account';
 import type { NodeContext } from "../types/index";
 import type { BotExecutorDefinition, ConversationDefinition, BotParamDeclaration, ExecutorContext, ParamDefinition, ParamResolveResult, ParamResolverContext } from "../executor/types";
-import type { AgentInput, AgentOutputPayload, AgentProjectOptions, AgentToolSet } from "./types";
+import { AGENT_EFFORT_LEVELS, type AgentInput, type AgentOutputPayload, type AgentProjectOptions, type AgentToolSet } from "./types";
+import type { AgentThinkingLevel } from "./effort";
 import type { AgentSessionOptions, AgentSessionSnapshot } from "./session-types";
 import { normalizeToolPermissionDefinitions, type ToolPermissionDefinition } from "../tool-permissions/index";
 import { createCoreBotProject, createAgentProjectInput, resolveAgentImageFiles } from "./project";
@@ -18,6 +19,7 @@ import { assertProjectParamDeclarations, normalizeProjectParamDeclarations } fro
 import { assertConversationCommands } from "../executor/conversation-commands";
 import { assertConversationFooter } from "../executor/conversation-footer";
 import { assertConversationUserInput } from "../executor/conversation-input";
+import { assertConversationFolderSelection } from "../executor/folder-selection";
 import { assertConversationPresentation } from "../executor/conversation-presentation";
 import { readOpenAIConversationHostInput } from "../executor/openai";
 import { readAgentToolDefinitions } from "./permission";
@@ -77,6 +79,8 @@ export interface BotLLMOptions<Input extends AgentInput = AgentInput> {
   systemPrompt?: string;
   modelSource?: "user-settings" | "project";
   model?: string;
+  /** Opt into the Effort selector. Omission preserves the provider's default. */
+  effort?: AgentThinkingLevel;
   temperature?: number;
   maxOutputTokens?: number;
   createTools?(context: NodeContext, input: Readonly<Input>): AgentToolSet | AgentToolSet["tools"] | Promise<AgentToolSet | AgentToolSet["tools"]>;
@@ -114,6 +118,7 @@ export function botConversationDefaults(engine: BotEngine, options: BotConversat
   assertConversationCommands(presentation.commands, fields);
   assertConversationFooter(presentation.footer, fields);
   assertConversationUserInput(presentation.userInput, fields);
+  assertConversationFolderSelection(presentation.folderSelection);
   if (engine === "agent" && presentation.userInput?.effects === undefined
     && fields.some(field => field.name === "plan" && field.fixedValue === undefined)) {
     presentation.userInput = { ...presentation.userInput, effects: [
@@ -125,7 +130,8 @@ export function botConversationDefaults(engine: BotEngine, options: BotConversat
     inputQueue: { enabled: true }, openai: { enabled: true, outputItemId: AGENT_ANSWER_ITEM_ID } };
 }
 export function botParams(engine: BotEngine, modelOptions: Pick<AgentProjectOptions, "paramOptions" | "modelSource" | "model" | "effort" | "permissionPolicy" | "mode"> = {}, extra: BotParamDeclaration[] = []): BotParamDeclaration[] {
-  const builtins = createAgentProjectParams(modelOptions).filter(field => engine === "agent" || field.kind === "quick" && field.id === "model");
+  const builtins = createAgentProjectParams(modelOptions).filter(field =>
+    engine === "agent" || field.kind === "quick" && (field.id === "model" || field.id === "effort" && modelOptions.effort !== undefined));
   const reserved = new Set(["provider", "model", "effort", "plan", "permissionPolicy"]);
   for (const field of normalizeProjectParamDeclarations(extra).params) {
     if (reserved.has(field.name)) invalid(engine === "agent" ? `Bot parameter "${field.name}" must be customized through agent.paramOptions.` : `Bot parameter "${field.name}" is reserved.`);
@@ -139,12 +145,13 @@ export function assertBotLLMOptions(value: unknown): asserts value is BotLLMOpti
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid("Bot llm settings must be an object.");
   const llm = value as Record<string, unknown>;
   for (const key of Object.keys(llm)) {
-    if (!["systemPrompt", "modelSource", "model", "temperature", "maxOutputTokens", "createTools"].includes(key)) invalid(`Unsupported Bot llm field "${key}".`);
+    if (!["systemPrompt", "modelSource", "model", "effort", "temperature", "maxOutputTokens", "createTools"].includes(key)) invalid(`Unsupported Bot llm field "${key}".`);
   }
   if (llm.createTools !== undefined && typeof llm.createTools !== "function") invalid("Bot llm.createTools must be a function.");
   if (llm.modelSource !== undefined && llm.modelSource !== "user-settings" && llm.modelSource !== "project") invalid("Bot llm.modelSource must be user-settings or project.");
   if (llm.systemPrompt !== undefined && typeof llm.systemPrompt !== "string") invalid("Bot llm.systemPrompt must be a string.");
   if (llm.model !== undefined && (typeof llm.model !== "string" || !llm.model.trim())) invalid("Bot llm.model must be a non-empty string.");
+  if (llm.effort !== undefined && !AGENT_EFFORT_LEVELS.some(level => level === llm.effort)) invalid("Bot llm.effort must name a supported reasoning level.");
   if (llm.temperature !== undefined && (typeof llm.temperature !== "number" || !Number.isFinite(llm.temperature) || llm.temperature < 0)) invalid("Bot llm.temperature must be a non-negative number.");
   if (llm.maxOutputTokens !== undefined && (typeof llm.maxOutputTokens !== "number" || !Number.isSafeInteger(llm.maxOutputTokens) || llm.maxOutputTokens <= 0)) invalid("Bot llm.maxOutputTokens must be a positive integer.");
 }
@@ -266,16 +273,26 @@ export function defineBot<Input extends AgentInput = AgentInput>(options: BotDef
   async function completed(snapshot: AgentSessionSnapshot, input: AgentInput, context: NodeContext): Promise<void> {
     if (!options.onCompleted) return;
     const { states } = completions(context);
+    const plans = new Map(snapshot.turns.filter(turn => turn.conversationId === snapshot.conversationId
+      && turn.items.some(item => item.metadata?.plan === true)).map(turn => [turn.requestId, turn]));
     for (const turn of snapshot.turns) {
       if (turn.conversationId !== snapshot.conversationId || turn.status !== "done" || turn.mode === "report" || turn.mode === "steer" || turn.hiddenInput) continue;
-      const requestId = input.requestId && turn.requestId.startsWith(`${input.requestId}:plan:`) ? input.requestId : turn.requestId;
+      // Plans and revisions are intermediate turns. Only the approved Build
+      // may complete the original request, including after a later reconnect.
+      if (plans.has(turn.requestId)) continue;
+      const suffix = turn.requestId.lastIndexOf(`:plan:${AGENT_PLAN_REQUEST_ID_PREFIX}:`);
+      const parent = suffix > 0 ? plans.get(turn.requestId.slice(0, suffix)) : undefined;
+      const approved = input.requestId && input.planResume?.approved && turn.requestId === `${input.requestId}:plan:${input.planResume.requestId}`;
+      const requestId = parent?.requestId ?? (approved ? input.requestId : undefined) ?? turn.requestId;
+      if (input.planResume && requestId === input.requestId && !approved) continue;
       if (states.get(completionKey(requestId, context))?.notified) continue;
       const items = turn.items.map((item, index) => ({ ...item, id: item.id ?? `bot-part-${index}` }));
       const last = [...items].reverse().find(item => (item.contentType === "text" || item.contentType === "markdown") &&
-        (!item.metadata || item.metadata.kind === "agent-answer" || item.metadata.kind === "agent-part" && item.metadata.partType === "text" || item.metadata.plan === true));
+        (!item.metadata || item.metadata.kind === "agent-answer" || item.metadata.kind === "agent-part" && item.metadata.partType === "text"));
       if (last) last.id = AGENT_ANSWER_ITEM_ID;
       const prepared = options.prepareInput && requestId !== input.requestId ? await readPreparedInput(requestId, context) : undefined;
-      const output: AgentOutputPayload = { ...createOutputPayload({ items }), prompt: turn.prompt, workdir: prepared?.workdir ?? input.workdir ?? "",
+      const prompt = parent?.prompt ?? (approved ? input.prompt : turn.prompt);
+      const output: AgentOutputPayload = { ...createOutputPayload({ items }), prompt, workdir: prepared?.workdir ?? input.workdir ?? "",
         provider: snapshot.configuration.provider, model: snapshot.configuration.model,
         effort: snapshot.configuration.effort as AgentOutputPayload["effort"], agent: input.agent ?? "build",
         toolCallCount: items.filter(item => item.metadata?.partType === "tool").length };
@@ -311,6 +328,10 @@ export function defineBot<Input extends AgentInput = AgentInput>(options: BotDef
     } } : {}),
     ...(agent.createSession ? { createSession: context => agent.createSession!(context, current.getStore()!.input) } : {}) };
   const core = createCoreBotProject(coreOptions, { memoryDefaultEnabled, completed,
+    setRunMode(mode) {
+      const owner = current.getStore()!;
+      if (owner.input.agent !== mode) owner.input = { ...owner.input, agent: mode };
+    },
     ...(options.prepareInput && { readPreparedInput }),
     prepare(input, context) {
       const owner = current.getStore()!;

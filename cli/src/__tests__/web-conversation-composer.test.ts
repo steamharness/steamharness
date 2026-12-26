@@ -75,7 +75,7 @@ function fixture() {
   class Element extends EventTarget {
     hidden = false; id = ''; className = ''; textContent = ''; title = ''; type = ''; disabled = false; tabIndex = 0;
     children: Element[] = []; dataset: Record<string, string> = {}; attributes = new Map<string, string>(); style = {};
-    offsetTop = 0; offsetHeight = 40; clientHeight = 240; scrollTop = 0;
+    offsetTop = 0; offsetHeight = 40; clientHeight = 240; scrollHeight = 240; scrollTop = 0;
     setAttribute(name: string, value: string) { this.attributes.set(name, value); }
     getAttribute(name: string) { return this.attributes.get(name) ?? null; }
     removeAttribute(name: string) { this.attributes.delete(name); }
@@ -115,15 +115,39 @@ function fixture() {
 }
 
 describe('Conversation menu interactions', () => {
-  it('lists every action and parameter for a bare slash, without a left checkmark', () => {
+  it('shows an icon, label and inline description for each command, retaining the alias for hover and screen readers', () => {
     const f = fixture();
     f.state.commands = [{ command: 'export', label: 'Export conversation', action: { kind: 'export' } },
       { command: 'compact', label: 'Summarize context', action: { kind: 'prompt', text: '/compact' } }];
     f.type('/'); expect(f.popup.children.map(row => row.dataset.command)).toEqual(['build', 'plan', 'search', 'export', 'compact']);
-    expect(f.popup.children.every(row => row.children.length === 3 && !row.children.some(child => child.className.includes('check')))).toBe(true);
+    expect(f.popup.children.map(row => row.children[0].className)).toEqual([
+      'codicon codicon-tools', 'codicon codicon-lightbulb', 'codicon codicon-search', 'codicon codicon-export', 'codicon codicon-fold',
+    ]);
+    for (const row of f.popup.children) {
+      expect(row.children).toHaveLength(3);
+      expect(row.children[0].getAttribute('aria-hidden')).toBe('true');
+      expect(row.children[1].className).toBe('slash-command-label');
+      expect(row.children[2].className).toBe('slash-command-description');
+      expect(row.title).toContain('/' + row.dataset.command);
+      expect(row.getAttribute('aria-label')).toContain('/' + row.dataset.command);
+    }
     f.type('draft /compact rest'); f.textarea.setSelectionRange(14, 14); f.composer.update(); f.key('Enter');
     expect(f.command).toHaveBeenCalledWith('compact'); expect(f.changed).not.toHaveBeenCalled();
     expect(f.textarea.value).toBe('draft rest');
+  });
+
+  it('renders project commands as plain text with generic icons and keeps disabled actions out of keyboard selection', () => {
+    const f = fixture();
+    f.state.parameters = { fields: [{ name: 'custom', command: 'custom_flag', label: 'Custom flag', type: 'boolean', flag: '--custom' }],
+      paramLayout: { actions: [{ kind: 'slash', name: 'custom' }] } };
+    f.state.commands = [{ command: 'details', label: 'Details', description: '<b>Literal</b>', action: { kind: 'prompt', text: 'Details' } }];
+    f.state.commandDisabled = true; f.type('/');
+    const [param, action] = f.popup.children;
+    expect(param.children[0].className).toBe('codicon codicon-settings');
+    expect(action.children[0].className).toBe('codicon codicon-terminal');
+    expect(action.children[2].textContent).toBe('<b>Literal</b>');
+    expect(action.disabled).toBe(true);
+    f.key('End'); expect(param.getAttribute('aria-selected')).toBe('true');
   });
 
   it('dispatches an exact command on submit and keeps disabled or rejected commands in the draft', () => {
@@ -139,7 +163,7 @@ describe('Conversation menu interactions', () => {
   it('opens upwards, filters commands, changes Plan with the keyboard and consumes no message beyond the command', () => {
     const f = fixture(); f.type('/'); expect(f.popup.hidden).toBe(false); expect(f.popup.children).toHaveLength(3);
     expect(f.popup.children.every(row => row.tabIndex === -1)).toBe(true);
-    expect(f.popup.style).toMatchObject({ bottom: '408px', width: '800px', maxHeight: '320px' });
+    expect(f.popup.style).toMatchObject({ bottom: '404px', width: '800px', maxHeight: '320px' });
     f.type('正文 /plan 后文', 6); expect(f.popup.children).toHaveLength(1);
     expect(f.key('Enter').handled).toBe(true); expect(f.changed).toHaveBeenCalledWith('agent', 'plan');
     expect(f.textarea.value).toBe('正文 后文'); expect(f.input).toHaveBeenCalledOnce(); expect(f.popup.hidden).toBe(true);
@@ -150,6 +174,22 @@ describe('Conversation menu interactions', () => {
   it('toggles boolean commands in both directions without putting slash text into the draft', () => {
     const f = fixture(); f.type('/search'); f.key('Enter'); expect(f.state.values.search).toBe('true'); expect(f.textarea.value).toBe('');
     f.type('/search'); f.key('Tab'); expect(f.state.values.search).toBe('false'); expect(f.textarea.value).toBe('');
+  });
+
+  it('shows a fade only below a scrollable list and keeps the keyboard selection in view', () => {
+    const f = fixture();
+    f.popup.clientHeight = 66; f.popup.scrollHeight = 102;
+    f.type('/');
+    f.popup.children.forEach((row, index) => { row.offsetTop = 6 + index * 30; row.offsetHeight = 30; });
+    expect(f.popup.dataset.more).toBe('true');
+    f.key('End');
+    expect(f.popup.scrollTop + f.popup.clientHeight).toBeGreaterThanOrEqual(96);
+    expect(f.popup.dataset.more).toBe('false');
+    f.key('Home');
+    expect(f.popup.scrollTop).toBe(0);
+    expect(f.popup.dataset.more).toBe('true');
+    f.popup.scrollHeight = 42; f.popup.clientHeight = 42; f.type('/pl');
+    expect(f.popup.dataset.more).toBe('false');
   });
 
   it('supports keyboard navigation and pointer selection while respecting current disabled state', () => {
@@ -163,6 +203,7 @@ describe('Conversation menu interactions', () => {
 
   it('dismisses Escape until the caret or text changes and never commits an IME Enter', () => {
     const f = fixture(); f.type('/pl'); expect(f.key('Escape').handled).toBe(true); f.composer.update(); expect(f.popup.hidden).toBe(true);
+    f.type(''); f.type('/pl'); expect(f.popup.hidden).toBe(false);
     f.type('/plan'); expect(f.popup.hidden).toBe(false); expect(f.key('Enter', { isComposing: true }).handled).toBe(false);
     expect(f.changed).not.toHaveBeenCalled(); expect(f.key('Enter', { shiftKey: true }).handled).toBe(false);
     f.textarea.dispatchEvent(new Event('compositionstart')); f.composer.update(); expect(f.popup.hidden).toBe(true);

@@ -25,7 +25,7 @@ export class ContentSearch {
     this.clear();
     if (this.root.hidden || !this.input.value) { this.count.textContent = ''; return; }
     const query = this.input.value.toLocaleLowerCase();
-    const walker = document.createTreeWalker(this.content, NodeFilter.SHOW_TEXT, { acceptNode: (node) => node.parentElement?.closest('.message-content, .resolved-inputs') && !node.parentElement.closest('button, summary') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
+    const walker = document.createTreeWalker(this.content, NodeFilter.SHOW_TEXT, { acceptNode: (node) => node.parentElement?.closest('.message-content, .resolved-inputs') && !node.parentElement.closest('button, summary, .katex-mathml') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
     const nodes: Text[] = []; while (walker.nextNode()) { nodes.push(walker.currentNode as Text); }
     for (const node of nodes) {
       const text = node.data; const lower = text.toLocaleLowerCase(); let start = 0; let found = lower.indexOf(query);

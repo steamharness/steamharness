@@ -38,7 +38,7 @@ export function createAgentModelsControl(options: {
     control.role = 'radio'; sources.append(control); return control;
   });
   sources.onkeydown = event => {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
     const index = event.key === 'Home' ? 0 : event.key === 'End' ? sourceButtons.length - 1 : source === 'system' ? sourceButtons.length - 1 : 0;
     sourceButtons[index]!.click(); sourceButtons[source === 'system' ? 0 : 1]!.focus();

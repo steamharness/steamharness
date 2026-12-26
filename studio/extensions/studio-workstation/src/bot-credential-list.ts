@@ -40,7 +40,7 @@ export function createBotCredentialTargetResolver(options: {
       const entry = manifest.entries.find(item => item.entryId === (managed?.entryId ?? entryId ?? manifest.defaultEntry));
       if (!entry || entry.type !== 'bot' || projectId && manifest.projectId !== projectId.toLowerCase()
         || managed && (managed.projectId !== manifest.projectId || manifest.defaultEntry !== entry.entryId || entry.folderContext !== true)) return;
-      // The built-in release runs with its own directory as the Assistant workdir.
+      // The built-in release runs with its own directory as the steamharness assistant workdir.
       const workdir = folder || (manifest.projectId === DEVELOPER_ASSISTANT_PROJECT_ID && builtin ? projectDirectory : undefined);
       return { scope: { projectId: manifest.projectId, entryId: entry.entryId, projectDirectory, instanceId: managed?.instanceId, workdir },
         name: managed?.name ?? (manifest.entries.filter(item => item.type === 'bot').length > 1 ? entry.name : manifest.name) };

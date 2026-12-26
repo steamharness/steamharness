@@ -1,0 +1,66 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index 695572a4947..fd42723f8e3 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -63,7 +63,6 @@
+ .studio-launchpad:not([data-page=workbench]) :is(.lp-current-project,.lp-location .codicon:has(+ .lp-current-project),.lp-chat-workspace,.lp-open-folder-bot) { display: none; }
+ .studio-launchpad:not([data-page=workbench]) .lp-location .lp-current-page { color: var(--lp-strong); font-weight: 550; }
+ .studio-launchpad .lp-back-home { margin-inline-start: -6px; flex: none; }
+-.studio-launchpad .lp-window-actions .lp-status-open { font-size: 12px; color: var(--lp-text); border-radius: 7px; white-space: nowrap; }
+ .studio-launchpad .lp-window-actions .lp-open-folder-bot {
+ 	height: 28px; gap: 6px; padding: 0 9px; border-radius: 6px; white-space: nowrap; font-size: 12px;
+ 	color: var(--lp-accent); background: color-mix(in srgb,var(--lp-accent) 9%,transparent);
+@@ -81,7 +80,7 @@
+ 	.studio-launchpad .lp-current-page { flex-shrink: 1; }
+ }
+ @media (max-width: 560px) {
+-	.lp-window-actions .lp-status-open > span:last-child,.lp-location .lp-back-home > span:not(.codicon) { display: none; }
++	.lp-location .lp-back-home > span:not(.codicon) { display: none; }
+ 	.studio-launchpad .lp-back-home { font-size: 0; gap: 0; margin: 0; padding: 3px; }
+ 	.lp-location .lp-back-home + .codicon,.lp-window-actions .lp-release { display: none; }
+ 	.studio-launchpad[data-page=workbench] .lp-location:has(.lp-current-project:not([hidden])) :is(.lp-current-page,.codicon) { display: none; }
+diff --git a/src/vs/workbench/browser/studioLaunchpadProfile.ts b/src/vs/workbench/browser/studioLaunchpadProfile.ts
+index 2db99f6a055..425b7313835 100644
+--- a/src/vs/workbench/browser/studioLaunchpadProfile.ts
++++ b/src/vs/workbench/browser/studioLaunchpadProfile.ts
+@@ -162,7 +162,7 @@ export class LaunchpadProfile extends Disposable {
+ 		this.peopleTools.append(this.search, this.addContact);
+ 		this.filter.addEventListener('input', () => { if (this.pending?.query !== this.query) { this.pending = undefined; } this.failure = undefined; this.renderRows(); this.debounce.schedule(); });
+ 		this.content.id = 'lp-profile-section'; this.content.setAttribute('role', 'tabpanel'); this.content.tabIndex = 0;
+-		this.nav.setAttribute('role', 'tablist'); this.nav.setAttribute('aria-label', t('My Studio sections', '我的分区'));
++		this.nav.setAttribute('role', 'tablist'); this.nav.setAttribute('aria-label', t('Collaboration sections', '协作分区'));
+ 		for (const [id, title, short, glyph] of [
+ 			['activity', t('Recent chats', '最近会话'), t('Chats', '会话'), 'comment-discussion'],
+ 			['people', t('Contacts & friends', '通讯录与好友'), t('Friends', '好友'), 'organization'],
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index f16fff91954..1805f8ad55c 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -174,7 +174,7 @@ export class StudioLaunchpadView extends Disposable {
+ 		}
+ 		for (const [id, name, glyph] of [
+ 			['store', t('Store', '商店'), 'extensions'], ['library', t('Library', '仓库'), 'library'],
+-			['community', t('Community', '社区'), 'organization'], ['profile', t('My Studio', '我的'), 'account'],
++			['community', t('Community', '社区'), 'organization'], ['profile', t('Collaboration', '协作'), 'comment-discussion'],
+ 		] as const) {
+ 			if (id === 'profile' && !actions.profile) { continue; }
+ 			const b = button(name, '', () => this.select(id)); b.id = `lp-tab-${id}`; b.dataset.tab = id; b.setAttribute('aria-controls', `lp-page-${id}`); this.tabs.append(b);
+@@ -259,9 +259,7 @@ export class StudioLaunchpadView extends Disposable {
+ 			if (!page) { continue; }
+ 			page.id = `lp-page-${id}`; page.setAttribute('role', 'region'); page.setAttribute('aria-labelledby', `lp-tab-${id}`); this.panels.append(page);
+ 		}
+-		const foot = element('footer', 'lp-sidebar-footer'); const openLabel = t('Open project…', '打开项目…');
+-		const open = button('', 'folder-opened', () => this.openOptions(open), 'lp-status-open');
+-		open.append(element('span', '', openLabel)); open.title = openLabel; open.setAttribute('aria-label', openLabel);
++		const foot = element('footer', 'lp-sidebar-footer');
+ 		this.latestNotice = button('', 'bell', () => {
+ 			const notice = this.state?.inbox?.latestNotice;
+ 			if (notice?.conversation) { actions.profile?.inbox(notice.conversation, notice.title); }
+@@ -277,7 +275,6 @@ export class StudioLaunchpadView extends Disposable {
+ 			commandsBar.append(this.workbench.folderBot, this.workbench.workspace);
+ 			this.sidebar.append(this.workbench.rail);
+ 		}
+-		commandsBar.append(open);
+ 		chrome.append(commandsBar);
+ 		this.sidebar.append(foot); this.drop.append(icon('folder-opened'), t('Drop folders to import projects', '松开以导入项目文件夹')); this.drop.hidden = true;
+ 		this.element.append(chrome, this.shade, this.sidebar, this.panels, this.drop, this.picker.dialog);

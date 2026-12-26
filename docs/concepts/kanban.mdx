@@ -99,7 +99,7 @@ CLI Web 使用 `/entries/map/`；Studio 可以将入口打开为独立标签；�
 
 ### 挂载原生 Bot
 
-在 Studio 或本地 CLI Web 中打开聚合项目。从 `await entries.list()` 中筛选 `type === "bot"` 的入口，用 `await bot.list()` 查看该 Bot 的本地会话。这里和原生 Bot 标签页共享历史，不包含 IM 托管会话。资源卡片和 Server 静态预览不能发起聊天。
+在 Studio 或本地 CLI Web 中打开聚合项目。从 `await entries.list()` 中筛选 `type === "bot"` 的入口，用 `await bot.list()` 查看该 Bot 的本地会话。这里和原生 Bot 标签页共享历史，不包含 IM 托管会话。steamharness 助手的资源卡片和 Server 静态预览只读，不能发起聊天。
 
 ```ts
 const { entries } = window.steamHarnessKanban;

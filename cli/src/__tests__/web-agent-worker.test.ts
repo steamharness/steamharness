@@ -391,3 +391,84 @@ params: []
     await Promise.all([rm(path.join(configurationRoot,`${configurationKey}.json`),{force:true}),rm(path.join(configurationRoot,`${configurationKey}.json.lock.sqlite`),{force:true}),rm(path.join(configurationRoot,'snapshots',runKey),{recursive:true,force:true})]);
   }
 }, 40_000);
+
+it('handles local file upload/read/delete in-process and reuses a warm durable worker after cancel', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'web-warm-stop-'));
+  const applicationId = crypto.randomUUID();
+  let calls = 0;
+  let releaseFirst!: () => void;
+  const firstInFlight = new Promise<void>(resolve => { releaseFirst = resolve; });
+  const model = createServer(async (request, response) => {
+    for await (const _chunk of request) {}
+    const current = ++calls;
+    if (current === 1) {
+      response.writeHead(429, { 'content-type': 'application/json', 'retry-after': '60' });
+      response.end(JSON.stringify({ error: { message: 'Model service temporarily unavailable' } }));
+      releaseFirst();
+      return;
+    }
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.end(`data: ${JSON.stringify({ id: `resp_${current}`, choices: [{ index: 0, delta: { role: 'assistant', content: `Warm reply ${current}` }, finish_reason: null }] })}\n\n` +
+      `data: ${JSON.stringify({ id: `resp_${current}`, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`);
+  });
+  await new Promise<void>(resolve => model.listen(0, '127.0.0.1', resolve));
+  const address = model.address() as { port: number };
+  const runtime = createWebRuntime(directory, path.join(testDataDirectory(directory)), () => runtimeConnection);
+  let run: Promise<unknown> | undefined;
+  try {
+    await mkdir(path.join(directory, 'node_modules'));
+    await symlink(await resolveHarnessRoot(), path.join(directory, 'node_modules/steamharness'), process.platform === 'win32' ? 'junction' : 'dir');
+    await writeProjectFixture(path.join(directory, 'package.json'), JSON.stringify({ type: 'module', id: applicationId, name: 'warm-stop', version: '1.0.0', defaultEntry: 'main', entries: [{ entryId: 'main', name: 'Main', type: 'bot', root: '.', entry: 'index.ts' }] }));
+    await writeFile(path.join(directory, 'index.ts'), `
+      export const executor = steamharness.defineBot({
+        engine: "agent",
+        agent: {
+          provider: 'openai',
+          model: 'warm-model',
+          apiKind: 'openai-completions',
+          baseUrl: 'http://127.0.0.1:${address.port}/v1',
+          apiKey: 'offline-fixture',
+          contextWindow: 8192,
+          tools: [],
+          session: { compaction: { enabled: false } },
+        },
+        conversation: { recovery: {} },
+        params: [],
+      });
+    `);
+    const inspected = await runtime.inspect([directory]);
+    expect(inspected.errors).toEqual([]);
+    const project = { ...inspected.projects[0], uri: '' };
+    const uploaded = await runtime.uploadFiles(project, 'warm-session', [{ name: 'sample.txt', mimeType: 'text/plain', data: Buffer.from('hello-local').toString('base64') }]);
+    expect(uploaded).toHaveLength(1);
+    const loaded = await runtime.readFile(project, uploaded[0].id);
+    expect(await readFile(loaded.path, 'utf8')).toBe('hello-local');
+    await runtime.deleteFiles(project, 'warm-session', [uploaded[0].id]);
+    await expect(runtime.readFile(project, uploaded[0].id)).rejects.toThrow();
+
+    let snapshot: AgentSessionSnapshot | undefined;
+    const events = (event: Record<string, unknown>) => {
+      const chunk = event.type === 'node_chunk' ? event.chunk as { type?: string; item?: { metadata?: { kind?: string }; content?: AgentSessionSnapshot } } : undefined;
+      if (chunk?.type === 'output_item_start' && chunk.item?.metadata?.kind === 'agent-session') snapshot = chunk.item.content;
+    };
+    run = runtime.run({ project, conversationId: 'warm-session', runId: 'warm-run', args: ['--message', 'First attempt'] }, events).catch(error => error);
+    await firstInFlight;
+    await expect.poll(() => snapshot?.records.some(record => record.kind === 'project.retry'), { timeout: 10_000 }).toBe(true);
+    const startedStop = Date.now();
+    const cancelReceipt = await runtime.agentControl!('warm-run', { type: 'cancel', requestId: 'warm-stop-1', scope: 'all' }, 'warm-session');
+    expect(cancelReceipt.status).toBe('accepted');
+    expect(Date.now() - startedStop).toBeLessThan(1500);
+    await expect.poll(() => snapshot?.foreground).toBe(false);
+    expect(snapshot?.tasks).toEqual([]);
+
+    const nextReceipt = await runtime.agentControl!('warm-run', { type: 'submit', requestId: 'warm-next-1', prompt: 'Second attempt', mode: 'followUp' }, 'warm-session');
+    expect(nextReceipt.status).toBe('accepted');
+    await expect.poll(() => snapshot?.turns.find(turn => turn.requestId === 'warm-next-1')?.status, { timeout: 10_000 }).toBe('done');
+    expect(snapshot?.turns.find(turn => turn.requestId === 'warm-next-1')?.items.map(item => item.content).join('')).toBe('Warm reply 2');
+    runtime.cancel('warm-run'); await run; run = undefined;
+  } finally {
+    runtime.dispose(); await run;
+    await new Promise<void>(resolve => { model.close(() => resolve()); model.closeAllConnections(); });
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 30_000);

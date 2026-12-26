@@ -1,5 +1,12 @@
 import {expect,it} from 'vitest';
-import {prepareRunInput,validateRunOperation} from '../index';
+import {prepareRunInput,projectParamArgs,validateRunOperation} from '../index';
+
+it('uses the native reasoning default only for the matching effort selector',()=>{
+  const field={name:'effort',flag:'--effort',control:'select',type:'string',options:[{value:'high'}]};
+  expect(projectParamArgs([field],{effort:'off'})).toEqual(['--effort','high']);
+  expect(projectParamArgs([field],{})).toEqual(['--effort','high']);
+  expect(projectParamArgs([{...field,control:'text'}],{effort:'off'})).toEqual(['--effort','off']);
+});
 
 it('prepares structured arguments with the resolved target form for every execution host',async()=>{
   const fields=[

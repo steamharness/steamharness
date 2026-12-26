@@ -779,6 +779,66 @@ it('keeps per-turn usage authoritative over owner totals, other forks and final 
   expect(answer.content).toBe('First answer');
 });
 
+it('starts a queued Plan when the owner becomes idle after its previous answer was committed', async () => {
+  const f = fixture(); await f.start('placed');
+  f.controller.project.fields.push({ name: 'plan', flag: '--plan', type: 'boolean' });
+  await f.controller.send({ text: 'Plan again', params: { model: 'one', plan: 'true' }, attachments: [] });
+  expect(f.controller.current.queuedInputs).toHaveLength(1);
+  f.emit({ ...f.snapshot(), foreground: true, revision: 2 });
+  await Promise.resolve();
+  expect(f.controller.current.queuedInputs).toHaveLength(1);
+  f.emit({ ...f.snapshot(), foreground: false, revision: 3 });
+  await vi.waitFor(() => expect(f.runs).toHaveLength(2));
+  expect(vi.mocked(f.runtime.run).mock.calls[1][0]).toMatchObject({ resumeAgent: false, args: ['--model', 'one', '--plan', 'true', '--message', 'Plan again'] });
+  expect(f.runtime.agentControl).not.toHaveBeenCalled();
+  await f.finish();
+});
+
+async function submitPlan(confirmed: boolean) {
+  const f = fixture(); await f.start();
+  const answer = f.controller.current.messages[1];
+  const approval = { requestId: 'review', nodeName: 'plan-approval', title: 'Run?', metadata: { type: 'agent-plan-approval' },
+    params: [{ name: 'decision', type: 'string' as const, required: true }] };
+  f.runs[0].finish({ status: 'waiting_for_input', pendingUserInput: approval }); await f.controller.idle();
+  await f.controller.resume(answer.id!, approval.requestId, { decision: 'approve' });
+  await vi.waitFor(() => expect(f.runs).toHaveLength(2));
+  if (confirmed) f.runs[1].emit({ type: 'user_input_resolved', requestId: approval.requestId, nodeName: approval.nodeName,
+    values: { decision: 'approve' }, request: approval, submittedAt: new Date().toISOString() });
+  expect(f.controller.running).toBe(true);
+  f.emit({ ...f.snapshot(), revision: 2 });
+  expect(answer.status).toBe('running');
+  return { f, answer, approval };
+}
+
+it.each([false, true])('stops a plan handoff without running the decision again (confirmed=%s)', async confirmed => {
+  const { f, answer } = await submitPlan(confirmed);
+  await f.controller.stop();
+  expect(f.runtime.agentControl).not.toHaveBeenCalled();
+  expect(answer.status).toBe('aborted');
+  expect(answer.planHandoffId).toBeUndefined();
+  expect(answer.submittingInput).toBeUndefined();
+  expect(answer.pendingInput).toBeUndefined();
+  f.controller.recover();
+  expect(f.controller.running).toBe(false);
+  expect(f.runs).toHaveLength(2);
+});
+
+it.each([false, true])('recovers a submitted decision before its continuation is admitted (confirmed=%s)', async confirmed => {
+  const { f, answer, approval } = await submitPlan(confirmed);
+  const saved = structuredClone({ sessions: f.controller.sessions, activeId: f.controller.activeId });
+  await f.finish();
+  const restored = new ConversationController(f.controller.project, f.runtime, saved, { save: f.save, changed: vi.fn(), log: vi.fn() });
+  controllers.push(restored); restored.recover();
+  await vi.waitFor(() => expect(f.runs).toHaveLength(3));
+  const run = vi.mocked(f.runtime.run).mock.calls[2][0];
+  expect(run).toMatchObject({ runId: answer.runId, resumeAgent: false, resumeAfterRequestId: approval.requestId,
+    resolvedInputs: [{ requestId: approval.requestId, values: { decision: 'approve' } }] });
+  f.runs[2].finish({ status: 'success' }); await restored.idle();
+  expect(restored.current.messages[1].submittingInput).toBeUndefined();
+  expect(restored.current.messages[1].pendingInput).toBeUndefined();
+  expect(restored.current.messages[1].planHandoffId).toBeUndefined();
+});
+
 it('retains plan revisions and execution in one answer through durable snapshots and replay', async () => {
   vi.useFakeTimers({ toFake: ['Date'] }); const startedAt = Date.now();
   const f = fixture(); await f.start('placed');
@@ -1388,7 +1448,8 @@ it('restores fork history and its source when the fork receipt was lost before c
   await f.finish();
 });
 
-it.each(['live', 'reopened', 'missing context', 'owner busy'])('changes fork effort through its own configuration without retiring the owner (%s)', async state => {
+it.each(['live', 'reopened', 'missing context', 'owner busy', 'persistent'])('changes fork effort through its own configuration without retiring the owner (%s)', async state => {
+  const effort = state === 'persistent' ? 'persistent' : 'xhigh';
   const reopened = state === 'reopened';
   const f = fixture();
   f.controller.project.fields.push({ name: 'effort', flag: '--effort', type: 'string', defaultValue: 'high' });
@@ -1424,25 +1485,25 @@ it.each(['live', 'reopened', 'missing context', 'owner busy'])('changes fork eff
     }
     return { requestId: command.requestId, conversationId: command.targetId!, status: 'accepted' };
   });
-  const sending = controller.send({ text: 'Continue here', params: { model: 'one', effort: 'xhigh' }, attachments: [] }, fork, false, 'fork-effort');
+  const sending = controller.send({ text: 'Continue here', params: { model: 'one', effort }, attachments: [] }, fork, false, 'fork-effort');
   if (reopened) {
     await vi.waitFor(() => expect(f.runs).toHaveLength(2));
     const replay = vi.mocked(f.runtime.run).mock.calls[1][0];
     expect(replay).toMatchObject({ conversationId: owner.id, resumeAgent: true });
     const command = replay.agentCommands![0].command;
-    expect(command).toMatchObject({ type: 'configure', targetId: 679, effort: 'xhigh', expectedVersion: 0 });
+    expect(command).toMatchObject({ type: 'configure', targetId: 679, effort, expectedVersion: 0 });
     frame = { ...frame, ownerId: 'reconnected', revision: 1, receipts: [{ requestId: command.requestId, conversationId: 679, status: 'accepted' }],
-      contexts: frame.contexts.map(context => context.conversationId === 679 ? { ...context, configuration: { ...context.configuration, version: 1, effort: 'xhigh' } } : context) };
+      contexts: frame.contexts.map(context => context.conversationId === 679 ? { ...context, configuration: { ...context.configuration, version: 1, effort } } : context) };
     f.emit(frame);
   }
   await sending;
   expect(owner.agentParameters).toEqual(committed);
   expect(owner.agent!.configuration.effort).toBe('high');
-  expect(owner.agent!.contexts.find(context => context.conversationId === 679)!.configuration.effort).toBe('xhigh');
+  expect(owner.agent!.contexts.find(context => context.conversationId === 679)!.configuration.effort).toBe(effort);
   expect(f.runtime.cancel).not.toHaveBeenCalled();
   expect(f.runtime.agentControl).toHaveBeenLastCalledWith(owner.activeRunId,
     { type: 'submit', targetId: 679, requestId: 'fork-effort', prompt: 'Continue here', mode: 'followUp' }, fork.id, []);
-  await controller.send({ text: 'Continue again', params: { model: 'one', effort: 'xhigh' }, attachments: [] }, fork);
+  await controller.send({ text: 'Continue again', params: { model: 'one', effort }, attachments: [] }, fork);
   expect(vi.mocked(f.runtime.agentControl!).mock.calls.filter(([, command]) => command.type === 'configure')).toHaveLength(reopened ? 0 : 1);
   await controller.send({ text: 'Return to high', params: { model: 'one', effort: 'high' }, attachments: [] }, fork);
   expect(vi.mocked(f.runtime.agentControl!).mock.calls.filter(([, command]) => command.type === 'configure')).toHaveLength(reopened ? 1 : 2);
@@ -2392,4 +2453,52 @@ it('retains never-placed Core input after cancellation and manually resubmits it
     expect.objectContaining({ type: 'submit', requestId: retained.requestId, prompt: input.text, mode: 'reject' }), owner.id, []);
   expect(owner.queuedInputs).toEqual([]);
   await f.finish();
+});
+
+it('keeps a healthy durable worker warm on clean Stop and reuses it on the next Send until removal', async () => {
+  const f = fixture(); await f.start('placed'); const owner = f.controller.current, initial = f.snapshot();
+  const runId = owner.activeRunId!;
+  vi.mocked(f.runtime.agentControl!).mockImplementation(async (_run, command) => {
+    if (command.type === 'cancel') {
+      f.emit({ ...initial, revision: 2, foreground: false, tasks: [],
+        turns: initial.turns.map(turn => ({ ...turn, status: 'unanswered', reason: 'aborted' })) });
+      return { requestId: command.requestId, conversationId: 1, status: 'accepted' };
+    }
+    return { requestId: command.requestId, conversationId: 1, status: 'accepted', submissionId: 2 };
+  });
+  await f.controller.stop(owner, 'warm-stop');
+  expect(f.runtime.cancel).not.toHaveBeenCalled();
+  expect(f.runtime.cancelConversation).not.toHaveBeenCalled();
+  expect(owner.activeRunId).toBe(runId);
+  expect(owner.agentInterrupted).toBeUndefined();
+  expect(f.controller.running).toBe(false);
+  expect(f.controller.reloadBusy).toBe(false);
+  expect(owner.messages[1].status).toBe('aborted');
+  expect(owner.messages[1].cancelRequested).toBeUndefined();
+
+  await f.controller.send({ text: 'Follow up right after stop', params: { model: 'one' }, attachments: [] }, owner, true, 'next-after-stop');
+  expect(f.runtime.run).toHaveBeenCalledOnce();
+  expect(f.runtime.agentControl).toHaveBeenLastCalledWith(runId,
+    expect.objectContaining({ type: 'submit', requestId: 'next-after-stop', prompt: 'Follow up right after stop' }), owner.id, []);
+
+  await f.controller.remove(owner.id);
+  expect(f.runtime.cancel).toHaveBeenCalledExactlyOnceWith(runId);
+  expect(f.runtime.deleteConversation).toHaveBeenCalledWith(f.controller.project, owner.id);
+});
+
+it('immediately interrupts a booting durable worker when Stop arrives before agentReady', async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  await f.controller.send({ text: 'Booting', params: { model: 'one' }, attachments: [] });
+  await vi.waitFor(() => expect(f.runs).toHaveLength(1));
+  const owner = f.controller.current;
+  // Simulate an older persisted agent snapshot on a newly booting replacement worker.
+  owner.agent = f.snapshot();
+  const runId = owner.activeRunId!;
+  await f.controller.stop(owner, 'boot-stop');
+  expect(f.runtime.agentControl).not.toHaveBeenCalled();
+  expect(f.runtime.cancel).toHaveBeenCalledExactlyOnceWith(runId);
+  expect(f.runtime.cancelConversation).toHaveBeenCalledWith(f.controller.project, owner.id);
+  expect(owner.activeRunId).toBeUndefined();
+  expect(owner.messages[1].status).toBe('aborted');
 });

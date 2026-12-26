@@ -72,7 +72,7 @@ for (const [id, label, glyph] of tabs) {
   button.innerHTML = `${icon(glyph)}<span>${label}</span>`;
   button.onclick = () => { tab = id; render(); };
   button.onkeydown = event => {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault(); const index = tabs.findIndex(([id]) => id === tab);
     tab = tabs[event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + (event.key === 'ArrowLeft' ? tabs.length - 1 : 1)) % tabs.length][0];
     render(); element(`trace-tab-${tab}`).focus();

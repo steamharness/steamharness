@@ -42,14 +42,48 @@ async function fixture(query = '', saved?: object, surface: 'bot' | 'workflow' =
   if (surface === 'workflow') await import('../web/ui/workflow-main');
   else await import('../web/ui/main');
   const emit = (message: object) => window.dispatchEvent(new MessageEvent('message', { data: message }));
-  const receive = (sessions: ConversationSession[], activeId = 'running', conversationAccess: ConversationAccess = { readOnly: activeId === 'running' }, conversationUi?: KanbanConversationUi, running = activeId === 'running') => {
-    emit({ type: 'state', project: definition, sessions, activeId, running, conversationAccess, conversationUi });
+  const receive = (sessions: ConversationSession[], activeId = 'running', conversationAccess: ConversationAccess = { readOnly: activeId === 'running' }, conversationUi?: KanbanConversationUi, running = activeId === 'running', account?: object) => {
+    emit({ type: 'state', project: definition, sessions, activeId, running, conversationAccess, conversationUi, account });
     const callbacks = [...frames.values()]; frames.clear(); for (const callback of callbacks) callback(0);
   };
   const requests = () => host.postMessage.mock.calls.map(([message]) => message).filter(message => message.type === 'navigate');
   const savedState = () => host.setState.mock.calls.at(-1)?.[0];
   return { receive, emit, requests, savedState, input: document.querySelector<HTMLTextAreaElement>('#message')! };
 }
+
+it('keeps Bot command rows neutral through streaming, errors and history replay without changing execution results', async () => {
+  const f = await fixture('?projectLocale=zh-CN');
+  const current = session('work');
+  const render = (status: string, running = true) => {
+    current.messages = [{ id: 'answer', role: 'assistant', content: '', status: running ? 'running' : 'success', items: [
+      { id: 'ok', metadata: { kind: 'agent-part', partType: 'tool', status: 'success' },
+        content: { tool: 'bash', input: { command: 'echo ready' } } },
+      { id: 'step', metadata: { kind: 'agent-part', partType: 'tool', status },
+        content: { tool: 'exec_command', input: { cmd: 'check project' },
+          ...(status === 'failed' && { error: 'Exit code 2: invalid input' }) } },
+    ] }];
+    f.receive([current], current.id, { readOnly: false }, undefined, running);
+  };
+  render('running');
+  const row = document.querySelector<HTMLDetailsElement>('.agent-activity-item[data-item-id=step]')!;
+  const summary = row.querySelector('summary')!;
+  expect(summary.textContent).toBe('已运行 check project');
+  expect(summary.querySelector('.codicon-loading')).not.toBeNull();
+  expect(document.querySelector('[data-item-id=ok] summary')?.textContent).toBe('已运行 echo ready');
+  row.open = true; row.dispatchEvent(new Event('toggle'));
+  for (const running of [true, false]) {
+    render('failed', running);
+    expect(document.querySelector('[data-item-id=step]')).toBe(row);
+    expect(row.dataset.state).toBe('failed');
+    expect(summary.title).toBe('已运行 check project');
+    expect(summary.textContent).toBe(summary.title);
+    expect(summary.querySelector('.codicon-error, .codicon-loading')).toBeNull();
+    expect(document.querySelector('.activity-group-title')?.textContent).not.toContain('失败');
+    expect(row.querySelector('.activity-body')?.textContent).toContain('Exit code 2: invalid input');
+  }
+  render('aborted');
+  expect(summary.textContent).not.toContain('已运行');
+});
 
 it('keeps the pending prompt in the composer position across refreshes and removes it on session changes', async () => {
   const f = await fixture('?projectLocale=zh-CN');
@@ -118,7 +152,7 @@ it('shows the current conversation actions and renders unpinned titles as text',
   f.receive([named], named.id);
 
   const actions = document.querySelectorAll('#session-menu [role="menuitem"]');
-  expect(Array.from(actions, button => button.textContent)).toEqual(['重命名', '置顶', '导出对话', '删除对话']);
+  expect(Array.from(actions, button => button.textContent)).toEqual(['重命名', '置顶', '导出对话', '存档', '恢复', '删除对话']);
   const label = document.querySelector('[data-session-id="named"] .session-title');
   expect(label?.textContent).toBe(named.title);
   expect(label?.childElementCount).toBe(0);
@@ -172,7 +206,8 @@ it.each([
   expect(isOpen()).toBe(true);
   expect(pin.textContent).toBe('取消置顶');
   menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
-  expect(document.activeElement).toBe(menu.querySelector('[data-action=delete]'));
+  expect(document.activeElement).toBe(menu.querySelector('[data-action=archive]'));
+  expect(menu.querySelector<HTMLButtonElement>('[data-action=delete]')!.hidden).toBe(true);
   menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
   expect(document.activeElement).toBe(menu.querySelector('[data-action=rename]'));
   menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
@@ -192,6 +227,64 @@ it.each([
     expect.objectContaining({ ...request, id: old.id, pinned: true }),
     expect.objectContaining({ ...request, id: old.id, pinned: false }),
   ]);
+});
+
+it.each(['bot', 'workflow'] as const)('pages unpinned %s rows, protects busy work and restores local archives without a delete', async surface => {
+  const f = await fixture('?projectLocale=zh-CN', undefined, surface);
+  const bot = surface === 'bot';
+  const list = bot ? '#session-list' : '#run-list';
+  const render = (owner: string, resumed = false) => {
+    const entries = Array.from({ length: 13 }, (_, i) => ({
+      ...session('entry-' + i), updatedAt: 50 - i, pinnedAt: i === 0 ? 51 : undefined,
+      status: i === 1 || (resumed && i === 2) ? 'running' : i === 2 ? 'failed' : 'success',
+      activeRunId: i === 1 || (resumed && i === 2) ? 'busy' : undefined, draft: { text: i === 3 ? 'unfinished' : '', attachments: [] },
+      messages: i === 2 ? [{ role: 'assistant' as const, content: '', status: 'failed' }] : [],
+    }));
+    if (bot) return f.receive(entries, 'entry-1', { readOnly: false }, undefined, true, { user: { userId: owner } });
+    f.emit({ type: 'state', project: { ...project, projectType: surface }, account: { user: { userId: owner } },
+      sessions: entries, activeId: 'entry-1', runs: entries, occupiedId: 'entry-1', drafts: {}, authenticationRevision: 0,
+      history: { total: entries.length, hasMore: false, query: '' } });
+  };
+  const rows = () => document.querySelectorAll(list + ' .sh-history-row');
+  const button = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!;
+  render('one');
+  expect(rows()).toHaveLength(6);
+  expect(document.querySelector(list + ' time')).toBeNull();
+  expect(rows()[0].querySelector('.sh-history-result')).toBeNull();
+  const activity = rows()[1].querySelector<HTMLElement>('.sh-history-result[data-status=running]')!;
+  expect(activity.title).toBe('正在运行');
+  expect(activity.textContent).toBe('');
+  expect(activity.querySelector('.codicon-loading')).not.toBeNull();
+  expect(rows()[1].querySelector('.sh-history-link')?.getAttribute('aria-label')).toContain('正在运行');
+  expect(rows()[2].querySelector('.sh-history-result')?.textContent).toBe('失败');
+  expect(rows()[1].querySelector<HTMLButtonElement>('.history-archive-action')!.disabled).toBe(true);
+  if (bot) expect(rows()[3].querySelector<HTMLButtonElement>('.history-archive-action')!.disabled).toBe(true);
+  button('.sh-history-more').click();
+  expect(rows()).toHaveLength(11);
+  button('.sh-history-less').click();
+  expect(rows()).toHaveLength(6);
+  const findTarget = () => document.querySelector(list + ' [data-' + (bot ? 'session' : 'run') + '-id="entry-2"]');
+  rows()[2].querySelector<HTMLButtonElement>('.history-archive-action')!.click();
+  expect(findTarget()).toBeNull();
+  render('two');
+  expect(findTarget()).not.toBeNull();
+  render('one');
+  expect(findTarget()).toBeNull();
+  if (bot) Object.defineProperty(document.getElementById('history-popover')!, 'matches', {
+    value: (selector: string) => selector === ':popover-open',
+  });
+  button('.history-archive-toggle').click();
+  button('.history-archive-action[data-action=restore]').click();
+  expect(findTarget()).not.toBeNull();
+  expect(document.getElementById('history-empty')!.hidden).toBe(false);
+  rows()[2].querySelector<HTMLButtonElement>('.history-archive-action')!.click();
+  expect(findTarget()).toBeNull();
+  render('one', true);
+  expect(findTarget()).not.toBeNull();
+  expect(findTarget()?.querySelector('.sh-history-result[data-status=running] .codicon-loading')).not.toBeNull();
+  expect(rows()[2].querySelector<HTMLButtonElement>('.history-archive-action')!.disabled).toBe(true);
+  expect(host.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'delete' }));
+  expect(host.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-delete' }));
 });
 
 it('renames, exports and confirms deletion for the right-clicked Workflow record', async () => {
@@ -229,7 +322,7 @@ it('renames, exports and confirms deletion for the right-clicked Workflow record
   };
 
   const row = showMenu('run-list');
-  expect(Array.from(menu.querySelectorAll('[role="menuitem"]'), item => item.textContent)).toEqual(['重命名', '置顶', '导出记录', '删除记录']);
+  expect(Array.from(menu.querySelectorAll('[role="menuitem"]:not([hidden])'), item => item.textContent)).toEqual(['重命名', '置顶', '导出记录', '存档']);
   action('rename').click();
   expect(dialog().querySelector('h2')?.textContent).toBe('重命名运行记录');
   const input = dialog().querySelector('input')!;
@@ -250,6 +343,11 @@ it('renames, exports and confirms deletion for the right-clicked Workflow record
   expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-export', id: 'target' }));
 
   showMenu('search-results');
+  action('archive').click();
+  expect(document.querySelector('#run-list [data-run-id="target"]')).toBeNull();
+  expect(host.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-delete' }));
+  document.querySelector<HTMLButtonElement>('.history-archive-toggle')!.click();
+  showMenu('search-results');
   action('delete').click();
   expect(dialog().querySelector('h2')?.textContent).toBe('删除这条运行记录？');
   dialog().querySelector<HTMLButtonElement>('.prompt-navigation button[type="button"]')!.click();
@@ -261,10 +359,12 @@ it('renames, exports and confirms deletion for the right-clicked Workflow record
   expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-delete', id: 'target' }));
   expect(host.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-select' }));
 
+  showMenu('search-results');
+  action('restore').click();
   publish('Running target', 'target');
   showMenu('run-list');
-  expect(action('delete').disabled).toBe(true);
-  expect(action('delete').title).toContain('请先停止 Workflow');
+  expect(action('archive').disabled).toBe(true);
+  expect(action('archive').title).toContain('只能存档已结束的运行记录');
 });
 
 it('keeps an early Studio link on the exact read-only Bot conversation until history arrives', async () => {
@@ -346,14 +446,14 @@ it('renders current reference labels while preserving raw history, code, links a
   expect(document.querySelector('.message.assistant code')?.textContent).toBe('@bot:executor');
   expect(document.querySelector('.message.assistant a')?.getAttribute('href')).toBe('https://example.com/@bot:executor');
   f.input.value = '未发送草稿'; f.input.dispatchEvent(new Event('input', { bubbles: true })); f.input.setSelectionRange(1, 3);
-  f.receive([entry], entry.id, { readOnly: false }, ui('执行小助手'));
-  expect(question.textContent).toBe('@执行小助手 你好，@bot:missing');
+  f.receive([entry], entry.id, { readOnly: false }, ui('执行助手'));
+  expect(question.textContent).toBe('@执行助手 你好，@bot:missing');
   expect(f.input.value).toBe('未发送草稿'); expect(f.input.selectionStart).toBe(1); expect(f.input.selectionEnd).toBe(3);
   expect(entry.messages[0]!.content).toBe('@bot:executor 你好，@bot:missing');
 });
 
 it.each([false, true])('does not flash an ownership warning when leaving a populated conversation (readOnly=%s)', async readOnly => {
-  const f = await fixture();
+  const f = await fixture(readOnly ? '?studioConversation=previous' : '');
   const original: ConversationSession = { ...session('previous'), messages: [{ id: 'reply', role: 'assistant', content: 'Previous answer', status: 'success' }] };
   const blank = session('blank'), notice = document.querySelector<HTMLElement>('.conversation-access')!;
   f.receive([original, blank], original.id, { readOnly, reason: readOnly ? 'opened' : undefined });
@@ -377,7 +477,7 @@ it.each([false, true])('does not flash an ownership warning when leaving a popul
 });
 
 it('creates a distinct conversation when the current and historical blanks belong to another window', async () => {
-  const f = await fixture();
+  const f = await fixture('?studioConversation=occupied');
   const occupied = session('occupied'), other = session('other-blank');
   f.receive([occupied, other], occupied.id, { readOnly: true, reason: 'opened' });
   document.querySelector<HTMLButtonElement>('#new')!.click();
@@ -393,7 +493,7 @@ it('creates a distinct conversation when the current and historical blanks belon
 });
 
 it.each([['en', 'Continue in this window'], ['zh-CN', '在此窗口继续']])('offers takeover only for a transferable writer (%s)', async (language, label) => {
-  const f = await fixture(`?projectLocale=${language}`), entry = session('topic');
+  const f = await fixture(`?projectLocale=${language}&studioConversation=topic`), entry = session('topic');
   const button = document.querySelector<HTMLButtonElement>('.conversation-access button')!;
   f.receive([entry], entry.id, { readOnly: true, reason: 'opened' });
   expect(button.hidden).toBe(true);
@@ -435,7 +535,7 @@ it('keeps a deferred draft locally without repeatedly trying to write it', async
 });
 
 it('shows changes to a saved draft before a clean read-only window takes over', async () => {
-  const f = await fixture(), entry = session('topic');
+  const f = await fixture('?studioConversation=topic'), entry = session('topic');
   const readOnly = { readOnly: true, reason: 'opened' } as const;
   f.receive([entry], entry.id, readOnly);
   const changed = { ...entry, draft: { text: 'Saved in the editing window', attachments: [] } };
@@ -443,6 +543,50 @@ it('shows changes to a saved draft before a clean read-only window takes over', 
   expect(f.input.value).toBe(changed.draft.text);
   f.receive([changed], entry.id, { readOnly: false });
   expect(f.input.disabled).toBe(false); expect(f.input.value).toBe(changed.draft.text);
+});
+
+it('starts a new conversation on implicit opens when occupied, while direct selection keeps the occupied conversation', async () => {
+  const f = await fixture();
+  const occupied: ConversationSession = { ...session('occupied'), messages: [{ id: 'reply', role: 'assistant', content: 'Busy elsewhere', status: 'success' }] };
+  const notice = document.querySelector<HTMLElement>('.conversation-access')!;
+  f.receive([occupied], occupied.id, { readOnly: true, reason: 'opened', canTakeOver: true });
+  const freshRequest = f.requests().at(-1), freshId = freshRequest.id as string;
+  expect(freshId).toMatch(/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i);
+  expect(freshId).not.toBe(occupied.id);
+  expect(freshRequest.updates).toContainEqual({ id: freshId, create: true, draft: { text: '', attachments: [] } });
+  expect(notice.hidden).toBe(true);
+  expect(document.querySelector('#transcript-content')!.textContent).not.toContain('Busy elsewhere');
+  f.emit({ type: 'navigated', requestId: freshRequest.requestId, activeId: freshId });
+  f.receive([occupied, session(freshId)], freshId, { readOnly: false });
+  expect(notice.hidden).toBe(true);
+  expect(f.input.disabled).toBe(false);
+
+  // Directly clicking the occupied conversation in the list opens it with the ownership notice.
+  document.querySelector<HTMLButtonElement>('[data-session-id="occupied"]')!.click();
+  const directRequest = f.requests().at(-1);
+  expect(directRequest.id).toBe(occupied.id);
+  f.emit({ type: 'navigated', requestId: directRequest.requestId, activeId: occupied.id });
+  f.receive([occupied, session(freshId)], occupied.id, { readOnly: true, reason: 'opened', canTakeOver: true });
+  expect(f.requests()).toHaveLength(2);
+  expect(notice.hidden).toBe(false);
+  expect(document.querySelector('#transcript-content')!.textContent).toContain('Busy elsewhere');
+});
+
+it('switches to a fresh conversation if an occupied SSE snapshot arrives before navigated completes on an implicit open', async () => {
+  const f = await fixture(`?projectView=${viewId}&conversationId=occupied`);
+  const occupied = session('occupied'), other = session('other');
+  const notice = document.querySelector<HTMLElement>('.conversation-access')!;
+  f.receive([other, occupied], other.id, { readOnly: false });
+  const navRequest = f.requests().at(-1);
+  expect(navRequest.id).toBe(occupied.id);
+  // Server pushes occupied state before the HTTP navigated ack arrives.
+  f.receive([other, occupied], occupied.id, { readOnly: true, reason: 'opened', canTakeOver: true });
+  expect(notice.hidden).toBe(true);
+  f.emit({ type: 'navigated', requestId: navRequest.requestId, activeId: occupied.id });
+  const freshRequest = f.requests().at(-1), freshId = freshRequest.id as string;
+  expect(freshId).toMatch(/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i);
+  expect(freshId).not.toBe(occupied.id);
+  expect(notice.hidden).toBe(true);
 });
 
 it('restores a compact file reference but saves and submits its complete path after editing surrounding text', async () => {

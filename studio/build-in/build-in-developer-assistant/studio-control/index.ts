@@ -203,7 +203,7 @@ export const executor = steamharness.defineExecutor<StudioControlInput, StudioCo
       params: [{ name: "view", flag: "--view", type: "string", required: true, label: "View", control: "select", options: [
         { value: "explorer", label: "Explorer" }, { value: "search", label: "Search" },
         { value: "source-control", label: "Source control" }, { value: "terminal", label: "Terminal" },
-        { value: "assistant", label: "Assistant" },
+        { value: "assistant", label: "steamharness assistant" },
       ] }],
       createInput: ({ paramValues }) => createInput("studio.view.show", { view: readRequiredString(paramValues, "view") }),
     }),

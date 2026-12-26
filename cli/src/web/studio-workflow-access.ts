@@ -56,10 +56,11 @@ export class StudioHistoryAccess {
   }
 
   private async releaseIdle(): Promise<void> {
-    const run=this.controller.occupied;
-    // The user answers in a different editor process. Keep the occupied record, not the writer lease.
-    const handoff = run?.status === 'waiting_for_input' && (this.terminalHost || !!run.entryRequest?.bindingId)
-      && !this.controller.isExecuting(run.id);
-    if (this.history.ownsHistory && (!this.controller.running || handoff)) await this.history.release();
+    if (!this.history.ownsHistory) return;
+    // All runs share a writer. Never hand off a paused dependency while another run is executing.
+    const occupied = this.controller.occupiedRuns;
+    const handoff = occupied.length > 0 && occupied.every(run => run.status === 'waiting_for_input'
+      && (this.terminalHost || !!run.entryRequest?.bindingId) && !this.controller.isExecuting(run.id));
+    if (!this.controller.running || handoff) await this.history.release();
   }
 }

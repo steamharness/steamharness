@@ -471,3 +471,36 @@ it('card previews use short authenticated snapshots and still observe account ch
   fixture.retry.mock.calls.at(-1)![0]();
   expect(fixture.source()).toBeUndefined();
 });
+
+it('applies incremental session-update frames without replacing untouched sessions and resyncs on mismatch', async () => {
+  const fixture = await connectionFixture(200);
+  fixture.listeners.get('online')!();
+  await vi.waitFor(() => expect(fixture.source()).toBeDefined());
+  const s1 = { id: 'one', title: 'First', messages: [{ id: 'm1', role: 'assistant', content: 'Old' }] };
+  const s2 = { id: 'two', title: 'Second', messages: [{ id: 'm2', role: 'assistant', content: 'Untouched' }] };
+  fixture.open({ type: 'state', serverInstanceId: 'srv-1', stateRevision: 1, project: { id: 'p', entryId: 'e' },
+    activeId: 'one', running: true, sessions: [s1, s2] });
+  const initial = [...fixture.messages].reverse().find(message => message.type === 'state')! as { sessions: unknown[] };
+  expect(fixture.source()!.url).toContain('incremental=1');
+
+  const updatedOne = { id: 'one', title: 'First', messages: [{ id: 'm1', role: 'assistant', content: 'Streamed' }] };
+  fixture.source()!.onmessage!({ data: JSON.stringify({
+    type: 'session-update', serverInstanceId: 'srv-1', stateRevision: 2, activeId: 'one', running: false, sessions: [updatedOne],
+  }) });
+  const merged = fixture.messages.at(-1)! as { type: string; stateRevision: number; running: boolean; sessions: unknown[] };
+  expect(merged.type).toBe('state');
+  expect(merged.stateRevision).toBe(2);
+  expect(merged.running).toBe(false);
+  expect(merged.sessions[0]).toEqual(updatedOne);
+  expect(merged.sessions[1]).toBe(initial.sessions[1]);
+
+  // Unknown session triggers a full ready resync instead of applying partial state.
+  fixture.fetcher.mockClear().mockImplementationOnce(async () => new Response(JSON.stringify({
+    messages: [{ type: 'state', serverInstanceId: 'srv-1', stateRevision: 3, project: { id: 'p', entryId: 'e' }, activeId: 'three', running: false, sessions: [updatedOne, s2, { id: 'three', title: 'New', messages: [] }] }],
+  })));
+  fixture.source()!.onmessage!({ data: JSON.stringify({
+    type: 'session-update', serverInstanceId: 'srv-1', stateRevision: 3, activeId: 'three', running: false, sessions: [{ id: 'three', title: 'New', messages: [] }],
+  }) });
+  await vi.waitFor(() => expect((fixture.messages.at(-1) as { sessions?: unknown[] } | undefined)?.sessions).toHaveLength(3));
+  expect(fixture.fetcher).toHaveBeenCalledOnce();
+});

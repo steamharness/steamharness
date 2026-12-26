@@ -41,11 +41,12 @@ export class TraceAgentView {
     action('foreground', 'debug-stop', 'Stop current response', () => this.command({ type: 'cancel', scope: 'foreground' }));
     action('all', 'stop-circle', 'Stop all tasks', () => this.command({ type: 'cancel', scope: 'all' }));
     this.more.onkeydown = event => {
-      if (['ArrowDown', 'ArrowUp'].includes(event.key)) { event.preventDefault(); this.openMenu(event.key === 'ArrowUp' ? -1 : 0); }
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && ['ArrowDown', 'ArrowUp'].includes(event.key)) { event.preventDefault(); this.openMenu(event.key === 'ArrowUp' ? -1 : 0); }
     };
     this.menu.onkeydown = event => {
-      if (event.key === 'Escape' || event.key === 'Tab') { if (event.key === 'Escape') event.preventDefault(); this.closeMenu(true); return; }
-      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === 'Escape' && !event.shiftKey || event.key === 'Tab') { if (event.key === 'Escape') event.preventDefault(); this.closeMenu(true); return; }
+      if (event.shiftKey || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
       const buttons = this.visibleActions(), index = buttons.indexOf(document.activeElement as HTMLButtonElement);
       if (!buttons.length) return;
       event.preventDefault();

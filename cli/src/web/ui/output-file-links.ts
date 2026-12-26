@@ -1,3 +1,6 @@
+import { bindMarkdownAnchors } from './markdown-links';
+import { markdownPaths } from './markdown-context-menu';
+
 export interface FileLinkTarget { path: string; line?: number; column?: number }
 
 // Bare filenames can be editor references. Ambiguous website names can use an
@@ -6,8 +9,12 @@ const fileExtensions = new Set(('ts tsx js jsx mjs cjs json jsonc md mdx txt rst
   + 'c cc cpp h hpp cs java kt swift rb php vue svelte html htm css scss sass less xml sql csv tsv '
   + 'svg png jpg jpeg gif webp pdf doc docx xls xlsx ppt pptx zip tar gz bz2 7z mp3 mp4 mov mkv wav sqlite db wasm ipynb rmd exe dll dmg pkg apk ipa msi jar class obj lib bin dat har').split(' '));
 
-/** Recognize website references before filename heuristics, without using the page origin. */
-export function webLinkTarget(href: string): string | undefined {
+// In code, even real domain suffixes such as .in, .map and .name are often members.
+// Only infer a bare host for common website endings. Explicit links can use any suffix.
+const bareWebsiteSuffixes = new Set('com org net edu gov mil int cn io ai dev co gg'.split(' '));
+
+/** Recognize website references without resolving them against the page origin. */
+export function webLinkTarget(href: string, source: 'reference' | 'link' = 'reference'): string | undefined {
   const value = href.trim();
   if (!value || value.length > 4096 || /[\0-\x1f\x7f]/.test(value)) return;
   const explicit = /^https?:\/\//i.test(value), relative = value.startsWith('//');
@@ -18,7 +25,10 @@ export function webLinkTarget(href: string): string | undefined {
     if (!local) {
       if (!/^(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+[\p{L}][\p{L}\p{N}-]{1,62}(?::\d+)?$/u.test(authority)) return;
       const extension = authority.replace(/:\d+$/, '').split('.').at(-1)!.toLowerCase();
-      if (!/^www\./i.test(authority) && fileExtensions.has(extension)) return;
+      if (!/^www\./i.test(authority)) {
+        if (fileExtensions.has(extension)) return;
+        if (source === 'reference' && !/[:/?#]/.test(value) && !bareWebsiteSuffixes.has(extension)) return;
+      }
     }
   }
   try {
@@ -31,7 +41,8 @@ export function webLinkTarget(href: string): string | undefined {
 /** Interpret model-provided links without resolving them against the Web page URL. */
 export function fileLinkTarget(href: string): FileLinkTarget | undefined {
   let path = href.trim();
-  if (!path || path.length > 4096 || /[\0-\x1f\x7f]/.test(path) || /^[#?]/.test(path) || path.startsWith('//') || webLinkTarget(path)) return;
+  // Ambiguous dotted identifiers excluded from automatic web links are not file candidates either.
+  if (!path || path.length > 4096 || /[\0-\x1f\x7f]/.test(path) || /^[#?]/.test(path) || path.startsWith('//') || webLinkTarget(path, 'link')) return;
   const drive = /^[a-z]:[\\/]/i.test(path);
   const scheme = !drive && /^[a-z][a-z\d+.-]*:/i.test(path) && !/^file:\/\//i.test(path);
   const position = path.match(/#L(\d+)(?:C(\d+))?(?:-L?\d+(?:C\d+)?)?$/i) ?? path.match(/:(\d+)(?::(\d+))?$/);
@@ -83,6 +94,7 @@ export function bindOutputFileLinks(root: HTMLElement, options: {
     // An anchor with no href behaves like text and keeps the selection intact when enabled.
     link.removeAttribute('href');
     delete link.dataset.workflowPath;
+    markdownPaths.set(link, target.path);
     if (!options.path || !options.checkPaths) return;
     const entries = candidates.get(target.path) ?? [];
     entries.push({ link, target });
@@ -99,11 +111,13 @@ export function bindOutputFileLinks(root: HTMLElement, options: {
     link.addEventListener('click', handleClick);
     if (web) link.addEventListener('auxclick', event => { if (event.button === 1) handleClick(event); });
   };
+  bindMarkdownAnchors(root);
   // Bind explicit links, including sanitized file:// links, before detecting plain references.
   for (const link of root.querySelectorAll('a')) {
     const file = link.dataset.workflowFile;
     const value = link.dataset.workflowPath ?? link.getAttribute('href') ?? '';
-    const url = file ? undefined : webLinkTarget(value);
+    if (!file && (!value || value.startsWith('#'))) continue;
+    const url = file ? undefined : webLinkTarget(value, 'link');
     const target = file || url ? undefined : fileLinkTarget(value);
     if (target) {
       collect(link, target);
@@ -138,7 +152,7 @@ export function bindOutputFileLinks(root: HTMLElement, options: {
     const texts: Text[] = [];
     while (walker.nextNode()) {
       const node = walker.currentNode as Text;
-      if (!node.parentElement?.closest('a, pre, code')) texts.push(node);
+      if (!node.parentElement?.closest('a, pre, code, kbd, .katex, .math-source')) texts.push(node);
     }
     for (const node of texts) {
       const pattern = /(^|[\s:：(（])((?:file:\/\/|[a-z]:[\\/]|\\\\|\/)[^\s<>"'`，。；！？（）]+)/gi;

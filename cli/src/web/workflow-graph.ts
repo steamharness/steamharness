@@ -16,7 +16,14 @@ function callTitle(item: Extract<ExecutionItem, { kind: 'node' }>): string | und
   }
   return undefined;
 }
-export function layoutProjectGraph(project: Project, entrypointId?: string, run?: Pick<RunRecord, 'nodes'>) {
+function effectiveNodeStatus(status: unknown, runStatus?: string): string | undefined {
+  const value = typeof status === 'string' && status ? status : undefined;
+  if (value !== 'running' || !runStatus || runStatus === 'running') { return value; }
+  if (runStatus === 'waiting_for_input') { return 'waiting_for_input'; }
+  if (runStatus === 'failed' || runStatus === 'timed_out' || runStatus === 'aborted' || runStatus === 'interrupted') { return runStatus; }
+  return 'success';
+}
+export function layoutProjectGraph(project: Project, entrypointId?: string, run?: Pick<RunRecord, 'nodes'> & { status?: RunRecord['status'] }) {
   const nodes: GraphNode[] = [], edges: GraphEdge[] = [], diagnostics: string[] = [];
   const execution = project.entrypoints.find(entry => entry.id === entrypointId)?.execution ?? project.execution;
   const used = new Set<string>();
@@ -35,7 +42,9 @@ export function layoutProjectGraph(project: Project, entrypointId?: string, run?
           && typeof node.executionId === 'string' && !used.has(node.executionId));
         const ids = instances.length ? instances.map((node, iteration) => {
           used.add(String(node.executionId));
-          return add(`execution:${node.executionId}`, `${name}${instances.length > 1 ? ` #${iteration + 1}` : ''}`, 'node', node, String(node.status), String(node.executionId));
+          const status = effectiveNodeStatus(node.status, run?.status);
+          const detail = status && status !== node.status ? { ...node, status } : node;
+          return add(`execution:${node.executionId}`, `${name}${instances.length > 1 ? ` #${iteration + 1}` : ''}`, 'node', detail, status, String(node.executionId));
         }) : [add(key, name, 'node', { definition, call: item })];
         for (const input of previous) { edge(input, ids[0]); }
         for (let i = 1; i < ids.length; i++) { edge(ids[i - 1], ids[i]); }
@@ -66,7 +75,9 @@ export function layoutProjectGraph(project: Project, entrypointId?: string, run?
   for (const node of run?.nodes ?? []) {
     const executionId = String(node.executionId ?? '');
     if (executionId && used.has(executionId)) { continue; }
-    const id = add(`runtime:${executionId || nodes.length}`, String(record(node.metadata).title ?? node.name ?? node.nodeName ?? 'Node'), 'node', node, String(node.status), executionId);
+    const status = effectiveNodeStatus(node.status, run?.status);
+    const detail = status && status !== node.status ? { ...node, status } : node;
+    const id = add(`runtime:${executionId || nodes.length}`, String(record(node.metadata).title ?? node.name ?? node.nodeName ?? 'Node'), 'node', detail, status, executionId);
     if (previous) { edge(previous, id); } previous = id;
     if (execution?.children?.length) { diagnostics.push(t("Node {0} does not match the static structure.", String(node.name))); }
   }

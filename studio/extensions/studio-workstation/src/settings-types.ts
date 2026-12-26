@@ -76,6 +76,8 @@ export interface ProjectGrant {
 }
 
 export interface SettingsState extends StudioRuntimeVersions {
+  archiveAvailable?: boolean;
+  projectGrantsAvailable?: boolean;
   target: SettingsTarget;
   workspaceAvailable: boolean;
   items: SettingState[];

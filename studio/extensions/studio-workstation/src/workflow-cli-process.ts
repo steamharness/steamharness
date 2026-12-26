@@ -6,6 +6,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { childProcessWorkingDirectory, runtimeDataDirectory } from '../../../../cli/src/web/project-data-directory';
 import { createRequire } from 'node:module';
+import { followsStudio, waitForStudioRuntime, watchStudioRuntime } from './studio-project-runtime-node';
 import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
@@ -29,8 +30,9 @@ function hostAuthentication(connection: Connection | undefined, ai: Connection |
     ...(ai ? { systemAiConnection: { serverUrl: ai.serverUrl, accessToken: ai.accessToken } } : {}) };
 }
 
-export async function resolveProjectCli(projectDir: string): Promise<{ entry: string; version: string }> {
+export async function resolveProjectCli(projectDir: string, signal?: AbortSignal): Promise<{ entry: string; version: string; studio?: true; revision?: string }> {
   const directory = await realpath(projectDir);
+  if (await followsStudio(directory)) return waitForStudioRuntime(signal);
   let manifestPath: string | undefined;
   // Node caches resolved package symlinks across pnpm reinstalls in a long-lived host.
   for (const modules of createRequire(path.join(directory, 'package.json')).resolve.paths('@steamharness/cli') ?? []) {
@@ -47,6 +49,7 @@ export async function resolveProjectCli(projectDir: string): Promise<{ entry: st
 
 export function createProjectCliEnvironment(base: NodeJS.ProcessEnv = process.env, studioControl?: StudioControlConfiguration, runtime?: NodeRuntime, authRoot?: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = sanitizeProjectEnvironment(runtime ? nodeRuntimeEnvironment(runtime, base) : base);
+  delete env.STEAMHARNESS_STUDIO_RUNTIME;
   if (!runtime) env.ELECTRON_RUN_AS_NODE = '1';
   for (const key of ['TSX_TSCONFIG_PATH', 'STEAMHARNESS_LOCAL_HARNESS_ROOT', 'STEAMHARNESS_LOCAL_SHARED_ROOT', 'STEAMHARNESS_LOCAL_SOURCE_MODE',
     'STEAMHARNESS_DEVELOPER_ASSISTANT_HOST', 'STEAMHARNESS_DEVELOPER_ASSISTANT_WORKDIR', 'STEAMHARNESS_DEVELOPER_ASSISTANT_WORKSPACE_MANIFEST',
@@ -70,16 +73,18 @@ export function createProjectCliEnvironment(base: NodeJS.ProcessEnv = process.en
   return env;
 }
 
-function environment(studioControl?: StudioControlConfiguration, runtime?: NodeRuntime, authRoot?: string): NodeJS.ProcessEnv {
-  return createProjectCliEnvironment(process.env, studioControl, runtime, authRoot);
+function environment(studio: boolean | undefined, studioControl?: StudioControlConfiguration, runtime?: NodeRuntime, authRoot?: string): NodeJS.ProcessEnv {
+  const env = createProjectCliEnvironment(process.env, studioControl, runtime, authRoot);
+  if (studio) env.STEAMHARNESS_STUDIO_RUNTIME = '1';
+  return env;
 }
 
 export async function inspectProjectCli(projectDir: string, nodePath: string, signal?: AbortSignal, assistantProjectDir?: string, assistant?: Project['assistant'], locale = 'en', validationDetails = false, runtime?: NodeRuntime, authRoot?: string): Promise<{ projects: Omit<Project, 'uri'>[]; errors: string[] }> {
-  const { entry } = await resolveProjectCli(projectDir);
+  const { entry, studio } = await resolveProjectCli(projectDir, signal);
   signal?.throwIfAborted();
   const cwd = assistantProjectDir ? childProcessWorkingDirectory(projectDir) : projectDir;
   return new Promise((resolve, reject) => {
-    const child = spawn(nodePath, [entry, '--locale', locale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en', 'web', projectDir, '--inspect', '--json', '--no-open', ...(assistantProjectDir ? ['--host-stdio'] : [])], { cwd, env: environment(undefined, runtime, authRoot), shell: false, stdio: ['pipe', 'pipe', 'pipe'], signal });
+    const child = spawn(nodePath, [entry, '--locale', locale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en', 'web', projectDir, '--inspect', '--json', '--no-open', ...(assistantProjectDir ? ['--host-stdio'] : [])], { cwd, env: environment(studio, undefined, runtime, authRoot), shell: false, stdio: ['pipe', 'pipe', 'pipe'], signal });
     child.stdin.on('error', () => undefined);
     child.stdin.end(assistantProjectDir ? `${JSON.stringify({ type: 'configure', surface: 'assistant', assistantProjectDir,
       assistant: assistant ?? { workdir: projectDir, roots: [{ uri: `file://${projectDir}`, folderPath: projectDir, name: path.basename(projectDir) }] } })}\n` : undefined);
@@ -97,12 +102,12 @@ export async function inspectProjectCli(projectDir: string, nodePath: string, si
         const result = JSON.parse(stdout);
         if (!Array.isArray(result.projects) || !Array.isArray(result.errors)) { throw new Error('Invalid project CLI inspection response.'); }
         if (assistantProjectDir && result.assistantProtocolVersion !== 1) {
-          throw new Error(t("The standalone Assistant CLI is incompatible. Update its @steamharness/cli."));
+          throw new Error(t("The standalone steamharness assistant CLI is incompatible. Update its @steamharness/cli."));
         }
         if (validationDetails && result.errors.some((error: unknown) => typeof error === 'string' && /script validation failed/.test(error))) {
           // Older published CLIs omit Core's structured violations from web inspection.
           const args = [entry, '--locale', locale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en', 'structure', projectDir];
-          const diagnostic = await promisify(execFile)(nodePath, args, { cwd, env: environment(undefined, runtime, authRoot), signal,
+          const diagnostic = await promisify(execFile)(nodePath, args, { cwd, env: environment(studio, undefined, runtime, authRoot), signal,
             timeout: 30_000, maxBuffer: 2_000_000, windowsHide: true }).catch((error: Error & { stdout?: string }) => ({ stdout: error.stdout ?? '' }));
           signal?.throwIfAborted();
           try {
@@ -119,6 +124,7 @@ export async function inspectProjectCli(projectDir: string, nodePath: string, si
 }
 
 export async function startProjectCli(options: {
+  followRuntimeChanges?: boolean;
   projectDir: string; dataDir: string; nodePath: string; theme: 'dark' | 'light'; locale?: string; port?: number;
   surface: 'editor' | 'assistant'; platform?: boolean; assistant?: Project['assistant']; signal?: AbortSignal;
   authRoot?: string;
@@ -138,22 +144,23 @@ export async function startProjectCli(options: {
   userSettings?: StudioUserSettings;
   runtime?: NodeRuntime;
   managed?: { manager: ProjectProcessManager; key: string; sources: ProjectProcessSources; release: boolean; interactiveBoards?: boolean; entries: readonly { entryId: string }[] };
+  windowFocus?: { focused(): boolean; onDidFocus(listener: () => void): () => void };
 }): Promise<WebSession> {
-  const { entry, version } = await resolveProjectCli(options.projectDir);
+  const { entry, version, studio, revision } = await resolveProjectCli(options.projectDir, options.signal);
   options.signal?.throwIfAborted();
   const authentication = hostAuthentication(undefined, undefined);
   const args = [entry, '--locale', options.locale?.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en', 'web', options.projectDir, '--entry', options.entryId, '--port', String(options.port ?? 0), '--no-open', '--json', '--theme', options.theme, '--host-stdio', '--host-account', path.basename(options.dataDir), ...(options.folderBot ? ['--folder-context'] : [])];
-  const env = { ...environment(options.studioControl, options.runtime, options.authRoot), STEAMHARNESS_WEB_HOST: 'studio' };
+  const env = { ...environment(studio, options.studioControl, options.runtime, options.authRoot), STEAMHARNESS_WEB_HOST: 'studio' };
   const managed = options.managed;
   const cwd = options.assistant ? childProcessWorkingDirectory(options.projectDir) : options.projectDir;
   const digest = (value: string) => createHash('sha256').update(value).digest('hex');
   const activityRoots = !managed ? [] : managed.entries.map(({ entryId }) => path.join(runtimeDataDirectory(options.dataDir,
     { id: options.expectedProjectId!, entryId, assistant: options.assistant }, options.folderBot?.id), 'activity'));
-  const transport = managed && await managed.manager.launch({ key: digest(JSON.stringify([managed.key, entry, version])), command: options.nodePath,
+  const transport = managed && await managed.manager.launch({ key: digest(JSON.stringify([managed.key, entry, version, ...(revision ? [revision] : [])])), command: options.nodePath,
     args, env, directory: cwd, entryId: options.entryId, projectId: options.expectedProjectId, sources: managed.sources, activityRoots,
     interactiveBoards: managed.interactiveBoards,
     controlUnavailable: options.studioControl && t('Open the project in Studio to use Studio Control.') },
-    options.signal ?? new AbortController().signal);
+    options.signal ?? new AbortController().signal, options.windowFocus?.focused() === true);
   const child: ChildProcess | NonNullable<typeof transport> = transport || spawn(options.nodePath, args,
     { cwd, env, shell: false, stdio: ['pipe', 'pipe', 'pipe'], signal: options.signal });
   const events = new EventEmitter();
@@ -169,7 +176,7 @@ export async function startProjectCli(options: {
   let closing = false, finished = false, buffer = '', stderr = '';
   const credentialRequests = new Map<string, AbortController>();
   const cancelCredentials = () => { for (const request of credentialRequests.values()) request.abort(); credentialRequests.clear(); };
-  let webAppFailure: WebAppFailureReason | undefined;
+  let webAppFailure: { reason: WebAppFailureReason; isCurrent(): boolean } | undefined;
   let activeWebApp: { entryId: string; connection?: Connection; serverUrl?: string } | undefined;
   let webAppLoginBinding: WebAppSession['binding'] | undefined;
   let webAppConfigurations: NonNullable<WebReady['webAppConfigurations']> = {};
@@ -202,7 +209,8 @@ export async function startProjectCli(options: {
         if (retryBinding) {
           webAppLoginBinding = retryBinding;
         }
-        webAppFailure = webAppFailureReason(error); events.emit('web-app-error', webAppFailure);
+        webAppFailure = { reason: webAppFailureReason(error), isCurrent: () => webAppEpoch === epoch };
+        events.emit('web-app-error', webAppFailure.reason, webAppFailure.isCurrent);
       }
     }
   };
@@ -279,6 +287,20 @@ export async function startProjectCli(options: {
           botCredentialScopedOperations: options.backgroundBotCredentials ? botCredentialScopedOperations.filter(operation => !operation.requiresTool) : botCredentialScopedOperations }), workflowScheduleKey: options.workflowScheduleKey })}\n`);
     });
     webAppConfigurations = ready.webAppConfigurations ?? {};
+    if (revision && options.followRuntimeChanges && ready.studioRuntimeRefreshVersion === 1) {
+      const stop = watchStudioRuntime(revision, async signal => {
+        if (!await followsStudio(options.projectDir)) return false;
+        const check = await inspectProjectCli(options.projectDir, options.nodePath, signal, undefined, undefined,
+          options.locale, false, options.runtime, options.authRoot);
+        return !check.errors.length && ready.project.entries.every(entry =>
+          check.projects.some(item => item.id === ready.project.id && item.entryId === entry.entryId));
+      }, () => {
+        if (!finished && !closing && !credentialRequests.size && child.stdin?.writable) {
+          child.stdin.write(JSON.stringify({ type: 'studio-runtime-refresh' }) + '\n');
+        }
+      });
+      void closed.then(stop);
+    }
     readyWebAppLoginVersion = ready.webAppLoginProtocolVersion;
     child.stdout?.resume();
     child.on('error', () => void close());
@@ -363,7 +385,15 @@ export async function startProjectCli(options: {
         for (const settle of pendingTrace.values()) settle();
       });
     }
-    return { ready, closed, close, retired, workflowScheduleKey: transport?.getScheduleKey() ?? options.workflowScheduleKey,
+    const focus = !transport ? undefined : () => {
+      if (!closing && !finished && child.stdin?.writable) child.stdin.write(`${JSON.stringify({ type: 'focus' })}\n`);
+    };
+    if (focus && options.windowFocus) {
+      if (options.windowFocus.focused()) focus();
+      const stopFocus = options.windowFocus.onDidFocus(focus);
+      void closed.then(stopFocus);
+    }
+    return { ready, closed, close, retired, focus, workflowScheduleKey: transport?.getScheduleKey() ?? options.workflowScheduleKey,
       dispatchProject: projectCalls?.request,
       botCredentialPreviewKey: ready.botCredentialPreviewVersion === 1 ? options.botCredentialPreviewKey : undefined,
       hostTurn: ready.hostConversationProtocolVersion !== 1 ? undefined : (entryId, input) => new Promise((resolve,reject) => {
@@ -417,7 +447,14 @@ export async function startProjectCli(options: {
         return refreshWebApps(entryId, connection, request?.interactive ?? true, activeWebApp?.serverUrl);
       },
       onWebAppLogin: callback => { events.on('web-app-login', callback); return { dispose: () => events.off('web-app-login', callback) }; },
-      onWebAppError: callback => { events.on('web-app-error', callback); if (webAppFailure) { const reason = webAppFailure, epoch = webAppEpoch; queueMicrotask(() => { if (webAppEpoch === epoch && webAppFailure === reason && events.listeners('web-app-error').includes(callback)) callback(reason); }); } return { dispose: () => events.off('web-app-error', callback) }; },
+      onWebAppError: callback => {
+        events.on('web-app-error', callback);
+        const failure = webAppFailure;
+        if (failure) queueMicrotask(() => {
+          if (failure.isCurrent() && events.listeners('web-app-error').includes(callback)) callback(failure.reason, failure.isCurrent);
+        });
+        return { dispose: () => events.off('web-app-error', callback) };
+      },
       onExit: callback => { events.on('exit', callback); if (finished) { queueMicrotask(() => { if (events.listeners('exit').includes(callback)) callback(exit); }); } return { dispose: () => events.off('exit', callback) }; },
     };
   } catch (error) { await close(); throw error; }
@@ -425,9 +462,9 @@ export async function startProjectCli(options: {
 
 /** Configuration RPC uses the project's installed CLI, without a running Web session. */
 export async function requestProjectCliConfiguration(projectDir: string, nodePath: string, call: Record<string, unknown>, signal: AbortSignal, connection?: Connection, entryId?: string, runtime?: NodeRuntime, authRoot?: string, accountKey = 'local'): Promise<unknown> {
-  const {entry}=await resolveProjectCli(projectDir);
+  const { entry, studio } = await resolveProjectCli(projectDir, signal);
   return new Promise((resolve,reject)=>{
-    const child=spawn(nodePath,[entry,'configuration',projectDir,...(entryId?['--entry',entryId]:[])],{cwd:projectDir,env:{ ...environment(undefined,runtime,authRoot), STEAMHARNESS_LOCAL_ACCOUNT_KEY: accountKey },shell:false,stdio:['pipe','pipe','pipe'],signal});
+    const child=spawn(nodePath,[entry,'configuration',projectDir,...(entryId?['--entry',entryId]:[])],{cwd:projectDir,env:{ ...environment(studio,undefined,runtime,authRoot), STEAMHARNESS_LOCAL_ACCOUNT_KEY: accountKey },shell:false,stdio:['pipe','pipe','pipe'],signal});
     let stdout='',stderr='';
     const timeout=setTimeout(()=>child.kill('SIGKILL'),30_000);
     child.stdin.on('error',()=>undefined); child.stdin.end(JSON.stringify({call,connection:connection?{serverUrl:connection.serverUrl,accessToken:connection.accessToken}:null}));
@@ -441,9 +478,9 @@ export async function requestProjectCliConfiguration(projectDir: string, nodePat
 
 /** Build through the project CLI so desktop and command-line distribution use one contract. */
 export async function prepareProjectDistributionCli(directory: string, nodePath: string, snapshot: boolean, signal: AbortSignal, progress: (message: string) => void, runtime?: NodeRuntime, entryId?: string, authRoot?: string): Promise<{ directory: string; mode: 'source' | 'release'; buildId?: string; entries?: string[] }> {
-  const cli = await resolveProjectCli(directory);
+  const cli = await resolveProjectCli(directory, signal);
   return new Promise((resolve, reject) => {
-    const child = spawn(nodePath, [cli.entry, '--locale', currentLocale(), 'release', directory, '--json', snapshot ? '--snapshot' : '--inspect', ...(snapshot && entryId ? ['--entry', entryId] : [])], { cwd: directory, env: environment(undefined, runtime, authRoot), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], signal });
+    const child = spawn(nodePath, [cli.entry, '--locale', currentLocale(), 'release', directory, '--json', snapshot ? '--snapshot' : '--inspect', ...(snapshot && entryId ? ['--entry', entryId] : [])], { cwd: directory, env: environment(cli.studio, undefined, runtime, authRoot), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], signal });
     let output = '', error = '';
     child.stdout.on('data', bytes => { output += bytes; if (output.length > 2_000_000) child.kill(); });
     child.stderr.on('data', bytes => { error = (error + bytes).slice(-12_000); progress(String(bytes).trim()); });

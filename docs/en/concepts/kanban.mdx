@@ -99,7 +99,7 @@ In Studio or local CLI Web, use `window.steamHarnessKanban.entries.workflow("api
 
 ### Mount a native Bot
 
-Open the aggregate project in Studio or local CLI Web. Filter `await entries.list()` for `type === "bot"` and use `await bot.list()` to read a Bot's local conversations. This history is shared with the native Bot tab and excludes IM-managed conversations. Resource cards and static Server previews cannot start a chat.
+Open the aggregate project in Studio or local CLI Web. Filter `await entries.list()` for `type === "bot"` and use `await bot.list()` to read a Bot's local conversations. This history is shared with the native Bot tab and excludes IM-managed conversations. steamharness assistant resource cards and static Server previews are read-only and cannot start a chat.
 
 ```ts
 const { entries } = window.steamHarnessKanban;

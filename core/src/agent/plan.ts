@@ -3,6 +3,7 @@ import type { NodeMetadata } from "../types/index";
 import type { AgentMode, AgentPlanApprovalResume, AgentTurnContinuationKind } from "./types";
 import { AGENT_MODES, DEFAULT_AGENT_MODE } from "./types";
 import { getRuntimeLocale } from "../runtime-locale";
+import { HarnessError } from "../workflow/errors";
 
 /**
  * Plan mode is a prompt contract, not a capability: pi has no plan primitive,
@@ -92,7 +93,6 @@ export function createAgentPlanApprovalRequest(options: {
         required: true,
         control: "radio",
         label: text.decisionLabel,
-        defaultValue: APPROVE_VALUE,
         options: [
           {
             value: APPROVE_VALUE,
@@ -115,7 +115,6 @@ export function createAgentPlanApprovalRequest(options: {
         description: text.instructionsDescription,
       },
     ],
-    defaultValues: { [DECISION_PARAM_NAME]: APPROVE_VALUE },
     metadata,
     createdAt: new Date(),
   };
@@ -130,6 +129,20 @@ export function readAgentPlanDecision(
     approved: resolved.values[DECISION_PARAM_NAME] === APPROVE_VALUE,
     ...(instructions === undefined ? {} : { instructions }),
   };
+}
+
+/** A persisted receipt is only valid for the proposal that requested it. */
+export function checkedPlanDecision(resolved: UserInputResolved, requestId: string): AgentPlanApprovalResume {
+  const decision = resolved.values?.[DECISION_PARAM_NAME];
+  if (resolved.requestId !== requestId || resolved.nodeName !== AGENT_PLAN_APPROVAL_NODE_NAME ||
+      (decision !== APPROVE_VALUE && decision !== DECLINE_VALUE)) {
+    throw new HarnessError({
+      type: "input_validation",
+      nodeName: AGENT_PLAN_APPROVAL_NODE_NAME,
+      message: readRuntimeLocaleSafe() === "zh-CN" ? "请重新确认当前计划。" : "Confirm the current plan again.",
+    });
+  }
+  return readAgentPlanDecision(resolved);
 }
 
 /**

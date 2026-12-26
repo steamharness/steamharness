@@ -76,6 +76,7 @@ export class AggregateWebHostPool {
           return released || !call ? undefined : (entryId,input) => entryId === project.entryId ? call(entryId,input) : Promise.reject(new Error('Invalid host entry.'));
         },
         updateAuth: (connection, ai) => current.updateAuth(connection, ai),
+        focus: () => { if (!released) current.focus?.(); },
         connectPlatform: (purpose, entryId, interactive) => current.connectPlatform?.(purpose, entryId, interactive) ?? Promise.resolve(),
         updateUserSettings: settings => current.updateUserSettings(settings),
         updateResourceProjects: projects => current.updateResourceProjects(projects),

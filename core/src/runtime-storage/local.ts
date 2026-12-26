@@ -47,7 +47,7 @@ export function createLocalRuntimePersistence(options: LocalRuntimePersistenceOp
     if (!database) {
       mkdirSync(directory, { recursive: true });
       database = new DatabaseSync(sqliteFilename(path.join(directory, "history.sqlite")), { timeout: 5_000 });
-      database.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+      database.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
         CREATE TABLE IF NOT EXISTS history(kind TEXT NOT NULL,key TEXT NOT NULL,scope TEXT NOT NULL,revision INTEGER NOT NULL,deleted INTEGER NOT NULL DEFAULT 0,record TEXT NOT NULL,PRIMARY KEY(kind,key));
         CREATE TABLE IF NOT EXISTS usage(id TEXT PRIMARY KEY,run_id TEXT NOT NULL,conversation_id TEXT,record TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS agent_sessions(key TEXT PRIMARY KEY,file TEXT NOT NULL,deleted INTEGER NOT NULL DEFAULT 0);`);
@@ -235,7 +235,7 @@ async function openLoggedAgentStorage(file: string) {
   const database = new NodeSqliteDatabase(new DatabaseSync(sqliteFilename(file), { timeout: 5_000 }));
   const committing = new AsyncLocalStorage<readonly StorageWrite[]>();
   try {
-    await database.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS runtime_commits(seq INTEGER PRIMARY KEY,writes TEXT NOT NULL)");
+    await database.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; CREATE TABLE IF NOT EXISTS runtime_commits(seq INTEGER PRIMARY KEY,writes TEXT NOT NULL)");
     const adapter: SqliteDatabase = {
       exec: sql => database.exec(sql), run: (sql, ...params) => database.run(sql, ...params),
       get: (sql, ...params) => database.get(sql, ...params), all: (sql, ...params) => database.all(sql, ...params), close: () => database.close(),

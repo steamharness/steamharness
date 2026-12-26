@@ -152,7 +152,7 @@ export class ConversationSubagents {
     this.button.title = t('View subagent execution details');
     this.button.addEventListener('click', () => this.expand(this.panel.hidden !== false));
     this.panel.addEventListener('keydown', event => {
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); this.expand(false); this.button.focus(); }
+      if (event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); this.expand(false); this.button.focus(); }
     });
     this.summary.className = 'subagents-summary'; this.connection.className = 'subagents-connection';
     this.connection.textContent = t('Connection lost. Showing the last known task state.');

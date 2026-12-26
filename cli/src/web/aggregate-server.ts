@@ -263,8 +263,8 @@ document.querySelector('button').onclick=async event=>{event.target.disabled=tru
     invokeEntry,
     get backgroundBusy() {
       return !!(activeCalls || starting.size || resetting || [...entries.values()].some(entry=>{
-        const controller=entry.projectController, run=controller?.occupied;
-        return (run && controller!.isExecuting(run.id)) || (!controller && entry.running) || entry.pendingMessages.length;
+        const controller=entry.projectController;
+        return (controller ? controller.occupiedIds.some(id=>controller.isExecuting(id)) : entry.running) || entry.pendingMessages.length;
       }));
     },
     // Only commands issued by the terminal itself may start the selected entry without a source entry.
@@ -300,6 +300,14 @@ document.querySelector('button').onclick=async event=>{event.target.disabled=tru
       return trackCall(() => target.hostTurn(input));
     },
     get manifest() { return manifest; }, get project() { return project(); },
+    // Check and stop admitting new work in the same turn. Busy hosts will
+    // receive another request once Studio has rechecked the replacement.
+    beginRuntimeRefresh() {
+      if (closing || resetting || replacing || starting.size || activeCalls ||
+        [...entries.values()].some(entry => entry.reloadBusy || entry.pendingMessages.length || entry.hasQueuedInput)) return false;
+      replacing = true;
+      return true;
+    },
     hostDetached: () => { for (const entry of entries.values()) entry.hostDetached(); },
     get configurations() { return current()?.configurations; }, get controller() { return current()?.controller; },
     get restrictedConfigurationEntries() { return [...entries].filter(([, entry]) => entry.configurations?.state.profilePolicy).map(([id]) => id); },

@@ -69,6 +69,7 @@ import { STEAMHARNESS_ENTRYPOINT_ID_PATTERN } from "./definition";
 import { assertProjectParamDeclarations, normalizeProjectParamDeclarations } from "./param-definition";
 import { assertConversationFooter } from "./conversation-footer";
 import { assertConversationUserInput } from "./conversation-input";
+import { assertConversationFolderSelection } from "./folder-selection";
 import { assertConversationPresentation } from "./conversation-presentation";
 import { assertConversationCommands } from "./conversation-commands";
 import type {
@@ -1799,6 +1800,7 @@ function validateExecutorDefinition(
         normalizeProjectParamDeclarations((normalizedDefinition as ExecutionDefinition<unknown, unknown>).params).params);
       assertConversationUserInput(isRecord(normalizedDefinition.conversation) ? normalizedDefinition.conversation.userInput : undefined,
         normalizeProjectParamDeclarations((normalizedDefinition as ExecutionDefinition<unknown, unknown>).params).params);
+      assertConversationFolderSelection(isRecord(normalizedDefinition.conversation) ? normalizedDefinition.conversation.folderSelection : undefined);
       break;
     }
     case "workflow": {

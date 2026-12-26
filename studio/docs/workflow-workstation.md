@@ -9,7 +9,7 @@ Studio 通过项目自身的 CLI 在编辑器标签页中打开 Workflow、Conve
 3. 点击窗口顶部的 **运行项目** 按钮。
 4. 在编辑器标签页中选择入口并运行，或向 Conversation 发送消息。
 
-Studio 的 `examples/bot` 提供不调用模型的本地演示。聚合 checkout 中的小助手位于 `studio/build-in/build-in-developer-assistant`。
+Studio 的 `examples/bot` 提供不调用模型的本地演示。聚合 checkout 中的 steamharness 助手位于 `studio/build-in/build-in-developer-assistant`。
 
 打开聚合根目录时，活动栏中的 **Workflow 项目** 可用于选择项目。扫描覆盖当前文件夹、直接子目录及 `workspace`、`workflow`、`projects`、`examples` 容器，跳过依赖和生成目录。启动入口默认信任打开和后来加入的工作区文件夹。
 
@@ -35,9 +35,9 @@ Studio 将同一显示语言传入项目检查、CLI 启动和嵌入页面。开
 
 对话资源卡片支持看板预览。Workflow 和 Conversation 的轨迹面板提供运行记录、时间线、节点参数、结果和日志，见 [执行轨迹](trace-panel.md)。
 
-Studio 小助手使用独立应用及其 Core/CLI 依赖，工具工作目录采用 VS Code 当前打开的文件夹。多文件夹工作区跟随活动文件所属的根目录，其余已打开的文件夹作为关联根；聚焦小助手或工作区外的文件时保留当前目录。切换文件夹前停止并保存旧会话，历史按文件夹分别保存；未打开文件夹时显示打开文件夹入口。Permission 默认 Auto approve，可访问进程有权限的所有本地目录；Studio 和 CLI Web 保留内置项目声明的默认值，已有会话沿用保存的权限选择。Workspace / Read only 保留登记工作区的目录限制，提示词与控制工具均跟随本轮选择。
+steamharness 助手使用独立应用及其 Core/CLI 依赖，工具工作目录采用 VS Code 当前打开的文件夹。多文件夹工作区跟随活动文件所属的根目录，其余已打开的文件夹作为关联根；聚焦 steamharness 助手或工作区外的文件时保留当前目录。切换文件夹前停止并保存旧会话，历史按文件夹分别保存；未打开文件夹时显示打开文件夹入口。Permission 默认 Auto approve，可访问进程有权限的所有本地目录；Studio 和 CLI Web 保留内置项目声明的默认值，已有会话沿用保存的权限选择。Workspace / Read only 保留登记工作区的目录限制，提示词与控制工具均跟随本轮选择。
 
-小助手在同一 projectId 下注册 `main` Conversation 和 `studio-control` Workflow 两个入口，默认打开 `main`。控制入口与小助手统一安装和分发，小助手按需通过自身的 `mcp --entry studio-control` 调用编辑器状态、诊断、文件定位、主题、终端及视图操作，保留本轮权限与工具审批。`get_entries` 查询聚合项目的身份、默认入口和已注册入口。也可打开小助手项目根目录，直接运行控制入口，无需模型对话；不要将其子目录作为独立项目安装。
+steamharness 助手在同一 projectId 下注册 `main` Conversation 和 `studio-control` Workflow 两个入口，默认打开 `main`。控制入口与 steamharness 助手统一安装和分发，steamharness 助手按需通过自身的 `mcp --entry studio-control` 调用编辑器状态、诊断、文件定位、主题、终端及视图操作，保留本轮权限与工具审批。`get_entries` 查询聚合项目的身份、默认入口和已注册入口。也可打开 steamharness 助手项目根目录，直接运行控制入口，无需模型对话；不要将其子目录作为独立项目安装。
 
 ## 运行与数据
 

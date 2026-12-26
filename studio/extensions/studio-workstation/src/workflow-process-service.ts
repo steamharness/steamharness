@@ -1,11 +1,15 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
 import { lstatSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { createServer as createHttpServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
 import { createServer, type AddressInfo, type Socket } from 'node:net';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
 import { PROJECT_CALL_PROTOCOL, PROJECT_UUID_PATTERN } from '@steamharness/project-manifest';
 import { isNonce, matches, maxFrame, overlaps, processProtocol, proof, readFrames, send, type ProcessLaunch, type ProjectProcessSources, type ProjectReplacementScope } from './workflow-process-ipc';
@@ -18,12 +22,325 @@ const line = (value: Frame) => JSON.stringify(value) + '\n';
 const nonce = () => randomBytes(32).toString('hex');
 const controlUrl = 'STEAMHARNESS_STUDIO_CONTROL_BRIDGE_URL', controlToken = 'STEAMHARNESS_STUDIO_CONTROL_BRIDGE_TOKEN';
 
+interface LoopbackRelay { origin: string; token: string }
+interface LoopbackCustomModel { route: string; origin: string; token: string }
+interface ClientRelayAuth { project?: LoopbackRelay; ai?: LoopbackRelay }
+type ClientPicker = (predicate?: (socket: Socket) => boolean) => Socket | undefined;
+
+function loopbackRelayOrigin(value: unknown): string | undefined {
+  if (typeof value !== 'string') return;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port || url.username || url.password || url.pathname !== '/' || url.search || url.hash) return;
+    return url.origin;
+  } catch { return; }
+}
+
+function loopbackRelayConnection(value: unknown): LoopbackRelay | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  const record = value as Record<string, unknown>;
+  const origin = loopbackRelayOrigin(record.serverUrl);
+  if (!origin || !isNonce(record.accessToken)) return;
+  return { origin, token: record.accessToken };
+}
+
+function loopbackCustomModel(value: unknown): LoopbackCustomModel | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  const record = value as Record<string, unknown>;
+  if (record.source !== 'third-party' || typeof record.id !== 'string' || !record.id || typeof record.baseUrl !== 'string' || !isNonce(record.apiKey)) return;
+  try {
+    const url = new URL(record.baseUrl);
+    if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port || url.username || url.password || url.search || url.hash) return;
+    if (!/^\/custom\/[^/]+\/[a-f0-9]{64}\/v1$/i.test(url.pathname)) return;
+    return { route: url.pathname, origin: url.origin, token: record.apiKey };
+  } catch { return; }
+}
+
+async function readHttpBody(req: IncomingMessage) {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    if ((size += chunk.length) > 50 * 1024 * 1024) throw new Error('Request body too large');
+    chunks.push(chunk);
+  }
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+function forwardResponseHeaders(upstream: Response): Record<string, string> {
+  const headers: Record<string, string> = {
+    'content-type': upstream.headers.get('content-type') ?? 'application/json',
+    'cache-control': upstream.headers.get('cache-control') ?? 'no-store',
+  };
+  const retryAfter = upstream.headers.get('retry-after');
+  if (retryAfter) headers['retry-after'] = retryAfter;
+  return headers;
+}
+
+/** Keeps one stable loopback relay address for a shared managed CLI while routing
+ * every capability request to the active window's scoped projectAccess relay. */
+class ProjectAccessProxy {
+  private readonly lifetime = new AbortController();
+  private readonly authByClient = new Map<Socket, ClientRelayAuth>();
+  private readonly customByClient = new Map<Socket, Map<string, LoopbackCustomModel>>();
+  private readonly inFlightByClient = new Map<Socket, Set<AbortController>>();
+  private readonly systemRoutes = new Map<string, { socket: Socket; aiToken: string }>();
+  private readonly customKeys = new Map<string, string>();
+  private projectKey = nonce();
+  private aiKey = nonce();
+  private pickClient: ClientPicker = () => undefined;
+  private server?: HttpServer;
+  private address = '';
+  private origin = '';
+
+  async start(): Promise<this> {
+    const server = this.server = createHttpServer({ requestTimeout: 30_000 }, (req, res) => {
+      void this.handle(req, res).catch(error => {
+        if (res.headersSent || res.destroyed) { res.destroy(); return; }
+        const status = error instanceof ProxyDeniedError ? 403 : 502;
+        const message = status === 403 ? 'Project access was denied.' : 'Project access is unavailable.';
+        res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ errCode: status, errMessage: message, error: { message } }));
+      });
+    });
+    server.on('connection', socket => socket.setNoDelay(true));
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('Unavailable loopback');
+    this.address = `127.0.0.1:${addr.port}`;
+    this.origin = `http://${this.address}`;
+    return this;
+  }
+
+  bind(pickClient: ClientPicker) { this.pickClient = pickClient; }
+
+  private abortClient(socket: Socket) {
+    const active = this.inFlightByClient.get(socket);
+    if (!active) return;
+    this.inFlightByClient.delete(socket);
+    for (const controller of active) controller.abort();
+  }
+
+  private purgeSystemRoutes(socket: Socket) {
+    for (const [token, route] of this.systemRoutes) if (route.socket === socket) this.systemRoutes.delete(token);
+  }
+
+  updateAuth(socket: Socket, project?: LoopbackRelay, ai?: LoopbackRelay): Frame {
+    const previous = this.authByClient.get(socket);
+    this.authByClient.set(socket, { project, ai });
+    if (previous?.project && previous.project.token !== project?.token) {
+      this.abortClient(socket);
+      if (project) this.projectKey = nonce();
+    }
+    if (previous?.ai && previous.ai.token !== ai?.token) {
+      this.abortClient(socket);
+      this.purgeSystemRoutes(socket);
+      if (ai) this.aiKey = nonce();
+    }
+    const hasProject = !!this.pickClient(client => !!this.authByClient.get(client)?.project);
+    const hasAi = !!this.pickClient(client => !!this.authByClient.get(client)?.ai);
+    if (!hasProject && previous?.project) this.projectKey = nonce();
+    if (!hasAi && previous?.ai) this.aiKey = nonce();
+    return this.currentAuth(hasProject, hasAi);
+  }
+
+  rewriteUserSettings(socket: Socket, message: Frame): Frame {
+    const previous = this.customByClient.get(socket);
+    const nextCustom = new Map<string, LoopbackCustomModel>();
+    const rawSettings = message.userSettings;
+    const rawModels = rawSettings?.agent?.models;
+    let rewrittenModels: unknown[] | undefined;
+    if (Array.isArray(rawModels)) {
+      rewrittenModels = rawModels.map((model: unknown) => {
+        const parsed = loopbackCustomModel(model);
+        if (!parsed) return model;
+        nextCustom.set(parsed.route, parsed);
+        const prior = previous?.get(parsed.route);
+        if (prior && prior.token !== parsed.token) {
+          this.abortClient(socket);
+          this.customKeys.set(parsed.route, nonce());
+        }
+        let proxyKey = this.customKeys.get(parsed.route);
+        if (!proxyKey) { proxyKey = nonce(); this.customKeys.set(parsed.route, proxyKey); }
+        return { ...(model as Record<string, unknown>), baseUrl: `${this.origin}${parsed.route}`, apiKey: proxyKey };
+      });
+    }
+    if (previous) {
+      for (const route of previous.keys()) if (!nextCustom.has(route)) this.abortClient(socket);
+    }
+    this.customByClient.set(socket, nextCustom);
+    for (const route of [...this.customKeys.keys()]) {
+      if (!this.pickClient(client => this.customByClient.get(client)?.has(route) === true)) this.customKeys.delete(route);
+    }
+    if (!rewrittenModels) return message;
+    return { ...message, userSettings: { ...rawSettings, agent: { ...rawSettings.agent, models: rewrittenModels } } };
+  }
+
+  detach(socket: Socket, hasRemainingClients: boolean): { auth?: Frame; hadAuth: boolean } {
+    const previous = this.authByClient.get(socket);
+    const hadAuth = this.authByClient.delete(socket);
+    const hadCustom = this.customByClient.delete(socket);
+    this.purgeSystemRoutes(socket);
+    this.abortClient(socket);
+    if (hadCustom) {
+      for (const route of [...this.customKeys.keys()]) {
+        if (!this.pickClient(client => this.customByClient.get(client)?.has(route) === true)) this.customKeys.delete(route);
+      }
+    }
+    if (!hadAuth) return { hadAuth: false };
+    const hasProject = !!this.pickClient(client => !!this.authByClient.get(client)?.project);
+    const hasAi = !!this.pickClient(client => !!this.authByClient.get(client)?.ai);
+    if (hasRemainingClients) {
+      if (!hasProject && previous?.project) this.projectKey = nonce();
+      if (!hasAi && previous?.ai) this.aiKey = nonce();
+    }
+    return { hadAuth: true, auth: this.currentAuth(hasProject, hasAi) };
+  }
+
+  private currentAuth(hasProject: boolean, hasAi: boolean): Frame {
+    return {
+      type: 'auth',
+      connection: hasProject ? { serverUrl: this.origin, accessToken: this.projectKey } : null,
+      ...(hasAi ? { systemAiConnection: { serverUrl: this.origin, accessToken: this.aiKey } } : {}),
+    };
+  }
+
+  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (this.lifetime.signal.aborted || req.headers.host !== this.address || req.headers.origin !== undefined
+      || req.headers.cookie !== undefined || !req.url?.startsWith('/') || req.url.includes('\\')) throw new ProxyDeniedError();
+    const url = new URL(req.url, this.origin);
+    if (url.origin !== this.origin || url.hash || url.pathname + url.search !== req.url) throw new ProxyDeniedError();
+    const bearer = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/i)?.[1];
+    const apiKeyHeader = typeof req.headers['x-api-key'] === 'string' && isNonce(req.headers['x-api-key']) ? req.headers['x-api-key'] : undefined;
+    const token = bearer ?? apiKeyHeader;
+    if (!token) throw new ProxyDeniedError();
+
+    let socket: Socket | undefined;
+    let targetOrigin: string | undefined;
+    let upstreamToken: string | undefined;
+    let captureCatalog = false;
+    let aiTokenForCatalog: string | undefined;
+
+    if (token === this.projectKey) {
+      socket = this.pickClient(client => !!this.authByClient.get(client)?.project);
+      const relay = socket && this.authByClient.get(socket)?.project;
+      if (relay) { targetOrigin = relay.origin; upstreamToken = relay.token; }
+    } else if (token === this.aiKey) {
+      socket = this.pickClient(client => !!this.authByClient.get(client)?.ai);
+      const relay = socket && this.authByClient.get(socket)?.ai;
+      if (relay) {
+        targetOrigin = relay.origin; upstreamToken = relay.token;
+        captureCatalog = req.method === 'GET' && url.pathname === '/api/ai/catalog' && !url.search;
+        aiTokenForCatalog = relay.token;
+      }
+    } else if (this.systemRoutes.has(token)) {
+      const route = this.systemRoutes.get(token)!;
+      const relay = this.authByClient.get(route.socket)?.ai;
+      if (!relay || relay.token !== route.aiToken) {
+        this.systemRoutes.delete(token);
+        throw new ProxyDeniedError();
+      }
+      socket = route.socket;
+      targetOrigin = relay.origin;
+      upstreamToken = token;
+    } else {
+      const match = /^(\/custom\/[^/]+\/[a-f0-9]{64}\/v1)\/(?:responses|chat\/completions|messages)$/i.exec(url.pathname);
+      if (!match || this.customKeys.get(match[1]) !== token) throw new ProxyDeniedError();
+      socket = this.pickClient(client => this.customByClient.get(client)?.has(match[1]) === true);
+      const custom = socket && this.customByClient.get(socket)?.get(match[1]);
+      if (custom) { targetOrigin = custom.origin; upstreamToken = custom.token; }
+    }
+
+    if (!socket || !targetOrigin || !upstreamToken) throw new ProxyDeniedError();
+
+    const closed = new AbortController();
+    res.on('close', () => closed.abort());
+    const tracked = new AbortController();
+    let bucket = this.inFlightByClient.get(socket);
+    if (!bucket) { bucket = new Set(); this.inFlightByClient.set(socket, bucket); }
+    bucket.add(tracked);
+    const requestSignal = AbortSignal.any([this.lifetime.signal, closed.signal, tracked.signal]);
+
+    try {
+      const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await readHttpBody(req);
+      const headers: Record<string, string> = {};
+      if (apiKeyHeader && !bearer) headers['x-api-key'] = upstreamToken;
+      else headers.Authorization = `Bearer ${upstreamToken}`;
+      if (typeof req.headers['content-type'] === 'string') headers['Content-Type'] = req.headers['content-type'];
+      if (typeof req.headers['anthropic-version'] === 'string') headers['anthropic-version'] = req.headers['anthropic-version'];
+      if (typeof req.headers.accept === 'string') headers.Accept = req.headers.accept;
+
+      const upstream = await fetch(`${targetOrigin}${url.pathname}${url.search}`, {
+        method: req.method,
+        body,
+        headers,
+        redirect: 'error',
+        credentials: 'omit',
+        signal: requestSignal,
+      });
+
+      if (requestSignal.aborted) { await upstream.body?.cancel().catch(() => undefined); return; }
+
+      const responseHeaders = forwardResponseHeaders(upstream);
+      if (captureCatalog) {
+        const buffer = Buffer.from(await upstream.arrayBuffer());
+        if (requestSignal.aborted) return;
+        if (upstream.ok && aiTokenForCatalog && this.authByClient.get(socket)?.ai?.token === aiTokenForCatalog) {
+          try {
+            const parsed = JSON.parse(buffer.toString('utf8')) as { errCode?: number; data?: { credentials?: Array<{ credentialToken?: unknown }> } };
+            if (parsed?.errCode === 0 && Array.isArray(parsed.data?.credentials)) {
+              for (const item of parsed.data.credentials) {
+                if (!isNonce(item?.credentialToken)) continue;
+                this.systemRoutes.set(item.credentialToken, { socket, aiToken: aiTokenForCatalog });
+                while (this.systemRoutes.size > 512) {
+                  const oldest = this.systemRoutes.keys().next().value;
+                  if (oldest !== undefined) this.systemRoutes.delete(oldest);
+                }
+              }
+            }
+          } catch { /* Non-JSON or malformed catalog payload passes through verbatim. */ }
+        }
+        res.writeHead(upstream.status, responseHeaders);
+        res.end(buffer);
+        return;
+      }
+
+      res.writeHead(upstream.status, responseHeaders);
+      if (upstream.body) {
+        await pipeline(Readable.fromWeb(upstream.body as import('node:stream/web').ReadableStream), res, { signal: requestSignal });
+      } else {
+        res.end();
+      }
+    } finally {
+      bucket.delete(tracked);
+      if (!bucket.size && this.inFlightByClient.get(socket) === bucket) this.inFlightByClient.delete(socket);
+    }
+  }
+
+  close() {
+    this.lifetime.abort();
+    for (const controllers of this.inFlightByClient.values()) for (const controller of controllers) controller.abort();
+    this.inFlightByClient.clear();
+    this.authByClient.clear();
+    this.customByClient.clear();
+    this.systemRoutes.clear();
+    this.customKeys.clear();
+    this.server?.close();
+    this.server?.closeAllConnections();
+  }
+}
+
+class ProxyDeniedError extends Error {}
+
 class WindowControl {
   private readonly lifetime = new AbortController();
   private readonly targets = new Map<Socket, { url: URL; token: string }>();
+  private pickClient: ClientPicker = () => undefined;
+  bind(pickClient: ClientPicker) { this.pickClient = pickClient; }
   async start(unavailable = 'Studio Control is unavailable.'): Promise<StudioControlBridge> {
     return startStudioControlBridge(async (operation, input, permissionPolicy, requestSignal) => {
-      const target = this.targets.values().next().value;
+      const preferred = this.pickClient(socket => this.targets.has(socket));
+      const target = (preferred && this.targets.get(preferred)) ?? this.targets.values().next().value;
       if (!target) throw Object.assign(new Error(unavailable), { code: 'STUDIO_CONTROL_UNAVAILABLE' });
       const timeout = operation.startsWith('studio.store.') ? 285_000 : 29_000;
       const response = await fetch(target.url, { method: 'POST', redirect: 'error', signal: AbortSignal.any([requestSignal, AbortSignal.timeout(timeout)]),
@@ -82,12 +399,20 @@ class ProjectProcess {
   private webAppOwner?: Socket;
   private authOwner?: Socket;
   private auth?: Frame;
+  private proxyAuthActive = false;
+  private lastProxyAuth?: string;
+  private lastUserSettings?: string;
+  private readonly clientUserSettings = new Map<Socket, Frame>();
+  private readonly focusOrder: Socket[] = [];
   private pendingAuth?: { socket: Socket; message: Frame };
   private readonly scheduleKey?: string;
 
-  constructor(readonly launch: ProcessLaunch, configuration: Frame, private readonly exited: () => void, private readonly control?: WindowControl) {
+  constructor(readonly launch: ProcessLaunch, configuration: Frame, private readonly exited: () => void, private readonly accessProxy: ProjectAccessProxy, private readonly control?: WindowControl) {
     this.sources = launch.sources;
     this.scheduleKey = configuration.workflowScheduleKey;
+    const pick: ClientPicker = predicate => this.preferredClient(predicate);
+    this.accessProxy.bind(pick);
+    this.control?.bind(pick);
     const child = this.child = spawn(launch.command, launch.args, { cwd: launch.directory, env: launch.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     const timer = setTimeout(() => this.stop(false), startupMs);
     let force: ReturnType<typeof setTimeout> | undefined;
@@ -97,7 +422,7 @@ class ProjectProcess {
     child.on('error', error => { if (!this.ready) this.stderr = error.message; });
     child.stdin.on('error', () => undefined);
     this.closed = new Promise<void>(resolve => child.once('close', (code, signal) => {
-      clearTimeout(timer); clearTimeout(force); lines.close(); this.control?.close();
+      clearTimeout(timer); clearTimeout(force); lines.close(); this.control?.close(); this.accessProxy.close();
       this.exited();
       for (const key of this.requests.keys()) {
         const socket=this.removeRequest(key);
@@ -127,7 +452,7 @@ class ProjectProcess {
         } else if (message.type === 'web-app-login' && this.webAppOwner) {
           send(this.webAppOwner, { type: 'stdout', line: text });
         } else if (message.type === 'bot-credential-request' && typeof message.id === 'string') {
-          const socket = this.clients.values().next().value;
+          const socket = this.preferredClient();
           if (socket && send(socket, { type: 'stdout', line: text })) this.credentials.set(message.id, socket);
           else this.write({ type: 'bot-credential-result', id: message.id, status: 'unavailable' });
         } else if (message.type === 'bot-credential-cancel') {
@@ -135,7 +460,7 @@ class ProjectProcess {
           this.credentials.delete(message.id);
           if (socket) send(socket, { type: 'stdout', line: text });
         } else if (message.type === 'project-call' && this.ready?.projectCallProtocolVersion === PROJECT_CALL_PROTOCOL) {
-          const socket = this.clients.values().next().value;
+          const socket = this.preferredClient();
           if (typeof message.requestId !== 'string' || this.projectCalls.has(message.requestId)) return;
           if (socket && this.projectCalls.size < 64 && send(socket,{type:'stdout',line:text})) this.projectCalls.set(message.requestId,socket);
           else this.write({type:'project-call-result',requestId:message.requestId,code:'PROJECT_HOST_UNAVAILABLE'});
@@ -166,15 +491,51 @@ class ProjectProcess {
     send(socket, { type: 'attached', scheduleKey: this.scheduleKey });
     send(socket, { type: 'stdout', line: JSON.stringify(this.ready) });
   }
-  attach(socket: Socket, env: NodeJS.ProcessEnv) {
+  private promote(socket: Socket) {
+    const index = this.focusOrder.indexOf(socket);
+    if (index === 0) return;
+    if (index > 0) this.focusOrder.splice(index, 1);
+    this.focusOrder.unshift(socket);
+  }
+  private preferredClient(predicate?: (socket: Socket) => boolean): Socket | undefined {
+    for (const socket of this.focusOrder) if (this.clients.has(socket) && (!predicate || predicate(socket))) return socket;
+    for (const socket of this.clients) if (!predicate || predicate(socket)) return socket;
+  }
+  private publishProxyAuth(frame: Frame) {
+    const key = JSON.stringify(frame);
+    if (key === this.lastProxyAuth) return;
+    this.lastProxyAuth = key;
+    this.auth = frame;
+    this.pendingAuth = undefined;
+    this.write(frame);
+  }
+  private publishUserSettings(frame: Frame) {
+    const key = JSON.stringify(frame);
+    if (key === this.lastUserSettings) return;
+    this.lastUserSettings = key;
+    this.write(frame);
+  }
+  attach(socket: Socket, env: NodeJS.ProcessEnv, focused = false) {
     this.clients.add(socket);
+    if (focused) this.promote(socket);
+    else if (!this.focusOrder.includes(socket)) this.focusOrder.push(socket);
     this.control?.attach(socket, env);
     socket.once('close', () => {
       this.clients.delete(socket);
+      const index = this.focusOrder.indexOf(socket);
+      if (index !== -1) this.focusOrder.splice(index, 1);
+      const hadSettings = this.clientUserSettings.delete(socket);
+      const detached = this.accessProxy.detach(socket, this.clients.size > 0);
       if (!this.clients.size) {
         this.detachedAt = Date.now();
         // Older CLIs close on unknown stdio messages. Keep the normal idle sweep for them.
         if (this.ready?.studioDetachProtocolVersion === 1) this.write({ type: 'studio-detached' });
+      } else {
+        if (detached.hadAuth && detached.auth) this.publishProxyAuth(detached.auth);
+        if (hadSettings) {
+          const fallback = this.preferredClient(client => this.clientUserSettings.has(client));
+          if (fallback) this.publishUserSettings(this.accessProxy.rewriteUserSettings(fallback, this.clientUserSettings.get(fallback)!));
+        }
       }
       if (this.webAppOwner === socket) { this.webAppOwner = undefined; this.write({ type: 'web-apps', webApps: {} }); }
       if (this.authOwner === socket) this.authOwner = undefined;
@@ -210,7 +571,18 @@ class ProjectProcess {
   input(socket: Socket, message: Frame) {
     if (!this.clients.has(socket) || !this.ready || this.stopping) return;
     switch (message.type) {
+      case 'focus':
+        this.promote(socket);
+        break;
       case 'auth': {
+        const projectRelay = loopbackRelayConnection(message.connection);
+        const aiRelay = loopbackRelayConnection(message.systemAiConnection);
+        const legacy = (message.connection != null && !projectRelay) || (message.systemAiConnection != null && !aiRelay);
+        if (!legacy && (projectRelay || aiRelay || this.proxyAuthActive)) {
+          this.proxyAuthActive = true;
+          this.publishProxyAuth(this.accessProxy.updateAuth(socket, projectRelay, aiRelay));
+          break;
+        }
         const same = JSON.stringify(message) === JSON.stringify(this.auth);
         if (!this.authOwner) this.authOwner = socket;
         if (this.authOwner !== socket) return;
@@ -225,7 +597,16 @@ class ProjectProcess {
         break;
       }
       case 'web-apps': this.webAppOwner = socket; this.write(message); break;
-      case 'user-settings': this.write(message); break;
+      case 'user-settings': {
+        this.clientUserSettings.set(socket, message);
+        this.publishUserSettings(this.accessProxy.rewriteUserSettings(socket, message));
+        break;
+      }
+      case 'studio-runtime-refresh':
+        if (this.ready?.studioRuntimeRefreshVersion === 1 && !this.requests.size && !this.credentials.size) {
+          this.write({ type: 'studio-runtime-refresh' });
+        }
+        break;
       case 'resource-projects': {
         if (Array.isArray(message.resourceProjects)) this.sources = [...this.launch.sources, ...message.resourceProjects.filter(item => typeof item === 'string' && path.isAbsolute(item))];
         this.write(message); break;
@@ -292,16 +673,18 @@ async function serve(directory: string) {
     if (pending) return pending.host;
     const host = (async () => {
       const control = launch.env[controlUrl] ? new WindowControl() : undefined;
+      const accessProxy = new ProjectAccessProxy();
       try {
+        await accessProxy.start();
         let env = launch.env;
         if (control) {
           const bridge = await control.start(launch.controlUnavailable);
           env = { ...env, [controlUrl]: bridge.url, [controlToken]: bridge.token };
         }
-        const runtime = new ProjectProcess({ ...launch, env }, configuration, () => { hosts.delete(launch.key); emptySince = Date.now(); }, control);
+        const runtime = new ProjectProcess({ ...launch, env }, configuration, () => { hosts.delete(launch.key); emptySince = Date.now(); }, accessProxy, control);
         hosts.set(launch.key, runtime);
         return runtime;
-      } catch (error) { control?.close(); throw error; }
+      } catch (error) { control?.close(); accessProxy.close(); throw error; }
     })().finally(() => starting.delete(launch.key));
     starting.set(launch.key, { launch, host });
     return host;
@@ -334,7 +717,7 @@ async function serve(directory: string) {
             finally { stopping--; }
             send(socket, { type: 'ok' });
           } else if ((value.type === 'hold' || value.type === 'hold-runtime' || value.type === 'hold-store') && typeof value.directory === 'string' && path.isAbsolute(value.directory)) {
-            if (value.type === 'hold-store' && (typeof value.keepAssistant !== 'string' || !path.isAbsolute(value.keepAssistant))) throw new Error('Invalid Assistant directory.');
+            if (value.type === 'hold-store' && (typeof value.keepAssistant !== 'string' || !path.isAbsolute(value.keepAssistant))) throw new Error('Invalid steamharness assistant directory.');
             const scope: ProjectReplacementScope = value.type === 'hold-store' ? { keepAssistant: value.keepAssistant }
               : value.type === 'hold-runtime' ? 'runtime' : 'project';
             const hold = { directory: value.directory, scope } as const;
@@ -380,7 +763,7 @@ async function serve(directory: string) {
             if (host.stopping || blocked(launch)) {
               send(socket, { type: 'blocked' }); socket.end(); return;
             }
-            state = 'attached'; host.attach(socket, launch.env);
+            state = 'attached'; host.attach(socket, launch.env, value.focused === true);
           } else socket.destroy();
         })().catch(() => socket.destroy());
       } else socket.destroy();

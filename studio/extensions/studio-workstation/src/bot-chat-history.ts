@@ -6,24 +6,93 @@ import { directoryKey, readEntryActivity } from './library-activity';
 import { projectConversationId } from './workflow-webview';
 
 export interface BotChatSource {
-  uri: string; directory: string; projectId: string; entryId: string; instanceId?: string;
+  uri: string; directory: string; workdir?: string; projectId: string; entryId: string; instanceId?: string;
+  kind?: 'bot' | 'workflow';
 }
-interface ChatSummary {
+export interface ChatSummary {
+  protected?: boolean; revision?: number;
   id: string; title: string; updatedAt: number; pinnedAt: number; im: boolean;
-  status?: 'waiting' | 'running' | 'background' | 'failed'; executingUri?: string;
+  createdAt?: number; endedAt?: number; durationMs?: number; activeSince?: number; messageCount?: number;
+  status?: 'waiting' | 'running' | 'background' | 'failed' | 'success' | 'aborted' | 'timed_out' | 'interrupted'; executingUri?: string;
+  workdir?: string;
+}
+
+const positiveTime = (value: unknown): number | undefined => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+};
+
+const nonNegativeNumber = (value: unknown): number | undefined => {
+  if (value === null || value === undefined || value === '') return undefined;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : undefined;
+};
+
+export function compareWorkbenchHistory(a: ChatSummary, b: ChatSummary): number {
+  return b.pinnedAt - a.pinnedAt || b.updatedAt - a.updatedAt || a.id.localeCompare(b.id);
+}
+
+export function chatHistoryKey(source: BotChatSource): string {
+  return JSON.stringify([source.kind ?? 'bot', source.projectId, source.entryId, source.instanceId]);
+}
+
+export interface ChatSearchTarget { source: BotChatSource; sessions: { id: string; updatedAt: number }[] }
+export interface ChatSearchHit { key: string; id: string; excerpt: string }
+
+/** Run only for an explicit query. Never search raw records, drafts, tool events or model diagnostics. */
+export async function searchBotChats({ storage, targets, query }: { storage: string; targets: ChatSearchTarget[]; query: string }) {
+  const needle = query.trim();
+  const hits: (ChatSearchHit & { updatedAt: number })[] = [];
+  if (!needle || needle.length > 256) return [];
+  for (const { source, sessions } of targets) {
+    if (!sessions.length || source.kind === 'workflow') continue;
+    const { projectId, entryId, instanceId } = source;
+    const root = localEntryDirectory(storage, projectId, entryId, instanceId ? { instanceId } : undefined);
+    const key = chatHistoryKey(source);
+    try {
+      const matches = await readDatabase(storage, path.join(root, 'runtime', 'history.sqlite'), [], db => {
+        const find = db.prepare(`SELECT json_extract(m.value, '$.value.content') AS body
+          FROM history AS h, json_each(h.record, '$.messages') AS m
+          WHERE h.kind='conversation' AND h.key=? AND h.deleted=0 AND json_valid(h.record) AND m.type='object'
+            AND json_extract(m.value,'$.value.role') IN ('user','assistant')
+            AND json_type(m.value,'$.value.content')='text' ORDER BY m.key DESC`);
+        const result: typeof hits = [];
+        const text = needle.toLowerCase();
+        for (const { id, updatedAt } of sessions) {
+          if (!projectConversationId(id)) continue;
+          for (const { body } of find.iterate(id)) {
+            if (typeof body !== 'string') continue;
+            const offset = body.toLowerCase().indexOf(text);
+            if (offset < 0) continue;
+            const start = Math.max(0, offset - 42), end = offset + needle.length + 70;
+            const excerpt = (start ? '…' : '') + body.slice(start, end).replace(/\s+/gu, ' ').trim() + (end < body.length ? '…' : '');
+            result.push({ key, id, excerpt, updatedAt });
+            break;
+          }
+          if (result.length >= 50) break;
+        }
+        return result;
+      });
+      hits.push(...matches);
+      hits.sort((a, b) => b.updatedAt - a.updatedAt);
+      hits.splice(50);
+    } catch { /* One unavailable history must not hide matches in other projects. */ }
+  }
+  return hits.map(({ key, id, excerpt }) => ({ key, id, excerpt }));
 }
 
 /** Read each account/entry/instance once, including when several releases share it. */
 export async function readBotChats({ storage, sources, previous }: { storage: string; sources: BotChatSource[]; previous?: Map<string, string> }) {
   const groups = new Map<string, BotChatSource[]>();
   for (const source of sources) {
-    const key = JSON.stringify([source.projectId, source.entryId, source.instanceId]);
+    const key = chatHistoryKey(source);
     const group = groups.get(key) ?? [];
     group.push(source);
     groups.set(key, group);
   }
   return Promise.all([...groups].map(async ([key, copies]) => {
     const { projectId, entryId, instanceId } = copies[0];
+    const workflow = copies[0].kind === 'workflow';
     const uris = copies.map(copy => copy.uri);
     const root = localEntryDirectory(storage, projectId, entryId, instanceId ? { instanceId } : undefined);
     try {
@@ -33,10 +102,11 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
         const uri = instanceId || !lease.directory && copies.length === 1 ? uris[0]
           : copies.find(copy => directoryKey(copy.directory) === lease.directory)?.uri;
         for (const run of lease.runs) {
-          if (!run.sessionId) continue;
+          const id = workflow ? run.id : run.sessionId;
+          if (!id) continue;
           const previous = latest.get(run.id);
           if (previous && (previous.at > run.changedAt || previous.at === run.changedAt && !previous.running)) continue;
-          latest.set(run.id, { id: run.sessionId, at: run.changedAt, running: run.running, waiting: run.waiting, uri });
+          latest.set(run.id, { id, at: run.changedAt, running: run.running, waiting: run.waiting, uri });
         }
       }
       const live = new Map<string, { uri?: string; waiting: boolean }>();
@@ -55,9 +125,26 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
       // Project history can contain large traces, credentials and draft attachments.
       // Only scalar presentation fields leave this read-only worker.
       const sessions = await readDatabase<ChatSummary[]>(storage, file, [], db => {
-        const rows = db.prepare(`SELECT key, json_extract(record,'$.state.title') AS title,
-          json_extract(record,'$.state.origin') AS origin, json_extract(record,'$.state.pinnedAt') AS pinned,
+        const rows = workflow ? db.prepare(`SELECT key, json_extract(record,'$.state.title') AS title,
+          json_extract(record,'$.revision') AS revision, json_type(record,'$.state.submittingInput') AS submitting,
+          json_extract(record,'$.state.pinnedAt') AS pinned, json_extract(record,'$.state.createdAt') AS created,
+          json_extract(record,'$.state.updatedAt') AS updated,
+          coalesce(json_extract(record,'$.state.durationMs'), json_extract(record,'$.state.report.durationMs')) AS durationMs,
+          json_extract(record,'$.state.status') AS status, json_type(record,'$.state.pendingInput') AS pending
+          FROM history WHERE kind='run' AND deleted=0 AND json_valid(record)`).all()
+          : db.prepare(`SELECT key, json_extract(record,'$.state.title') AS title,
+          json_extract(record,'$.revision') AS revision, json_extract(record,'$.state.origin') AS origin,
+          (length(coalesce(json_extract(record,'$.state.draft.text'),''))>0 OR coalesce(json_array_length(record,'$.state.draft.attachments'),0)>0
+           OR coalesce(json_array_length(record,'$.state.draft.references'),0)>0 OR coalesce(json_array_length(record,'$.queue'),0)>0
+           OR coalesce(json_extract(record,'$.state.agent.backgroundCount'),0)>0 OR json_extract(record,'$.state.agentOwnerId') IS NOT NULL) AS protected, json_extract(record,'$.state.pinnedAt') AS pinned,
           json_extract(record,'$.state.updatedAt') AS updated, json_extract(record,'$.state.createdAt') AS created,
+          json_extract(record,'$.messages[0].value.createdAt') AS firstMessageAt,
+          json_extract(record,'$.messages[#-1].value.createdAt') AS lastMessageAt,
+          json_extract(record,'$.messages[#-1].value.durationMs') AS lastDurationMs,
+          json_array_length(record,'$.messages') AS messageCount,
+          (SELECT SUM(json_extract(m.value,'$.value.durationMs')) FROM json_each(record,'$.messages') AS m
+           WHERE json_type(m.value,'$.value.durationMs') IN ('integer','real') AND json_extract(m.value,'$.value.durationMs') >= 0) AS totalDurationMs,
+          json_extract(record,'$.state.workdir') AS workdir,
           json_extract(record,'$.messages[#-1].value.status') AS status,
           json_type(record,'$.messages[#-1].value.pendingInput') AS pending,
           json_extract(record,'$.state.agent.backgroundCount') AS background
@@ -68,11 +155,60 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
           // A shared history can be executing in a copy that wasn't added to Bot chats.
           // Never reopen a live turn in a different runtime just because it is the only visible copy.
           if (active && !active.uri) return [];
-          return [{ id: row.key, title: row.title.slice(0, 512), updatedAt: Number(row.updated || row.created) || 0,
+          // Stored 'running' alone can be left over from a closed process. Only a live lease proves activity.
+          const terminal = row.status === 'failed' || workflow && (row.status === 'success' || row.status === 'aborted'
+            || row.status === 'timed_out' || row.status === 'interrupted') ? row.status : undefined;
+          const status: ChatSummary['status'] = active?.waiting || row.pending === 'object' ? 'waiting'
+            : active ? Number(row.background) > 0 ? 'background' : 'running'
+            : terminal;
+          const isRunning = status === 'running' || status === 'waiting' || status === 'background';
+          const createdAt = positiveTime(row.created) ?? (workflow ? undefined : positiveTime(row.firstMessageAt));
+          const updated = positiveTime(row.updated);
+          const lastMessageAt = workflow ? undefined : positiveTime(row.lastMessageAt);
+          const lastDurationMs = workflow ? undefined : nonNegativeNumber(row.lastDurationMs);
+          const lastTurnEnd = lastMessageAt !== undefined ? lastMessageAt + (lastDurationMs ?? 0) : undefined;
+          const explicitDuration = workflow ? nonNegativeNumber(row.durationMs) : nonNegativeNumber(row.totalDurationMs);
+          let endedAt: number | undefined;
+          if (!isRunning) {
+            if (workflow) {
+              const fromDuration = createdAt !== undefined && explicitDuration !== undefined ? createdAt + explicitDuration : undefined;
+              if (updated !== undefined || fromDuration !== undefined) {
+                endedAt = Math.max(updated ?? 0, fromDuration ?? 0);
+              }
+            } else if (lastTurnEnd !== undefined) {
+              endedAt = Math.max(updated ?? 0, lastTurnEnd);
+            } else if (updated !== undefined && (createdAt === undefined || updated > createdAt)) {
+              endedAt = updated;
+            }
+            if (endedAt !== undefined && createdAt !== undefined && endedAt < createdAt) {
+              endedAt = createdAt;
+            }
+          }
+          const durationMs = explicitDuration !== undefined ? explicitDuration
+            : !isRunning && createdAt !== undefined && endedAt !== undefined && endedAt >= createdAt ? endedAt - createdAt
+            : undefined;
+          const activeSince = isRunning
+            ? (workflow ? createdAt ?? updated : lastMessageAt ?? updated ?? createdAt)
+            : undefined;
+          const messageCount = !workflow ? nonNegativeNumber(row.messageCount) : undefined;
+          const boundWorkdir = instanceId && typeof copies[0].workdir === 'string' && path.isAbsolute(copies[0].workdir)
+            ? copies[0].workdir : undefined;
+          const storedWorkdir = typeof row.workdir === 'string' && path.isAbsolute(row.workdir) ? row.workdir : undefined;
+          const workdir = boundWorkdir ?? (instanceId ? undefined : storedWorkdir);
+          // Workflow runs are individual executions ordered by start time so concurrent streaming logs
+          // never reorder them; endedAt and durationMs above still reflect row.updated.
+          const orderAt = workflow ? createdAt ?? updated ?? 0 : Number(row.updated || row.created) || 0;
+          return [{ ...(row.revision ? { revision: Number(row.revision) } : {}),
+            ...(row.protected || workflow && (!terminal || row.submitting === 'object') ? { protected: true } : {}), id: row.key, title: row.title.slice(0, 512), updatedAt: orderAt,
             pinnedAt: Number(row.pinned) || 0, im: row.origin === 'host', executingUri: active?.uri,
-            status: active?.waiting || row.pending === 'object' ? 'waiting' : active ? Number(row.background) > 0 ? 'background' : 'running'
-              : row.status === 'failed' ? 'failed' : undefined }];
-        }).sort((a, b) => b.pinnedAt - a.pinnedAt || b.updatedAt - a.updatedAt);
+            ...(createdAt !== undefined ? { createdAt } : {}),
+            ...(endedAt !== undefined ? { endedAt } : {}),
+            ...(durationMs !== undefined ? { durationMs } : {}),
+            ...(activeSince !== undefined ? { activeSince } : {}),
+            ...(messageCount !== undefined && messageCount > 0 ? { messageCount } : {}),
+            ...(workdir ? { workdir } : {}),
+            status }];
+        }).sort(compareWorkbenchHistory);
       });
       return { key, uris, projectId, entryId, sessions, revision };
     } catch { return { key, uris, projectId, entryId, unavailable: true as const }; }

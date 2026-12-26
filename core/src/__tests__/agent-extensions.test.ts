@@ -418,11 +418,17 @@ test("remote environment tools target the supplied filesystem and always clean u
   const env = new NodeExecutionEnv({ cwd: directory }); const cleanup = env.cleanup.bind(env);
   env.cleanup = async ctx => { cleaned++; await cleanup(ctx); };
   const { instance, provider, lease, snapshot } = agent({ environment: { id: env.id, label: "Remote fixture", open: async () => { opened++; return env; } } });
-  instance.state.tools = [tool("write", async () => { throw new Error("Local fallback is forbidden"); })];
-  provider.setResponses([ai.fauxAssistantMessage([ai.fauxToolCall("write", { path: "remote.txt", content: "remote" })], { stopReason: "toolUse" }), ai.fauxAssistantMessage("Done")]);
+  instance.state.tools = ["write", "bash"].map(name => tool(name, async () => { throw new Error("Local fallback is forbidden"); }));
+  const requests: ai.TranscriptContext[] = [];
+  provider.setResponses([request => {
+    requests.push(request);
+    return ai.fauxAssistantMessage([ai.fauxToolCall("write", { path: "remote.txt", content: "remote" })], { stopReason: "toolUse" });
+  }, ai.fauxAssistantMessage("Done")]);
   const run = instance.prompt("Write remotely"); await until(() => snapshot()?.turns.some(turn => turn.status === "done"));
   assert.equal(opened, 1); assert.equal(snapshot().resources?.environment.label, "Remote fixture");
   lease.resolve(); await run; await instance.close(); assert.equal(cleaned, 1);
+  assert.ok(ai.getCurrentTools(requests[0]!.messages).some(tool => tool.name === "bash"));
+  assert.doesNotMatch(ai.getCurrentSystemPrompt(requests[0]!.messages), /Local execution host:/);
   assert.equal(await readFile(path.join(directory, "remote.txt"), "utf8"), "remote");
 });
 

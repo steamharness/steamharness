@@ -56,8 +56,11 @@ export function createProjectActions(controller: Controller, runtime: Runtime, p
     const runs = filtered.sort(compareHistoryPins).slice(0, limit).map(({ id, title, pinnedAt, entrypointId, status, createdAt, updatedAt, durationMs, schedule }) => ({
       id, title, pinnedAt, entrypointId, status, createdAt, updatedAt, durationMs, schedule,
     }));
-    return { runs, selectedId, run: publicRun(controller.runs.find(item => item.id === selectedId)), occupiedId: controller.workspace.occupiedId,
-      occupiedRun: publicRun(controller.occupied), running: controller.running, runningCount: controller.runs.filter(run => run.status === 'running').length, drafts: controller.workspace.drafts,
+    const occupiedRuns = controller.occupiedRuns.map(record => publicRun(record)!);
+    return { runs, selectedId, run: publicRun(controller.runs.find(item => item.id === selectedId)),
+      occupiedId: controller.workspace.occupiedId, occupiedIds: controller.occupiedIds,
+      occupiedRun: publicRun(controller.occupied), occupiedRuns,
+      running: controller.running, runningCount: controller.runs.filter(run => run.status === 'running').length, drafts: controller.workspace.drafts,
       history: { pageSize: 30, total: filtered.length, hasMore: filtered.length > limit, query }, migratedConversations: controller.workspace.migratedConversations };
   };
   return {
@@ -111,13 +114,15 @@ export function createProjectActions(controller: Controller, runtime: Runtime, p
           break;
         }
         case 'workflow-run': {
-          if (controller.running) { throw new Error('A workflow is already running or waiting for input.'); }
           const resolved = await resolve(message, id);
           const record = await controller.start({ entrypointId: id, params: resolved.params, states: resolved.states,
             inputMode: message.inputMode === 'raw' ? 'raw' : 'form', rawArgs: String(message.rawArgs ?? '[]') });
           replies.push({ type: 'workflow-started', id: record.id }); break;
         }
-        case 'workflow-stop': await controller.stop(); break;
+        case 'workflow-stop':
+          if (typeof message.id === 'string' && message.id) await controller.stopRun(message.id);
+          else await controller.stop();
+          break;
         case 'workflow-resume': await controller.resume(String(message.id), String(message.requestId), message.values ?? {}); break;
         case 'workflow-rerun': await controller.rerun(String(message.id)); break;
         case 'workflow-delete': await controller.remove(String(message.id)); break;
@@ -137,7 +142,7 @@ export function createProjectActions(controller: Controller, runtime: Runtime, p
         case 'upload': {
           if (!Array.isArray(message.files) || message.files.length > 32 || message.files.some((file: Message) => typeof file?.name !== 'string' || typeof file.data !== 'string' || file.path !== undefined)) { throw new Error('Invalid upload.'); }
           const record = message.runId ? controller.runs.find(record => record.id === message.runId) : undefined;
-          if (message.runId && (!record?.pendingInput || record.pendingInput.requestId !== message.requestId || controller.workspace.occupiedId !== record.id)) { throw new Error('Input request changed.'); }
+          if (message.runId && (!record?.pendingInput || record.pendingInput.requestId !== message.requestId || !controller.isOccupied(record.id))) { throw new Error('Input request changed.'); }
           const files = await runtime.uploadFiles(project, record?.scopeId ?? controller.draft(id).scopeId, message.files);
           if (record) { record.files.push(...files); await controller.persist(); changed(); }
           replies.push({ type: 'attachments', entrypointId: id, runId: message.runId, requestId: message.requestId, paramName: message.paramName, files }); break;

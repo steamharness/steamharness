@@ -52,6 +52,7 @@ export class AccountController implements vscode.Disposable {
   private previousSession?: vscode.AuthenticationSession;
   private panel?: SettingsSurface;
   private launchpad = false;
+  archiveSettings?: (input: Record<string, unknown>) => Promise<unknown>;
   private loginPanel?: vscode.WebviewPanel;
   private loginAction?: { message: string; finish(connection?: Connection): void };
   private loginBusy = false;
@@ -199,6 +200,8 @@ export class AccountController implements vscode.Disposable {
         if (resource === 'docs') {
           const { docs } = publicServiceUrls(this.platform ? serviceChannelFromServerUrl(server) ?? studioAuthChannel : studioAuthChannel);
           await vscode.env.openExternal(vscode.Uri.parse(docs));
+        } else if (resource === 'github') {
+          await vscode.env.openExternal(vscode.Uri.parse('https://github.com/steamharness/steamharness'));
         } else if (resource === 'server' && this.platform) {
           await vscode.env.openExternal(vscode.Uri.parse(normalizeProjectServerUrl(server)));
         }
@@ -526,6 +529,7 @@ export class AccountController implements vscode.Disposable {
   private syncPlatformConnection(): void {
     if (this.grants && this.grantSubject !== this.grantOwner()) {
       this.grantSubject = this.grantOwner();
+      void this.panel?.webview.postMessage({ type: 'project-grants-reset' });
       this.grants.reset();
     }
     const connection = this.getAiConnection();
@@ -714,8 +718,11 @@ export class AccountController implements vscode.Disposable {
     if (this.viewState.section === 'project-dependencies') void this.publishDependencies();
     const panel = this.panel, epoch = ++this.settingsStatusEpoch;
     if (this.grants && this.viewState.section === 'permissions') {
+      const subject = this.grantSubject;
       const send = (rows?: Awaited<ReturnType<ProjectGrants['list']>>) => {
-        if (this.panel === panel && epoch === this.settingsStatusEpoch) void panel.webview.postMessage({type:'project-grants',rows});
+        if (this.panel === panel && epoch === this.settingsStatusEpoch && subject === this.grantSubject && this.viewState.section === 'permissions') {
+          void panel.webview.postMessage({ type: 'project-grants', rows });
+        }
       };
       void this.grants.list().then(send, () => send());
     }
@@ -749,6 +756,8 @@ export class AccountController implements vscode.Disposable {
     state.nodeRuntime = this.runtimeStatus;
     state.remoteAccess = !!this.remoteAccess;
     state.projectDependencies = !!this.dependencies;
+    state.archiveAvailable = !!this.archiveSettings;
+    state.projectGrantsAvailable = !!this.grants;
     state.desktopNotificationStatus = this.desktopNotificationStatus;
     state.sidebar = this.sidebarSnapshot();
     return state;
@@ -911,10 +920,19 @@ export class AccountController implements vscode.Disposable {
         if (this.panel === panel && generation === pageGeneration) await this.publishDependencies(active() ? failure : undefined);
         return;
       }
-      if (message.type === 'revoke-project-grant' && this.grants && panel.visible && this.viewState.section === 'permissions' && typeof message.id === 'string' && /^[a-f0-9]{64}$/.test(message.id)) {
-        try { await this.grants.revoke(message.id); }
-        catch { void vscode.window.showErrorMessage(t('Could not revoke project access.')); }
-        this.publishSettings(); return;
+      if (this.grants && panel.visible && this.viewState.section === 'permissions') {
+        if (message.type === 'refresh-project-grants') { this.publishSettings(); return; }
+        if (message.type === 'revoke-project-grant' && typeof message.id === 'string' && /^[a-f0-9]{64}$/.test(message.id)) {
+          const generation = pageGeneration, subject = this.grantSubject;
+          try { await this.grants.revoke(message.id); }
+          catch {
+            if (this.panel === panel && generation === pageGeneration && subject === this.grantSubject) {
+              void panel.webview.postMessage({ type: 'project-grant-revoke-failed', id: message.id });
+              void vscode.window.showErrorMessage(t('Could not revoke project access.'));
+            }
+          }
+          this.publishSettings(); return;
+        }
       }
       if (this.remoteAccess && message.type === 'settings-remote-access' && typeof message.requestId === 'string' && message.requestId.length <= 64) {
         const input = message.input as RemoteAccessAction | { action: 'copy'; value: string } | undefined;
@@ -1034,6 +1052,14 @@ export class AccountController implements vscode.Disposable {
         await panel.webview.postMessage({ type: 'settings-language-result', value: this.languagePreference, message: failure });
         return;
       }
+      if (message.type === 'settings-archive' && this.archiveSettings) {
+        const generation = pageGeneration, workspace = this.workspace();
+        const result = await this.archiveSettings(message).catch(() => ({error:t('Unable to update the archive. Try again.')}));
+        if (this.panel === panel && generation === pageGeneration && workspace === this.workspace()) {
+          await panel.webview.postMessage({type:'settings-archive-result', requestId:message.requestId, result});
+        }
+        return;
+      }
       if (message.type === 'settings-action') {
         const commands: Record<string, string> = {
           keybindings: 'workbench.action.openGlobalKeybindings',
@@ -1043,8 +1069,8 @@ export class AccountController implements vscode.Disposable {
           if (!this.launchpad && Object.hasOwn(commands, message.action)) { await vscode.commands.executeCommand(commands[message.action]); }
           else if (message.action === 'notification-settings' && this.hasDesktopNotifications) {
             if (!await vscode.commands.executeCommand<boolean>('studio.internalOpenNotificationSettings')) throw new Error('Notification settings unavailable');
-          } else if (message.action === 'documentation') {
-            await vscode.env.openExternal(vscode.Uri.parse(publicServiceUrls(serviceChannelFromServerUrl(this.getState().serverUrl) ?? 'main').docs));
+          } else if (message.action === 'documentation' || message.action === 'github' || message.action === 'server') {
+            await vscode.commands.executeCommand('studio.openLaunchpadResource', message.action === 'documentation' ? 'docs' : message.action);
           }
         } catch { await panel.webview.postMessage({ type: 'settings-error', message: t('Unable to complete settings action.') }); }
         return;

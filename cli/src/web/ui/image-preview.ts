@@ -55,7 +55,8 @@ export function imagePreview(src: string, title: string) {
     zoom(scale * (event.deltaY < 0 ? 1.1 : 1 / 1.1), event.clientX - bounds.left, event.clientY - bounds.top);
   }, { passive: false, signal: events.signal });
   viewport.addEventListener('keydown', event => {
-    if (event.altKey || event.isComposing) { return; }
+    const mac = /mac/i.test(navigator.platform || navigator.userAgent || '');
+    if (event.altKey || event.isComposing || (event.ctrlKey && event.metaKey) || (mac && event.ctrlKey)) { return; }
     if (event.key === '+' || event.key === '=') { event.preventDefault(); event.stopPropagation(); zoom(scale * 1.25); }
     else if (event.key === '-') { event.preventDefault(); event.stopPropagation(); zoom(scale / 1.25); }
     else if (event.key === '0') { event.preventDefault(); event.stopPropagation(); fit = true; render(); }

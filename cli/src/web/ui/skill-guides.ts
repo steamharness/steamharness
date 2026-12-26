@@ -1,6 +1,7 @@
 import type { AgentSkillGuide, AgentSkillPreview } from 'steamharness';
 import { t } from '../localization';
-import { iconButton, iconHtml, markdownHtml } from './ui';
+import { iconButton, iconHtml, markdownFor } from './ui';
+import { setDocumentMarkdown } from './markdown-links';
 import './tools-and-skills.css';
 
 export interface SkillGuidesLoader { load(requestId: string, skillId?: string): void }
@@ -25,7 +26,7 @@ export class SkillGuides {
   private scroll = 0;
   private disposed = false;
 
-  constructor(private readonly loader?: SkillGuidesLoader) {
+  constructor(private readonly loader?: SkillGuidesLoader, private readonly browser?: (url: string) => void) {
     this.element.className = 'skill-guides'; this.catalog.className = 'skill-catalog'; this.detail.className = 'skill-preview'; this.detail.hidden = true;
     this.previewBody.className = 'skill-preview-body';
     const toolbar = document.createElement('div'); toolbar.className = 'skill-catalog-toolbar';
@@ -134,14 +135,7 @@ export class SkillGuides {
     const meta = document.createElement('p'); meta.className = 'skill-preview-meta'; meta.textContent = `${this.source(preview.skill)} · SKILL.md`;
     const description = document.createElement('p'); description.className = 'skill-preview-description'; description.textContent = preview.skill.description;
     const article = document.createElement('article'); article.className = 'message-content skill-preview-document'; article.tabIndex = 0; article.ariaLabel = t('Skill document');
-    article.innerHTML = markdownHtml(preview.content.replace(/^---\r?\n[\s\S]*?\r?\n---\s*/u, ''));
-    for (const link of article.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-      const href = link.getAttribute('href')!;
-      if (!/^https?:\/\//i.test(href)) { link.removeAttribute('href'); continue; }
-      link.target = '_blank'; link.rel = 'noopener noreferrer';
-    }
-    // A relative image must never turn into an authenticated request to this project's host.
-    for (const img of article.querySelectorAll<HTMLImageElement>('img[src]')) if (!/^https?:\/\//i.test(img.getAttribute('src')!)) img.removeAttribute('src');
+    setDocumentMarkdown(article, markdownFor(article, preview.content.replace(/^---\r?\n[\s\S]*?\r?\n---\s*/u, '')), undefined, this.browser);
     const source = document.createElement('pre'); source.className = 'skill-preview-source'; source.tabIndex = 0; source.textContent = preview.content; source.hidden = true;
     const tabs = document.createElement('div'); tabs.className = 'skill-preview-modes'; tabs.setAttribute('role', 'group'); tabs.ariaLabel = t('Skill document');
     for (const [label, raw] of [['Preview', false], ['Markdown source', true]] as const) {

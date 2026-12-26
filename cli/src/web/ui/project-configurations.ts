@@ -87,7 +87,7 @@ export function mountProjectConfigurations(host: Host, embedded?: { open(): void
   for(const [tab,panel,id]of [[valuesTab,body,'values'],[publicationTab,publicationBody,'publication']]as const){tab.role='tab';tab.id=`configuration-${id}-tab`;panel.id=`configuration-${id}-panel`;panel.role='tabpanel';panel.setAttribute('aria-labelledby',tab.id);tab.setAttribute('aria-controls',panel.id);}
   function showView(publication:boolean){publicationView=publication;body.hidden=!detailId||publication;toolbar.hidden=!detailId;profileControls.hidden=publication;tabs.hidden=!detailId||publicationTab.hidden;listToolbar.hidden=!!detailId;listBody.hidden=!!detailId;actions.hidden=!!detailId&&publication;save.hidden=!detailId;publicationBody.hidden=!detailId||!publication;publicationFooter.hidden=!detailId||!publication;valuesTab.ariaSelected=String(!publication);publicationTab.ariaSelected=String(publication);valuesTab.tabIndex=publication?-1:0;publicationTab.tabIndex=publication?0:-1;}
   showView(false);
-  tabs.onkeydown=event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)||publicationTab.hidden)return;event.preventDefault();const next=event.key==='Home'?valuesTab:event.key==='End'?publicationTab:document.activeElement===valuesTab?publicationTab:valuesTab;next.click();next.focus();};
+  tabs.onkeydown=event=>{if(event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)||publicationTab.hidden)return;event.preventDefault();const next=event.key==='Home'?valuesTab:event.key==='End'?publicationTab:document.activeElement===valuesTab?publicationTab:valuesTab;next.click();next.focus();};
   tabs.append(valuesTab,publicationTab);
   body.append(fieldsHeader,fields); if(!embedded)dialog.append(heading); dialog.append(listToolbar,listBody,toolbar,tabs,body,publicationBody,actions,publicationFooter); if(!embedded)document.body.append(dialog);
   let latest: ProjectConfigurationState | undefined, draft: ProjectConfigurationState | undefined, dirty = false, working = false, editingField = false;
@@ -145,12 +145,13 @@ export function mountProjectConfigurations(host: Host, embedded?: { open(): void
     // beforetoggle keeps the trigger state in sync before the next key/click event.
     panel.addEventListener('beforetoggle', event => { trigger.ariaExpanded = String((event as ToggleEvent).newState === 'open'); });
     panel.addEventListener('keydown', event => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
       const available = items.filter(item => !item.disabled), index = available.indexOf(document.activeElement as HTMLButtonElement);
-      if (['ArrowDown','ArrowUp','Home','End'].includes(event.key)) {
+      if (!event.shiftKey && ['ArrowDown','ArrowUp','Home','End'].includes(event.key)) {
         event.preventDefault(); available[event.key === 'Home' ? 0 : event.key === 'End' ? available.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + available.length) % available.length]?.focus();
-      } else if (event.key === 'Escape' || event.key === 'Tab') { event.preventDefault(); event.stopPropagation(); panel.hidePopover(); trigger.focus(); }
+      } else if (event.key === 'Escape' && !event.shiftKey || event.key === 'Tab') { event.preventDefault(); event.stopPropagation(); panel.hidePopover(); trigger.focus(); }
     });
-    trigger.addEventListener('keydown', event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); if (trigger.ariaExpanded !== 'true') trigger.click(); (event.key === 'ArrowUp' ? [...items].reverse() : items).find(item => !item.disabled)?.focus(); } });
+    trigger.addEventListener('keydown', event => { if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); if (trigger.ariaExpanded !== 'true') trigger.click(); (event.key === 'ArrowUp' ? [...items].reverse() : items).find(item => !item.disabled)?.focus(); } });
     const result = {trigger,panel,items}; menus.push(result); dialog.append(panel); return result;
   }
   function request(call: ProjectConfigurationAction): Promise<any> {

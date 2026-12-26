@@ -256,6 +256,11 @@ export interface ConversationUserInputDefinition {
   }[];
 }
 
+export interface ConversationFolderSelectionDefinition {
+  /** Show an optional first-message folder selector supplied by the host. */
+  enabled: true;
+}
+
 export interface ConversationDefinition {
   /** Set by defineBot; a saved conversation belongs to a single engine. */
   engine: "agent" | "llm";
@@ -266,6 +271,7 @@ export interface ConversationDefinition {
   /** Plain text beneath, and outside, the standard message input. */
   footer?: ConversationFooterItem[];
   userInput?: ConversationUserInputDefinition;
+  folderSelection?: ConversationFolderSelectionDefinition;
   attachments?: {
     images?: boolean;
     videos?: boolean;

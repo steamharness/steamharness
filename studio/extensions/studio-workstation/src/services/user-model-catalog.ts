@@ -118,6 +118,7 @@ function readModel(id: string, record?: Record<string, unknown>): UserModelCatal
   const label = typeof record?.name === "string" ? record.name.trim() : "";
   const name = isValidModelText(label) ? label : id;
   const details: UserModelDetails = {};
+  if (typeof record?.persistent === "boolean") details.persistent = record.persistent;
   const source = asRecord(record?.capabilities);
   const capabilities: NonNullable<UserModelDetails["capabilities"]> = {};
   for (const key of modelCapabilities) {

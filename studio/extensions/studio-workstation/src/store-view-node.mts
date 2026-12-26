@@ -232,7 +232,12 @@ export function storeWebviewHtml(rawUrl: string, language: string) {
         if (event.source === frame.contentWindow) {
           if (event.origin !== origin) return;
           if (data?.type === 'store-ready') { appearance(); api.postMessage({type: 'store-ready'}); }
+          else if (data?.type === 'store-navigation' && ['catalog', 'project', 'extension'].includes(data.page)) {
+            api.postMessage({type: 'store-navigation', page: data.page});
+          }
           else if (${JSON.stringify(requestTypes)}.includes(data?.type)) api.postMessage(data);
+        } else if (data?.type === 'store-navigation-ready' || data?.type === 'store-back') {
+          frame.contentWindow?.postMessage({type: data.type}, origin);
         } else if (['store-response', 'store-session-changed'].includes(data?.type)) {
           frame.contentWindow?.postMessage(data, origin);
         }

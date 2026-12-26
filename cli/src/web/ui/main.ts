@@ -43,15 +43,19 @@ import { ComposerOutput, composerOutputItems } from './output-display';
 import { requestConversationImage, type ConnectionState } from './connection';
 import { StateRevisions } from './state-revisions';
 import { iconHtml as icon, escapeHtml as escape, iconButton, updateIcon } from './ui';
-import { conversationHistoryStatus, updateHistoryStatus, updateConversationRunningCount } from './history-status';
+import { conversationHistoryStatus, updateConversationRunningCount } from './history-status';
 import { compareHistoryPins, historyItemPinned } from '../history-pins';
-import { HistoryMenu, historyMenuItems, placeHistoryRow } from './history-menu';
+import { historyMenuItems } from './history-menu';
+import { HistoryList } from './history-list';
+import { historyBusy } from './history-row';
 import { bindProjectReload, bindStoreUpdate, narrowMenuDismiss, projectToolbarButtons } from './toolbar';
 import { updateProjectAvatar, updateConversationAvatar } from './avatar';
 import './style.css';
+import './history-row.css';
 import {
   projectParameters,
   projectParamValue,
+  projectParamOptions,
   projectParamEffectiveValue,
   mergeProjectParamStates,
   messageSettled,
@@ -81,6 +85,7 @@ function initialize(): void {
   const entryConversation = viewQuery.get('entryConversation');
   let waitingForLinkedConversation = linkedConversation && linkedConversation === initialConversation && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(linkedConversation) ? linkedConversation : undefined;
   const createInitialConversation = viewQuery.get('createConversation') === '1';
+  let avoidOccupiedOnOpen = !embeddedConversation && !linkedConversation && !createInitialConversation;
   app.dataset.initialized = 'true';
   app.innerHTML = `
     <header class="toolbar">
@@ -100,7 +105,7 @@ function initialize(): void {
     </header>
     <aside id="project-menu" class="project-menu" aria-label="${t("Conversations")}">
       <div class="menu-heading"><span id="menu-label">${t("Conversations")}</span><div class="menu-actions"><button id="history-toggle" class="icon-button" title="${t("Search conversations")}" aria-label="${t("Search conversations")}" aria-haspopup="dialog" aria-controls="history-popover" aria-expanded="false" popovertarget="history-popover">${icon('search')}</button><button id="hide-menu" class="icon-button" title="${t("Hide conversations")}" aria-label="${t("Hide conversations")}">${icon('chevron-left')}</button></div></div>
-      <section id="chats"><nav id="session-list" aria-label="${t("Conversation history")}"></nav><button id="load-more-history" class="all-history" hidden>${icon('chevron-down')}<span>${t("Load more")}</span></button><button id="all-history" class="all-history" aria-haspopup="dialog" aria-controls="history-popover" aria-expanded="false" popovertarget="history-popover" hidden></button><div id="no-history" class="no-history" hidden>${t("No conversations")}</div></section>
+      <section id="chats"><nav id="session-list" aria-label="${t("Conversation history")}"></nav><div id="history-paging"></div><button id="all-history" class="all-history" aria-haspopup="dialog" aria-controls="history-popover" aria-expanded="false" popovertarget="history-popover" hidden></button><div id="no-history" class="no-history" hidden>${t("No conversations")}</div></section>
     </aside>
     <main><div class="transcript-area"><div id="transcript" class="transcript" role="log" aria-label="${t("Conversation messages")}" aria-live="polite" aria-relevant="additions"><div id="transcript-content" class="transcript-content"></div></div><button id="latest" class="icon-button latest-button" title="${t("Go to latest message")}" aria-label="${t("Go to latest message")}" hidden>${icon('arrow-down')}</button></div>
       <div class="prompt-dock" hidden></div>
@@ -110,7 +115,7 @@ function initialize(): void {
           <div class="parameter-feedback"><div id="parameter-status" class="parameter-status" role="status" hidden>${icon('loading')}<span>${t("Loading parameters...")}</span></div><div id="parameter-error" class="parameter-error" role="alert" hidden></div><button id="parameter-login" class="parameter-login" hidden>${icon('sign-in')}<span>${t("Sign in to SteamHarness")}</span></button></div>
           <div id="slash-menu" class="slash-menu" hidden></div>
           <div id="error" class="error" role="alert" hidden></div>
-          <div class="composer"><div class="composer-body"><div id="main-fields" class="composer-main-fields" hidden></div><div id="draft-attachments" class="attachments" hidden></div><textarea id="message" disabled rows="2" placeholder="${t("Send a message...")}" aria-label="${t("Message")}"></textarea></div><div class="composer-toolbar"><div class="run-options"><button id="attach" class="icon-button" title="${t("Add files or folders")}" aria-label="${t("Add files or folders")}" hidden>${icon('add')}</button><select id="entrypoint" aria-label="${t("Entrypoints")}" hidden></select><div id="parameter-actions" class="parameter-actions" role="group" aria-label="${t("Run parameters")}"></div><button id="refresh-params" class="icon-button" title="${t("Refresh parameters")}" aria-label="${t("Refresh parameters")}" hidden>${icon('refresh')}</button></div><div class="composer-actions"><button id="send" disabled class="send-button" title="${t("Send")}" aria-label="${t("Send")}">${icon('arrow-up')}</button></div></div></div>
+          <div class="composer-with-folder-selection"><div id="folder-selection" class="folder-selection" hidden><div class="folder-selection-bar"><div class="folder-selection-chip-group"><button id="folder-selection-current" class="folder-selection-chip" type="button" aria-haspopup="dialog" aria-controls="folder-selection-popover" aria-expanded="false">${icon('folder')}<span id="folder-selection-label"></span></button><button id="folder-selection-clear" class="folder-selection-clear" type="button" title="${t("Clear working folder")}" aria-label="${t("Clear working folder")}" hidden>${icon('close')}</button></div><div id="folder-selection-popover" class="folder-selection-popover" role="dialog" aria-label="${t("Working folders")}" hidden><label class="folder-selection-search">${icon('search')}<input id="folder-selection-search" type="search" role="combobox" aria-autocomplete="list" aria-controls="folder-selection-list" aria-expanded="false" placeholder="${t("Search projects")}" aria-label="${t("Search projects")}"></label><div id="folder-selection-list" class="folder-selection-list" role="listbox" aria-label="${t("Working folders")}"></div><div id="folder-selection-empty" class="folder-selection-empty" role="status" hidden>${t("No matching working folders")}</div><div class="folder-selection-actions"><button id="folder-selection-import-project" class="folder-selection-action" type="button">${icon('folder-opened')}<span>${t('Import Project')}</span></button><button id="folder-selection-no-project" class="folder-selection-action" type="button">${icon('close')}<span>${t("Don't work in a project")}</span></button></div></div></div></div><div class="composer"><div class="composer-body"><div id="main-fields" class="composer-main-fields" hidden></div><div id="draft-attachments" class="attachments" hidden></div><textarea id="message" disabled rows="2" placeholder="${t("Send a message...")}" aria-label="${t("Message")}"></textarea></div><div class="composer-toolbar"><div class="run-options"><button id="attach" class="icon-button" title="${t("Add files or folders")}" aria-label="${t("Add files or folders")}" hidden>${icon('add')}</button><select id="entrypoint" aria-label="${t("Entrypoints")}" hidden></select><div id="parameter-actions" class="parameter-actions" role="group" aria-label="${t("Run parameters")}"></div></div><div class="composer-actions"><button id="send" disabled class="send-button" title="${t("Send")}" aria-label="${t("Send")}">${icon('arrow-up')}</button></div></div></div></div>
           <div id="composer-footer" class="composer-footer" role="status" hidden></div>
         </section>
       </footer>
@@ -128,7 +133,7 @@ function initialize(): void {
   });
   const entryWindows = mountAggregateToolbar();
 
-  interface State { conversationUi?: KanbanConversationUi; project: Project; sessions: ConversationSession[]; activeId: string; running: boolean; conversationAccess?: ConversationAccess; parameterValues?: Record<string, ParamValues>; account?: AccountState; authenticationRevision?: number; parameterRevision?: number; serverInstanceId?: string; botArtifacts?: ArtifactAvailability; botMemory?: MemoryAvailability; botMemoryDirectories?: MemoryDirectoryScope; botCredentials?: boolean; botSettings?: 'ready' | 'upgrade'; botSettingsChildren?: boolean; artifactRemovalRevision?: number; botArtifactScope?: { instance: boolean; label: string } }
+  interface State { conversationUi?: KanbanConversationUi; project: Project; sessions: ConversationSession[]; activeId: string; running: boolean; localWorkingFolders?: boolean; conversationAccess?: ConversationAccess; parameterValues?: Record<string, ParamValues>; account?: AccountState; authenticationRevision?: number; parameterRevision?: number; serverInstanceId?: string; botArtifacts?: ArtifactAvailability; botMemory?: MemoryAvailability; botMemoryDirectories?: MemoryDirectoryScope; botCredentials?: boolean; botSettings?: 'ready' | 'upgrade'; botSettingsChildren?: boolean; artifactRemovalRevision?: number; botArtifactScope?: { instance: boolean; label: string } }
   interface FieldView {
     field: Field; root: HTMLDivElement;
     controls: (HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement)[];
@@ -161,7 +166,7 @@ function initialize(): void {
   let resolving = false;
   let parametersReady = false;
   let parameterOptionsStale = false;
-  let parameterRequest: { id: number; signature: string; timer: ReturnType<typeof setTimeout> } | undefined;
+  let parameterRequest: { id: number; signature: string; manual: boolean; timer: ReturnType<typeof setTimeout> } | undefined;
   const parameterCache = new Map<string, { signature: string; states: Record<string, ParamState> }>();
   let connectionAvailable = true;
   let connectionStatus: ConnectionState = 'connected';
@@ -189,6 +194,8 @@ function initialize(): void {
   let composing = false;
   let draftFiles: Attachment[] = [];
   let draftReferences: PathReference[] = [];
+  let selectedWorkdir: string | undefined;
+  let folderSelectionRequest: string | undefined;
   const draftAttachments = document.querySelector<HTMLElement>('#draft-attachments')!;
   let dropGeneration = 0;
   let advertisedDropTarget: string | undefined;
@@ -197,15 +204,32 @@ function initialize(): void {
   let draftTimer: ReturnType<typeof setTimeout> | undefined;
   let uploading = 0;
   let editingQueueId: string | undefined;
-  const historyPageSize = 30;
-  let historyLimit = historyPageSize;
   let allHistoryQuery = '';
   let historyTrigger: HTMLButtonElement | undefined;
   const textarea = document.querySelector<HTMLTextAreaElement>('#message')!;
+  const folderSelection = document.querySelector<HTMLElement>('#folder-selection')!;
+  const folderSelectionCurrent = document.querySelector<HTMLButtonElement>('#folder-selection-current')!;
+  const folderSelectionClear = document.querySelector<HTMLButtonElement>('#folder-selection-clear')!;
+  const folderSelectionLabel = document.querySelector<HTMLElement>('#folder-selection-label')!;
+  const folderSelectionPopover = document.querySelector<HTMLElement>('#folder-selection-popover')!;
+  const folderSelectionSearch = document.querySelector<HTMLInputElement>('#folder-selection-search')!;
+  const folderSelectionList = document.querySelector<HTMLElement>('#folder-selection-list')!;
+  const folderSelectionEmpty = document.querySelector<HTMLElement>('#folder-selection-empty')!;
+  const folderSelectionImportProject = document.querySelector<HTMLButtonElement>('#folder-selection-import-project')!;
+  const folderSelectionNoProject = document.querySelector<HTMLButtonElement>('#folder-selection-no-project')!;
+  let folderSelectionOptions: Array<{ id: string; name: string; path: string }> = [];
+  let folderSelectionActiveIndex = -1;
+  let folderSelectionQuery = '';
+  let folderSearchComposing = false;
   const composerArea = document.querySelector<HTMLElement>('.composer-area')!;
   const promptDock = document.querySelector<HTMLElement>('.prompt-dock')!;
   const transcript = document.querySelector<HTMLDivElement>('#transcript')!;
   const transcriptContent = document.querySelector<HTMLDivElement>('#transcript-content')!;
+  const openedFolder = document.createElement('div');
+  openedFolder.className = 'conversation-opened-folder';
+  openedFolder.innerHTML = icon('folder');
+  const openedFolderLabel = document.createElement('span');
+  openedFolder.append(openedFolderLabel);
   const sendButton = document.querySelector<HTMLButtonElement>('#send')!;
   const composerOutput = new ComposerOutput();
   sendButton.before(composerOutput.root);
@@ -236,8 +260,6 @@ function initialize(): void {
   const operationError = new RequestErrorAlert(document.querySelector<HTMLElement>('#error')!);
   const forkDialog = new ConversationForkDialog();
   window.addEventListener('pagehide', () => forkDialog.dispose());
-  const chats = document.querySelector<HTMLElement>('#chats')!;
-  const moreHistory = document.querySelector<HTMLButtonElement>('#load-more-history')!;
   const allHistorySearch = document.querySelector<HTMLInputElement>('#search-all-history')!;
   const historyPopover = document.querySelector<HTMLDivElement>('#history-popover')!;
   const historyAction = (action: string, id: string, session: ConversationSession, pinned = !historyItemPinned(session)) => {
@@ -253,15 +275,60 @@ function initialize(): void {
     if (action === 'pin') post({ type: 'session-action', id, action, pinned });
     else post({ type: 'session-action', id, action, currentTitle: session.title });
   };
-  const sessionMenu = new HistoryMenu(document.querySelector<HTMLElement>('#session-menu')!,
-    id => state?.sessions.find(session => session.id === id), historyAction, (action, session) => embeddedConversation ? action !== 'export' : session.origin !== 'host' || action === 'export');
+  const histories = new HistoryList<ConversationSession>({
+    kind: 'bot', action: historyAction, embedded: !!embeddedConversation,
+    readOnly: entry => entry.origin === 'host',
+    select: id => { navigate(id); closeHistory(); dismissNarrowMenu(); },
+    status: conversationHistoryStatus,
+    protectedReason: entry => {
+      const draft = draftUpdates.get(entry.id)?.draft ?? entry.draft;
+      return historyBusy(conversationHistoryStatus(entry)) || entry.queuedInputs?.length || draft?.text ||
+        draft?.attachments.length || draft?.references?.length || (entry.id === state?.activeId && (uploading || pendingSend()))
+        ? t('Finish pending work and clear drafts before archiving.') : undefined;
+    },
+    extra: (button, entry) => {
+      if (entry.workdir) button.title = `${entry.title}\n${entry.workdir}`;
+      button.ariaDescription = entry.workdir ?? null;
+      const title = button.querySelector<HTMLElement>('.session-title')!;
+      let folder = button.parentElement!.querySelector<HTMLButtonElement>('.conversation-folder-action');
+      if (entry.workdir && (!embeddedConversation && state?.localWorkingFolders || vscode.canRevealAttachments)) {
+        const label = t('Open working folder: {0}', entry.workdir);
+        if (!folder) {
+          folder = iconButton('folder', label, () => {
+            const workdir = state?.sessions.find(session => session.id === entry.id)?.workdir;
+            if (!workdir) return;
+            if (vscode.canRevealAttachments) post({ type: 'open-path', path: workdir });
+            else if (!embeddedConversation && state?.localWorkingFolders) post({ type: 'conversation-open-folder', id: entry.id });
+          });
+          folder.classList.add('conversation-folder-action');
+          button.before(folder);
+        }
+        folder.title = folder.ariaLabel = label;
+      } else folder?.remove();
+      let marker = button.querySelector<HTMLElement>('.bot-invocation');
+      if (entry.origin === 'host' && !marker) {
+        marker = document.createElement('span');
+        marker.className = 'bot-invocation';
+        marker.textContent = t('Bot invocation');
+        title.after(marker);
+      } else if (entry.origin !== 'host') marker?.remove();
+    },
+    refresh: () => renderHistory(),
+  });
+  const sessionMenu = histories.menu;
   const fields = new Map<string, FieldView>();
   const messages = new Map<string, MessageView>();
   let subagentOutput: ConversationOutput | undefined;
-  const saved = (vscode.getState() ?? {}) as { drafts?: Record<string, string>; params?: Record<string, ParamValues>; parameterEdits?: Record<string, Record<string, string | null>>; panelOpen?: boolean; projectUri?: string; navigation?: SavedNavigation; submissions?: ConversationSubmission[] };
+  const saved = (vscode.getState() ?? {}) as { drafts?: Record<string, string>; params?: Record<string, ParamValues>; parameterEdits?: Record<string, Record<string, string | null>>; panelOpen?: boolean; projectUri?: string; navigation?: SavedNavigation; submissions?: ConversationSubmission[]; lastWorkdirs?: Record<string, string | null> };
   let collapseEnabled = false;
   const drafts = saved.drafts ?? {};
   const paramValues = saved.params ?? {};
+  const lastWorkdirs: Record<string, string | null> = saved.lastWorkdirs && typeof saved.lastWorkdirs === 'object' ? { ...saved.lastWorkdirs } : {};
+  let serverLastWorkdirProject: string | undefined;
+  let serverLastWorkdir: string | null | undefined;
+  let pendingLastWorkdir: { projectKey: string; value: string | null; requestId: string } | undefined;
+  let selectedWorkdirTouched = false;
+  let folderSelectionEnabled = false;
   const submissions = new ConversationSubmissions(saved.submissions, t('Message delivery was not confirmed. Retry to check or send it again.'));
   const timeline = new ConversationTimeline();
   const parameterEdits = saved.parameterEdits ?? {};
@@ -269,7 +336,7 @@ function initialize(): void {
   const markParameterEdited = (name: string): void => { editedParams()[name] = currentSession()?.parameterRevisions?.[entrypoint.value]?.[name] ?? null; };
   const narrow = window.matchMedia('(max-width: 680px)');
   let panelOpen = saved.panelOpen ?? document.body.dataset.surface !== 'assistant';
-  const persist = (): void => { vscode.setState({ drafts, params: paramValues, parameterEdits, panelOpen, submissions: submissions.list(), projectUri: state?.project.uri ?? saved.projectUri,
+  const persist = (): void => { vscode.setState({ drafts, params: paramValues, parameterEdits, panelOpen, lastWorkdirs, submissions: submissions.list(), projectUri: state?.project.uri ?? saved.projectUri,
     navigation: state ? (conversationView || navigationNeeded || draftUpdates.size) ? { projectUri: state.project.uri, activeId: preferredSessionId ?? state.activeId, updates: [...draftUpdates.values()] } : undefined : saved.navigation }); };
   const post = (message: Record<string, unknown>): void => { if (state) { vscode.postMessage({ projectUri: state.project.uri, sessionId: state.activeId, ...message }); } };
   const beginAgentNavigation = (type: 'fork' | 'open'): string => {
@@ -283,6 +350,209 @@ function initialize(): void {
     if (sourceId) navigate(sourceId);
   });
   const currentSession = () => state?.sessions.find((session) => session.id === state?.activeId);
+  const activeSessionWorkdir = (): string | undefined => currentSession()?.workdir ?? selectedWorkdir;
+  function resolveSessionPath(targetPath: string, workdir = activeSessionWorkdir()): string {
+    if (!workdir || !targetPath || /^(?:\/|[a-z]:[\\/]|\\\\)/i.test(targetPath)
+      || !/^[a-z]:[\\/]/i.test(targetPath) && /^[a-z][a-z\d+.-]*:/i.test(targetPath)) {
+      return targetPath;
+    }
+    const windows = /^[a-z]:[\\/]|^\\\\/i.test(workdir);
+    const separator = windows ? '\\' : '/';
+    const normalizedBase = workdir.replace(/[\\/]+$/, '');
+    const prefix = windows
+      ? (/^[a-z]:/i.exec(normalizedBase)?.[0] ?? (/^\\\\[^\\/]+\\[^\\/]+/.exec(normalizedBase)?.[0] ?? ''))
+      : '';
+    const baseParts = (prefix ? normalizedBase.slice(prefix.length) : normalizedBase).split(/[\\/]+/).filter(Boolean);
+    for (const part of targetPath.split(/[\\/]+/)) {
+      if (!part || part === '.') continue;
+      if (part === '..') { if (baseParts.length) baseParts.pop(); }
+      else baseParts.push(part);
+    }
+    return `${prefix}${separator}${baseParts.join(separator)}`;
+  }
+  const checkSessionOutputPaths = vscode.checkOutputPaths
+    ? (paths: readonly string[]): Promise<ReadonlySet<string>> => {
+      const workdir = activeSessionWorkdir();
+      const mapped = paths.map(raw => [raw, resolveSessionPath(raw, workdir)] as const);
+      if (mapped.every(([raw, resolved]) => raw === resolved)) {
+        return vscode.checkOutputPaths!(paths);
+      }
+      return vscode.checkOutputPaths!(mapped.map(([, resolved]) => resolved))
+        .then(available => new Set(mapped.filter(([, resolved]) => available.has(resolved)).map(([raw]) => raw)));
+    }
+    : undefined;
+  const folderSelectionProjectKey = (project: Project): string =>
+    `${project.id || project.uri || project.folderPath}:${project.entryId || ''}:${project.uri || ''}`;
+  function setRememberedWorkdir(project: Project, value: string | null): string {
+    const key = folderSelectionProjectKey(project);
+    delete lastWorkdirs[key];
+    lastWorkdirs[key] = value;
+    for (const oldKey of Object.keys(lastWorkdirs).slice(0, -64)) delete lastWorkdirs[oldKey];
+    return key;
+  }
+  function rememberedWorkdirForProject(project: Project): string | undefined {
+    const folder = project.conversation?.folderSelection;
+    if (project.projectType !== 'bot' || folder?.enabled !== true) return undefined;
+    const key = folderSelectionProjectKey(project);
+    if (Object.hasOwn(lastWorkdirs, key)) {
+      const local = lastWorkdirs[key];
+      return typeof local === 'string' && local ? local : undefined;
+    }
+    return typeof folder.lastWorkdir === 'string' && folder.lastWorkdir ? folder.lastWorkdir : undefined;
+  }
+  function syncRememberedWorkdirFromServer(project: Project, session: ConversationSession, switching: boolean): void {
+    const folder = project.conversation?.folderSelection;
+    if (project.projectType !== 'bot' || folder?.enabled !== true || !Object.hasOwn(folder, 'lastWorkdir')) return;
+    const key = folderSelectionProjectKey(project);
+    const incoming = typeof folder.lastWorkdir === 'string' && folder.lastWorkdir ? folder.lastWorkdir : null;
+    if (pendingLastWorkdir && pendingLastWorkdir.projectKey === key) {
+      if (incoming === pendingLastWorkdir.value) {
+        pendingLastWorkdir = undefined;
+        serverLastWorkdirProject = key;
+        serverLastWorkdir = incoming;
+        setRememberedWorkdir(project, incoming);
+        persist();
+      }
+      return;
+    }
+    const changed = serverLastWorkdirProject !== key || serverLastWorkdir !== incoming;
+    serverLastWorkdirProject = key;
+    serverLastWorkdir = incoming;
+    if (!changed) return;
+    setRememberedWorkdir(project, incoming);
+    persist();
+    if (!switching && !session.messages.length && !session.workdir && !selectedWorkdirTouched) {
+      selectedWorkdir = incoming ?? undefined;
+    }
+  }
+  function renderFolderSelection(): void {
+    const session = currentSession();
+    const enabled = state?.project.projectType === 'bot' && state.project.conversation?.folderSelection?.enabled === true;
+    const locked = !!session?.messages.length;
+    folderSelection.hidden = !enabled || locked;
+    selectedWorkdir = session?.workdir ?? selectedWorkdir;
+    const selected = state?.project.conversation?.folderSelection?.options?.find(option => option.id === selectedWorkdir);
+    folderSelectionLabel.textContent = selected?.name ?? (selectedWorkdir?.split(/[\\/]/).filter(Boolean).at(-1) ?? t('Bot default working folder'));
+    folderSelectionCurrent.title = selected?.path ?? selectedWorkdir ?? t('Bot default working folder');
+    const disabled = busy() || locked;
+    folderSelectionCurrent.disabled = disabled;
+    folderSelectionClear.hidden = !selectedWorkdir;
+    folderSelectionClear.disabled = disabled;
+    folderSelectionImportProject.disabled = disabled;
+    folderSelectionNoProject.disabled = disabled;
+    renderFolderSelectionPopover();
+  }
+  function folderSelectionMatchRank(option: { name: string; path: string }, query: string): number {
+    if (!query) return 0;
+    const name = option.name.toLocaleLowerCase();
+    if (name === query) return 0;
+    if (name.startsWith(query)) return 1;
+    if (name.includes(query)) return 2;
+    return option.path.toLocaleLowerCase().includes(query) ? 3 : -1;
+  }
+  function syncFolderSelectionActive(scroll = false): void {
+    const rows = [...folderSelectionList.querySelectorAll<HTMLButtonElement>('.folder-selection-row')];
+    if (!rows.length) {
+      folderSelectionActiveIndex = -1;
+      folderSelectionSearch.removeAttribute('aria-activedescendant');
+      return;
+    }
+    if (folderSelectionActiveIndex < 0 || folderSelectionActiveIndex >= rows.length) folderSelectionActiveIndex = 0;
+    for (const [index, row] of rows.entries()) {
+      row.dataset.active = String(index === folderSelectionActiveIndex);
+    }
+    const activeRow = rows[folderSelectionActiveIndex];
+    if (folderSelectionPopover.hidden) {
+      folderSelectionSearch.removeAttribute('aria-activedescendant');
+      return;
+    }
+    folderSelectionSearch.setAttribute('aria-activedescendant', activeRow.id);
+    if (scroll) activeRow.scrollIntoView?.({ block: 'nearest' });
+  }
+  function renderFolderSelectionPopover(resetActive = false): void {
+    const query = folderSelectionSearch.value.trim().toLocaleLowerCase();
+    const queryChanged = resetActive || query !== folderSelectionQuery;
+    const previousActiveId = !queryChanged && folderSelectionActiveIndex >= 0 ? folderSelectionOptions[folderSelectionActiveIndex]?.id : undefined;
+    folderSelectionQuery = query;
+    const ranked = (state?.project.conversation?.folderSelection?.options ?? [])
+      .map(option => ({ option, rank: folderSelectionMatchRank(option, query) }))
+      .filter(entry => entry.rank >= 0);
+    if (query) ranked.sort((a, b) => a.rank - b.rank);
+    const options = ranked.map(entry => entry.option);
+    folderSelectionOptions = options;
+    folderSelectionList.replaceChildren();
+    folderSelectionEmpty.hidden = options.length > 0;
+    for (const [index, option] of options.entries()) {
+      const row = document.createElement('button');
+      row.type = 'button'; row.className = 'folder-selection-row'; row.id = `folder-selection-option-${index}`; row.tabIndex = -1;
+      row.title = option.path;
+      row.setAttribute('role', 'option'); row.setAttribute('aria-selected', String(option.id === selectedWorkdir));
+      row.innerHTML = icon('folder') + '<span>' + escape(option.name) + '</span>' + (option.id === selectedWorkdir ? icon('check') : '');
+      row.addEventListener('pointermove', () => {
+        if (folderSelectionActiveIndex !== index) {
+          folderSelectionActiveIndex = index;
+          syncFolderSelectionActive(false);
+        }
+      });
+      row.addEventListener('pointerdown', event => event.preventDefault());
+      row.addEventListener('click', () => selectFolderSelection(option.id));
+      folderSelectionList.append(row);
+    }
+    if (!options.length) {
+      folderSelectionActiveIndex = -1;
+    } else if (queryChanged) {
+      const selectedIndex = !query && selectedWorkdir ? options.findIndex(option => option.id === selectedWorkdir) : -1;
+      folderSelectionActiveIndex = selectedIndex >= 0 ? selectedIndex : 0;
+    } else if (previousActiveId) {
+      const preservedIndex = options.findIndex(option => option.id === previousActiveId);
+      folderSelectionActiveIndex = preservedIndex >= 0 ? preservedIndex : Math.min(Math.max(folderSelectionActiveIndex, 0), options.length - 1);
+    } else {
+      folderSelectionActiveIndex = Math.min(Math.max(folderSelectionActiveIndex, 0), options.length - 1);
+    }
+    syncFolderSelectionActive(resetActive);
+  }
+  function selectFolderSelection(workdir: string | undefined): void {
+    const returnToComposer = folderSelectionPopover.contains(document.activeElement);
+    folderSelectionRequest = undefined;
+    selectedWorkdir = workdir;
+    selectedWorkdirTouched = true;
+    if (state?.project.projectType === 'bot' && state.project.conversation?.folderSelection?.enabled === true) {
+      const value = workdir ?? null;
+      const projectKey = setRememberedWorkdir(state.project, value);
+      persist();
+      if (connectionAvailable && !readOnly()) {
+        const requestId = crypto.randomUUID();
+        pendingLastWorkdir = { projectKey, value, requestId };
+        post({ type: 'set-last-workdir', requestId, workdir: value });
+      }
+    }
+    closeFolderSelectionPopover(false);
+    renderFolderSelection();
+    if (returnToComposer) textarea.focus({ preventScroll: true });
+  }
+  function closeFolderSelectionPopover(restoreFocus = true): void {
+    const wasOpen = !folderSelectionPopover.hidden;
+    folderSelectionPopover.hidden = true;
+    folderSearchComposing = false;
+    folderSelectionCurrent.setAttribute('aria-expanded', 'false');
+    folderSelectionSearch.setAttribute('aria-expanded', 'false');
+    folderSelectionSearch.removeAttribute('aria-activedescendant');
+    if (restoreFocus && wasOpen) folderSelectionCurrent.focus();
+  }
+  function openFolderSelectionPopover(): void {
+    if (folderSelectionCurrent.disabled) return;
+    folderSelectionSearch.value = '';
+    folderSearchComposing = false;
+    folderSelectionPopover.hidden = false;
+    folderSelectionCurrent.setAttribute('aria-expanded', 'true');
+    folderSelectionSearch.setAttribute('aria-expanded', 'true');
+    renderFolderSelectionPopover(true);
+    folderSelectionSearch.focus();
+  }
+  function toggleFolderSelectionPopover(): void {
+    if (folderSelectionPopover.hidden) openFolderSelectionPopover();
+    else closeFolderSelectionPopover();
+  }
   const oldEngine = () => !!state && archivedConversation(state.project, currentSession());
   const hostHistory = () => currentSession()?.origin === 'host' || state?.conversationAccess?.reason === 'host';
   const readOnly = () => hostHistory() || oldEngine() || state?.conversationAccess?.readOnly === true;
@@ -350,7 +620,7 @@ function initialize(): void {
     }
   }
   const dialogs = new ConversationTools({
-    path: target => post({ type: 'open-path', ...target }), checkPaths: vscode.checkOutputPaths,
+    path: target => post({ type: 'open-path', ...target, path: resolveSessionPath(target.path) }), checkPaths: checkSessionOutputPaths,
     browser: url => post({ type: 'open-url', url }),
     copyText: vscode.copyText, embeddedConversation: !!embeddedConversation,
     account: () => post({ type: 'open-account' }),
@@ -421,20 +691,30 @@ function initialize(): void {
   const conversationComposer = new ConversationComposer(textarea, document.querySelector('#slash-menu')!, document.querySelector('#composer-footer')!, {
     current: () => state ? { scope: formKey, enabled: state.project.projectType === 'bot', parameters: currentParameters(),
       values: values(), states: paramStates, footer: state.project.conversation?.footer, commands: state.project.conversation?.commands,
+      refresh: fields.size && currentParameters().paramResolver?.enabled ? {
+        disabled: resolving || state.running || !connectionAvailable || !navigationReady(),
+        retry: parameterError.hasError, run: () => requestParams({ kind: 'init' }, true),
+      } : undefined,
       commandDisabled: !connectionAvailable || !navigationReady() || submitting || pendingSend() || uploading > 0 || draftReferences.length > 0 || !!editingQueueId || state.running || !!currentSession()?.messages.some(message => message.pendingInput),
       disabled: busy(), loading: parametersLoading() } : undefined,
     onChange: (name, value) => setFieldValue(name, value),
     onCommand: (command) => {
       if (!state || !connectionAvailable || !navigationReady() || busy() || parametersLoading() || uploading || editingQueueId || state.running || currentSession()?.messages.some(message => message.pendingInput)) { return false; }
+      const session = currentSession();
+      if (session && !session.messages.length && !session.workdir && state.project.conversation?.folderSelection?.enabled === true) {
+        setRememberedWorkdir(state.project, selectedWorkdir ?? null);
+        persist();
+      }
       clearTimeout(draftTimer); saveDraft(); submitting = true;
-      post({ type: 'command', command, params: values() }); updateControls(); return true;
+      post({ type: 'command', command, params: values(), workdir: selectedWorkdir }); updateControls(); return true;
     },
   });
   const conversationMentions = new ConversationMentions(textarea, {
-    current: () => state ? { scope: JSON.stringify([formKey, state.serverInstanceId]), project: state.project,
+    current: () => state ? { scope: JSON.stringify([formKey, state.serverInstanceId, activeSessionWorkdir() ?? '']), project: state.project,
       enabled: state.project.projectType === 'bot', disabled: readOnly() || busy(), groups: state.conversationUi?.mentions } : undefined,
     load: (type, requestId, query) => state && vscode.postMessage({ type, requestId, query,
-      projectUri: state.project.uri, sessionId: state.activeId, entrypointId: entrypoint.value || undefined }),
+      projectUri: state.project.uri, sessionId: state.activeId, entrypointId: entrypoint.value || undefined,
+      ...(type === 'project-mention-files' && selectedWorkdir ? { workdir: selectedWorkdir } : {}) }),
   });
 
   if (embeddedConversation) {
@@ -527,7 +807,7 @@ function initialize(): void {
     const fail = (error: string): void => { window.dispatchEvent(new MessageEvent('message', { data: {
       type: 'params', projectUri: state?.project.uri, sessionId: state?.activeId, requestId: id, error,
     } })); };
-    parameterRequest = { id, signature, timer: setTimeout(() => fail(t('Parameter loading timed out. Retry or send the message to validate parameters.')), 40_000) };
+    parameterRequest = { id, signature, manual: force, timer: setTimeout(() => fail(t('Parameter loading timed out. Retry or send the message to validate parameters.')), 40_000) };
     updateControls();
     try {
       void Promise.resolve(vscode.postMessage({ type: 'resolve', projectUri: state.project.uri, sessionId: state.activeId,
@@ -658,11 +938,21 @@ function initialize(): void {
   }
 
   function updateFields(): void {
+    // During a run the resolver is paused. The host snapshot contains only
+    // model ids here, including the admin's current Persistent opt-outs.
+    const model = fields.get('model')?.field;
+    if (model?.userPersistentModels && (state?.running || !parametersReady || !currentParameters().paramResolver?.enabled)) {
+      const selected = projectParamEffectiveValue(model, values().model);
+      const visible = typeof selected === 'string' && model.userPersistentModels.includes(selected);
+      const effort = paramStates.effort;
+      paramStates.effort = { ...effort, options: { ...effort?.options, persistent: { ...effort?.options?.persistent, visible } } };
+      if (!visible && values().effort === 'persistent') values().effort = 'high';
+    }
     for (const [name, view] of fields) {
       const patch = paramStates[name];
       view.root.hidden = patch?.visible === false;
       if (view.field.userSetting?.mode === 'fixed') { continue; }
-      const options = patch?.resolvedOptions ?? view.field.options ?? [];
+      const options = projectParamOptions(view.field, patch);
       const visibleOptions = options.filter((option) => patch?.options?.[option.value]?.visible !== false);
       const signature = JSON.stringify([visibleOptions, patch?.options]);
       const control = view.controls[0];
@@ -728,6 +1018,7 @@ function initialize(): void {
   function updateControls(): void {
     if (!state) { return; }
     const conversation = state.project.projectType === 'bot';
+    renderFolderSelection();
     const durable = state.project.conversation?.durable?.enabled === true;
     const hidden = hideComposer();
     if (composerArea.hidden !== hidden) {
@@ -745,13 +1036,9 @@ function initialize(): void {
       }
     }
     const dynamic = currentParameters().paramResolver?.enabled;
-    const refresh = document.querySelector<HTMLButtonElement>('#refresh-params')!;
-    refresh.hidden = !dynamic || !fields.size;
-    refresh.disabled = busy() || state.running || resolving;
-    refresh.title = refresh.ariaLabel = parameterError.hasError ? t('Retry loading parameters') : t('Refresh parameters');
-    refresh.classList.toggle('refreshing', parametersLoading());
-    document.querySelector<HTMLElement>('#parameter-status')!.hidden = !parametersLoading() || !dynamic;
-    document.querySelector('#parameters')!.setAttribute('aria-busy', String(parametersLoading()));
+    const showLoading = parametersLoading() || !!parameterRequest?.manual;
+    document.querySelector<HTMLElement>('#parameter-status')!.hidden = !showLoading || !dynamic;
+    document.querySelector('#parameters')!.setAttribute('aria-busy', String(showLoading));
     document.querySelector<HTMLElement>('#parameter-login')!.hidden = document.body.dataset.platform !== 'true' || !authenticationRequired || state.account?.status === 'authenticated';
     parameterActions.update();
     conversationComposer.update();
@@ -776,7 +1063,7 @@ function initialize(): void {
     invocation.hidden = !hostHistory();
     invocation.querySelector('span')!.textContent = waitingForLinkedConversation && waitingForLinkedConversation === state.activeId
       ? entryConversation === state.activeId ? t('Conversation no longer exists.') : t('Waiting for Bot conversation') : t('Bot invocation · Read-only');
-    accessNotice.hidden = !readOnly() || !oldEngine() && (hostHistory() || state.conversationAccess?.reason === 'pending');
+    accessNotice.hidden = !readOnly() || !oldEngine() && (hostHistory() || state.conversationAccess?.reason === 'pending' || avoidOccupiedOnOpen && (navigationNeeded || !!navigationRequest));
     takeOver.hidden = accessNotice.hidden || !!embeddedConversation || oldEngine() || !state.conversationAccess?.canTakeOver;
     const accessReason = state.conversationAccess?.reason;
     forkAccess.hidden = accessNotice.hidden || !!embeddedConversation || oldEngine() || !state.project.conversation?.durable?.enabled
@@ -811,89 +1098,32 @@ function initialize(): void {
     return Math.max(session.updatedAt ?? 0, session.createdAt ?? 0, session.messages.at(-1)?.createdAt ?? 0);
   }
 
-  function relativeTime(session: ConversationSession): string {
-    const timestamp = sessionTime(session);
-    if (!timestamp) { return ''; }
-    const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
-    return minutes < 1 ? t("Just now") : minutes < 60 ? t("{0} min", minutes) : minutes < 1440 ? t("{0} hours", Math.floor(minutes / 60)) : t("{0} days", Math.floor(minutes / 1440));
-  }
 
   function matchingSessions(query: string): ConversationSession[] {
     return [...(state?.sessions ?? [])].reverse().sort((a, b) => compareHistoryPins(a, b) || sessionTime(b) - sessionTime(a))
       .filter((entry) => !query || entry.title.toLocaleLowerCase().includes(query) || entry.messages.some((message) => message.content.toLocaleLowerCase().includes(query)));
   }
 
-  function renderSessionList(list: HTMLElement, sessions: ConversationSession[]): void {
-    if (!state) { return; }
-    const existing = new Map(Array.from(list.querySelectorAll<HTMLButtonElement>('.session')).map((button) => [button.dataset.sessionId!, button]));
-    for (const [index, entry] of sessions.entries()) {
-      let button = existing.get(entry.id);
-      if (!button) {
-        button = document.createElement('button'); button.type = 'button'; button.dataset.sessionId = entry.id;
-        button.className = 'session';
-        button.innerHTML = `<span class="session-title"></span><span class="bot-invocation" hidden>${icon('robot')}<span>${t('Bot invocation')}</span></span><span class="history-status" hidden></span><time></time>`;
-        button.addEventListener('click', () => { navigate(entry.id); closeHistory(); dismissNarrowMenu(); });
-        sessionMenu.bind(button, entry.id);
-      }
-      existing.delete(entry.id);
-      button.classList.toggle('active', entry.id === state.activeId);
-      const [label, bot, indicator, time] = Array.from(button.children) as HTMLElement[];
-      bot.hidden = entry.origin !== 'host';
-      sessionMenu.renderRow(button, label, entry);
-      const status = conversationHistoryStatus(entry);
-      updateHistoryStatus(indicator, status);
-      time.hidden = !!status;
-      if (!status) { time.textContent = relativeTime(entry); }
-      button.title = entry.title;
-      button.setAttribute('aria-current', String(entry.id === state.activeId));
-      placeHistoryRow(list, button, index);
-    }
-    for (const button of existing.values()) { button.parentElement!.remove(); }
-  }
-
   function renderAllHistory(): void {
-    const sessions = matchingSessions(allHistoryQuery);
-    renderSessionList(document.querySelector('#all-session-list')!, sessions);
-    document.querySelector<HTMLElement>('#history-empty')!.hidden = sessions.length !== 0;
+    const sessions = histories.visible(matchingSessions(allHistoryQuery), true);
+    histories.render(document.querySelector('#all-session-list')!, sessions, state?.activeId);
   }
 
   function renderHistory(revealActive = false): void {
-    if (!state) { return; }
+    if (!state) return;
     const sessions = matchingSessions('');
     updateConversationRunningCount(document.querySelector('#running-count')!, sessions);
-    const activeIndex = sessions.findIndex((entry) => entry.id === state!.activeId);
-    let visible: ConversationSession[];
-    if (narrow.matches) {
-      visible = sessions.slice(0, 3);
-      if (activeIndex >= 3) {
-        if (historyItemPinned(visible[2])) visible.push(sessions[activeIndex]);
-        else visible.splice(2, 1, sessions[activeIndex]);
-      }
-    } else {
-      if (revealActive && activeIndex >= historyLimit) { historyLimit = Math.ceil((activeIndex + 1) / historyPageSize) * historyPageSize; }
-      visible = sessions.slice(0, historyLimit);
-    }
-    renderSessionList(document.querySelector('#session-list')!, visible);
-    moreHistory.hidden = narrow.matches || visible.length >= sessions.length;
+    histories.update(state.project, state.account, sessions);
+    const visible = histories.visible(sessions);
+    histories.sidebar(document.querySelector('#session-list')!, visible, state.activeId, revealActive);
     const all = document.querySelector<HTMLButtonElement>('#all-history')!;
-    all.hidden = !narrow.matches || !sessions.length;
-    all.textContent = t("View all ({0})", state.sessions.length);
-    document.querySelector<HTMLElement>('#no-history')!.hidden = sessions.length !== 0;
-    if (historyPopover.matches(':popover-open')) { renderAllHistory(); }
-    requestAnimationFrame(() => {
-      if (revealActive && panelOpen) { document.querySelector('#session-list .session.active')?.scrollIntoView({ block: 'nearest' }); }
-      loadMoreIfNeeded();
+    all.hidden = !narrow.matches || !visible.length;
+    all.textContent = t("View all ({0})", visible.length);
+    document.querySelector<HTMLElement>('#no-history')!.hidden = visible.length !== 0;
+    if (historyPopover.matches(':popover-open')) renderAllHistory();
+    if (revealActive && panelOpen) requestAnimationFrame(() => {
+      document.querySelector('#session-list .session.active')?.scrollIntoView({ block: 'nearest' });
     });
-  }
-
-  function loadMoreHistory(): void {
-    if (!state || narrow.matches || historyLimit >= state.sessions.length) { return; }
-    historyLimit += historyPageSize;
-    renderHistory();
-  }
-
-  function loadMoreIfNeeded(): void {
-    if (panelOpen && !narrow.matches && !moreHistory.hidden && chats.clientHeight > 0 && chats.scrollHeight - chats.scrollTop - chats.clientHeight <= 80) { loadMoreHistory(); }
   }
 
   function positionHistory(): void {
@@ -928,14 +1158,22 @@ function initialize(): void {
     return { id, engine: state?.project.conversation?.engine, title: t("New conversation"), createdAt: now, updatedAt: now, messages: [], parameterValues: {}, toolPermissionPolicies: {}, queuedInputs: [], draft: { text: '', attachments: [] } };
   }
 
-  function navigate(id?: string): void {
+  function navigate(id?: string, options?: { avoidOccupied?: boolean }): void {
     if (!state) { return; }
+    avoidOccupiedOnOpen = options?.avoidOccupied === true && state.project.projectType === 'bot' && !embeddedConversation;
     if (waitingForLinkedConversation && id !== waitingForLinkedConversation) waitingForLinkedConversation = undefined;
     agentNavigation = undefined;
     saveDraft(false);
     let session = id ? state.sessions.find(entry => entry.id === id) : undefined;
     if (!session && id) { return; }
+    if (avoidOccupiedOnOpen && session && session.id === state.activeId
+      && state.conversationAccess?.readOnly === true
+      && (state.conversationAccess.reason === 'opened' || state.conversationAccess.reason === 'running')) {
+      avoidOccupiedOnOpen = false;
+      session = undefined;
+    }
     if (!session) {
+      avoidOccupiedOnOpen = false;
       session = blankSession(crypto.randomUUID());
       localSessions.set(session.id, session);
       draftUpdates.set(session.id, { id: session.id, create: true, draft: session.draft! });
@@ -960,17 +1198,20 @@ function initialize(): void {
   let flushId: string | undefined;
   let notified = '';
   function reportChat(): void {
-    if (!launchpad || !state || !navigationReady() || navigationRequest || state.conversationAccess?.reason === 'pending') return;
+    if (!launchpad || !state || !navigationReady() || navigationRequest || avoidOccupiedOnOpen || state.conversationAccess?.reason === 'pending') return;
     const session = currentSession();
     if (!session) return;
     const flushed = flushId && !draftUpdates.size && !uploading && !submitting && !pendingSend() ? flushId : undefined;
+    // A draft receipt does not mean the turn has finished. The activity lease can lag this page.
+    const status = conversationHistoryStatus(session);
+    const busy = historyBusy(status);
     // A launchpad menu may pin a different conversation without selecting it.
     const pins = state.sessions.filter(historyItemPinned).map(item => [item.id, item.pinnedAt]);
-    const signature = JSON.stringify([session.id, session.title, pins, session.origin, state.sessions.length, state.running]);
+    const signature = JSON.stringify([session.id, session.title, pins, session.origin, state.sessions.length, status]);
     if (notified === signature && !flushed) return;
     if (flushed) flushId = undefined;
     notified = signature;
-    window.parent.postMessage({ type: 'workflow-bot-chat', version: 1, id: session.id, flushed }, '*');
+    window.parent.postMessage({ type: 'workflow-bot-chat', version: 1, id: session.id, busy, flushed }, '*');
   }
 
   function dispatchSubmissions(): void {
@@ -983,7 +1224,7 @@ function initialize(): void {
       const { input } = entry;
       vscode.postMessage({ type: 'send', projectUri: entry.projectUri, sessionId: entry.sessionId, requestId: input.id,
         mode: entry.mode ?? 'followUp', text: input.text, params: input.params, entrypointId: input.entrypointId, attachments: input.attachments, ...(input.references?.length ? { references: input.references } : {}),
-        preserveDraft: true, editingQueueId: entry.replacesId });
+        workdir: input.workdir, preserveDraft: true, editingQueueId: entry.replacesId });
     }
     if (changed) persist();
   }
@@ -1250,10 +1491,11 @@ function initialize(): void {
         displayText: text => displayMentions(text),
         composer: true,
         runningIconOnly: state?.project.projectType === 'bot',
+        neutralActivities: state?.project.projectType === 'bot',
         artifact: item => library.card(item, !hostHistory() && !embeddedConversation),
         loadImage: !embeddedConversation && !hostHistory() && state?.project.projectType === 'bot' && !document.body.dataset.remoteViewer ? requestConversationImage : undefined,
         copy, plan: (text) => dialogs.plan(text), downloadPlan: vscode.downloadPlan, file: (id) => post({ type: 'open-file', id }),
-        path: target => post({ type: 'open-path', ...target }), checkPaths: vscode.checkOutputPaths,
+        path: target => post({ type: 'open-path', ...target, path: resolveSessionPath(target.path) }), checkPaths: checkSessionOutputPaths,
         browser: url => post({ type: 'open-url', url }),
         subagent: (conversationId, ownerId) => post({ type: 'agent-open', conversationId, agentOwner: ownerId, requestId: beginAgentNavigation('open') }),
         image: (src, title) => dialogs.image(src, title), resource: (card, action, requestId) => {
@@ -1415,12 +1657,47 @@ function initialize(): void {
       messageIndex.syncLayout();
     });
   }
-  setInterval(() => { for (const view of messages.values()) { view.output?.tick(); if (view.message.status === 'running') { updateMessageMetadata(view); } } }, 200);
+  setInterval(() => {
+    for (const view of messages.values()) {
+      const running = view.message.status === 'running';
+      if (running || view.message.status === 'waiting_for_input' || view.message.timers?.some(timer => timer.status === 'running') || view.output?.needsTick()) {
+        view.output?.tick();
+      }
+      if (running) { updateMessageMetadata(view); }
+    }
+  }, 200);
 
   function render(next: State, fromServer = true): void {
     if (embeddedConversation) next = { ...next, conversationUi: embeddedUi };
     const previous = state;
     if (fromServer) { next = mergeNavigation(next); }
+    let autoStartedFresh = false;
+    if (fromServer && avoidOccupiedOnOpen) {
+      if (next.project.projectType !== 'bot' || embeddedConversation) {
+        avoidOccupiedOnOpen = false;
+      } else if (!navigationNeeded && !navigationRequest) {
+        const access = next.conversationAccess;
+        if (access?.reason !== 'pending') {
+          avoidOccupiedOnOpen = false;
+          if (access?.readOnly === true && (access.reason === 'opened' || access.reason === 'running')) {
+            const fresh = blankSession(crypto.randomUUID());
+            localSessions.set(fresh.id, fresh);
+            draftUpdates.set(fresh.id, { id: fresh.id, create: true, draft: fresh.draft! });
+            preferredSessionId = fresh.id;
+            navigationNeeded = true;
+            autoStartedFresh = true;
+            next = {
+              ...next,
+              sessions: [...next.sessions, fresh],
+              activeId: fresh.id,
+              running: false,
+              parameterValues: {},
+              conversationAccess: undefined,
+            };
+          }
+        }
+      }
+    }
     const submissionCount = submissions.list().length;
     if (fromServer) submissions.retain(next.project.uri, new Set(next.sessions.map(session => session.id)));
     next = { ...next, sessions: next.sessions.map(session => submissions.project(next.project.uri, session, fromServer)) };
@@ -1443,11 +1720,13 @@ function initialize(): void {
       const promoting = queueView.promotedInputs(request.projectUri, request.sessionId).length > 0;
       if (request.projectUri !== next.project.uri || !target || replaced || request.phase === 'accepted' && promoting) {
         clearTimeout(request.timer); stopRequests.delete(key);
-      } else if (fromServer && request.serverInstanceId === next.serverInstanceId && request.phase === 'pending' && request.runId && !target.activeRunId && !sessionRunning(target)
+      } else if (fromServer && request.serverInstanceId === next.serverInstanceId && request.phase === 'pending' && request.runId
+        && (!target.activeRunId || !!request.agentOwner && target.agent?.ownerId === request.agentOwner && !target.agent.foreground && !target.agent.tasks.length)
+        && !sessionRunning(target)
         && !target.recoveryPaused && !target.messages.some(message => message.cancelRequested || message.recovering
           || message.pendingInput || message.submittingInput || message.status === 'running')) {
-        // Worker completion can reach the event stream before its final history
-        // checkpoint and HTTP receipt. It already proves execution has stopped.
+        // Worker completion or a warm durable cancel can reach the event stream
+        // before its final history checkpoint and HTTP receipt.
         clearTimeout(request.timer); request.phase = 'accepted';
       }
     }
@@ -1498,7 +1777,6 @@ function initialize(): void {
     sourceButton.title = sourceButton.ariaLabel = t('Open source conversation');
     updateChildWorkStatus(session);
     if (projectChanged || JSON.stringify(previous?.project.entrypoints) !== JSON.stringify(next.project.entrypoints)) {
-      historyLimit = historyPageSize;
       const selected = projectChanged ? undefined : entrypoint.value;
       entrypoint.replaceChildren(...next.project.entrypoints.map((entry) => new Option(entry.title || entry.id, entry.id)));
       entrypoint.value = next.project.entrypoints.some(entry => entry.id === selected) ? selected! : next.project.defaultEntrypoint || next.project.entrypoints[0]?.id || '';
@@ -1513,6 +1791,10 @@ function initialize(): void {
       if (signature !== mentionSignature) { mentionSignature = signature; displayMentions = mentionLabelFormatter(mentionGroups); }
     }
     if (conversation) textarea.placeholder = next.conversationUi?.placeholder ?? t('Write anything');
+    const previousHadMessages = !!previous?.sessions.find(entry => entry.id === previous.activeId)?.messages.length;
+    const wasFolderSelectionEnabled = folderSelectionEnabled;
+    folderSelectionEnabled = next.project.projectType === 'bot' && next.project.conversation?.folderSelection?.enabled === true;
+    if (fromServer) { syncRememberedWorkdirFromServer(next.project, session, switching); }
     if (switching) {
       fileMenu.close();
       pendingParameterTrigger = undefined;
@@ -1524,6 +1806,9 @@ function initialize(): void {
       clearTimeout(inputTimer);
       clearTimeout(draftTimer); draftTimer = undefined; uploading = 0; dropGeneration++; pendingDrops.clear(); dialogs.close(); contentSearch.close();
       conversationMentions.setText(session.draft?.text ?? drafts[`${next.project.uri}:${next.activeId}`] ?? '');
+      selectedWorkdirTouched = false;
+      selectedWorkdir = session.workdir ?? (!session.messages.length ? rememberedWorkdirForProject(next.project) : undefined);
+      folderSelectionRequest = undefined;
       draftFiles = session.draft?.attachments ?? []; draftReferences = session.draft?.references ?? [];
       editingQueueId = session.draft?.editingQueueId;
       renderedSession = next.activeId;
@@ -1533,6 +1818,8 @@ function initialize(): void {
       promptDock.replaceChildren();
       operationError.show();
       sizeComposer();
+    } else if (!session.messages.length && !session.workdir && !selectedWorkdirTouched && !selectedWorkdir && (!wasFolderSelectionEnabled && folderSelectionEnabled || previousHadMessages)) {
+      selectedWorkdir = rememberedWorkdirForProject(next.project);
     }
     const editingChanged = editingQueueId !== session.draft?.editingQueueId;
     const observingDraft = fromServer && !switching && !draftUpdates.has(session.id)
@@ -1551,6 +1838,12 @@ function initialize(): void {
     document.querySelector<HTMLElement>('#editing-queue')!.hidden = !editingQueueId;
     renderDraftAttachments();
     const indexedMessages: IndexedUserMessage[] = [];
+    const folderPath = conversation && session.messages.length ? session.workdir : undefined;
+    if (folderPath) {
+      const label = t('Opened folder: {0}', folderPath);
+      if (openedFolderLabel.textContent !== label) openedFolderLabel.textContent = label;
+      if (transcriptContent.firstElementChild !== openedFolder) transcriptContent.prepend(openedFolder);
+    } else openedFolder.remove();
     if (!session.messages.length) {
       if (!transcriptContent.querySelector('.empty')) { transcriptContent.innerHTML = `<div class="empty">${icon(conversation ? 'comment-discussion' : 'run-all')}</div>`; }
     } else {
@@ -1577,7 +1870,7 @@ function initialize(): void {
         if (!view) { view = createMessage(message); transcriptContent.append(view.root); }
         view.root.dataset.messageId = id;
         messages.set(id, view);
-        const current = transcriptContent.children[index] ?? null;
+        const current = transcriptContent.children[index + (folderPath ? 1 : 0)] ?? null;
         if (current !== view.root) transcriptContent.insertBefore(view.root, current);
         const cardRequests = new Set([message.sessionRequestId, message.input?.requestId, message.agentAnchorRequestId, message.id, id].filter((value): value is string => !!value));
         updateMessage(view, message, files, filesSignature, previous ? [] : [...cardRequests].flatMap(requestId => cardsByRequest.get(requestId) ?? []), progress);
@@ -1645,7 +1938,7 @@ function initialize(): void {
     revealArtifact();
     if (switching) { transcriptScrollTop = transcript.scrollTop; }
     syncTranscriptLayout();
-    if (conversationView && switching) { persist(); }
+    if (conversationView && switching || autoStartedFresh) { persist(); }
     if (fromServer) { syncNavigation(); dispatchSubmissions(); reportChat(); }
   }
 
@@ -1663,7 +1956,7 @@ function initialize(): void {
     if (stopRequests.get(`${state.project.uri}:${state.activeId}`)?.phase === 'pending') { return; }
     if (state.project.projectType === 'bot' && !hasComposerInput()) { return; }
     if (!connectionAvailable || state.project.projectType !== 'bot' && !navigationReady()) { return; }
-    if (!draftReferences.length && conversationComposer.submitCommand()) { return; }
+    if (conversationComposer.submitCommand(!draftReferences.length)) { return; }
     if (busy() || state.project.projectType !== 'bot' && resolving || uploading) { return; }
     const validateOnServer = state.project.projectType === 'bot' && currentParameters().paramResolver?.enabled
       && (!parametersReady || resolving || parameterOptionsStale || paramsNeedInit || inputTimer !== undefined || parameterError.hasError);
@@ -1684,8 +1977,12 @@ function initialize(): void {
     stopRequests.delete(`${state.project.uri}:${state.activeId}`);
     if (state.project.projectType === 'bot') {
       const session = currentSession()!;
+      if (!session.messages.length && !session.workdir && state.project.conversation?.folderSelection?.enabled === true) {
+        setRememberedWorkdir(state.project, selectedWorkdir ?? null);
+      }
       const input = { id: crypto.randomUUID(), text: conversationMentions.text(), params: structuredClone(values()), entrypointId: entrypoint.value,
-        attachments: structuredClone(draftFiles), ...(draftReferences.length ? { references: structuredClone(draftReferences) } : {}), createdAt: Date.now() };
+        attachments: structuredClone(draftFiles), ...(draftReferences.length ? { references: structuredClone(draftReferences) } : {}),
+        ...(selectedWorkdir ? { workdir: selectedWorkdir } : {}), createdAt: Date.now() };
       const queued = !!editingQueueId || state.running || pendingSend() || !session.queuePaused && !!session.queuedInputs?.length;
       if (queued && draftReferences.length) queueView.rememberImages(input.id, draftStrip.takeImages(draftReferences));
       submissions.add({ projectUri: state.project.uri, sessionId: session.id, input, phase: 'pending', replacesId: editingQueueId,
@@ -1761,9 +2058,61 @@ function initialize(): void {
   textarea.addEventListener('keydown', (event) => {
     if (conversationMentions.handleKeydown(event)) { return; }
     if (conversationComposer.handleKeydown(event)) { return; }
-    if (event.key === 'Enter' && !event.shiftKey && !composing && !event.isComposing && event.keyCode !== 229 && state?.project.projectType === 'bot') { event.preventDefault(); send(); }
+    if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !composing && !event.isComposing && event.keyCode !== 229 && state?.project.projectType === 'bot') { event.preventDefault(); send(); }
   });
   sendButton.addEventListener('click', () => { if (composerCanStop()) void stopCurrent(); else send(); });
+  folderSelectionCurrent.addEventListener('click', toggleFolderSelectionPopover);
+  folderSelectionClear.addEventListener('click', () => {
+    if (folderSelectionClear.disabled) return;
+    selectFolderSelection(undefined);
+    folderSelectionCurrent.focus({ preventScroll: true });
+  });
+  folderSelectionSearch.addEventListener('compositionstart', () => { folderSearchComposing = true; });
+  folderSelectionSearch.addEventListener('compositionend', () => {
+    folderSearchComposing = false;
+    renderFolderSelectionPopover();
+  });
+  folderSelectionSearch.addEventListener('input', () => renderFolderSelectionPopover());
+  folderSelectionSearch.addEventListener('keydown', event => {
+    if (folderSearchComposing || event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (!folderSelectionOptions.length || folderSelectionCurrent.disabled) return;
+      event.preventDefault();
+      const count = folderSelectionOptions.length;
+      folderSelectionActiveIndex = folderSelectionActiveIndex < 0
+        ? (event.key === 'ArrowDown' ? 0 : count - 1)
+        : (folderSelectionActiveIndex + (event.key === 'ArrowDown' ? 1 : -1) + count) % count;
+      syncFolderSelectionActive(true);
+      return;
+    }
+    if (event.key === 'Enter' && !event.shiftKey) {
+      if (folderSelectionCurrent.disabled) return;
+      event.preventDefault();
+      const target = folderSelectionOptions[folderSelectionActiveIndex] ?? folderSelectionOptions[0];
+      if (target) selectFolderSelection(target.id);
+    }
+  });
+  folderSelectionList.addEventListener('keydown', event => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const rows = [...folderSelectionList.querySelectorAll<HTMLButtonElement>('.folder-selection-row')];
+    const current = rows.indexOf(event.target as HTMLButtonElement);
+    if (current < 0 || !rows.length) return;
+    event.preventDefault();
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1
+      : (current + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+    folderSelectionActiveIndex = next;
+    syncFolderSelectionActive(true);
+    rows[next].focus();
+  });
+  folderSelectionImportProject.addEventListener('click', () => {
+    closeFolderSelectionPopover(false);
+    folderSelectionRequest = crypto.randomUUID();
+    post({ type: 'select-workspace-folder', requestId: folderSelectionRequest });
+  });
+  folderSelectionNoProject.addEventListener('click', () => selectFolderSelection(undefined));
+  document.addEventListener('pointerdown', event => {
+    if (!folderSelectionPopover.hidden && !folderSelection.contains(event.target as Node)) closeFolderSelectionPopover();
+  });
   document.querySelector('#new')!.addEventListener('click', () => navigate());
   bindStoreUpdate();
   bindProjectReload(vscode, showError, () => { if (draftTimer !== undefined && !readOnly()) saveDraft(false); });
@@ -1786,9 +2135,6 @@ function initialize(): void {
   });
   document.querySelector('#close-history')!.addEventListener('click', () => closeHistory(true));
   allHistorySearch.addEventListener('input', () => { allHistoryQuery = allHistorySearch.value.trim().toLocaleLowerCase(); renderAllHistory(); });
-  moreHistory.addEventListener('click', loadMoreHistory);
-  chats.addEventListener('scroll', loadMoreIfNeeded, { passive: true });
-  document.querySelector('#refresh-params')!.addEventListener('click', () => requestParams({ kind: 'init' }, true));
   entrypoint.addEventListener('change', () => { dialogs.close(); cancelParameterRequest(); renderParameters(); });
   transcript.addEventListener('scroll', () => {
     const resized = transcript.scrollHeight !== transcriptScrollHeight || transcript.clientHeight !== transcriptViewportHeight;
@@ -1811,8 +2157,8 @@ function initialize(): void {
   });
   transcript.addEventListener('wheel', event => { if (event.deltaY < 0) { followingLatest = false; } }, { passive: true });
   transcript.addEventListener('keydown', event => {
-    if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]'))) { return; }
-    if (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || event.key === ' ' && event.shiftKey) { followingLatest = false; }
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]'))) { return; }
+    if (!event.shiftKey && ['ArrowUp', 'PageUp', 'Home'].includes(event.key) || event.key === ' ' && event.shiftKey) { followingLatest = false; }
   });
   transcript.addEventListener('touchstart', event => { transcriptTouchY = event.touches.length === 1 ? event.touches[0].clientY : undefined; }, { passive: true });
   transcript.addEventListener('touchmove', event => {
@@ -1849,15 +2195,22 @@ function initialize(): void {
   window.addEventListener('pageshow', event => {
     if (event.persisted) { transcriptResize.observe(transcript); transcriptResize.observe(transcriptContent); syncTranscriptLayout(); updateControls(); }
   });
+  const isFindShortcut = (event: KeyboardEvent) => !event.isComposing && event.ctrlKey !== event.metaKey && !event.altKey && !event.shiftKey
+    && !(/mac/i.test(navigator.platform || navigator.userAgent || '') && !event.metaKey) && event.key.toLowerCase() === 'f';
+  const isPlainEscape = (event: KeyboardEvent) => event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
   document.addEventListener('keydown', (event) => {
     if (sessionMenu.open || event.defaultPrevented) return;
-    if (historyPopover.matches(':popover-open')) {
-      if (event.key === 'Escape') { event.preventDefault(); closeHistory(true); }
-      else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') { event.preventDefault(); allHistorySearch.focus(); }
+    if (!folderSelectionPopover.hidden) {
+      if (isPlainEscape(event)) { event.preventDefault(); closeFolderSelectionPopover(); }
       return;
     }
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && !dialogs.open) { event.preventDefault(); contentSearch.open(); }
-    if (event.key === 'Escape') { contentSearch.close(); dismissNarrowMenu(); }
+    if (historyPopover.matches(':popover-open')) {
+      if (isPlainEscape(event)) { event.preventDefault(); closeHistory(true); }
+      else if (isFindShortcut(event)) { event.preventDefault(); allHistorySearch.focus(); }
+      return;
+    }
+    if (isFindShortcut(event) && !dialogs.open) { event.preventDefault(); contentSearch.open(); }
+    if (isPlainEscape(event)) { contentSearch.close(); dismissNarrowMenu(); }
   });
   textarea.addEventListener('paste', (event) => {
     const transfer = event.clipboardData;
@@ -1897,6 +2250,7 @@ function initialize(): void {
     const message = event.data;
     if (conversationView && !embeddedConversation && event.source === window.parent && message?.type === 'workflow-host'
       && typeof message.revealConversation === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(message.revealConversation)) {
+      avoidOccupiedOnOpen = false;
       const id = message.revealConversation;
       if (state?.sessions.some(item => item.id === id)) { navigate(id); }
       else {
@@ -1912,6 +2266,15 @@ function initialize(): void {
         flushId = request.requestId;
         if (draftTimer !== undefined) saveDraft();
         reportChat();
+      } else if (request.action === 'avoid-occupied') {
+        if (state?.project.projectType === 'bot' && !embeddedConversation) {
+          const reason = state.conversationAccess?.reason;
+          if (!navigationNeeded && !navigationRequest && state.conversationAccess?.readOnly === true && (reason === 'opened' || reason === 'running')) {
+            navigate();
+          } else if (navigationNeeded || navigationRequest || reason === 'pending') {
+            avoidOccupiedOnOpen = true;
+          }
+        }
       } else if (request.action === 'draft' && request.id === state?.activeId && state && !readOnly() && !currentSession()?.messages.length
         && !conversationMentions.text() && typeof request.text === 'string' && request.text.length <= 100000) {
         conversationMentions.setText(request.text); sizeComposer(); saveDraft(); updateControls(); textarea.focus();
@@ -1919,7 +2282,7 @@ function initialize(): void {
       else if (typeof request.id === 'string') {
         const session = state?.sessions.find(item => item.id === request.id);
         if (!session) return;
-        if (request.action === 'open') navigate(session.id);
+        if (request.action === 'open') navigate(session.id, { avoidOccupied: request.avoidOccupied === true });
         else if (request.action === 'export' || !session.origin && ['rename', 'pin', 'delete'].includes(request.action)) {
           historyAction(request.action, session.id, session, typeof request.pinned === 'boolean' ? request.pinned : undefined);
         }
@@ -2022,6 +2385,18 @@ function initialize(): void {
       }
       navigationRequest = undefined; serverSessionId = message.activeId;
       navigationNeeded = state?.activeId !== message.activeId || !!state && localSessions.has(state.activeId);
+      if (avoidOccupiedOnOpen && !pendingState && !navigationNeeded && state) {
+        if (state.project.projectType !== 'bot' || embeddedConversation) {
+          avoidOccupiedOnOpen = false;
+        } else if (state.conversationAccess?.reason !== 'pending') {
+          avoidOccupiedOnOpen = false;
+          if (state.conversationAccess?.readOnly === true
+            && (state.conversationAccess.reason === 'opened' || state.conversationAccess.reason === 'running')) {
+            navigate();
+            return;
+          }
+        }
+      }
       persist(); syncNavigation(); dispatchSubmissions(); updateControls(); updateConnectionFeedback(); reportChat();
       if ((refreshParameters || paramsNeedInit) && navigationReady()) { paramsNeedInit = true; requestParams(pendingParameterTrigger ?? { kind: 'init' }); }
       return;
@@ -2037,6 +2412,7 @@ function initialize(): void {
         persist();
       }
       navigationRequest = undefined;
+      if (!message.connectionError) { avoidOccupiedOnOpen = false; }
       updateControls(); updateConnectionFeedback();
       if (!message.connectionError) { showError(message.message); }
       else if (connectionAvailable) { syncNavigation(); }
@@ -2081,6 +2457,38 @@ function initialize(): void {
       embeddedUi = message.ui;
       if (state) render(state, false);
       conversationMentions.update(); return;
+    }
+    if (message.type === 'last-workdir-updated' && state && message.projectUri === state.project.uri) {
+      if (pendingLastWorkdir && pendingLastWorkdir.requestId === message.requestId) {
+        const resolved = typeof message.workdir === 'string' && message.workdir ? message.workdir : null;
+        if (pendingLastWorkdir.value === null || resolved !== null) {
+          const key = pendingLastWorkdir.projectKey;
+          pendingLastWorkdir = undefined;
+          serverLastWorkdirProject = key;
+          serverLastWorkdir = resolved;
+          setRememberedWorkdir(state.project, resolved);
+          if (resolved && selectedWorkdir && selectedWorkdir !== resolved && !currentSession()?.messages.length && !currentSession()?.workdir) {
+            selectedWorkdir = resolved;
+            renderFolderSelection();
+          }
+          persist();
+        }
+      }
+      return;
+    }
+    if (message.type === 'workspace-folder-selected' && state && message.projectUri === state.project.uri && message.sessionId === state.activeId) {
+      if (typeof message.path === 'string') {
+        if (!currentSession()?.messages.length) selectFolderSelection(message.path);
+      } else if (message.message) showError(String(message.message));
+      return;
+    }
+    if (message.type === 'workflow-host' && message.workspaceFolder && state) {
+      const folder = message.workspaceFolder;
+      if (folder.version !== 1 || !folderSelectionRequest || folder.requestId !== folderSelectionRequest) return;
+      folderSelectionRequest = undefined;
+      if (typeof folder.path === 'string' && !currentSession()?.messages.length) selectFolderSelection(folder.path);
+      else if (folder.error) showError(String(folder.error));
+      return;
     }
     if (message.type === 'state') {
       if (!stateRevisions.accept(message)) return;
@@ -2182,6 +2590,10 @@ function initialize(): void {
       if (message.requestType === 'bot-credential-input') {
         const prompt = messages.get(message.messageId)?.prompt;
         if (prompt && prompt.request.requestId === message.requestId) prompt.credentialFailed(message.message);
+        return;
+      }
+      if (message.requestType === 'set-last-workdir') {
+        if (pendingLastWorkdir && pendingLastWorkdir.requestId === message.requestId) pendingLastWorkdir = undefined;
         return;
       }
       if ((['select-paths', 'resolve-paths', 'import-drop'].includes(message.requestType) || message.requestType === 'upload' && message.requestId && !message.messageId && !message.paramName) && !pendingDrops.delete(message.requestId)) return;

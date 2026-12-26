@@ -50,6 +50,13 @@ test('the launchpad adapts only the selected entry UI and keeps the original ses
   });
   upstream.listen(0, '127.0.0.1'); await once(upstream, 'listening'); t.after(() => upstream.close());
   const address = new URL(`http://127.0.0.1:${upstream.address().port}/entries/main/`);
+  const workflow = await startLegacyLocalFrame(address, false, undefined, { workflow: true, script: Buffer.from('workflow'), style: Buffer.from('workflow styles') });
+  t.after(() => workflow.dispose());
+  const workbench = new URL(address); workbench.port = String(workflow.port);
+  assert.equal(await (await fetch(new URL('assets/workflow-workspace.js', workbench))).text(), 'workflow');
+  assert.equal(await (await fetch(new URL('assets/workflow-workspace.css', workbench))).text(), 'workflow styles');
+  assert.equal((await fetch(new URL('assets/workflow-ui.js', workbench))).status, 401);
+  assert.equal((await fetch(new URL('/entries/other/assets/workflow-workspace.js', workbench))).status, 401);
   const adapter = await startLegacyLocalFrame(address, false, undefined, { script: Buffer.from('launchpad'), style: Buffer.from('styles') });
   t.after(() => adapter.dispose()); address.port = String(adapter.port);
   const page = await fetch(new URL('?studioBotChats=1', address));

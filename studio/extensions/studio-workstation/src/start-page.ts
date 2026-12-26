@@ -33,9 +33,21 @@ export function startPageLabels(): Record<string, string> {
     validationFailed: t('Project validation failed'), registrationFailed: t('Server registration needs attention'), details: t('Details'),
     installationLog: t('Installation Log'), noInstallationOutput: t('No installation output yet.'),
     projectType: t('Project Type'), template: t('Project Template'), starter: t('Minimal Project'),
-    projectName: t('Project Name'), parentDirectory: t('Project Parent Folder'), browse: t('Choose Folder'),
+    dependencyMode: t('Dependency mode'), 'dependency.studio': t('Follow Studio'), 'dependency.fixed': t('Fixed version'), 'dependency.npm': 'npm',
+    'dependencyHint.studio': t('Use the Core and CLI bundled with the current Studio.'),
+    'dependencyHint.fixed': t('Save the current Core and CLI archives in the project.'),
+    'dependencyHint.npm': t('Pin the latest stable version available for both packages on npm.'),
+    projectName: t('Project Name'), projectNamePlaceholder: t('e.g. my-project'),
+    parentDirectory: t('Project Parent Folder'), parentDirectoryPlaceholder: t('Choose or enter an existing folder path'),
+    browse: t('Choose Folder'), createLocation: t('Will create in {0}'),
     confirmCreate: t('Create'), cancel: t('Cancel'), requiredName: t('Enter a project name.'),
     requiredParent: t('Choose an existing parent folder.'),
+    invalidName: t('Choose a valid folder name without path separators or reserved characters.'),
+    nameLeadingDot: t('Project name cannot start with a dot (.).'),
+    nameTrailingDot: t('Project name cannot end with a dot (.).'),
+    nameInvalidChars: t('Project name cannot contain path separators or reserved characters (<>:"/\\|?*).'),
+    nameReserved: t('Project name cannot use a reserved system name (such as CON, NUL, or AUX).'),
+    nameTooLong: t('Project name is too long (maximum 120 characters).'),
     'type.workflow': t('Workflow'), 'type.bot': t('Bot'), 'type.conversation': t('Conversation'), 'type.kanban': t('Kanban'),
     'type.aggregate': t('Aggregate Project'),
   };
@@ -158,7 +170,10 @@ export class StudioStartController implements vscode.Disposable {
         await this.launcher.validateProjectCreation?.(input);
         return {};
       }
-      catch (error) { return { error: this.errorMessage(error) }; }
+      catch (error) {
+        const code = (error as { code?: string } | null)?.code;
+        return { error: this.errorMessage(error), ...(code ? { code } : {}) };
+      }
     });
     register('studio.showProjectSetupLog', async (setupId?: string) => {
       await this.flushInstallationLog();
@@ -382,7 +397,9 @@ export class StudioStartController implements vscode.Disposable {
       const project = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: t('Creating Project'), cancellable: false },
         () => this.launcher.createProject!(input, this.creation.signal));
       const pending = { ...project, ...(project.id ? {} : { id: globalThis.crypto.randomUUID(), projectId: '' }) };
+      const owner = this.account.workspace?.()?.owner ?? null;
       await this.remember(project);
+      await vscode.commands.executeCommand('studio.internalAddToWorkbench', owner, vscode.Uri.file(project.directory).toString(), false).then(undefined, () => undefined);
       await this.openProjectWindow(pending, options);
     });
   }
@@ -552,6 +569,7 @@ export class StudioStartController implements vscode.Disposable {
     if (code === 'invalid-id') { return t('The Server returned an invalid project ID.'); }
     if (code === 'identity-changed') { return t('Project identity changed. Open the project folder to review it.'); }
     if (code === 'invalid-version') { return t('The project template requires exact published dependency versions.'); }
+    if (code === 'npm-runtime-unavailable') { return t('Could not find a common stable Core and CLI version on npm. Check your connection and retry.'); }
     if (code === 'runtime-packages-unavailable') { return t('The bundled Core and CLI packages are missing or damaged. Rebuild the local packages or repair this Studio installation.'); }
     if (code === 'package-manager-missing') { return t('Install pnpm or npm, then retry dependency installation.'); }
     if (code === 'package-manager-timeout') { return t('Dependency installation timed out. Review the installation log and retry.'); }

@@ -9,6 +9,61 @@ import { markdownHtml } from '../web/ui/ui';
 const outputs: ConversationOutput[] = [];
 afterEach(() => { for (const output of outputs.splice(0)) output.dispose(); document.body.replaceChildren(); });
 
+it('keeps streamed Bot equations together even when = and - look like Markdown blocks', () => {
+  const root = document.createElement('div');
+  const output = new ConversationOutput(root, { copy() {}, plan() {}, file() {}, image() {}, resource() {} });
+  outputs.push(output);
+  const render = (content: string) => output.update({ role: 'assistant', id: 'reply', status: 'running',
+    content: '', items: [{ id: 'answer', contentType: 'markdown', content }] }, 'p', 'main', 's', []);
+  const start = String.raw`### 3. \(\omega x_i\) 和 \(-\omega x_r\) 是从哪里来的
+GSSA 的微分性质是：
+\[
+\frac{d x_n}{dt}
+=
+\left\langle\frac{dx}{dt}\right\rangle_n
+- jn\omega x_n`;
+  render(start);
+  expect(root.querySelector('h1, ul')).toBeNull();
+  expect(root.textContent).toContain(String.raw`\frac{d x_n}{dt}`);
+  render(start + '\n\\]\n对基波 (n=1)：');
+  expect(root.querySelectorAll('h3 .katex')).toHaveLength(2);
+  expect(root.querySelector('h1, ul')).toBeNull();
+  expect(root.querySelectorAll('.katex-display math mfrac')).toHaveLength(2);
+  expect(root.querySelector('.katex-display math msub')).not.toBeNull();
+  expect(root.querySelector('p:last-child')?.textContent).toBe('对基波 (n=1)：');
+});
+
+it('toggles read details from the filename and only opens the checked link in the reply', async () => {
+  const root = document.createElement('div'); document.body.append(root);
+  const path = vi.fn(), resource = vi.fn(), copy = vi.fn();
+  const output = new ConversationOutput(root, { copy, plan() {}, file() {}, image() {}, resource, path,
+    checkPaths: async paths => new Set(paths) }); outputs.push(output);
+  const file = 'src/example.js';
+  const read = (status: string): OutputItem => ({ id: 'read', collapsed: true, metadata: { kind: 'agent-part', partType: 'tool' },
+    content: { tool: 'read', status, input: { path: file }, output: status === 'success' ? 'export const value = 1;' : undefined } });
+  output.update({ role: 'assistant', content: '', status: 'running', items: [read('running')] }, 'p', 'main', 's', []);
+  output.update({ role: 'assistant', content: '', status: 'success', items: [read('success'),
+    { id: 'reply', contentType: 'markdown', content: 'See `src/example.js:42`' }] }, 'p', 'main', 's', []);
+
+  const row = root.querySelector<HTMLDetailsElement>('.agent-activity-item')!;
+  const title = row.querySelector<HTMLElement>('.activity-title')!;
+  expect(title.textContent).toContain(file);
+  expect(row.querySelector('summary :is(a, button)')).toBeNull();
+  expect(root.querySelector('.resource-card')).toBeNull();
+  title.click();
+  expect(row.open).toBe(true);
+  await vi.waitFor(() => expect(row.querySelector('.activity-body pre')?.textContent).toContain(file));
+  expect(row.querySelector('.activity-body a')).toBeNull();
+  row.querySelector<HTMLButtonElement>('.activity-section:last-child button')!.click();
+  expect(copy).toHaveBeenCalledWith('export const value = 1;', expect.any(HTMLButtonElement));
+  title.click();
+  expect(row.open).toBe(false);
+  expect(resource).not.toHaveBeenCalled();
+  expect(path).not.toHaveBeenCalled();
+  root.querySelector<HTMLAnchorElement>('.message-content a[href]')!.click();
+  expect(path).toHaveBeenCalledExactlyOnceWith({ path: file, line: 42 });
+});
+
 const imagePart = { type: 'image', mimeType: 'image/png', data: 'aW1hZ2U=' };
 function readImage(id: string, path: string, status = 'success', parts = [imagePart]): OutputItem {
   return { id, metadata: { kind: 'agent-part', partType: 'tool', status }, collapsed: true, contentType: 'json',
@@ -359,6 +414,30 @@ it('keeps session metadata out of the retry state and clears stale countdown too
   expect(summary.getAttribute('aria-label')).toBe(summary.textContent);
 });
 
+it('uses neutral Bot activity rows without dropping error details or changing Workflow output', () => {
+  initI18n({ preference: 'en' });
+  const items: OutputItem[] = [
+    { id: 'cmd', metadata: { kind: 'opencode-part', partType: 'tool' },
+      content: { tool: 'shell', input: { command: 'check files' }, status: 'failed', error: 'Exit code 1' } },
+    { id: 'next', metadata: { kind: 'agent-part', partType: 'tool' },
+      content: { tool: 'read', input: { path: 'notes.txt' }, status: 'running' } },
+  ];
+  for (const neutralActivities of [true, false]) {
+    const root = document.createElement('div');
+    const output = new ConversationOutput(root, { neutralActivities, copy() {}, plan() {}, file() {}, image() {}, resource() {} });
+    outputs.push(output);
+    output.update({ role: 'assistant', status: 'running', content: '', items }, 'p', 'main', 's', []);
+    expect(root.classList.contains('neutral-activities')).toBe(neutralActivities);
+    expect(root.querySelector('.activity-group-title')?.textContent).toContain(neutralActivities ? '1/2 items' : '0/2 items');
+    const row = root.querySelector<HTMLDetailsElement>('[data-item-id=cmd]')!;
+    expect(row.querySelector('summary')?.textContent).toBe(neutralActivities ? 'Ran check files' : 'Run failed check files');
+    expect(!!row.querySelector('.activity-state .codicon-error')).toBe(!neutralActivities);
+    row.open = true; row.dispatchEvent(new Event('toggle'));
+    expect(row.querySelector('.activity-error pre')?.textContent).toBe('Exit code 1');
+    expect(row.dataset.state).toBe('failed');
+  }
+});
+
 it('does not re-expose the unmasked error through an expanded agent activity', () => {
   const root = document.createElement('div'); document.body.append(root);
   const copy = vi.fn();
@@ -423,4 +502,41 @@ it.each(['en', 'zh-CN'] as const)('labels the second resource action for a side 
   expect(button.title).toBe(language==='en'?'Open beside':'在侧边编辑器中打开');
   expect(button.getAttribute('aria-label')).toBe(button.title);button.click();expect(resource).toHaveBeenCalledWith(expect.objectContaining({kind:'project'}),'window');
   initI18n({preference:'en'});
+});
+
+it('updates process-log cards in place with live logs, clickable URLs, and stopped state on run abort', () => {
+  const root = document.createElement('div'); document.body.append(root);
+  const browser = vi.fn();
+  const output = new ConversationOutput(root, { copy() {}, plan() {}, file() {}, image() {}, resource() {}, browser }); outputs.push(output);
+  const item: OutputItem = {
+    id: 'dev-1',
+    title: 'Dev Server',
+    contentType: 'text',
+    collapsed: false,
+    content: '\u001b[32mStarting Vite...\u001b[0m\n',
+    metadata: { kind: 'process-log', command: 'npm run dev', status: 'running', persistent: true, urls: [] },
+  };
+  output.update({ role: 'assistant', status: 'running', content: '', items: [item] }, 'project', 'main', 'run-1', []);
+  const card = root.querySelector<HTMLElement>('.process-log-card')!;
+  expect(card).not.toBeNull();
+  expect(card.dataset.status).toBe('running');
+  expect(card.querySelector('.process-log-command')?.textContent).toBe('npm run dev');
+  expect(card.querySelector('.process-log-output')?.textContent).toBe('Starting Vite...\n');
+
+  const updated: OutputItem = {
+    ...item,
+    content: `${item.content}Local: http://localhost:5173/\n`,
+    metadata: { ...item.metadata, urls: ['http://localhost:5173/'] },
+  };
+  output.update({ role: 'assistant', status: 'running', content: '', items: [updated] }, 'project', 'main', 'run-1', []);
+  expect(root.querySelector('.process-log-card')).toBe(card);
+  expect(card.querySelector('.process-log-output')?.textContent).toContain('http://localhost:5173/');
+  const urlButton = card.querySelector<HTMLButtonElement>('.process-log-url')!;
+  expect(urlButton.textContent).toContain('http://localhost:5173/');
+  urlButton.click();
+  expect(browser).toHaveBeenCalledWith('http://localhost:5173/');
+
+  output.update({ role: 'assistant', status: 'aborted', content: '', items: [updated] }, 'project', 'main', 'run-1', []);
+  expect(root.querySelector('.process-log-card')).toBe(card);
+  expect(card.dataset.status).toBe('stopped');
 });

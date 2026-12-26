@@ -11,7 +11,7 @@ async function contrast(locator) {
     };
     return { icon:getComputedStyle(element).color, background:background(element) };
   });
-  const parsed = value => value.match(/[\d.]+/g).slice(0, 3).map(Number);
+  const parsed = value => value.match(/[\d.]+/g).slice(0, 3).map(channel => Number(channel) * (value.startsWith('color(srgb ') ? 255 : 1));
   const luminance = rgb => rgb.map(value => { const channel = value / 255; return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4; }).reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0);
   const a = luminance(parsed(colors.icon)), b = luminance(parsed(colors.background));
   return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
@@ -21,7 +21,7 @@ export async function checkLaunchpadContrast({ page, t, hasAccountService }) {
   const home = page.locator('.studio-launchpad'), library = home.locator('#lp-page-library');
   const create = library.getByRole('button',{name:t('New project','新建项目'),exact:true}).locator('.codicon-add');
   assert.ok(await contrast(create) >= 3, 'the primary action icon remains legible against its button');
-  for (const icon of await home.locator('.lp-titlebar .lp-tool > .codicon').all()) assert.ok(await contrast(icon) >= 3, 'toolbar icons remain legible');
+  for (const icon of await home.locator('.lp-titlebar button:visible > .codicon, .lp-utilities .lp-tool:visible > .codicon').all()) assert.ok(await contrast(icon) >= 3, 'toolbar icons remain legible');
   for (const icon of await home.locator('.lp-search-field > .codicon').all()) assert.ok(await contrast(icon) >= 3, 'search icons remain legible');
   // The shared online Store is checked in its owning site; this fixture only checks native content.
   if (!hasAccountService) {

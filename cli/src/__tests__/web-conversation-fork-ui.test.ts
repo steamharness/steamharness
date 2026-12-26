@@ -13,8 +13,9 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
 });
 
-async function fixture(access?: { readOnly: boolean; reason?: 'opened' | 'running' | 'host' | 'pending'; canTakeOver?: true }) {
+async function fixture(access?: { readOnly: boolean; reason?: 'opened' | 'running' | 'host' | 'pending'; canTakeOver?: true }, url?: string) {
   vi.resetModules(); vi.useFakeTimers(); host.postMessage.mockReset(); host.getState.mockReturnValue(undefined); host.setState.mockReset();
+  if (url !== undefined) history.replaceState(null, '', url);
   for (const target of [window, document]) {
     const add = target.addEventListener.bind(target);
     vi.spyOn(target, 'addEventListener').mockImplementation((type, listener, options) => {
@@ -57,9 +58,8 @@ async function fixture(access?: { readOnly: boolean; reason?: 'opened' | 'runnin
 it('keeps launchpad navigation external, follows another writer and flushes through the original conversation page', async () => {
   const parent = { postMessage: vi.fn() };
   vi.stubGlobal('parent', parent);
-  history.replaceState(null, '', '?projectView=launchpad&studioBotChats=1');
   try {
-    const { sent, navigations } = await fixture({ readOnly: true, reason: 'running', canTakeOver: true });
+    const { sent, navigations } = await fixture({ readOnly: true, reason: 'running', canTakeOver: true }, '?projectView=launchpad&studioBotChats=1&conversationId=source&studioConversation=source');
     expect(document.querySelector<HTMLButtonElement>('#menu-toggle')!.hidden).toBe(true);
     expect(document.querySelector('#app')!.classList.contains('menu-open')).toBe(false);
     expect(document.querySelector<HTMLButtonElement>('.conversation-takeover')!.hidden).toBe(false);
@@ -69,6 +69,69 @@ it('keeps launchpad navigation external, follows another writer and flushes thro
     command({ action: 'open', id: 'fork' });
     expect(navigations().at(-1)?.id).toBe('fork');
     expect(sent().some(message => message.type === 'conversation-takeover')).toBe(false);
+  } finally { history.replaceState(null, '', '/'); }
+});
+
+it('starts a new conversation on implicit open when the default conversation is occupied, but keeps explicit clicks on occupied conversations', async () => {
+  try {
+    // 1. Implicit project/browser open starts with pending then learns conversation is occupied -> switches to a brand-new blank conversation.
+    const f = await fixture({ readOnly: true, reason: 'pending' }, '/');
+    expect(f.navigations()).toHaveLength(0);
+    f.emit({ ...f.state, conversationAccess: { readOnly: true, reason: 'opened', canTakeOver: true } });
+    const created = f.navigations().at(-1);
+    expect(created).toMatchObject({ updates: [{ create: true, draft: { text: '', attachments: [] } }] });
+    expect(created.id).not.toBe('source');
+    expect(document.querySelector<HTMLElement>('.conversation-access')!.hidden).toBe(true);
+    expect(document.querySelector<HTMLTextAreaElement>('#message')!.disabled).toBe(false);
+    f.emit({ type: 'navigated', requestId: created.requestId, activeId: created.id });
+    f.emit({ ...f.state, activeId: created.id, sessions: [...f.sessions, { id: created.id, title: 'New conversation', messages: [] }], conversationAccess: { readOnly: false } });
+
+    // 2. Directly clicking the occupied conversation in the conversation list keeps it open with the takeover/fork banner.
+    document.querySelector<HTMLButtonElement>('[data-session-id="source"]')!.click();
+    const explicitNav = f.navigations().at(-1);
+    expect(explicitNav.id).toBe('source');
+    f.emit({ type: 'navigated', requestId: explicitNav.requestId, activeId: 'source' });
+    f.emit({ ...f.state, activeId: 'source', conversationAccess: { readOnly: true, reason: 'opened', canTakeOver: true } });
+    expect(f.navigations()).toHaveLength(2);
+    expect(document.querySelector<HTMLElement>('.conversation-access')!.hidden).toBe(false);
+    expect(document.querySelector<HTMLButtonElement>('.conversation-takeover')!.hidden).toBe(false);
+  } finally { history.replaceState(null, '', '/'); }
+});
+
+it('keeps an already-open conversation when another window takes over later, and honors Launchpad avoid-occupied requests', async () => {
+  const parent = { postMessage: vi.fn() };
+  vi.stubGlobal('parent', parent);
+  try {
+    const f = await fixture({ readOnly: false }, '?projectView=launchpad&studioBotChats=1');
+    expect(f.navigations()).toHaveLength(0);
+    // Another window takes over while this conversation is already open -> stay on it and show notice.
+    f.emit({ ...f.state, conversationAccess: { readOnly: true, reason: 'opened', canTakeOver: true } });
+    expect(f.navigations()).toHaveLength(0);
+    expect(document.querySelector<HTMLElement>('.conversation-access')!.hidden).toBe(false);
+    // Re-opening the Bot project (not clicking the conversation) triggers avoid-occupied -> switches to a new blank conversation.
+    window.dispatchEvent(new MessageEvent('message', { source: window.parent, data: { type: 'workflow-host', botChat: { action: 'avoid-occupied' } } }));
+    const created = f.navigations().at(-1);
+    expect(created).toMatchObject({ updates: [{ create: true, draft: { text: '', attachments: [] } }] });
+    expect(created.id).not.toBe('source');
+    expect(document.querySelector<HTMLElement>('.conversation-access')!.hidden).toBe(true);
+  } finally { history.replaceState(null, '', '/'); }
+});
+
+it('reports Bot activity on flush even when the catalogue has not seen the run yet', async () => {
+  const parent = { postMessage: vi.fn() };
+  vi.stubGlobal('parent', parent);
+  history.replaceState(null, '', '?projectView=launchpad&studioBotChats=1');
+  try {
+    const f = await fixture({ readOnly: false });
+    const running = { ...f.sessions[0], activeRunId: 'private-run-id' };
+    f.emit({ ...f.state, running: true, sessions: [running, f.sessions[1]] });
+    window.dispatchEvent(new MessageEvent('message', { source: window.parent, data: {
+      type: 'workflow-host', botChat: { action: 'flush', requestId: 'receipt' },
+    } }));
+    expect(parent.postMessage).toHaveBeenCalledWith({ type: 'workflow-bot-chat', version: 1, id: 'source', busy: true, flushed: 'receipt' }, '*');
+    parent.postMessage.mockClear();
+    f.emit(f.state);
+    expect(parent.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-bot-chat', busy: false }), '*');
   } finally { history.replaceState(null, '', '/'); }
 });
 
@@ -100,36 +163,40 @@ it('applies explicit launchpad pins to the target history and keeps IM actions r
 });
 
 it('forks from the read-only notice while the other window runs and opens the independent branch', async () => {
-  const f = await fixture({ readOnly: true, reason: 'running' });
-  const button = document.querySelector<HTMLButtonElement>('.conversation-access .conversation-fork')!;
-  expect(button.hidden).toBe(false);
-  expect(button.disabled).toBe(false);
-  expect(document.querySelector<HTMLTextAreaElement>('#message')!.disabled).toBe(true);
-  button.click();
-  const request = f.sent().find(message => message.type === 'conversation-fork');
-  expect(request).toMatchObject({ projectUri: f.project.uri, sessionId: 'source', requestId: expect.any(String) });
-  expect(f.dialog()?.textContent).toContain('Copying the saved history');
-  f.emit({ ...request, type: 'conversation-forked', requestId: 'different-request', forkSessionId: 'fork' });
-  expect(f.navigations()).toHaveLength(0);
-  const fork: ConversationSession = { id: 'fork', title: 'Fork', forkSource: { sessionId: 'source' }, messages: [] };
-  f.emit({ ...f.state, sessions: [f.sessions[0], fork] });
-  f.emit({ ...request, type: 'conversation-forked', forkSessionId: 'fork' });
-  const navigation = f.navigations().at(-1);
-  expect(navigation).toMatchObject({ id: 'fork' });
-  f.emit({ type: 'navigated', requestId: navigation.requestId, activeId: 'fork' });
-  f.emit({ ...f.state, activeId: 'fork', running: false, conversationAccess: { readOnly: false }, sessions: [f.sessions[0], fork] });
-  expect(f.dialog()).toBeNull();
-  expect(button.hidden).toBe(true);
-  expect(document.querySelector<HTMLTextAreaElement>('#message')!.disabled).toBe(false);
+  try {
+    const f = await fixture({ readOnly: true, reason: 'running' }, '?projectView=test&conversationId=source&studioConversation=source');
+    const button = document.querySelector<HTMLButtonElement>('.conversation-access .conversation-fork')!;
+    expect(button.hidden).toBe(false);
+    expect(button.disabled).toBe(false);
+    expect(document.querySelector<HTMLTextAreaElement>('#message')!.disabled).toBe(true);
+    button.click();
+    const request = f.sent().find(message => message.type === 'conversation-fork');
+    expect(request).toMatchObject({ projectUri: f.project.uri, sessionId: 'source', requestId: expect.any(String) });
+    expect(f.dialog()?.textContent).toContain('Copying the saved history');
+    f.emit({ ...request, type: 'conversation-forked', requestId: 'different-request', forkSessionId: 'fork' });
+    expect(f.navigations()).toHaveLength(0);
+    const fork: ConversationSession = { id: 'fork', title: 'Fork', forkSource: { sessionId: 'source' }, messages: [] };
+    f.emit({ ...f.state, sessions: [f.sessions[0], fork] });
+    f.emit({ ...request, type: 'conversation-forked', forkSessionId: 'fork' });
+    const navigation = f.navigations().at(-1);
+    expect(navigation).toMatchObject({ id: 'fork' });
+    f.emit({ type: 'navigated', requestId: navigation.requestId, activeId: 'fork' });
+    f.emit({ ...f.state, activeId: 'fork', running: false, conversationAccess: { readOnly: false }, sessions: [f.sessions[0], fork] });
+    expect(f.dialog()).toBeNull();
+    expect(button.hidden).toBe(true);
+    expect(document.querySelector<HTMLTextAreaElement>('#message')!.disabled).toBe(false);
+  } finally { history.replaceState(null, '', '/'); }
 });
 
 it('shows the fork next to takeover for an open conversation and hides it for IM history', async () => {
-  const f = await fixture({ readOnly: true, reason: 'opened', canTakeOver: true });
-  const button = document.querySelector<HTMLButtonElement>('.conversation-fork')!;
-  expect(button.hidden).toBe(false);
-  expect(document.querySelector<HTMLButtonElement>('.conversation-takeover')!.hidden).toBe(false);
-  f.emit({ ...f.state, conversationAccess: { readOnly: true, reason: 'host' } });
-  expect(button.hidden).toBe(true);
+  try {
+    const f = await fixture({ readOnly: true, reason: 'opened', canTakeOver: true }, '?projectView=test&conversationId=source&studioConversation=source');
+    const button = document.querySelector<HTMLButtonElement>('.conversation-fork')!;
+    expect(button.hidden).toBe(false);
+    expect(document.querySelector<HTMLButtonElement>('.conversation-takeover')!.hidden).toBe(false);
+    f.emit({ ...f.state, conversationAccess: { readOnly: true, reason: 'host' } });
+    expect(button.hidden).toBe(true);
+  } finally { history.replaceState(null, '', '/'); }
 });
 
 it('shows creation progress immediately, opens the successful branch and closes after navigation is confirmed', async () => {

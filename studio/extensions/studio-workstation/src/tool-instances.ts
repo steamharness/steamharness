@@ -1,11 +1,17 @@
 import * as vscode from 'vscode';
 import { t } from './localization';
-import type { Project } from './workflow-types';
+import { projectWindowKey, type Project } from './workflow-types';
 
 const toolTitles = {
-  assistant: 'Assistant', versions: 'Versions', trace: 'Run Trace',
+  assistant: 'steamharness assistant', versions: 'Versions', trace: 'Run Trace',
 } as const;
 export type InstanceTool = keyof typeof toolTitles;
+export interface ToolInstanceOptions {
+  viewColumn?: vscode.ViewColumn;
+  projectUri?: string;
+  folderPath?: string;
+  folderName?: string;
+}
 export interface ToolInstance {
   update(projects: Project[], preferred?: Project): void | Promise<void>;
   resolve(view: vscode.WebviewView): void | Promise<void>;
@@ -19,9 +25,9 @@ export class ToolInstances implements vscode.Disposable {
   private readonly ordinals = new Map<InstanceTool, number>();
   private readonly panels = new Map<vscode.WebviewPanel, { tool: ToolInstance; preferred?: string; dispose(): void }>();
 
-  constructor(context: vscode.ExtensionContext, private readonly factory: (kind: InstanceTool, subscriptions: vscode.Disposable[], restored: boolean) => ToolInstance, private readonly platform = false) {
+  constructor(context: vscode.ExtensionContext, private readonly factory: (kind: InstanceTool, subscriptions: vscode.Disposable[], restored: boolean, options?: ToolInstanceOptions) => ToolInstance, private readonly platform = false) {
     context.subscriptions.push(this,
-      vscode.commands.registerCommand('studio.createToolInstance', (kind: string) => this.open(kind)),
+      vscode.commands.registerCommand('studio.createToolInstance', (kind: string, options?: ToolInstanceOptions) => this.open(kind, options)),
       vscode.commands.registerCommand('studio.selectToolInstanceProject', async (kind?: string) => {
         const active = [...this.panels].find(([panel]) => panel.active && (!kind || panel.viewType === `studio.tool.${kind}`))?.[1];
         if (active?.tool.selectProject) { await active.tool.selectProject(); }
@@ -43,23 +49,24 @@ export class ToolInstances implements vscode.Disposable {
     }
   }
 
-  async open(kind: string): Promise<void> {
+  async open(kind: string, options?: ToolInstanceOptions): Promise<void> {
     if (!Object.hasOwn(toolTitles, kind) || kind === 'versions' && !this.platform) { return; }
     const tool = kind as InstanceTool;
     const ordinal = (this.ordinals.get(tool) ?? 1) + 1;
     this.ordinals.set(tool, ordinal);
+    const column = typeof options?.viewColumn === 'number' && options.viewColumn > 0 ? options.viewColumn : vscode.ViewColumn.Active;
     const panel = vscode.window.createWebviewPanel(`studio.tool.${kind}`, `${t(toolTitles[tool])} ${ordinal}`,
-      vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true });
-    await this.attach(tool, panel);
+      column, { enableScripts: true, retainContextWhenHidden: true });
+    await this.attach(tool, panel, options?.projectUri ? { projectUri: options.projectUri } : undefined, false, options);
   }
 
-  private async attach(kind: InstanceTool, panel: vscode.WebviewPanel, state?: { projectUri?: string }, restored = false): Promise<void> {
+  private async attach(kind: InstanceTool, panel: vscode.WebviewPanel, state?: { projectUri?: string }, restored = false, options?: ToolInstanceOptions): Promise<void> {
     const ordinal = Number(/\s(\d+)$/.exec(panel.title)?.[1]) || 1;
     this.ordinals.set(kind, Math.max(this.ordinals.get(kind) ?? 1, ordinal));
     panel.title = `${t(toolTitles[kind])} ${ordinal}`;
     const subscriptions: vscode.Disposable[] = [];
-    const controller = this.factory(kind, subscriptions, restored);
-    const target = this.projects.find(project => project.uri === state?.projectUri) ?? this.preferred;
+    const controller = this.factory(kind, subscriptions, restored, options);
+    const target = this.projects.find(project => project.uri === state?.projectUri || projectWindowKey(project) === state?.projectUri) ?? this.preferred;
     let disposed = false;
     const entry = { tool: controller, preferred: state?.projectUri ?? target?.uri, dispose: () => {
       if (disposed) { return; }

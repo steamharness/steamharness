@@ -25,12 +25,15 @@ export function bindStoreUpdate(): void {
   button.className = 'project-store-upgrade';
   button.setAttribute('role', 'button');
   button.tabIndex = 0;
-  button.innerHTML = iconHtml('arrow-up');
+  const glyph = document.createElement('span');
+  glyph.setAttribute('aria-hidden', 'true');
   const label = document.createElement('span');
+  const target = document.createElement('span');
+  target.className = 'project-store-upgrade-version';
   const status = document.createElement('span');
   status.className = 'project-store-upgrade-status';
   status.setAttribute('role', 'status');
-  button.append(label);
+  button.append(glyph, label, target);
   button.hidden = true;
   const send = (apply = false, install = false) => window.parent.postMessage({ type: 'workflow-store-update', version: 1, progress: true, apply, install }, '*');
   let version: string | undefined;
@@ -45,9 +48,13 @@ export function bindStoreUpdate(): void {
         : phase === 'confirming' ? t('Waiting for installation confirmation…')
           : phase === 'installing' ? t('Installing update…') : '';
     if (status.textContent !== feedback) status.textContent = feedback;
-    label.textContent = ready ? t('Install update') : '';
-    button.classList.toggle('project-store-install', ready);
-    button.title = ready ? t('Install {0}', version) : t('Upgrade to {0}', version);
+    const icon = busy ? 'loading' : ready ? 'package' : 'cloud-download';
+    if (!glyph.classList.contains('codicon-' + icon)) glyph.className = 'codicon codicon-' + icon;
+    const caption = ready ? t('Install update') : feedback || t('Update');
+    if (label.textContent !== caption) label.textContent = caption;
+    const badge = busy || ready ? '' : ' v' + version;
+    if (target.textContent !== badge) target.textContent = badge;
+    button.title = ready ? t('Install {0}', version) : feedback || t('Update to {0}', version);
     button.setAttribute('aria-label', button.title);
     button.setAttribute('aria-disabled', String(busy));
     button.setAttribute('aria-busy', String(busy));
@@ -59,7 +66,7 @@ export function bindStoreUpdate(): void {
     send(!install, install);
   };
   button.onkeydown = event => {
-    if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing || event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
     if (!event.repeat) button.click();
   };

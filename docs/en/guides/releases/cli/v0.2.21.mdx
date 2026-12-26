@@ -1,0 +1,23 @@
+---
+title: "CLI v0.2.21"
+---
+
+# CLI v0.2.21
+
+#### Added
+
+- CLI Web can refresh and retry Bot parameters from the slash menu, and the streamlined command menu restores dismissed suggestions when you type again. {/* note: cli-web-slash-command-menu */}
+- Model failures distinguish rate limits, quota, permissions and connection problems. Consecutive retries are grouped with a live countdown, while technical details redact common keys and tokens. {/* note: cli-web-model-failure-guidance */}
+- Plan mode can present Markdown plans, copy or download the full plan, and keep “Implement this plan”, feedback and “Not now” as separate messages in the conversation. {/* note: cli-web-plan-review */}
+- CLI Web syncs pinned items and conversation exports from the workbench, and keeps run and draft state for embedded Workflow. {/* note: cli-web-workbench-sync */}
+- Embedded Kanban Bots can mount shared sessions and account-scoped local history, and open files, links and resource cards from a conversation. {/* note: cli-web-kanban-bot-sessions */}
+- Queued messages stay above the composer with edit, withdraw, drag and reorder controls, plus non-interactive image thumbnails. {/* note: cli-web-queue-controls */}
+- Bot replies and Markdown previews render TeX formulas offline, navigate heading anchors and resolve local images. {/* note: cli-web-markdown-preview */}
+- Conversation history and Workflow runs share readable row markers and support reversible local archives with status filters. {/* note: cli-web-history-rows-and-archives */}
+
+#### Fixed
+
+- Coalesced duplicate Send now requests, fixed failed queue handoffs that could resubmit or leave Stop unsuccessful, and kept task receipts, model labels and queued thumbnails consistent while switching. {/* note: cli-web-queue-handoff */}
+- Embedded CLI Web inputs in Studio keep a stable border, project information tabs use neutral selection, and image previews sit centered over a dismissible backdrop. {/* note: cli-web-embedded-surfaces */}
+- Local Bot history remains available during Studio account verification, and the assistant subprojects registered by Studio resolve correctly in conversation previews and diagnostics. {/* note: cli-web-local-history-and-subprojects */}
+- CLI shutdown state is initialized before Studio identity broadcasts, avoiding unhandled broadcast failures when a session is cancelled or stopped. {/* note: cli-shutdown-before-auth-broadcast */}

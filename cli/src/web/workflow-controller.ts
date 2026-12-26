@@ -4,7 +4,7 @@ import { t } from './localization';
 import { HistoryUpdates } from './history-pins';
 import { entryCardItem } from './resource-cards';
 import {
-  applyOutputChunk, resolvedProjectValues, validateProjectValues, projectFormValue, projectParameters, projectParamArgs,
+  applyOutputChunk, requirePlanDecision, resolvedProjectValues, validateProjectValues, projectFormValue, projectParameters, projectParamArgs,
   type ConversationSession, type Project, type Runtime, type ResolvedInput, type TimerRecord,
 } from './workflow-types';
 import {
@@ -20,16 +20,21 @@ interface Options {
   legacy?: ConversationSession[];
   journal?: WorkflowOutputJournal;
 }
-interface Task { record: RunRecord; cancelled: boolean; finished: Promise<void> }
+interface Task {
+  record: RunRecord;
+  cancelled: boolean;
+  finished: Promise<void>;
+  outputWrites: Promise<void>;
+  outputFailure?: Error;
+}
 
 export class Controller {
   readonly workspace: WorkspaceContract;
   private readonly historyUpdates = new HistoryUpdates();
-  private task?: Task;
+  private readonly tasks = new Map<string, Task>();
   private disposed = false;
-  private outputWrites: Promise<void> = Promise.resolve();
-  private outputFailure?: Error;
   private eventSave?: ReturnType<typeof setTimeout>;
+  private eventSaveUrgent = false;
 
   constructor(readonly project: Project, private readonly runtime: Runtime, saved: Partial<WorkspaceContract>, private readonly options: Options, observing = false) {
     this.workspace = { version: 1, runs: [], drafts: {}, ...saved };
@@ -40,14 +45,47 @@ export class Controller {
         if (record.status === 'interrupted') record.error = t("Run interrupted");
         this.clearTimers(record);
       }
+      if (record.status !== 'running' && record.status !== 'waiting_for_input') {
+        this.settleNodes(record);
+      }
     }
-    this.workspace.occupiedId = this.workspace.runs.find(record => record.id === saved.occupiedId && record.pendingInput)?.id
-      ?? this.workspace.runs.find(record => !!record.pendingInput)?.id;
+    const savedOccupied = new Set([
+      ...(Array.isArray(saved.occupiedIds) ? saved.occupiedIds : []),
+      ...(saved.occupiedId ? [saved.occupiedId] : []),
+    ]);
+    const active = this.workspace.runs.filter(record =>
+      observing
+        ? record.status === 'running' || record.status === 'waiting_for_input' || !!record.pendingInput
+        : !!record.pendingInput,
+    );
+    const orderedIds = [
+      ...active.filter(record => savedOccupied.has(record.id)).map(record => record.id),
+      ...active.filter(record => !savedOccupied.has(record.id)).map(record => record.id),
+    ];
+    this.setOccupiedIds(orderedIds);
     if (!this.workspace.runs.some(record => record.id === this.workspace.selectedId)) { delete this.workspace.selectedId; }
   }
 
+  private setOccupiedIds(ids: string[]): void {
+    const unique = [...new Set(ids)];
+    if (unique.length) {
+      this.workspace.occupiedId = unique[0];
+      this.workspace.occupiedIds = unique;
+    } else {
+      delete this.workspace.occupiedId;
+      delete this.workspace.occupiedIds;
+    }
+  }
+
+  private syncOccupied(): void {
+    const ids = this.runs
+      .filter(record => this.tasks.has(record.id) || !!record.pendingInput)
+      .map(record => record.id);
+    this.setOccupiedIds(ids);
+  }
+
   replace(saved: Partial<WorkspaceContract>, options?: { observing?: boolean; preserveSelection?: boolean }): void {
-    if (this.task) throw new Error('Stop executions before replacing workflow history.');
+    if (this.tasks.size > 0) throw new Error('Stop executions before replacing workflow history.');
     const restored = new Controller(this.project, this.runtime, options?.preserveSelection ? { ...saved, selectedId: this.workspace.selectedId } : saved,
       this.options, options?.observing);
     for (const key of Object.keys(this.workspace)) delete (this.workspace as unknown as Record<string, unknown>)[key];
@@ -55,9 +93,15 @@ export class Controller {
   }
   get runs(): RunRecord[] { return this.workspace.runs; }
   get current(): RunRecord | undefined { return this.runs.find(record => record.id === this.workspace.selectedId); }
-  get running(): boolean { return !!this.workspace.occupiedId; }
-  isExecuting(runId: string): boolean { return this.task?.record.id === runId; }
-  get occupied(): RunRecord | undefined { return this.runs.find(record => record.id === this.workspace.occupiedId); }
+  get occupiedIds(): string[] { return this.workspace.occupiedIds ?? (this.workspace.occupiedId ? [this.workspace.occupiedId] : []); }
+  get occupiedRuns(): RunRecord[] {
+    const ids = new Set(this.occupiedIds);
+    return this.runs.filter(record => ids.has(record.id));
+  }
+  get running(): boolean { return this.tasks.size > 0 || this.occupiedIds.length > 0; }
+  isExecuting(runId: string): boolean { return this.tasks.has(runId); }
+  isOccupied(runId: string): boolean { return this.tasks.has(runId) || this.occupiedIds.includes(runId); }
+  get occupied(): RunRecord | undefined { return this.runs.find(record => record.id === this.workspace.occupiedId) ?? this.occupiedRuns[0]; }
   draft(entrypointId?: string): Draft {
     return this.workspace.drafts[entrypointId ?? ''] ??= { scopeId: globalThis.crypto.randomUUID(), values: {}, rawArgs: '[]', inputMode: 'form', policies: {} };
   }
@@ -65,12 +109,18 @@ export class Controller {
     await this.options.save(JSON.parse(JSON.stringify({ ...this.workspace, runs: this.runs.map(({ submittingInput: _, ...record }) => record) }, userSettingsJsonReplacer)));
   }
   private changed(): void { if (!this.disposed) { this.options.changed(); } }
-  private scheduleSave(): void {
-    if (this.eventSave) { return; }
+  private scheduleSave(delayMs = 100): void {
+    const urgent = delayMs <= 100;
+    if (this.eventSave) {
+      if (!urgent || this.eventSaveUrgent) { return; }
+      clearTimeout(this.eventSave);
+    }
+    this.eventSaveUrgent = urgent;
     this.eventSave = setTimeout(() => {
       this.eventSave = undefined;
+      this.eventSaveUrgent = false;
       void this.persist().catch(error => this.options.log(String(error)));
-    }, 100);
+    }, delayMs);
   }
   async select(id?: string, persist = true): Promise<void> {
     if (id && !this.runs.some(record => record.id === id)) { throw new Error('Run no longer exists.'); }
@@ -114,7 +164,6 @@ export class Controller {
   }
   private assertAvailable(): void {
     if (this.disposed) { throw new Error('Workflow workspace has closed.'); }
-    if (this.running || this.task) { throw new Error('A workflow is already running or waiting for input.'); }
   }
   async start(input: StartInput, signal?: AbortSignal): Promise<RunRecord> {
     signal?.throwIfAborted();
@@ -166,9 +215,10 @@ export class Controller {
   }
   private launch(record: RunRecord): Promise<void> {
     record.status = 'running'; record.error = undefined; record.updatedAt = Date.now();
-    this.workspace.occupiedId = record.id;
-    const task: Task = { record, cancelled: false, finished: Promise.resolve() };
-    this.task = task; this.changed();
+    const task: Task = { record, cancelled: false, finished: Promise.resolve(), outputWrites: Promise.resolve() };
+    this.tasks.set(record.id, task);
+    this.syncOccupied();
+    this.changed();
     // Both the caller and the worker wait on the same durable admission.
     const admitted = this.persist();
     task.finished = this.execute(task, admitted).catch(error => this.options.log(`Workflow persistence: ${String(error)}`));
@@ -178,7 +228,7 @@ export class Controller {
     const record = task.record, pending = record.pendingInput;
     try {
       await admitted;
-      this.outputFailure = undefined;
+      task.outputFailure = undefined;
       if (this.options.journal && !record.outputSummary) {
         record.outputSummary = await this.options.journal.append(record.id, {
           items: record.items as unknown as Record<string, unknown>[], events: record.events, files: record.files as unknown as Record<string, unknown>[],
@@ -187,6 +237,55 @@ export class Controller {
         await this.persist();
       }
       if (task.cancelled || this.disposed) { throw new Error('Stopped.'); }
+      const pendingJournalEvents: Record<string, unknown>[] = [];
+      let journalFlushing = false;
+      const flushJournal = (): void => {
+        if (journalFlushing || !pendingJournalEvents.length || !this.options.journal) return;
+        journalFlushing = true;
+        task.outputWrites = task.outputWrites.then(async () => {
+          try {
+            while (pendingJournalEvents.length) {
+              if (task.outputFailure) { pendingJournalEvents.length = 0; return; }
+              const batch = pendingJournalEvents.splice(0, pendingJournalEvents.length);
+              record.outputSummary = await this.options.journal!.append(record.id, { events: batch });
+              this.changed(); this.scheduleSave();
+            }
+          } catch (error) {
+            pendingJournalEvents.length = 0;
+            task.outputFailure = error instanceof Error ? error : new Error(String(error));
+            this.runtime.cancel(record.id);
+          } finally {
+            journalFlushing = false;
+          }
+        });
+      };
+      const queueJournalEvent = (event: Record<string, unknown>): void => {
+        const previous = pendingJournalEvents.at(-1);
+        const prevChunk = previous?.type === 'node_chunk' ? previous.chunk as { type?: string; itemId?: string; delta?: unknown; item?: Record<string, unknown> } | undefined : undefined;
+        const nextChunk = event.type === 'node_chunk' ? event.chunk as { type?: string; itemId?: string; delta?: unknown; item?: Record<string, unknown> } | undefined : undefined;
+        if (prevChunk?.type === 'output_item_delta' && nextChunk?.type === 'output_item_delta'
+          && typeof prevChunk.itemId === 'string' && prevChunk.itemId === nextChunk.itemId
+          && typeof prevChunk.delta === 'string' && typeof nextChunk.delta === 'string') {
+          const mergedItem = prevChunk.item || nextChunk.item ? {
+            ...prevChunk.item,
+            ...nextChunk.item,
+            ...(prevChunk.item?.metadata || nextChunk.item?.metadata
+              ? { metadata: { ...(prevChunk.item?.metadata as object), ...(nextChunk.item?.metadata as object) } }
+              : {}),
+          } : undefined;
+          pendingJournalEvents[pendingJournalEvents.length - 1] = {
+            ...event,
+            chunk: {
+              ...nextChunk,
+              delta: `${prevChunk.delta}${nextChunk.delta}`,
+              ...(mergedItem ? { item: mergedItem } : {}),
+            },
+          };
+        } else {
+          pendingJournalEvents.push(event);
+        }
+        flushJournal();
+      };
       const result = await this.runtime.run({
         project: this.project, conversationId: record.scopeId, args: record.args, entrypointId: record.entrypointId,
         runId: record.id, toolPermissionPolicies: record.policies,
@@ -197,7 +296,16 @@ export class Controller {
         resolvedInputs: [...record.resolvedInputs, ...(record.submittingInput ? [record.submittingInput] : [])],
         resumeAfterRequestId: record.submittingInput?.requestId,
       }, event => {
-        if (task.cancelled || this.disposed || this.task !== task) { return; }
+        if (task.cancelled || this.disposed || this.tasks.get(record.id) !== task) { return; }
+        if (event.type === 'runtime_log') {
+          if (typeof event.text === 'string' && event.text) {
+            record.logs = (record.logs + event.text).slice(-200_000);
+            record.updatedAt = Date.now();
+            this.changed();
+            this.scheduleSave(1_000);
+          }
+          return;
+        }
         if (event.type === 'entry_presented') {
           if (event.runId !== record.id || event.requestId !== record.id) return;
           const card = entryCardItem(this.project,event.card);
@@ -214,14 +322,7 @@ export class Controller {
         record.events.push(event);
         if (this.options.journal) {
           record.events = record.events.slice(-100);
-          this.outputWrites = this.outputWrites.then(async () => {
-            if (this.outputFailure) return;
-            record.outputSummary = await this.options.journal!.append(record.id, { events: [event] });
-            this.changed(); this.scheduleSave();
-          }).catch(error => {
-            this.outputFailure = error instanceof Error ? error : new Error(String(error));
-            this.runtime.cancel(record.id);
-          });
+          queueJournalEvent(event);
         }
         if (event.type === 'node_chunk') { applyOutputChunk(record.items, event.chunk); if (this.options.journal) record.items = record.items.slice(-100); }
         if (event.type === 'node_started' || event.type === 'node_finished') {
@@ -229,7 +330,6 @@ export class Controller {
           const node = { ...(index >= 0 ? record.nodes[index] : {}), ...event, name: event.nodeName, status: event.status ?? 'running' };
           if (index >= 0) { record.nodes[index] = node; } else { record.nodes.push(node); }
         }
-        if (event.type === 'runtime_log' && typeof event.text === 'string') { record.logs = (record.logs + event.text).slice(-100_000); }
         if (event.type === 'user_input_requested') { record.pendingInput = event as unknown as RunRecord['pendingInput']; }
         if (event.type === 'user_input_resolved') {
           this.confirmInput(record, event as unknown as ResolvedInput);
@@ -246,8 +346,8 @@ export class Controller {
         record.updatedAt = Date.now(); this.changed(); this.scheduleSave();
       });
       const report = record.schedule ? { ...result, ...record.schedule } : result;
-      await this.outputWrites;
-      if (this.outputFailure) throw this.outputFailure;
+      await task.outputWrites;
+      if (task.outputFailure) throw task.outputFailure;
       if (task.cancelled || this.disposed) { throw new Error('Stopped.'); }
       record.report = report; record.durationMs = report.durationMs;
       record.status = report.status as RunRecord['status'];
@@ -283,20 +383,48 @@ export class Controller {
       else if (this.disposed) { record.pendingInput ??= pending; }
       else { delete record.pendingInput; }
     } finally {
-      await this.outputWrites;
+      await task.outputWrites;
       if (task.cancelled) { record.status = this.disposed ? 'interrupted' : 'aborted'; if (!this.disposed) { delete record.pendingInput; } }
-      if (this.outputFailure) { record.status = 'failed'; record.error = this.outputFailure.message; delete record.pendingInput; }
+      if (task.outputFailure) { record.status = 'failed'; record.error = task.outputFailure.message; delete record.pendingInput; }
       delete record.submittingInput;
-      if (!record.pendingInput || this.disposed) { delete this.workspace.occupiedId; }
-      if (record.status !== 'running') { this.clearTimers(record); }
-      clearTimeout(this.eventSave); this.eventSave = undefined;
-      record.updatedAt = Date.now(); this.task = undefined; this.changed(); await this.persist();
+      if (this.tasks.get(record.id) === task) { this.tasks.delete(record.id); }
+      this.syncOccupied();
+      if (record.status !== 'running') {
+        if (record.status !== 'waiting_for_input' && record.durationMs === undefined) {
+          record.durationMs = Math.max(0, Date.now() - record.createdAt);
+        }
+        this.clearTimers(record);
+        this.settleNodes(record);
+      }
+      clearTimeout(this.eventSave); this.eventSave = undefined; this.eventSaveUrgent = false;
+      record.updatedAt = Date.now(); this.changed(); await this.persist();
       if (!this.disposed && record.entryRequest) this.options.entrySettled?.();
     }
   }
   private clearTimers(record: RunRecord): void {
     record.timers = record.timers?.map(timer => timer.status === 'running'
       ? { ...timer, status: 'cleared', endedAt: new Date().toISOString(), durationMs: Math.max(0, Date.now() - Date.parse(timer.startedAt)) } : timer);
+  }
+  private settleNodes(record: RunRecord): void {
+    if (record.status === 'running' || record.status === 'waiting_for_input' || !record.nodes?.length) { return; }
+    const terminalStatus = record.status === 'aborted' ? 'aborted'
+      : record.status === 'interrupted' ? 'interrupted'
+      : record.status === 'timed_out' ? 'timed_out'
+      : record.status === 'failed' ? 'failed'
+      : 'success';
+    const endedMs = record.updatedAt || Date.now();
+    const endedAt = new Date(endedMs).toISOString();
+    record.nodes = record.nodes.map(node => {
+      if (node.status !== 'running') { return node; }
+      const startedAt = typeof node.startedAt === 'string' ? Date.parse(node.startedAt) : NaN;
+      const durationMs = Number.isFinite(startedAt) ? Math.max(0, endedMs - startedAt) : undefined;
+      return {
+        ...node,
+        status: terminalStatus,
+        endedAt: node.endedAt ?? endedAt,
+        ...(node.durationMs === undefined && durationMs !== undefined ? { durationMs } : {}),
+      };
+    });
   }
   private confirmInput(record: RunRecord, resolved: ResolvedInput): void {
     const previous = record.resolvedInputs.find(input => input.requestId === resolved.requestId)
@@ -306,31 +434,41 @@ export class Controller {
     if (record.submittingInput?.requestId === resolved.requestId) { delete record.submittingInput; }
   }
   async resume(id: string, requestId: string, values: Record<string, unknown>): Promise<void> {
-    if (this.task || this.disposed) { throw new Error('Workflow is already running.'); }
+    if (this.disposed) { throw new Error('Workflow workspace has closed.'); }
+    if (this.tasks.has(id)) { throw new Error('Workflow is already running.'); }
     const record = this.runs.find(record => record.id === id && record.pendingInput?.requestId === requestId);
     if (!record?.pendingInput) { throw new Error('Input request is no longer available.'); }
-    if (this.workspace.occupiedId && this.workspace.occupiedId !== id) { throw new Error('Another workflow is waiting for input.'); }
     const request = record.pendingInput;
     if (request.credential || request.credentialUse) throw new Error('Bot credentials require a local Studio conversation.');
+    requirePlanDecision(request, values);
     const allItems = this.options.journal && record.outputSummary ? (await this.options.journal.details(id)).items : record.items;
     const form = Object.fromEntries(request.params.map(field => [field.name, projectFormValue(field, values[field.name] ?? request.defaultValues?.[field.name])]));
     record.submittingInput = { requestId, nodeName: request.nodeName, values: resolvedProjectValues(request.params, form),
       submittedAt: new Date().toISOString(), request, precedingOutputItemIds: allItems.map((item, index) => typeof item.id === 'string' ? item.id : String(index)) };
     await this.launch(record);
   }
-  async stop(reason = 'Stopped.'): Promise<void> {
-    const record = this.occupied;
+  async stopRun(id: string, reason = 'Stopped.'): Promise<void> {
+    const task = this.tasks.get(id);
+    const record = task?.record ?? this.runs.find(item => item.id === id && this.isOccupied(item.id));
     if (!record) { return; }
-    if (this.task) { this.task.cancelled = true; this.runtime.cancel(record.id); await this.task.finished; }
-    if (!this.outputFailure) { record.status = 'aborted'; record.error = reason; }
-    delete record.pendingInput; delete this.workspace.occupiedId;
-    this.clearTimers(record); this.changed(); await this.persist();
+    if (task) { task.cancelled = true; this.runtime.cancel(record.id); await task.finished; }
+    if (!task?.outputFailure) { record.status = 'aborted'; record.error = reason; }
+    if (record.durationMs === undefined) { record.durationMs = Math.max(0, Date.now() - record.createdAt); }
+    delete record.pendingInput;
+    this.syncOccupied();
+    record.updatedAt = Date.now();
+    this.clearTimers(record); this.settleNodes(record); this.changed(); await this.persist();
+  }
+  async stop(reason = 'Stopped.'): Promise<void> {
+    const ids = [...new Set([...this.tasks.keys(), ...this.occupiedIds])];
+    if (!ids.length) { return; }
+    await Promise.all(ids.map(id => this.stopRun(id, reason)));
   }
   remove(id: string): Promise<void> {
     return this.historyUpdates.run(() => this.removeRun(id));
   }
   private async removeRun(id: string): Promise<void> {
-    if (this.workspace.occupiedId === id || this.task?.record.id === id) { throw new Error(t('Stop the workflow before deleting its record.')); }
+    if (this.isOccupied(id)) { throw new Error(t('Stop the workflow before deleting its record.')); }
     const record = this.runs.find(record => record.id === id);
     if (!record) { throw new Error(t('Run no longer exists.')); }
     const other = projectStorageReferences([this.runs.filter(item => item !== record), this.workspace.drafts, this.options.legacy ?? []]);
@@ -362,7 +500,7 @@ export class Controller {
     const run = this.runs.find(run => run.id === runId);
     if (!run) throw new Error('Run no longer exists.');
     if (pageSize !== 100 || page !== undefined && (!Number.isSafeInteger(page) || page < 1)) throw new Error('Invalid output page.');
-    await this.outputWrites;
+    await this.tasks.get(runId)?.outputWrites;
     if (this.options.journal && run.outputSummary) {
       const result = await this.options.journal.page(runId, page, pageSize);
       const inputs = projectStorageReferences([run.params, run.args]).files;
@@ -375,14 +513,14 @@ export class Controller {
   async outputTimeline(runId: string, query: import('steamharness/runtime-storage').RuntimeTimelineQuery) {
     const run = this.runs.find(run => run.id === runId);
     if (!run) throw new Error('Run no longer exists.');
-    await this.outputWrites;
+    await this.tasks.get(runId)?.outputWrites;
     if (!this.options.journal?.timeline) throw new Error('Timeline reads are unavailable in this history storage.');
     return this.options.journal.timeline(runId, query);
   }
   async materialize(runId: string): Promise<RunRecord> {
     const run = this.runs.find(run => run.id === runId);
     if (!run) throw new Error('Run no longer exists.');
-    await this.outputWrites;
+    await this.tasks.get(runId)?.outputWrites;
     if (!this.options.journal || !run.outputSummary) return run;
     const output = await this.options.journal.details(runId);
     const complete = { ...run, items: output.items as unknown as RunRecord['items'], events: output.events,
@@ -392,17 +530,23 @@ export class Controller {
         ? { ...run.report.result.data, items: complete.items } : run.report.result.data } };
     return complete;
   }
-  async idle(): Promise<void> { if (this.task) { await this.task.finished; } }
-  dispose(): void {
-    this.disposed = true; clearTimeout(this.eventSave);
-    if (this.task) { this.task.cancelled = true; this.runtime.cancel(this.task.record.id); }
-    else if (this.occupied) {
-      const record = this.occupied;
-      if (!record.entryRequest || !record.pendingInput) {
-        record.status = 'interrupted'; record.error = 'Host closed.'; delete this.workspace.occupiedId;
-      }
-      this.clearTimers(record);
+  async idle(): Promise<void> {
+    while (this.tasks.size) {
+      await Promise.all([...this.tasks.values()].map(task => task.finished));
     }
+  }
+  dispose(): void {
+    this.disposed = true; clearTimeout(this.eventSave); this.eventSave = undefined; this.eventSaveUrgent = false;
+    for (const task of this.tasks.values()) {
+      task.cancelled = true;
+      this.runtime.cancel(task.record.id);
+    }
+    for (const record of this.occupiedRuns) {
+      if (this.tasks.has(record.id) || (record.entryRequest && record.pendingInput)) continue;
+      record.status = 'interrupted'; record.error = 'Host closed.'; record.updatedAt = Date.now();
+      this.clearTimers(record); this.settleNodes(record);
+    }
+    this.setOccupiedIds([]);
   }
 }
 

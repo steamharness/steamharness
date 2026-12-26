@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Api, AssistantMessage, Context, Model, MutableModels, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { HarnessError } from "../workflow/errors";
+import { isPersistent, persistentFailure, PersistentResponse, supportsPersistentModel, unsupportedPersistent, type PersistentTurn } from "./persistent-reasoning";
 import type { AgentSearchSource, AgentWebSearch } from "./types";
 import { createAssistantErrorMessage, providerParameterError } from "./stream-error";
 
@@ -24,6 +25,7 @@ export interface AgentSearchMessage extends AssistantMessage {
 /** Installed after Durable restores serializable stream options. */
 export interface AgentSearchStreamOptions extends SimpleStreamOptions {
   onAgentWebSearch?(search: AgentWebSearch): void | Promise<void>;
+  persistentTurn?: PersistentTurn;
 }
 
 export function parseAgentWebSearch(value: unknown): boolean | undefined {
@@ -45,7 +47,7 @@ export function resolveAgentWebSearch(api: string, requested: boolean | undefine
 }
 
 /** Wrap the per-agent collection, never the process-wide provider catalogue. */
-export function withAgentWebSearch(ai: PiAi, models: MutableModels, settings: {
+export function withAgentProviderTools(ai: PiAi, models: MutableModels, settings: {
   model: Model<Api>; apiKind: string; enabled: boolean;
 }): MutableModels {
   let sourcesUnsupported = false;
@@ -58,12 +60,18 @@ export function withAgentWebSearch(ai: PiAi, models: MutableModels, settings: {
       return (model: Model<Api>, context: Context, options?: AgentSearchStreamOptions) => {
         const sameModel = model.provider === settings.model.provider && model.id === settings.model.id && model.baseUrl === settings.model.baseUrl;
         const api = sameModel ? settings.apiKind : model.api;
+        // A nested custom provider has its own wrapper and protocol.
+        if (!sameModel && model.api === "steamharness-custom") return target.streamSimple(model, context, options);
+        const persistent = isPersistent(options?.reasoning);
+        if (persistent && (api !== "openai-responses" || !supportsPersistentModel(model))) throw unsupportedPersistent();
         if (api !== "openai-responses" && api !== "anthropic-messages") return target.streamSimple(model, context, options);
+        const response = persistent ? new PersistentResponse(options?.persistentTurn) : undefined;
         const requestContext = api === "anthropic-messages" ? withSearchPlaceholders(context, model) : context;
         const collector = new SearchCollector(api, options?.onAgentWebSearch, context, model);
         let requestedSources = false;
         const request = () => target.streamSimple(model, requestContext, {
           ...options,
+          ...(response && { reasoning: undefined }),
           onPayload: async (payload, requestModel) => {
             const replacement = await options?.onPayload?.(payload, requestModel);
             if (!record(replacement ?? payload)) return replacement;
@@ -87,9 +95,11 @@ export function withAgentWebSearch(ai: PiAi, models: MutableModels, settings: {
                 }
               }
             }
+            response?.apply(body, context, model);
             return body;
           },
           onProviderStreamEvent: async (event, requestModel) => {
+            if (response) await response.observe(event);
             await collector.observe(event);
             await options?.onProviderStreamEvent?.(event, requestModel);
           },
@@ -121,6 +131,11 @@ export function withAgentWebSearch(ai: PiAi, models: MutableModels, settings: {
               last = message;
               await collector.finish(message);
               collector.attach(message);
+              if (response) {
+                response.attach(message);
+                const failure = persistentFailure(message);
+                if (failure) message.errorMessage = failure;
+              }
               if (message.stopReason === "error" || message.stopReason === "aborted") stream.push({ type: "error", reason: message.stopReason, error: message });
               else stream.push({ type: "done", reason: message.stopReason as "stop" | "length" | "toolUse" | "deferred", message });
               stream.end(message);

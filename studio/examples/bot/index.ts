@@ -4,6 +4,6 @@ declare const steamharness: RuntimeApi;
 export const executor = steamharness.defineBot({
   engine: "agent",
   name: 'studio-bot',
-  agent: { systemPrompt: 'You are a helpful project assistant. Answer using the available context and tools.' },
+  agent: { systemPrompt: 'You are a helpful assistant. Answer using the available context and tools.' },
 });
 export default executor;

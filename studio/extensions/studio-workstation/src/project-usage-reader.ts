@@ -319,7 +319,7 @@ async function measureRuntime(storage: string, projectId: string, entries: reado
     const affected = [owner];
     const hasHistory = await measureHistory(storage, directory, owner, deadline);
     let usageOwner = owner;
-    // Assistant workdirs can share a DB between the Bot and Studio Control. Count
+    // steamharness assistant workdirs can share a DB between the Bot and Studio Control. Count
     // both record kinds if unambiguous, but assign the physical files only once.
     if (shared) for (const type of ['bot', 'workflow']) {
       if (type === owner.entry.type) continue;

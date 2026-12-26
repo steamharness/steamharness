@@ -127,7 +127,7 @@ const executor = steamharness.defineBot({
 
 Reused third-party connections retain developer `modelAttributes` defaults. System catalogue search restrictions remain authoritative and cannot be enabled through turn attribute overrides.
 
-The built-in assistant uses Settings models in Studio. Model and effort are separate Quick parameters. The model control groups built-in and custom models, with **Add model** opening Settings. Resetting follows the user default. The same project in standalone CLI Web uses project model configuration, with System AI and Third-party AI as the two add sources.
+The built-in steamharness assistant uses Settings models in Studio. Model and effort are separate Quick parameters. The model control groups built-in and custom models, with **Add model** opening Settings. Resetting follows the user default. The same project in standalone CLI Web uses project model configuration, with System AI and Third-party AI as the two add sources.
 
 ### Empty lists and configuration access
 
@@ -139,7 +139,7 @@ Updates apply after a safe task boundary. Active and background work retain thei
 
 ## Studio and CLI sessions
 
-Studio's built-in assistant uses a fixed user-setting binding. Its permission control shows the actual policy (for example, **Auto approve**) and opens **Settings → Permissions** when clicked. There is no additional inheritance choice. Saved session overrides cannot change a fixed binding. Coding tools, the system prompt, and Studio Control use the same settings snapshot.
+Studio's built-in steamharness assistant uses a fixed user-setting binding. Its permission control shows the actual policy (for example, **Auto approve**) and opens **Settings → Permissions** when clicked. There is no additional inheritance choice. Saved session overrides cannot change a fixed binding. Coding tools, the system prompt, and Studio Control use the same settings snapshot.
 
 After a settings change, active tasks, background work, and child tasks keep their original snapshot. Once all work finishes and a durable session is idle, the host remounts the original database with the latest settings. New input waits for that boundary, preserving history, queues, and request identities. Interrupted work first resumes with its recorded startup snapshot.
 

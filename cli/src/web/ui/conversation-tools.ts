@@ -3,7 +3,7 @@ import { projectBotAction, projectBotManagementLabel, projectDetailActionGroup, 
 import { ProjectUsageView } from '@steamharness/project-info/local-usage';
 import type { Parameters, ToolPolicies, Project } from '../workflow-types';
 import type { SystemAiUsage } from '../workflow-auth-client';
-import { iconButton, markdownHtml, iconHtml, escapeHtml } from './ui';
+import { iconButton, markdownFor, iconHtml, escapeHtml } from './ui';
 import { projectInformation } from './project-information';
 import { usageAmount, usagePeriods } from './ai-usage';
 import { imagePreview } from './image-preview';
@@ -112,7 +112,7 @@ export class ConversationTools {
 
   plan(content: string): void {
     this.show(t("Plan")); this.dialog.classList.add('plan-dialog');
-    const article = document.createElement('article'); article.className = 'message-content plan-markdown'; article.innerHTML = markdownHtml(content);
+    const article = document.createElement('article'); article.className = 'message-content plan-markdown'; article.innerHTML = markdownFor(article, content);
     bindOutputFileLinks(article, { file() {}, path: this.settings.path, checkPaths: this.settings.checkPaths, browser: this.settings.browser }); this.body.append(article);
   }
 
@@ -244,7 +244,7 @@ export class ConversationTools {
       };
     }
     if (tools || this.settings.skills) {
-      const skills = this.skillGuides = new SkillGuides(this.settings.skills);
+      const skills = this.skillGuides = new SkillGuides(this.settings.skills, this.settings.browser);
       add('skills', t('Skills'), 'book', t('Browse project and Core guides. Select a skill to preview its complete SKILL.md.'), skills.element, () => skills.activate());
     }
     const usage = this.settings.usage;
@@ -267,6 +267,7 @@ export class ConversationTools {
       if (narrow?.matches) selected.tab.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     };
     navigation.onkeydown = event => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
       const current = tabs.findIndex(item => item.tab === document.activeElement);
       const forward = narrow?.matches ? 'ArrowRight' : 'ArrowDown', backward = narrow?.matches ? 'ArrowLeft' : 'ArrowUp';
       const index = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1

@@ -18,13 +18,13 @@ declare const steamharness: RuntimeApi;
 export const executor = steamharness.defineBot({
   engine: "agent",
   name: "Release helper",
-  agent: { tools: [], systemPrompt: "You are a project assistant. Answer from the current conversation." },
+  agent: { tools: [], systemPrompt: "You are a helpful assistant. Answer from the current conversation." },
   params: [{
     kind: "auxiliary", id: "business", label: "Business settings",
     fields: [{ name: "projectName", flag: "--project-name", type: "string", defaultValue: "Release helper" }],
   }],
   prepareInput(input, context) {
-    return { ...input, systemPrompt: `You are a project assistant. The project is named ${context.paramValues.projectName}. Answer from the current conversation.` };
+    return { ...input, systemPrompt: `You are a helpful assistant. The project is named ${context.paramValues.projectName}. Answer from the current conversation.` };
   },
 });
 export default executor;
@@ -39,7 +39,7 @@ For model-only replies, replace the entry declaration with the following. Both e
 ```ts
 export const executor = steamharness.defineBot({
   engine: "llm",
-  llm: { systemPrompt: "You are a project assistant. Answer from the current conversation." },
+  llm: { systemPrompt: "You are a helpful assistant. Answer from the current conversation." },
 });
 export default executor;
 ```
@@ -69,4 +69,4 @@ Both engines provide output, history, usage, and queues. Approval and automatic 
 
 Persist completion receipts idempotently using `result.requestId`. If notification fails, retrying the same request retries the notification without another model call.
 
-Use `--entry` to select a Bot in an aggregate; `--entrypoint` applies to Workflow only. See [defineBot](/en/core-api/define-bot) for the contract and [assistant tasks](/en/guides/studio/assistant) for queue and recovery controls.
+Use `--entry` to select a Bot in an aggregate; `--entrypoint` applies to Workflow only. See [defineBot](/en/core-api/define-bot) for the contract and [steamharness assistant tasks](/en/guides/studio/assistant) for queue and recovery controls.

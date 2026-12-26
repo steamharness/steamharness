@@ -11,7 +11,7 @@ const compiled = await build({ stdin: { resolveDir: process.cwd(), contents: `
   export { configureLocalization } from './extensions/studio-workstation/src/localization';
 ` }, bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 const folder = path => ({ uri: { scheme: 'file', fsPath: path, toString: () => `file://${path}` }, name: path });
-const descriptor = () => ({ id: 'a3aca697-b086-459b-84e4-d357ad2d9fb2', folderPath: '/assistant/app', name: 'Project Assistant', projectType: 'bot',
+const descriptor = () => ({ id: 'a3aca697-b086-459b-84e4-d357ad2d9fb2', folderPath: '/assistant/app', name: 'steamharness assistant', projectType: 'bot',
   entrypoints: [], fields: [{ name: 'model', defaultValue: 'assistant-model' }], tools: [{ name: 'read' }, { name: 'skill' }],
   assistant: { standalone: true, workdir: '/assistant/workspace', roots: [{ uri: 'file:///assistant/workspace', folderPath: '/assistant/workspace', name: 'Assistant' }] },
 });
@@ -183,8 +183,8 @@ test('disposing the view during inspection never opens an orphan assistant', asy
   assert.equal(inspections[0][2]?.aborted, true);
 });
 
-for (const [language, label] of [['en', 'Starting Assistant...'], ['zh-cn', '正在启动小助手...']]) {
-  test(`the new project assistant shows startup in ${language} and mounts once despite same-folder editor events`, async t => {
+for (const [language, label] of [['en', 'Starting steamharness assistant...'], ['zh-cn', '正在启动 steamharness 助手...']]) {
+  test(`the new steamharness assistant shows startup in ${language} and mounts once despite same-folder editor events`, async t => {
     const bundle = JSON.parse(await readFile(new URL(`../extensions/studio-workstation/l10n/bundle.l10n${language === 'en' ? '' : '.zh-cn'}.json`, import.meta.url), 'utf8'));
     const inspection = Promise.withResolvers(), startup = Promise.withResolvers();
     const f = fixture(t, { language, bundle, inspect: () => inspection.promise,
@@ -243,14 +243,14 @@ test('retry immediately reports progress, ignores duplicates, shows failures and
   });
   await f.provider.resolveWebviewView(f.view);
   const retry = f.events.message({ type: 'assistant-retry' });
-  assert.match(f.view.webview.html, /Retrying Assistant\.\.\./);
+  assert.match(f.view.webview.html, /Retrying steamharness assistant\.\.\./);
   assert.match(f.view.webview.html, /<button[^>]*aria-busy="true"[^>]* disabled/);
   await new Promise(resolve => setImmediate(resolve));
   await f.events.message({ type: 'assistant-retry' });
   assert.equal(attempt, 2, 'A duplicate click must not start another inspection.');
   rejectRetry(new Error('Tool initialization failed <again>'));
   await retry;
-  assert.match(f.view.webview.html, /Assistant retry failed/);
+  assert.match(f.view.webview.html, /steamharness assistant retry failed/);
   assert.match(f.view.webview.html, /Tool initialization failed &lt;again&gt;/);
   assert.doesNotMatch(f.view.webview.html.match(/<button[^>]*>/)[0], /disabled/);
   await f.events.message({ type: 'assistant-retry' });
@@ -272,7 +272,7 @@ test('a stale retry failure cannot replace the state of a changed workspace', as
   rejectRetry(new Error('Stale retry failure'));
   await Promise.all([retry, changed]);
   assert.match(f.view.webview.html, /Open a folder/);
-  assert.doesNotMatch(f.view.webview.html, /Stale retry failure|Assistant retry failed/);
+  assert.doesNotMatch(f.view.webview.html, /Stale retry failure|steamharness assistant retry failed/);
   assert.equal(f.projects.length, 0);
 });
 
@@ -372,7 +372,7 @@ test('a stopped assistant restores the retry webview resources and can start aga
   } });
   await f.provider.resolveWebviewView(f.view);
   f.sessions[0].finish(); await f.sessions[0].closed;
-  assert.match(f.view.webview.html, /The Assistant stopped\./);
+  assert.match(f.view.webview.html, /The steamharness assistant stopped\./);
   assert.match(f.view.webview.html, /data-action="assistant-retry"/);
   assert.equal(f.view.webview.options.localResourceRoots[0]?.toString(), 'file:///extension/dist');
   f.events.editor(); await f.flushEditor();

@@ -53,12 +53,28 @@ export async function checkStoreExperience({ page, t, hasAccountService }) {
   const title = t('SteamHarness Store', 'SteamHarness 商店');
   if (hasAccountService) await page.evaluate(() => { window.storeFailure = true; });
   await tab.click();
-  assert.equal(await tab.getAttribute('aria-selected'), 'true');
+  assert.equal(await tab.getAttribute('aria-current'), 'page');
   const panel = home.locator('#lp-page-store');
   if (!hasAccountService) {
     await panel.getByRole('heading', { name: t('Built-in catalog', '内置目录') }).waitFor();
-    await panel.locator('.lp-store-grid .lp-library-card').first().click();
+    const first = panel.locator('.lp-store-grid .lp-library-card').first();
+    await first.waitFor();
+    await page.evaluate(() => { window.pauseCatalog = true; });
+    await panel.locator('.lp-filter-btn[data-id="bot"]').click();
+    await panel.locator('.studio-loading').getByText(t('Loading catalog…', '正在读取目录…')).waitFor();
+    assert.equal(await panel.getByRole('status').filter({hasText:t('Loading catalog…', '正在读取目录…')}).count(), 1);
+    assert.ok(await first.isHidden(), 'a new filter never shows stale results');
+    await page.waitForFunction(() => !!window.resumeCatalog);
+    await page.evaluate(() => { window.pauseCatalog = false; window.resumeCatalog(); });
+    await panel.locator('.studio-loading').waitFor({state:'hidden'});
+    await panel.locator('.lp-filter-btn[data-id=""]').click();
+    await first.click();
     await panel.getByRole('button', { name: t('Create from example', '从示例创建') }).waitFor();
+    await page.locator('.lp-location .lp-path-current').getByText(t('Project details', '项目详情')).waitFor();
+    assert.equal(await panel.locator('.lp-listing-trail').count(), 0);
+    await page.locator('.lp-titlebar .lp-back-home').click();
+    await first.waitFor();
+    assert.ok(await first.evaluate(card => card === document.activeElement));
     assert.equal(await page.locator(`iframe[title="${title}"]`).count(), 0);
     return;
   }
@@ -70,7 +86,7 @@ export async function checkStoreExperience({ page, t, hasAccountService }) {
   await retry.click();
   const selector = `iframe[title="${title}"]`;
   const frame = page.frameLocator(selector);
-  await panel.getByText(t('Loading Store…', '正在加载商店…')).waitFor();
+  await panel.locator('.studio-loading').getByText(t('Loading Store…', '正在加载商店…')).waitFor();
   assert.deepEqual(await page.locator(selector).evaluate(iframe => ({
     inert: iframe.parentElement.inert,
     opacity: getComputedStyle(iframe.parentElement).opacity,
@@ -82,6 +98,16 @@ export async function checkStoreExperience({ page, t, hasAccountService }) {
   await search.click({ timeout: 4500 });
   assert.equal(await search.evaluate(input => input.ownerDocument.activeElement === input), true);
   await search.fill('retained search');
+  await frame.locator('body').evaluate(() => {
+    window.addEventListener('message', ({data}) => {
+      if (data.type==='store-back') window.parent.postMessage({fixtureHost:{type:'store-navigation',page:'catalog'}},'*');
+    });
+    window.parent.postMessage({fixtureHost:{type:'store-navigation',page:'extension'}},'*');
+  });
+  await page.locator('.lp-path-current').filter({hasText:t('Extension details','插件详情')}).waitFor();
+  await page.locator('.lp-back-home').click();
+  await page.locator('.lp-path-current').waitFor({state:'detached'});
+  assert.ok(await panel.isVisible());
   await page.locator('#lp-tab-library').click();
   await page.locator(selector).waitFor({ state: 'hidden' });
   await tab.click();

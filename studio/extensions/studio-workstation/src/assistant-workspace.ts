@@ -45,7 +45,7 @@ export function assistantWorkspaceAvailable(
 
 export function assistantWorkspaceManifest(assistant: NonNullable<Project['assistant']>) {
   const primary = assistant.roots.find((folder) => folder.folderPath === assistant.workdir);
-  if (!primary) { throw new Error('Assistant working directory is not an opened workspace folder.'); }
+  if (!primary) { throw new Error('steamharness assistant working directory is not an opened workspace folder.'); }
   return { schemaVersion: 2, primaryTarget: { kind: 'folder', folderId: primary.uri }, warnings: [],
     roots: assistant.roots.map((folder) => ({ target: { kind: 'folder', folderId: folder.uri },
       name: folder.name, rootPath: folder.folderPath,

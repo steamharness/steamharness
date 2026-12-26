@@ -8,7 +8,7 @@ import ts from "typescript";
 import { projectRuntimeApi } from "steamharness/runtime-api";
 import { inspectProjectStructure } from "steamharness/executor/rules";
 
-// 这组断言守住 project assistant 生成器 skill 的契约：Core 新增运行时 API 或
+// 这组断言守住 steamharness 助手生成器 skill 的契约：Core 新增运行时 API 或
 // executor/entrypoint 定义字段后，只要依赖版本 bump 到包含该变化的 Core，
 // 这里就会失败，直到 skill 文档补齐。文档被审计发现长期漂移过一次
 // （入口分区 group、媒体输入输出、OpenAI Responses 网关等都曾长期缺失），
@@ -224,7 +224,7 @@ describe("steamharness-generator contract", () => {
   });
 
   // 这组断言来自一次真实排查：宿主（Desktop）把自己的 STEAMHARNESS_*_STORE_DIR 注入到
-  // 小助手的 shell，项目里的 CLI 因此读写宿主自己的本地存储；把项目钉到旧版本后，
+  // steamharness 助手的 shell，项目里的 CLI 因此读写宿主自己的本地存储；把项目钉到旧版本后，
   // 旧 CLI 在共享根目录里读到当前版本写下的条目，直接以存储格式错误失败，而文档
   // 既没说清本地检查要隔离存储，也没说清精确版本要从哪条通道取，排查被带偏了很久。
   it("documents local-run storage isolation and exact-version resolution", async () => {

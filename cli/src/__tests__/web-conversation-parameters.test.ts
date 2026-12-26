@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { projectWithUserSettings, type ConversationSession, type ParamState, type Project } from '../web/workflow-types';
+import { projectParamArgs, projectWithUserSettings, type ConversationSession, type ParamState, type Project } from '../web/workflow-types';
 import { AGENT_MODELS_CONFIGURATION_FIELD, AGENT_MODELS_CONFIGURATION_KEY, createConfigurationState, applyConfigurationAction, type ProjectConfigurationState } from '@steamharness/project-configuration';
 
 const host = vi.hoisted(() => ({ postMessage: vi.fn(), getState: vi.fn(), setState: vi.fn() }));
@@ -82,9 +82,15 @@ async function fixture({ dynamic = true, resolveOnInput = false, running = false
   return { project, sessions, emit, receive, requests, reply, input, type, loading, action };
 }
 
+function refreshOption() {
+  return document.querySelector<HTMLButtonElement>('#slash-menu [data-command="refresh"]');
+}
+
 it('renders static parameters without a worker or loading state while typing and receiving run updates', async () => {
   const f = await fixture({ dynamic: false });
   expect(f.requests()).toHaveLength(0); expect(f.loading()).toBe(false);
+  f.input.focus(); f.type('/');
+  expect(refreshOption()).toBeNull();
   f.type('hello'); await vi.advanceTimersByTimeAsync(1000);
   f.receive({ running: true }); f.type('next turn'); await vi.advanceTimersByTimeAsync(1000);
   f.receive({ running: false });
@@ -452,6 +458,34 @@ it('opens user model settings directly for an empty list and keeps the draft whe
   expect(f.input.value).toBe('Keep my model setup draft');
 });
 
+it('keeps an open model picker mounted across unrelated conversation updates', async () => {
+  const f = await fixture({ dynamic: false });
+  const project: Project = { ...f.project, fields: f.project.fields.map(field => field.name === 'model'
+    ? { ...field, userSetting: { key: 'agent.model', mode: 'default' }, userSettingValue: 'alpha',
+      userModelSources: { alpha: 'system', beta: 'third-party' } } : field) };
+  const refresh = () => f.receive({ project: structuredClone(project), sessions: structuredClone(f.sessions) });
+  refresh(); f.action('ai').click();
+  const popup = document.querySelector<HTMLElement>('#parameter-popover')!;
+  const list = popup.querySelector<HTMLElement>('.quick-options-list')!;
+  const option = list.querySelector<HTMLButtonElement>('[data-focus-key="option:beta"]')!;
+  const icon = option.firstElementChild;
+  option.focus(); list.scrollTop = 24;
+  const focus = vi.fn(); popup.addEventListener('focusin', focus);
+  for (let i = 0; i < 5; i++) {
+    f.sessions[1].updatedAt = 100 + i;
+    refresh();
+  }
+  expect(popup.querySelector('.quick-options-list')).toBe(list);
+  expect(popup.querySelector('[data-focus-key="option:beta"]')).toBe(option);
+  expect(option.firstElementChild).toBe(icon);
+  expect(list.scrollTop).toBe(24);
+  expect(document.activeElement).toBe(option);
+  expect(focus).not.toHaveBeenCalled();
+  option.click();
+  expect(popup.hidden).toBe(true);
+  expect(f.action('ai').textContent).toContain('Beta');
+});
+
 it('keeps the selected user model when a settings update rebuilds the composer during a run', async () => {
   const f = await fixture({ requiredModel: true });
   const descriptor: Project = { ...f.project, fields: f.project.fields.map(field => field.name === 'model'
@@ -562,12 +596,15 @@ it.each(['timeout', 'transport', 'host-rejection'])('ends %s failures, retains c
   const alert = document.querySelector<HTMLElement>('#parameter-error')!;
   alert.querySelector('button')!.click(); expect(alert.hidden).toBe(true);
   f.receive({ running: true }); expect(alert.hidden).toBe(true);
-  expect(document.querySelector<HTMLButtonElement>('#refresh-params')!.title).toBe('Retry loading parameters');
+  f.input.focus(); f.type('/refresh');
+  expect(refreshOption()!.textContent).toContain('Retry loading parameters');
+  expect(refreshOption()!.disabled).toBe(true);
   f.receive({ running: false });
   expect(f.action('advanced').disabled).toBe(false);
   const count = f.requests().length;
-  document.querySelector<HTMLButtonElement>('#refresh-params')!.click(); expect(f.requests()).toHaveLength(count + 1);
+  refreshOption()!.click(); expect(f.requests()).toHaveLength(count + 1);
   f.reply(); expect(document.querySelector<HTMLElement>('#parameter-error')!.hidden).toBe(true);
+  f.type('/'); expect(refreshOption()!.textContent).toContain('Refresh parameters');
 });
 
 it('stops obsolete work on send, keeps the next draft and does not reload parameters throughout the run', async () => {
@@ -594,15 +631,61 @@ it('retains a freshly validated model from the server until its options refresh 
   expect(f.action('ai').textContent).toContain('Current model'); expect(f.loading()).toBe(false);
 });
 
-it('offers a compact manual refresh that bypasses a valid cache without blocking parameter controls', async () => {
+it('moves manual refresh into the slash menu and bypasses a valid cache without sending or blocking the draft', async () => {
   const f = await fixture(); f.reply();
-  const refresh = document.querySelector<HTMLButtonElement>('#refresh-params')!;
-  expect(refresh.closest('.run-options')).not.toBeNull(); expect(refresh.hidden).toBe(false);
-  refresh.click(); expect(f.requests()).toHaveLength(2);
-  expect(f.loading()).toBe(false); expect(f.action('advanced').disabled).toBe(false);
-  expect(refresh.classList.contains('refreshing')).toBe(false);
+  expect(document.querySelector('#refresh-params')).toBeNull();
+  f.input.focus(); f.type('Keep this /refresh');
+  expect(refreshOption()!.querySelector('.codicon-refresh')).not.toBeNull();
+  const enter = () => f.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+  enter();
+  expect(f.requests()).toHaveLength(2);
+  expect(f.requests()[1]).toMatchObject({ trigger: { kind: 'init' }, draftText: 'Keep this ', sessionId: 'first' });
+  expect(f.input.value).toBe('Keep this ');
+  expect(f.loading()).toBe(true);
+  expect(f.action('advanced').disabled).toBe(false);
+  f.type('/refresh'); expect(refreshOption()!.disabled).toBe(true);
+  enter(); expect(f.requests()).toHaveLength(2);
+  expect(host.postMessage.mock.calls.some(([message]) => ['command', 'send'].includes(message.type))).toBe(false);
   f.reply({ model: { resolvedOptions: [{ value: 'alpha', label: 'New catalogue' }] } });
+  expect(f.loading()).toBe(false);
   expect(f.action('ai').textContent).toContain('New catalogue');
+});
+
+it('refreshes using the cleaned draft and cancels the input debounce, even when submitted from the send button', async () => {
+  const f = await fixture({ resolveOnInput: true }); f.reply();
+  f.input.focus(); f.type('/refresh');
+  f.input.blur();
+  document.querySelector<HTMLButtonElement>('#send')!.click();
+  expect(f.requests()[1]).toMatchObject({ draftText: '', trigger: { kind: 'init' } });
+  expect(f.input.value).toBe('');
+  f.reply(); await vi.advanceTimersByTimeAsync(500);
+  expect(f.requests()).toHaveLength(2);
+  expect(host.postMessage.mock.calls.some(([message]) => ['command', 'send'].includes(message.type))).toBe(false);
+});
+
+it('keeps a project-defined refresh command and offers local refresh under an unused alias', async () => {
+  const f = await fixture();
+  f.project.conversation!.commands = [{ command: 'refresh', label: 'Project refresh', action: { kind: 'prompt', text: 'reload' } }];
+  f.receive(); f.reply(); f.input.focus(); f.type('/');
+  expect(refreshOption()!.textContent).toContain('Project refresh');
+  const before = f.requests().length;
+  document.querySelector<HTMLButtonElement>('#slash-menu [data-command="refresh-params"]')!.click();
+  expect(f.requests()).toHaveLength(before + 1); f.reply();
+  f.type('/refresh'); refreshOption()!.click();
+  expect(host.postMessage.mock.calls.some(([message]) => message.type === 'command' && message.command === 'refresh')).toBe(true);
+});
+
+it('does not send a longer matching project command on Enter when refresh is available or already running', async () => {
+  const f = await fixture();
+  f.project.conversation!.commands = [{ command: 'refresh-cache', label: 'Reload cache', action: { kind: 'prompt', text: 'reload' } }];
+  f.receive(); f.reply(); f.input.focus();
+  const before = f.requests().length;
+  for (let i = 0; i < 2; i++) {
+    f.type('/refresh');
+    f.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+  }
+  expect(f.requests()).toHaveLength(before + 1);
+  expect(host.postMessage.mock.calls.some(([message]) => ['command', 'send'].includes(message.type))).toBe(false);
 });
 
 it('keeps pending parameter edits when switching conversations and applies newer accepted effects on return', async () => {
@@ -662,7 +745,8 @@ it('releases obsolete background loading immediately when an edit returns to its
   const f = await fixture(); f.reply(); f.action('mode').click();
   const obsolete = f.requests().at(-1)!;
   f.action('mode').click();
-  const refresh = document.querySelector<HTMLButtonElement>('#refresh-params')!;
+  f.input.focus(); f.type('/refresh');
+  const refresh = refreshOption()!;
   expect(f.requests()).toHaveLength(2); expect(refresh.disabled).toBe(false);
   f.reply({ mode: { value: 'plan' } }, obsolete);
   expect(f.action('mode').textContent).toContain('build');
@@ -718,6 +802,70 @@ it('resumes a debounced parameter edit after a user-input prompt hides and resto
   expect(f.requests()).toHaveLength(1);
   f.sessions[0] = { ...f.sessions[0], messages: [] }; f.receive({ sessions: [...f.sessions] });
   expect(f.requests()).toHaveLength(2); expect(f.requests().at(-1)!.params.note).toBe('pending edit');
+});
+
+it.each([['', 'High'], ['off', 'High'], ['low', 'Low']] as const)('restores effort %s and resets and sends High without legacy choices', async (saved, label) => {
+  const f = await fixture({ dynamic: false });
+  const field = { name: 'effort', flag: '--effort', type: 'string', control: 'select', panel: 'quick', defaultValue: 'high',
+    options: ['', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map(value => ({
+      value, label: value === '' ? 'Model default' : value === 'xhigh' ? 'Extra high' : value[0].toUpperCase() + value.slice(1),
+    })) };
+  f.project.fields.push(field);
+  f.project.paramLayout!.actions.push({ kind: 'quick', id: 'effort', label: 'Effort', params: ['effort'], summary: ['effort'] });
+  f.sessions[0].parameterValues = { '': { effort: saved } };
+  f.receive({ parameterRevision: 2 });
+  expect(f.action('effort').textContent).toContain(label);
+  f.action('effort').click();
+  const options = Array.from(document.querySelectorAll<HTMLButtonElement>('#parameter-popover [role=option]'));
+  expect(options.map(item => item.textContent)).toEqual(['Minimal', 'Low', 'Medium', 'High', 'Extra high', 'Max']);
+  expect(options.find(item => item.getAttribute('aria-selected') === 'true')?.textContent).toBe(label);
+  options[2].click();
+  expect(f.action('effort').textContent).toContain('Medium');
+  f.action('effort').click();
+  document.querySelector<HTMLButtonElement>('.quick-reset')!.click();
+  expect(f.action('effort').textContent).toContain('High');
+  f.type('Check effort');
+  document.querySelector<HTMLButtonElement>('#send')!.click();
+  const sent = host.postMessage.mock.calls.map(([message]) => message).find(message => message.type === 'send');
+  expect(sent.params.effort).toBe('high');
+  expect(projectParamArgs([field], { effort: saved })).toEqual(['--effort', label.toLowerCase()]);
+});
+
+it('shows Persistent for supported models during a run and clears it when an admin disables the mode', async () => {
+  const f = await fixture({ requiredModel: true });
+  const descriptor: Project = { ...f.project, fields: f.project.fields.map(field => field.name === 'model'
+    ? { ...field, userSetting: { key: 'agent.model', mode: 'default' } } : field) };
+  descriptor.fields.push({ name: 'effort', flag: '--effort', type: 'string', control: 'select', panel: 'quick', defaultValue: 'high',
+    options: [{ value: 'high', label: 'High' }, { value: 'persistent', label: 'Persistent', description: '24 h' }] });
+  descriptor.paramLayout!.actions.push({ kind: 'quick', id: 'effort', label: 'Effort', params: ['effort'], summary: ['effort'] });
+  const model = { id: 'astra', model: 'gpt-6.3-astra', name: 'Astra', source: 'system' as const, credentialId: 'plan' };
+  const project = (enabled: boolean) => projectWithUserSettings(descriptor, { agent: { permissionPolicy: 'auto', models: [model],
+    modelAttributes: { astra: { thinkingLevelMap: { persistent: enabled ? 'persistent' : null } } } } });
+  f.receive({ project: project(true), running: true, parameterRevision: 2 });
+  f.action('effort').click();
+  const mode = () => document.querySelector<HTMLButtonElement>('#parameter-popover [data-focus-key="option:persistent"]');
+  expect(mode()?.textContent).toContain('24 h');
+  mode()!.click();
+  expect(f.action('effort').textContent).toContain('Persistent');
+  expect(projectParamArgs(descriptor.fields, { effort: 'persistent' })).toContain('persistent');
+  f.receive({ project: project(false), running: true, parameterRevision: 3 });
+  expect(f.action('effort').textContent).toContain('High');
+  f.action('effort').click();
+  expect(mode()).toBeNull();
+});
+
+it('opens Studio permissions from Auto approve without changing the current policy', async () => {
+  const f = await fixture({ dynamic: false });
+  f.project.fields.push({ name: 'permissionPolicy', flag: '--permission-policy', type: 'string', control: 'select', panel: 'quick',
+    userSetting: { key: 'agent.permissionPolicy', mode: 'fixed' }, userSettingValue: 'auto',
+    options: [{ value: 'auto', label: 'Auto approve' }] });
+  f.project.paramLayout!.actions.push({ kind: 'quick', id: 'permission', label: 'Permission', params: ['permissionPolicy'], summary: ['permissionPolicy'] });
+  f.receive();
+  const permission = f.action('permission');
+  expect(permission.textContent).toContain('Auto approve');
+  permission.click();
+  expect(host.postMessage).toHaveBeenCalledWith({ type: 'open-user-setting', key: 'agent.permissionPolicy' });
+  expect(host.setState.mock.calls.at(-1)![0].params['file:///parameters:first:'].permissionPolicy).toBe('');
 });
 
 it('persists user-default bindings as empty overrides while showing the current concrete option', async () => {

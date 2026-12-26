@@ -1,9 +1,13 @@
 import { marked } from 'marked';
+import { decodeHTMLStrict as markdownValue } from 'entities';
 import DOMPurify from 'dompurify';
 import { projectBotGlyphSvg } from '@steamharness/project-card-metadata/avatar';
 import type { Attachment } from '../workflow-types';
 import { fileLinkTarget } from './output-file-links';
+import { markdownMath } from './markdown-math';
+import { markdownSources } from './markdown-context-menu';
 import { localImagePath } from '../conversation-paths';
+import { t } from '../localization';
 
 const botGlyph = projectBotGlyphSvg();
 const iconContent = (name: string) => name === 'steamharness-bot' ? botGlyph : '';
@@ -67,6 +71,38 @@ export function mediaUrl(source: string, kind: 'audio' | 'video', files: Attachm
   return undefined;
 }
 
+const alerts = {
+  NOTE: { label: () => t('Note'), icon: 'info' },
+  TIP: { label: () => t('Tip'), icon: 'lightbulb' },
+  IMPORTANT: { label: () => t('Important'), icon: 'report' },
+  WARNING: { label: () => t('Warning'), icon: 'warning' },
+  CAUTION: { label: () => t('Caution'), icon: 'error' },
+};
+
+function formatAlerts(fragment: DocumentFragment): void {
+  for (const quote of fragment.querySelectorAll('blockquote')) {
+    const first = quote.firstElementChild;
+    const line = first?.firstChild;
+    if (!first || first.localName !== 'p' || line?.nodeType !== Node.TEXT_NODE || (line.nextSibling && line.nextSibling.nodeName !== 'BR')) continue;
+    const key = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/i.exec(line.textContent ?? '')?.[1].toUpperCase() as keyof typeof alerts | undefined;
+    if (!key) continue;
+    const title = document.createElement('strong');
+    title.className = 'markdown-alert-title';
+    title.innerHTML = iconHtml(alerts[key].icon);
+    title.append(alerts[key].label());
+    quote.dataset.alert = key;
+    line.nextSibling?.remove();
+    line.remove();
+    if (!first.hasChildNodes()) first.remove();
+    quote.prepend(title);
+  }
+}
+
+export function markdownFor(root: HTMLElement, text: string, files?: Attachment[], conversationImages?: boolean): string {
+  markdownSources.set(root, text);
+  return markdownHtml(text, files, conversationImages);
+}
+
 export function markdownHtml(text: string, files: Attachment[] = [], conversationImages = false): string {
   // Marked's block regexes can overflow on multi-megabyte base64 lines.
   // Restore URLs before sanitizing so inline HTML and unsafe links keep the same checks.
@@ -80,24 +116,34 @@ export function markdownHtml(text: string, files: Attachment[] = [], conversatio
   const restore = (value: string): string => dataUrls.size ? value.replace(marker, key => dataUrls.get(key) ?? key) : value;
   const renderer = new marked.Renderer();
   renderer.image = (token) => {
-    const href = restore(token.href), file = managedFileForUrl(href, files);
+    const href = restore(markdownValue(token.href)), file = managedFileForUrl(href, files);
+    const alt = markdownValue(token.tokens ? renderer.parser.parseInline(token.tokens, renderer.parser.textRenderer) : token.text);
+    const title = markdownValue(token.title ?? '');
     if (conversationImages && !file && /^(?:\/(?!\/)|[a-z]:[\\/]|file:)/i.test(href)) {
       const path = localImagePath(href);
-      if (!path) return escapeHtml(token.text || href);
-      return `<img loading="lazy" data-workflow-image="${escapeHtml(path)}" alt="${escapeHtml(token.text || path.split(/[\\/]/).at(-1)!)}" title="${escapeHtml(token.title || path)}">`;
+      if (!path) return escapeHtml(alt || href);
+      return `<img loading="lazy" data-workflow-image="${escapeHtml(path)}" alt="${escapeHtml(alt || path.split(/[\\/]/).at(-1)!)}" title="${escapeHtml(title || path)}">`;
     }
-    return `<img loading="lazy" src="${escapeHtml(file?.previewUrl ?? href)}" alt="${escapeHtml(token.text)}"${token.title ? ` title="${escapeHtml(token.title)}"` : ''}${file ? ` data-workflow-file="${escapeHtml(file.id)}"` : ''}>`;
+    return `<img loading="lazy" src="${escapeHtml(file?.previewUrl ?? href)}" alt="${escapeHtml(alt)}"${title ? ` title="${escapeHtml(title)}"` : ''}${file ? ` data-workflow-file="${escapeHtml(file.id)}"` : ''}>`;
   };
   renderer.link = (token) => {
-    const href = restore(token.href), file = managedFileForUrl(href, files);
-    return `<a href="${escapeHtml(file?.previewUrl ?? href)}"${token.title ? ` title="${escapeHtml(token.title)}"` : ''}${file ? ` data-workflow-file="${escapeHtml(file.id)}"` : fileLinkTarget(href) ? ` data-workflow-path="${escapeHtml(href)}"` : ''}>${renderer.parser.parseInline(token.tokens)}</a>`;
+    const href = restore(markdownValue(token.href)), file = managedFileForUrl(href, files);
+    return `<a href="${escapeHtml(file?.previewUrl ?? href)}"${token.title ? ` title="${escapeHtml(markdownValue(token.title))}"` : ''}${file ? ` data-workflow-file="${escapeHtml(file.id)}"` : fileLinkTarget(href) ? ` data-workflow-path="${escapeHtml(href)}"` : ''}>${renderer.parser.parseInline(token.tokens)}</a>`;
   };
-  const fragment = DOMPurify.sanitize(restore(marked.parse(source, { async: false, breaks: true, renderer })), {
-    ALLOWED_TAGS: ['p', 'br', 'strong', 'em', 'del', 'code', 'pre', 'ul', 'ol', 'li', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'hr', 'a', 'img', 'details', 'summary', 'input'],
-    ALLOWED_ATTR: ['href', 'title', 'src', 'alt', 'loading', 'class', 'open', 'data-workflow-file', 'data-workflow-path', 'data-workflow-image', 'type', 'checked', 'disabled'],
+  const math = /\\[([]|\$|(?:```|~~~)[ \t]*math/.test(source) ? markdownMath(renderer, prefix, restore) : undefined;
+  const fragment = DOMPurify.sanitize(restore((math?.parser ?? marked).parse(source, { async: false, breaks: true, renderer })), {
+    ALLOWED_TAGS: ['p', 'br', 'wbr', 'strong', 'em', 'del', 'b', 'i', 's', 'u', 'ins', 'mark', 'kbd', 'sub', 'sup', 'code', 'pre',
+      'ul', 'ol', 'li', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'caption', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
+      'hr', 'a', 'img', 'details', 'summary', 'input'],
+    ALLOWED_ATTR: ['href', 'title', 'src', 'alt', 'loading', 'class', 'open', 'start', 'align', 'data-workflow-file', 'data-workflow-path', 'data-workflow-image', 'type', 'checked', 'disabled'],
     RETURN_DOM_FRAGMENT: true,
   });
   for (const input of Array.from(fragment.querySelectorAll('input'))) { input.type = 'checkbox'; input.disabled = true; }
+  for (const element of fragment.querySelectorAll('[align]')) {
+    if (!element.matches('th, td') || !/^(left|center|right)$/i.test(element.getAttribute('align')!)) element.removeAttribute('align');
+  }
+  if (text.includes('[!')) formatAlerts(fragment);
+  math?.render(fragment);
   const container = document.createElement('div'); container.append(fragment); return container.innerHTML;
 }
 

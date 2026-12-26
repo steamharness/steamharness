@@ -64,7 +64,7 @@ exports.run = async () => {
     if(process.argv.includes('--inspect')&&!process.argv.includes('--host-stdio'))console.log(JSON.stringify({projects:[project],errors:[]}));
     else{const input=createInterface({input:process.stdin});let server;input.on('line',line=>{
       const message=JSON.parse(line);if(message.type==='configure'){
-        const loaded=message.assistantProjectDir?{...project,id:JSON.parse(readFileSync(path.join(message.assistantProjectDir,'package.json'),'utf8')).id,name:'Project Assistant',folderPath:message.assistantProjectDir,tools:[{name:'skill'}]}:project;
+        const loaded=message.assistantProjectDir?{...project,id:JSON.parse(readFileSync(path.join(message.assistantProjectDir,'package.json'),'utf8')).id,name:'steamharness assistant',folderPath:message.assistantProjectDir,tools:[{name:'skill'}]}:project;
         if(process.argv.includes('--inspect')){console.log(JSON.stringify({assistantProtocolVersion:1,projects:[loaded],errors:[]}));input.close();process.stdin.pause();return;}
         if(existsSync(path.join(process.cwd(),'startup.fail'))){console.error('Fixture startup failed.');process.exit(1);}
         server=createServer((request,response)=>response.end('<html><body>Project CLI</body></html>'));server.listen(0,'127.0.0.1',()=>{

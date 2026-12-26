@@ -1,3 +1,22 @@
+.markdown-context-menu {
+  position: fixed; inset: auto; margin: 0; padding: 4px; min-width: min(182px, 100vw - 8px);
+  max-width: calc(100vw - 8px); max-height: calc(100dvh - 8px); overflow: auto;
+  color: var(--vscode-menu-foreground, var(--vscode-editor-foreground));
+  background: var(--vscode-menu-background, var(--surface)); border: 1px solid var(--vscode-menu-border, var(--border));
+  border-radius: 6px; box-shadow: 0 2px 10px var(--vscode-widget-shadow, #0003);
+  scrollbar-width: thin; overscroll-behavior: contain;
+}
+.markdown-context-menu button {
+  display: block; width: 100%; border: 0; border-radius: 3px; text-align: start; padding: 4px 18px;
+  background: transparent; color: inherit; font: 13px/1.4 var(--vscode-font-family, sans-serif);
+  overflow-wrap: anywhere; cursor: default;
+}
+.markdown-context-menu button:is(:hover, :focus-visible) {
+  color: var(--vscode-menu-selectionForeground, var(--vscode-list-activeSelectionForeground));
+  background: var(--vscode-menu-selectionBackground, var(--vscode-focusBorder)); outline: none;
+}
+.markdown-context-menu [role=separator] { margin: 4px 0; border-top: 1px solid var(--vscode-menu-separatorBackground, var(--border)); }
+
 /* Popovers live in different top layers, but share the same panel and row geometry. */
 .session-menu, .history-popover, .quick-panel, .parameter-popover[data-kind=auxiliary], .mention-menu, .slash-menu {
   --menu-inset: 5px;

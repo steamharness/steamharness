@@ -2,8 +2,8 @@ import * as vscode from 'vscode';
 import { t } from './localization';
 import { localizationHtml } from './localization-host';
 import { webviewContextMenu } from './webview-context-menu';
-import { DOCUMENT_PREVIEW_LIMIT, LATEX_PREVIEW_LIMIT, DOCUMENT_PREVIEW_VIEW,
-  documentPreviewKind, documentPreviewView, type PreviewMessage } from './document-preview-types';
+import { DOCUMENT_PREVIEW_VIEW, HTML_PREVIEW_VIEW,
+  documentPreviewKind, documentPreviewLimit, documentPreviewView, htmlPreviewKind, type PreviewMessage } from './document-preview-types';
 
 class PreviewDocument implements vscode.CustomDocument {
   private readonly changed = new vscode.EventEmitter<void>();
@@ -70,8 +70,11 @@ export class DocumentPreviewProvider implements vscode.CustomReadonlyEditorProvi
     panel.webview.options = { enableScripts: true, localResourceRoots: [previewAssets, codiconAssets] };
     const nonce = globalThis.crypto.randomUUID().replace(/-/g, '');
     const asset = (name: string): string => panel.webview.asWebviewUri(vscode.Uri.joinPath(root, name)).toString();
+    const csp = document.kind === 'html'
+      ? `default-src 'none'; img-src ${panel.webview.cspSource} data: blob: https: http:; media-src data: blob: https: http:; style-src ${panel.webview.cspSource} 'unsafe-inline' https: http:; font-src ${panel.webview.cspSource} data: blob: https: http:; script-src ${panel.webview.cspSource} 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: data:; worker-src ${panel.webview.cspSource} blob:; connect-src ${panel.webview.cspSource} data: blob:; frame-src 'self' blob: data:;`
+      : `default-src 'none'; img-src ${panel.webview.cspSource} data: blob:; style-src ${panel.webview.cspSource} 'unsafe-inline'; font-src ${panel.webview.cspSource} data:; script-src 'nonce-${nonce}' ${panel.webview.cspSource} 'wasm-unsafe-eval'; worker-src ${panel.webview.cspSource} blob:; connect-src ${panel.webview.cspSource} data: blob:; frame-src 'self' blob:;`;
     panel.webview.html = `<!DOCTYPE html><html lang="${vscode.env.language}"><head>${this.editor.menu?.(this.context, panel) ?? ''}<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-      <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${panel.webview.cspSource} data: blob:; style-src ${panel.webview.cspSource} 'unsafe-inline'; font-src ${panel.webview.cspSource} data:; script-src 'nonce-${nonce}' ${panel.webview.cspSource} 'wasm-unsafe-eval'; worker-src ${panel.webview.cspSource} blob:; connect-src ${panel.webview.cspSource} data: blob:; frame-src 'self' blob:;">
+      <meta http-equiv="Content-Security-Policy" content="${csp}">
       <link rel="stylesheet" href="${asset('codicons/codicon.css')}"><link rel="stylesheet" href="${asset('document-preview/main.css')}">
       </head><body><div id="preview-app"></div>${localizationHtml(nonce)}<script type="module" nonce="${nonce}" src="${asset('document-preview/main.js')}"></script></body></html>`;
 
@@ -88,13 +91,14 @@ export class DocumentPreviewProvider implements vscode.CustomReadonlyEditorProvi
       loadingRevision = revision;
       void send({ type: 'loading', generation: current });
       try {
-        const limit = document.kind === 'latex' ? LATEX_PREVIEW_LIMIT : DOCUMENT_PREVIEW_LIMIT;
+        const limit = documentPreviewLimit(document.kind);
+        const limitLabel = document.kind === 'latex' ? '200 KB' : document.kind === 'html' ? '10 MB' : '50 MB';
         const stat = await vscode.workspace.fs.stat(document.uri);
         if (stat.type & vscode.FileType.Directory) { throw new Error(t('This resource is not a file.')); }
-        if (stat.size > limit) { throw new Error(t('Preview is limited to {0}.', document.kind === 'latex' ? '200 KB' : '50 MB')); }
+        if (stat.size > limit) { throw new Error(t('Preview is limited to {0}.', limitLabel)); }
         const bytes = await vscode.workspace.fs.readFile(document.uri);
         if (!bytes.length) { throw new Error(t('The file is empty.')); }
-        if (bytes.length > limit) { throw new Error(t('Preview is limited to {0}.', document.kind === 'latex' ? '200 KB' : '50 MB')); }
+        if (bytes.length > limit) { throw new Error(t('Preview is limited to {0}.', limitLabel)); }
         if (disposed || current !== generation || revision !== document.revision) { return; }
         const name = document.uri.path.split('/').pop() ?? '';
         const sent = await send({ type: 'document', generation: current, kind: document.kind, name, bytes: new Uint8Array(bytes) });
@@ -130,6 +134,9 @@ export class DocumentPreviewProvider implements vscode.CustomReadonlyEditorProvi
           await refresh();
         }
         else if (message.type === 'refresh') { await refresh(); }
+        else if (message.type === 'open-source' && document.kind === 'html') {
+          await vscode.commands.executeCommand('vscode.openWith', document.uri, 'default', panel.viewColumn);
+        }
         else if (message.type === 'copy' && typeof message.text === 'string' && message.text.length <= 1024 * 1024) {
           try { await vscode.env.clipboard.writeText(message.text); }
           catch { await send({ type: 'error', generation, error: t('Unable to copy preview text.') }); }
@@ -149,15 +156,24 @@ export class DocumentPreviewProvider implements vscode.CustomReadonlyEditorProvi
 
 export function activateDocumentPreviews(context: vscode.ExtensionContext): void {
   const provider = new DocumentPreviewProvider(context);
+  const htmlProvider = new DocumentPreviewProvider(context, { kind: htmlPreviewKind, menu: webviewContextMenu });
   const options = { webviewOptions: { retainContextWhenHidden: true }, supportsMultipleEditorsPerDocument: true };
-  context.subscriptions.push(provider,
+  context.subscriptions.push(provider, htmlProvider,
     vscode.window.registerCustomEditorProvider(DOCUMENT_PREVIEW_VIEW, provider, options),
-    vscode.commands.registerCommand('studio.refreshDocumentPreview', () => provider.refreshActive()),
+    vscode.window.registerCustomEditorProvider(HTML_PREVIEW_VIEW, htmlProvider, options),
+    vscode.commands.registerCommand('studio.refreshDocumentPreview', async () => {
+      await Promise.all([provider.refreshActive(), htmlProvider.refreshActive()]);
+    }),
     vscode.commands.registerCommand('studio.openDocumentPreview', async (resource?: vscode.Uri) => {
       const uri = resource ?? vscode.window.activeTextEditor?.document.uri
         ?? (vscode.window.tabGroups.activeTabGroup.activeTab?.input as { uri?: vscode.Uri } | undefined)?.uri;
       const view = uri && documentPreviewView(uri.path, vscode.extensions);
       if (!uri || !view) { await vscode.window.showInformationMessage(t('This file format cannot be previewed.')); return; }
       await vscode.commands.executeCommand('vscode.openWith', uri, view);
+    }),
+    vscode.commands.registerCommand('studio.openHtmlSource', async (resource?: vscode.Uri) => {
+      const uri = resource ?? (vscode.window.tabGroups.activeTabGroup.activeTab?.input as { uri?: vscode.Uri } | undefined)?.uri;
+      if (!uri || !htmlPreviewKind(uri.path)) { return; }
+      await vscode.commands.executeCommand('vscode.openWith', uri, 'default');
     }));
 }

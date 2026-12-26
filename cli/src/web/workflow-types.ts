@@ -1,6 +1,7 @@
 import { t } from './localization';
-import { projectParamValue, projectParamEffectiveValue, validateProjectValues as validateForm } from '@steamharness/kanban-project';
+import { isEffortSelector, projectParamValue, projectParamEffectiveValue, validateProjectValues as validateForm } from '@steamharness/kanban-project';
 export { projectFormValue, projectParamArgs, projectParamEffectiveValue, projectParamValue } from '@steamharness/kanban-project';
+import { offersPersistentReasoning } from '@steamharness/project-configuration';
 import type { KanbanArtifactConfig, KanbanBridgeCall } from '@steamharness/kanban-project';
 import type { ProjectDependencies } from '@steamharness/project-manifest';
 import type { ProjectInfoContract } from '@steamharness/project-info';
@@ -27,6 +28,7 @@ export interface Field {
   userSettingValue?: string;
   /** Public display metadata only. Model credentials never enter parameter fields. */
   userModelSources?: Record<string, 'system' | 'third-party'>;
+  userPersistentModels?: string[];
   multiple?: boolean;
   resolveOnInput?: boolean;
   options?: { value: string; label?: string; description?: string; command?: string }[];
@@ -129,11 +131,19 @@ export interface Project extends Parameters, ProjectDependencies {
         params: ParamValues;
       }[];
     };
+    folderSelection?: { enabled: true; options?: ConversationWorkspaceOption[]; lastWorkdir?: string | null };
     attachments?: { images?: boolean; videos?: boolean; files?: boolean };
     inputQueue?: { enabled?: boolean };
     recovery?: { enabled: true; startup?: "automatic" | "manual" };
     durable?: { enabled: true };
   };
+}
+
+export interface ConversationWorkspaceOption {
+  id: string;
+  name: string;
+  path: string;
+  managed?: true;
 }
 
 export interface ConversationCommandDefinition {
@@ -245,6 +255,8 @@ export interface Run {
   botCredentialUseOperations?: readonly import('steamharness').BotCredentialUseOperation[];
   botCredentialScopedOperations?: readonly import('steamharness').BotCredentialUseOperation[];
   folderBotProfile?: import('steamharness').FolderBotProfile;
+  /** Host-resolved execution directory for a folder-selection session. */
+  workdir?: string;
 }
 
 export interface Runtime {
@@ -304,6 +316,8 @@ export interface ConversationMessage {
   pendingInput?: InputRequest;
   resolvedInputs?: ResolvedInput[];
   submittingInput?: ResolvedInput;
+  /** Keep the submitted decision recoverable until the durable continuation is admitted. */
+  planHandoffId?: string;
   tokenUsage?: Report['tokenUsage'];
   report?: Report;
   /** Private local diagnostics. Strip from browser state and exports. */
@@ -317,7 +331,7 @@ export interface ConversationMessage {
 }
 
 interface BotOrigin { caller: import('steamharness').EntryCallSource; chain: string[] }
-export interface ConversationQueuedInput { botOrigin?: BotOrigin; entrySubmission?: { params: ParamValues; fileKeys?: string[] }; configurationSelection?: Run['configurationSelection']; configurationPending?: boolean; hostQueued?: boolean; allowBotArtifactPublish?: true; allowBotCredentialInput?: true; id: string; requestId?: string; text: string; params: ParamValues; states?: Record<string, ParamState>; entrypointId?: string; attachments: Attachment[]; references?: PathReference[]; createdAt: number }
+export interface ConversationQueuedInput { botOrigin?: BotOrigin; entrySubmission?: { params: ParamValues; fileKeys?: string[] }; configurationSelection?: Run['configurationSelection']; configurationPending?: boolean; hostQueued?: boolean; allowBotArtifactPublish?: true; allowBotCredentialInput?: true; id: string; requestId?: string; text: string; params: ParamValues; states?: Record<string, ParamState>; entrypointId?: string; attachments: Attachment[]; references?: PathReference[]; workdir?: string; createdAt: number }
 
 export interface ConversationSession {
   dependencyBinding?: string;
@@ -325,6 +339,8 @@ export interface ConversationSession {
   origin?: 'host';
   engine?: NonNullable<Project['conversation']>['engine'];
   agentParameters?: { botOrigin?: BotOrigin; userSettings?: import('steamharness').UserSettings; folderBotProfile?: Run['folderBotProfile']; allowBotArtifactPublish?: true; allowBotCredentialInput?: true; configurationRevision?: number; configurationSelection?: Run['configurationSelection']; args: string[]; entrypointId?: string; policies: unknown };
+  /** Fixed after the first message when folder selection is enabled. */
+  workdir?: string;
   agent?: AgentSessionSnapshot;
   agentOwnerId?: string;
   agentConversationId?: number;
@@ -388,9 +404,14 @@ export function compactionAccepted(session: ConversationSession, input: Conversa
     && receipt.status === 'accepted' && receipt.taskId !== undefined && receipt.submissionId === undefined);
 }
 
+export function planHandoffActive(session: ConversationSession): boolean {
+  return !!session.activeRunId && session.messages.some(message => message.runId === session.activeRunId && message.planHandoffId);
+}
+
 export function sessionRunning(session: ConversationSession): boolean {
   if (session.agentInterrupted || session.recoveryPaused) return false;
   if (!session.agent) return !!session.activeRunId;
+  if (planHandoffActive(session)) return true;
   const id = session.agentConversationId ?? session.agent.conversationId;
   const context = session.agent.contexts.find(context => context.conversationId === id);
   if (context?.foreground ?? (id === session.agent.conversationId ? session.agent.foreground
@@ -416,20 +437,31 @@ export function projectParameters(project: Project, entrypointId?: string): Para
   return project.entrypoints.find((entry) => entry.id === entrypointId) ?? project;
 }
 
+// Older Bot descriptors include empty and "off" choices. Keep the web picker,
+// restored drafts and submitted arguments on the same reasoning level.
+export function projectParamOptions(field: Field, state?: ParamState) {
+  const options = state?.resolvedOptions ?? field.options ?? [];
+  return isEffortSelector(field) ? options.filter(option => option.value !== '' && option.value !== 'off') : options;
+}
+
 export function projectWithUserSettings(project: Project, settings: import('steamharness').UserSettings): Project {
   const models = (settings.agent.models ?? []).filter(model => project.agentModelPolicy?.allowThirdParty !== false || model.source === 'system');
   const sources = Object.fromEntries(models.map(model => [model.id, model.source]));
+  const persistentModels = models.filter(model =>
+    offersPersistentReasoning(model, settings.agent.modelAttributes?.[model.id])).map(model => model.id);
   // The composer can open during a run, when background parameter resolution is paused.
   const modelOptions = models.map(model => ({ value: model.id, label: model.name, description: model.model }));
   const fields = (parameters: Parameters) => parameters.fields.map(field => {
     if (!field.userSetting) return field;
     if (field.userSetting.key === 'agent.model' && settings.agent.models === undefined) {
       // Standalone CLI Web has no settings editor. The resolver supplies project models.
-      const { userSetting: _binding, userSettingValue: _value, userModelSources: _sources, ...fallback } = field;
+      const { userSetting: _binding, userSettingValue: _value, userModelSources: _sources, userPersistentModels: _persistent, ...fallback } = field;
       return fallback;
     }
     return field.userSetting.key === 'agent.model'
-      ? { ...field, options: modelOptions, userModelSources: sources, userSettingValue: models[0]?.id ?? '' }
+      ? { ...field, options: modelOptions, userModelSources: sources, userSettingValue: models[0]?.id ?? '',
+        ...(parameters.fields.some(f => isEffortSelector(f) && f.options?.some(o => o.value === 'persistent'))
+          && { userPersistentModels: persistentModels }) }
       : { ...field, userSettingValue: settings.agent.permissionPolicy };
   });
   return { ...project, fields: fields(project), entrypoints: project.entrypoints.map(entry => ({ ...entry, fields: fields(entry) })) };
@@ -451,7 +483,19 @@ export function applyOutputChunk(items: OutputItem[], value: unknown): void {
         Object.assign(item, patch);
         if (metadata !== undefined) { item.metadata = { ...item.metadata, ...metadata }; }
       }
-      if (typeof chunk.delta === 'string') { item.content = `${typeof item.content === 'string' ? item.content : ''}${chunk.delta}`; }
+      if (typeof chunk.delta === 'string') {
+        const combined = `${typeof item.content === 'string' ? item.content : ''}${chunk.delta}`;
+        const maxLength = item.metadata?.maxContentLength;
+        if (typeof maxLength === 'number' && Number.isSafeInteger(maxLength) && maxLength > 0 && combined.length > maxLength) {
+          const start = combined.length - maxLength;
+          const newline = combined.indexOf('\n', start);
+          item.content = newline >= start && newline - start <= Math.min(2048, Math.floor(maxLength / 4))
+            ? combined.slice(newline + 1)
+            : combined.slice(start);
+        } else {
+          item.content = combined;
+        }
+      }
       else if (Array.isArray(item.content) && Array.isArray(chunk.delta)) { item.content = [...item.content, ...chunk.delta]; }
       else if (item.content !== null && typeof item.content === 'object' && chunk.delta !== null && typeof chunk.delta === 'object') {
         item.content = { ...item.content, ...chunk.delta };
@@ -494,6 +538,14 @@ export function mergeProjectParamStates(states: Record<string, ParamState>, patc
     next[name] = { ...states[name], ...patch, options };
   }
   return next;
+}
+
+/** Older pending plans carried an approval default. Never use it as consent. */
+export function requirePlanDecision(request: InputRequest, values: Record<string, unknown>): void {
+  if (request.metadata?.type !== 'agent-plan-approval' || !request.params.some(field => field.name === 'decision')) return;
+  if (!Object.hasOwn(values, 'decision') || (values.decision !== 'approve' && values.decision !== 'decline')) {
+    throw new Error(t('Choose whether to execute or revise the plan.'));
+  }
 }
 
 export function resolvedProjectValues(fields: Field[], values: ParamValues): Record<string, unknown> {

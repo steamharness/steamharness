@@ -81,7 +81,7 @@ Studio 默认内置 [SQLite3 Editor](https://github.com/yy0931/sqlite3-editor)�
 
 开始页可新建 Workflow / Conversation / Kanban 项目，或创建 Hello 工作流、轮次对话、基础看板、参数化看板四个无需登录和模型的本地示例。选择名称、父目录及新窗口或当前窗口后生成独立 UUID，使用固定 Core/CLI 版本，先打开目标 Studio 项目窗口，再由该窗口自动安装依赖，优先 pnpm、缺失时使用 npm。进度、取消、日志和重试均在项目窗口中处理，失败和取消保留源码；取消窗口选择不会生成项目。
 
-当前项目提供运行和源码入口；最近项目、系统状态、小助手、账户、设置和内置 Analysis 入口集中展示。可见时每 5 秒读取真实运行概况，读取失败保留旧数据并提示异常。中英文、主题和窄分栏沿用 Studio 设置。
+当前项目提供运行和源码入口；最近项目、系统状态、steamharness 助手、账户、设置和内置 Analysis 入口集中展示。可见时每 5 秒读取真实运行概况，读取失败保留旧数据并提示异常。中英文、主题和窄分栏沿用 Studio 设置。
 
 活动栏中的 Studio 提供当前工作区、最近项目和工具视图。支持打开文件夹及 `.code-workspace`、保存最近项目、创建文件、打开终端、运行任务，以及访问源代码管理、扩展和设置。最近项目、文件夹/工作区、聚合入口及下载后的打开操作均先选择新窗口或当前窗口，取消选择保留当前工作区。失效项目可以从最近记录中移除。
 
@@ -93,17 +93,17 @@ Studio 默认内置 [SQLite3 Editor](https://github.com/yy0931/sqlite3-editor)�
 
 登录后可按账号权限上传项目、管理远程项目或发布到 Store。仅需本地分发包时，在项目终端运行 `steamharness workspace pack`。在 **设置 → 权限 → 项目授权** 查看或撤销项目使用账号、模型和后台运行的权限。
 
-打开 `examples/bot` 可以试用不需要模型凭据的本地对话演示。聚合仓库中的小助手位于 `build-in/build-in-developer-assistant`；需要模型时，可在本地模型设置中配置自己的模型和凭据。
+打开 `examples/bot` 可以试用不需要模型凭据的本地对话演示。聚合仓库中的 steamharness 助手位于 `build-in/build-in-developer-assistant`；需要模型时，可在本地模型设置中配置自己的模型和凭据。
 
-标题栏左侧可切换 **IDE / Steam** 模式，并为 macOS 原生窗口按钮预留随缩放调整的空间。Steam 模式隐藏活动栏、文件侧栏和底部面板，左侧显示项目运行页面，右侧通过“打开工具”使用编辑器、小助手和运行追踪。返回 IDE 会恢复原有布局和编辑器，运行页面及未保存文件会保留。过渡动画遵循系统的“减少动态效果”设置。
+标题栏左侧可切换 **IDE / Steam** 模式，并为 macOS 原生窗口按钮预留随缩放调整的空间。Steam 模式隐藏活动栏、文件侧栏和底部面板，左侧显示项目运行页面，右侧通过“打开工具”使用编辑器、steamharness 助手和运行追踪。返回 IDE 会恢复原有布局和编辑器，运行页面及未保存文件会保留。过渡动画遵循系统的“减少动态效果”设置。
 
 单独打开受信任的普通文件夹时，首次进入 IDE。切到 Steam 后，主区以列表或图标显示当前目录，双击文件在右侧打开。子目录中的项目不会自动运行。重新打开同一文件夹会恢复上次的模式和浏览位置。
 
 Steam 工具区首次打开占窗口宽度的三分之一；拖动分隔线后的宽度按工作区保存，隐藏重开、模式往返及重载窗口都会恢复。窗口缩窄时临时限制宽度，保留用户选择的大小。
 
-小助手聚合项目注册默认的 `main` Conversation 和内置的 `studio-control` Workflow 两个入口，共用 projectId、依赖和分发。Studio Control 源码位于 `build-in/build-in-developer-assistant/studio-control`；小助手通过自身的 `mcp --entry studio-control` 按需读取工作区和诊断、查询聚合入口、打开文件并定位行列、切换已安装主题、打开终端及常用视图。`get_entries` 返回 projectId、defaultEntry 与入口清单。控制工具跟随本轮 Permission，并沿用工具审批与 Build/Plan 规则；终端工具不执行命令。认证回环连接在最后一个运行标签关闭、移除工作区或撤销信任后失效。纯浏览器扩展不提供本地控制服务，需使用 Node 扩展宿主。
+steamharness 助手聚合项目注册默认的 `main` Conversation 和内置的 `studio-control` Workflow 两个入口，共用 projectId、依赖和分发。Studio Control 源码位于 `build-in/build-in-developer-assistant/studio-control`；steamharness 助手通过自身的 `mcp --entry studio-control` 按需读取工作区和诊断、查询聚合入口、打开文件并定位行列、切换已安装主题、打开终端及常用视图。`get_entries` 返回 projectId、defaultEntry 与入口清单。控制工具跟随本轮 Permission，并沿用工具审批与 Build/Plan 规则；终端工具不执行命令。认证回环连接在最后一个运行标签关闭、移除工作区或撤销信任后失效。纯浏览器扩展不提供本地控制服务，需使用 Node 扩展宿主。
 
-在 Studio 中打开 `build-in/build-in-developer-assistant` 项目根目录，也可以选择并直接运行 `studio-control` 入口，无需启动对话或配置模型。默认目录为聚合项目根目录，文件访问限定在登记的工作区。控制入口随小助手统一安装，不再单独打开或安装 `studio-control/` 子目录。
+在 Studio 中打开 `build-in/build-in-developer-assistant` 项目根目录，也可以选择并直接运行 `studio-control` 入口，无需启动对话或配置模型。默认目录为聚合项目根目录，文件访问限定在登记的工作区。控制入口随 steamharness 助手统一安装，不再单独打开或安装 `studio-control/` 子目录。
 
 执行 **Workflow: 打开 Studio 分析** 或点击 Workflow 项目列表标题栏的图表入口，可打开 `build-in/build-in-analysis` 源码提供的内置 Kanban。它汇总当前工作区和已导入本地项目的真实运行历史与活动状态，展示图表、项目表、运行明细、筛选及 CSV 导出，不读取服务器数据。聚合仓库中的 `build-in/build-in-analysis` 也可以作为普通 Kanban 项目运行；修改页面源码后先执行 `pnpm build`。
 
@@ -113,7 +113,7 @@ Studio 活动栏中的 **Workflow 项目** 列出当前文件夹及常见项目�
 
 底部保留终端与执行轨迹。
 
-Steam 工具区的子标签加号创建独立内容：小助手进入新对话，保留原标签的运行与草稿；各助手标签恢复自己选中的对话。资源、项目信息、版本和轨迹从默认浏览状态打开，编辑器、终端和浏览器分别创建新文件、新会话和新页面。
+Steam 工具区的子标签加号创建独立内容：steamharness 助手进入新对话，保留原标签的运行与草稿；各助手标签恢复自己选中的对话。资源、项目信息、版本和轨迹从默认浏览状态打开，编辑器、终端和浏览器分别创建新文件、新会话和新页面。
 
 上层工具分类保留宽标签，右键提供关闭、关闭其他和全部关闭。下层使用 VS Code 原生编辑器标签栏：文件支持预览、固定、拆分及原生文件菜单，各工具的实例在自己的编辑器组内管理；关闭分类会尊重未保存确认。标签内容与选中状态在模式往返和重载后恢复，关闭终端分类保留会话，关闭单个终端标签则结束该会话。
 
@@ -190,7 +190,7 @@ Electron 下载地址固定在 `config/downloads.json`，默认使用 `https://n
 
 二进制缓存默认位于 `.studio/cache/electron/<版本>/`，CI 使用 runner 的持久缓存；可通过 `STUDIO_ELECTRON_CACHE_DIR` 指定缓存目录。设置 `electronMirror` 为空字符串可以使用官方源，也可以通过 `ELECTRON_MIRROR`（空字符串表示官方源）和 `ELECTRON_CUSTOM_DIR` 环境变量覆盖。无需为普通开发单独设置下载环境变量；直接调用上游目录的 `npm run electron` 会绕过 Studio 的下载策略，请使用 Studio 根目录入口。
 
-完整 CI 的小助手测试依赖使用同一文件中的 `ciNpmMirror`，可通过 `STUDIO_TEST_REGISTRY` 覆盖。安装使用持久 pnpm store，安装及网络并发均为 1，并限制 Node 堆内存；镜像安装失败时回退官方 npm 源。`@steamharness` 新发布版本始终从官方源获取，避免镜像同步延迟影响验证。
+完整 CI 的 steamharness 助手测试依赖使用同一文件中的 `ciNpmMirror`，可通过 `STUDIO_TEST_REGISTRY` 覆盖。安装使用持久 pnpm store，安装及网络并发均为 1，并限制 Node 堆内存；镜像安装失败时回退官方 npm 源。`@steamharness` 新发布版本始终从官方源获取，避免镜像同步延迟影响验证。
 
 升级时必须同步更新子模块提交、`.nvmrc` 与 CI Node 版本，并按需更新 `config/upstream.json` 的 `ref`，逐个检查补丁及两端运行结果。不要在有本地改动的上游目录直接强制切换版本。
 

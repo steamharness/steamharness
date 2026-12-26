@@ -59,8 +59,8 @@ export function registerListingReminders({ account, context, vscode }: Pick<Inte
       const first = pending[0];
       const name = `${first.title.replace(/[\r\n\[\]]/g, ' ').slice(0, 120)} v${first.version}`;
       const message = pending.length === 1
-        ? zh ? `小助手：${name} 的资料和代码均已通过审核，请到控制台点击「确认上架」。` : `Assistant: Both reviews passed for ${name}. Select Confirm listing in the Console.`
-        : zh ? `小助手：${pending.length} 个项目的资料和代码均已通过审核，请到控制台确认上架。` : `Assistant: ${pending.length} projects passed both reviews. Confirm their listings in the Console.`;
+        ? zh ? `steamharness 助手：${name} 的资料和代码均已通过审核，请到控制台点击「确认上架」。` : `steamharness assistant: Both reviews passed for ${name}. Select Confirm listing in the Console.`
+        : zh ? `steamharness 助手：${pending.length} 个项目的资料和代码均已通过审核，请到控制台确认上架。` : `steamharness assistant: ${pending.length} projects passed both reviews. Confirm their listings in the Console.`;
       const url = storeConsoleUrl(request.origin, pending.length === 1 ? first.entryId : undefined);
       void Promise.resolve(vscode.window.showInformationMessage(message, open)).then(async action => {
         if (action === open && current()) await vscode.env.openExternal(vscode.Uri.parse(url));

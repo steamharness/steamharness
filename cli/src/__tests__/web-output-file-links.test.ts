@@ -89,10 +89,48 @@ it.each([
 
 it.each([
   'configuration.json', 'README.md', 'settings.ini', 'project.config', 'main.test.ts', 'src/main.ts:12:3',
+  'dbCmd.in', 'uni-app.framework', 'console.log', 'Array.prototype.map', 'user.name', 'module.exports',
   './example.com', '/tmp/raw.communitydragon.org', 'file:///tmp/example.com', 'C:\\Work\\main.ts',
   '\\\\server\\share\\file.txt', '#heading', 'javascript:alert(1)', 'data:text/html,hello', 'command:workbench.action.closeWindow',
   'javascript%3Aalert(1)', 'https://example.com/a\nfile', 'https://', 'https://example.com:invalid',
 ])('does not turn %s into a website', value => { expect(webLinkTarget(value)).toBeUndefined(); });
+
+it.each([true, false])('keeps dotted identifiers inert in inline code (with editor: %s)', async editor => {
+  const root = document.createElement('div'), browser = vi.fn(), path = vi.fn(), file = vi.fn();
+  const check = vi.fn(checkPaths);
+  document.body.append(root);
+  root.innerHTML = markdownHtml([
+    '子模块 `uni-app.framework`，查询条件 **`dbCmd.in`**。',
+    '- `user.id` and `db.command.in`',
+    '- `Array.prototype.map` and `Object.keys`',
+    '', '| API | Field |', '| --- | --- |', '| `console.warn` | `item.module_path` |',
+  ].join('\n'));
+  const original = root.textContent;
+  bindOutputFileLinks(root, { file, browser, ...(editor ? { path, checkPaths: check } : {}) });
+  await Promise.resolve();
+  expect(root.querySelectorAll('code')).toHaveLength(8);
+  expect(root.querySelector('a')).toBeNull();
+  for (const code of root.querySelectorAll('code')) {
+    code.click();
+    code.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
+  }
+  expect(root.textContent).toBe(original);
+  expect(check).not.toHaveBeenCalled();
+  expect(browser).not.toHaveBeenCalled();
+  expect(path).not.toHaveBeenCalled();
+  expect(file).not.toHaveBeenCalled();
+});
+
+it('distinguishes web and file references from code in the same reply', async () => {
+  const root = document.createElement('div'), browser = vi.fn(), path = vi.fn();
+  document.body.append(root);
+  root.innerHTML = markdownHtml('`dbCmd.in` `uni-app.framework` `modules.json` `issue.js:11` `example.com` `https://example.in` [docs](example.in) [`dbCmd.in`](https://example.org/api)');
+  bindOutputFileLinks(root, { file() {}, browser, path, checkPaths });
+  await Promise.resolve();
+  for (const link of root.querySelectorAll<HTMLAnchorElement>('a[href]')) link.click();
+  expect(path.mock.calls).toEqual([[{ path: 'modules.json' }], [{ path: 'issue.js', line: 11 }]]);
+  expect(browser.mock.calls).toEqual([['https://example.com/'], ['https://example.in/'], ['https://example.in/'], ['https://example.org/api']]);
+});
 
 it('opens inline and Markdown websites through the browser callback while retaining files, copying and code blocks', async () => {
   const root = document.createElement('div'), file = vi.fn(), path = vi.fn(), browser = vi.fn(); document.body.append(root);

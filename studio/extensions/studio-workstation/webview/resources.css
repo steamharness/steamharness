@@ -1,4 +1,5 @@
 @import './scrollbars.css';
+@import './text-inputs.css';
 
 :root { color-scheme: light dark; --background: var(--vscode-panel-background, var(--vscode-editor-background, #fff)); --border: var(--vscode-panel-border, #dedede); --muted: var(--vscode-descriptionForeground, #6b6b6b); --control-radius: var(--vscode-cornerRadius-small, 4px); --control-border: var(--vscode-input-border, var(--vscode-dropdown-border, var(--vscode-widget-border, transparent))); }
 * { box-sizing: border-box; }
@@ -10,7 +11,7 @@ button, input, select, textarea { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .45; }
 button, input, select, textarea { border-radius: var(--control-radius); }
-button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline: 1px solid var(--vscode-focusBorder, #007acc); outline-offset: -1px; }
+button:focus-visible, input[type=checkbox]:focus-visible, input[type=radio]:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 1px solid var(--vscode-focusBorder, #007acc); outline-offset: -1px; }
 [hidden] { display: none !important; }
 #resources-app { height: 100%; display: flex; flex-direction: column; min-width: 0; }
 .resource-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); flex: none; }
@@ -27,7 +28,7 @@ select { text-overflow: ellipsis; }
 .resource-search { display: flex; align-items: center; gap: 6px; flex: 1 1 200px; min-width: 140px; max-width: 400px; height: 28px; padding: 0 8px; background: var(--vscode-input-background, #fff); border: 1px solid var(--control-border); border-radius: var(--control-radius); color: var(--muted); }
 .resource-search > .codicon { flex: none; }
 .resource-search input { width: 100%; min-width: 0; height: 26px; padding: 0; border: 0; border-radius: 0; background: transparent; outline: none; }
-.resource-search:focus-within { border-color: var(--vscode-focusBorder, #007acc); outline: 1px solid var(--vscode-focusBorder, #007acc); outline-offset: -1px; }
+.resource-search:focus-within > .codicon { color: var(--vscode-foreground); }
 .toolbar-spacer { flex: 1; }
 .resource-toolbar-actions { display: flex; align-items: center; gap: 4px; flex: none; margin-left: auto; }
 .icon-button { display: inline-flex; width: 28px; height: 28px; padding: 0; flex: none; align-items: center; justify-content: center; color: inherit; background: transparent; border: 1px solid transparent; }

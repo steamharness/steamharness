@@ -86,7 +86,7 @@ export class ConversationSubmissions {
     if (!entries.length && !session.messages.some(message => this.localMessages.has(message))
       && !session.queuedInputs?.some(input => this.localInputs.has(input))) return session;
     const messages = session.messages.filter(message => !this.localMessages.has(message));
-    let queuedInputs = (session.queuedInputs ?? []).filter(input => !this.localInputs.has(input));
+    const queuedInputs = (session.queuedInputs ?? []).filter(input => !this.localInputs.has(input));
     for (const entry of entries) {
       const id = entry.receiptId ?? entry.input.id;
       const confirmed = messages.some(message => message.id === id || conversationMessageRequestId(message) === id || message.input?.requestId === id)
@@ -95,8 +95,12 @@ export class ConversationSubmissions {
         this.entries.delete(entry.input.id); this.previews.delete(entry.input.id); continue;
       }
       if (entry.queued && entry.phase !== 'failed') {
-        queuedInputs = queuedInputs.filter(input => input.id !== entry.replacesId);
-        queuedInputs.push(entry.input);
+        // A local rerender may already contain the replacement instead of the original row.
+        const at = entry.replacesId ? queuedInputs.findIndex(input => input.id === entry.replacesId) : -1;
+        const previous = entry.replacesId ? session.queuedInputs?.indexOf(entry.input) ?? -1 : -1;
+        if (at >= 0) queuedInputs[at] = entry.input;
+        else if (previous >= 0) queuedInputs.splice(previous, 0, entry.input);
+        else queuedInputs.push(entry.input);
       } else {
         const preview = this.previews.get(entry.input.id)!;
         const steering = entry.mode === 'steer' && entry.phase !== 'failed';

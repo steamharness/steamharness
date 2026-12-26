@@ -21,6 +21,10 @@ description: "配置工具范围，保存上下文，并处理压缩、停止与
 
 模型调用 `read`、`grep`、`find`、`ls`、`skill`、`tool_search`、`bot_files_list`、`memory_get` 或 `memory_search` 时，`limit: 0` 使用该工具的默认上限，不会取消分页限制。
 
+`bash` 是工具名，命令不一定由 Bash 执行。启用本机 `bash` 工具后，Core 会在 Agent 和 LLM Bot 的系统提示词中写明执行机器的操作系统、处理器架构和 Shell。配置 `session.environment` 后，Agent 不会把本机信息当作远端环境。
+
+列目录时，提示词建议优先调用已启用的 `ls` 工具。需要执行 Shell 命令时，Windows 使用 `ComSpec` 指定的 Shell，默认是 `cmd.exe`（用 `dir /a` 列目录）。macOS 和 Linux 使用 `/bin/sh`。
+
 本机 `bash` 的 `timeout` 单位为毫秒，省略或传 `0` 时使用默认的 120 秒。输出按 UTF-8 字节限制并标记截断，超时或取消说明保留在尾部。需要完整日志时先重定向到文件再读取。
 
 内置工具包括 `read`、`write`、`edit`、`bash`、`grep`、`find`、`ls`、`sleep`、`runtime_info`，以及只在 plan 模式提供的 `ask_user`。模型用 `ask_user` 中途向用户提问，运行暂停等回答，回答后继续同一份计划；每次可问多题，每题可带选项、多选或自定义回答。添加工具时，编程式运行用 `extraTools`，workflow 节点用 [createAgentNode](/core-api/create-agent-node) 的 `createTools`。
@@ -101,5 +105,7 @@ prompt 恰好是 `/compact` 或 `/summarize`，或显式传 `compact: true` 时�
 每轮新计划使用独立的审批 `requestId`，修订完成后会再次等待用户确认；即使修订后的正文没有变化，也不会复用上轮答案自动批准或拒绝。恢复已暂停的审批时仍提交该次请求的原 `requestId`。
 
 在 CLI Web 和 Studio 的 Agent Bot 对话中，`auto` 只自动批准已启用的工具。Bot 仍会暂停等你回答问题，计划完成后也会等你确认。选择 **按计划执行** 后，Bot 会在同一会话中切换到 Build 并执行计划。
+
+宿主恢复计划时，回执的 `requestId` 必须匹配当前请求，`nodeName` 必须是 `plan-approval`。请显式传入 `values.decision`：`approve` 表示执行，`decline` 表示修订。只传补充要求不会批准计划。
 
 提问暂停与计划审批是两个独立阶段：`ask_user` 本身不会产出 `plan` 事件或请求计划审批。只有本轮正常结束、最后一次工具调用之后产出了非空的计划正文时，才发送 `plan` 事件并交给 `host.approvePlan`；工具前的说明不属于这份计划。失败、取消或仍在等待用户回答时不会把残留文字提交为计划。

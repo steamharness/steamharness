@@ -3,7 +3,7 @@ import { testDataDirectory } from './test-data-directory';
 import { writeProjectFixture } from '../../scripts/test-project-fixture.mjs';
 import { runtimeStorageService } from './runtime-storage-service';
 import { afterEach, expect, it, vi } from 'vitest';
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
@@ -39,7 +39,7 @@ it('loads the dedicated assistant declaration instead of the workspace executor'
   const host = parseHostConfiguration({ type: 'configure', surface: 'assistant', assistant, assistantProjectDir });
   const storeTools = ['search_store_projects', 'get_store_project', 'get_store_status', 'download_store_project', 'update_store_project', 'publish_store_project']
     .map(name => ({ name: `workflow-studio_${name}` }));
-  const descriptor: Project = {entryId:"main",aggregateName:"Test aggregate",defaultEntry:"main",entryRoot:assistantProjectDir,entries:[{entryId:"main",name:"Main",type:'bot',root:".",entry:"index.ts"}], id: '364764e9-ef0e-4e86-9e56-77d0410e1723', uri: '', folderPath: assistantProjectDir, name: 'Project Assistant', projectType: 'bot',
+  const descriptor: Project = {entryId:"main",aggregateName:"Test aggregate",defaultEntry:"main",entryRoot:assistantProjectDir,entries:[{entryId:"main",name:"Main",type:'bot',root:".",entry:"index.ts"}], id: '364764e9-ef0e-4e86-9e56-77d0410e1723', uri: '', folderPath: assistantProjectDir, name: 'steamharness assistant', projectType: 'bot',
     fields: [{ name: 'permissionPolicy', type: 'string', defaultValue: 'auto' }], entrypoints: [],
     tools: [{ name: 'skill' }, { name: 'read' }, ...storeTools, { name: 'workflow-desktop_open_project' },
       { name: 'workflow-studio_studio_state' }, { name: 'workflow-studio_get_entries' }, { name: 'workflow-studio_create_local_project' }, { name: 'workflow-studio_import_local_project' }, { name: 'workflow-studio_get_diagnostics' }, { name: 'workflow-studio_get_kanban_diagnostics' }, { name: 'workflow-studio_open_file' },
@@ -133,7 +133,7 @@ it('runs assistant skills locally, isolates workspaces and preserves independent
       const text = await readFile(path.join(workdir, 'user.txt'), 'utf8');
       return { errCode: 0, errMessage: '', host: process.env.STEAMHARNESS_DEVELOPER_ASSISTANT_HOST,
         listed: JSON.parse(listed.content[0].text), read: JSON.parse(read.content[0].text),
-        text, workspace, manifestPath,
+        text, workspace, manifestPath, workdir, cwd: process.cwd(), inputWorkdir: _input.workdir,
         projectAccount: process.env.STEAMHARNESS_SERVER_ADMIN_KEY === 'assistant-project-fixture',
         aiAccount: process.env.STEAMHARNESS_AI_API_KEY === 'assistant-ai-fixture' };
     } });
@@ -177,6 +177,22 @@ it('runs assistant skills locally, isolates workspaces and preserves independent
     const resumed = await runtime.run({ project, conversationId: 'assistant-test', runId: 'first-workspace-again', args: [] }, () => {});
     expect(resumed.status).toBe('success');
     expect(JSON.parse(String(resumed.output?.items?.find(item => item.id === 'agent-answer')?.content))).toMatchObject({ text: 'Independent workspace contents' });
+
+    const selectedFolder = path.join(directory, 'selected-folder'); await mkdir(selectedFolder);
+    await writeFile(path.join(selectedFolder, 'user.txt'), 'Selected folder contents');
+    const selectedReport = await runtime.run({ project, conversationId: 'assistant-selected-folder', runId: 'assistant-selected-folder', args: [], workdir: selectedFolder }, () => {});
+    expect(selectedReport.status, JSON.stringify(selectedReport)).toBe('success');
+    const selectedAnswer = JSON.parse(String(selectedReport.output?.items?.find(item => item.id === 'agent-answer')?.content));
+    expect(selectedAnswer).toMatchObject({
+      text: 'Selected folder contents',
+      workdir: selectedFolder,
+      inputWorkdir: selectedFolder,
+      workspace: {
+        primaryTarget: { kind: 'folder' },
+        roots: [{ name: 'selected-folder', rootPath: selectedFolder, role: 'primary', depth: 0 }],
+      },
+    });
+    expect(await realpath(selectedAnswer.cwd)).toBe(await realpath(selectedFolder));
   } finally {
     runtime.dispose(); await model.close();
     await new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); });

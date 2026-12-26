@@ -20,6 +20,7 @@ function connectionError(reason: WebAppFailureReason): Error {
 export const IM_PROJECT_ID = '0eb4ee58-ca05-40ba-9442-e6cc25afaf71';
 export const IM_SERVICE = 'im.steamharness';
 export const IM_API_CONFIGURATION = 'STEAMHARNESS_IM_API_BASE_URL';
+const legacyDefaultApi = 'http://127.0.0.1:7481/api';
 export function imRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
@@ -118,15 +119,23 @@ export function createImWebAppProvider(options: {
     matches: input => input.projectId === projectId && input.entryId === 'im' && input.service === IM_SERVICE,
     async open(input) {
       if (input.projectId !== projectId || input.entryId !== 'im' || input.service !== IM_SERVICE) throw connectionError('account-unavailable');
+      const hostIssuer = input.connection?.serverUrl ?? input.serverUrl;
       const configuredApi = input.configuration?.params[IM_API_CONFIGURATION];
       if (configuredApi !== undefined && typeof configuredApi !== 'string') throw connectionError('invalid-response');
-      const selectedApi = typeof configuredApi === 'string' ? apiUrl(configuredApi) : undefined;
+      let selectedApi = configuredApi?.trim() ? apiUrl(configuredApi.trim()) : undefined;
       const config = selectedApi ? await imRequest(selectedApi.href + '/auth/config', {
         method: 'POST', redirect: 'error', credentials: 'omit', signal: AbortSignal.any([input.signal, AbortSignal.timeout(10_000)]),
         headers: { 'Content-Type': 'application/json' }, body: '{}',
-      }, 'service') : undefined;
-      const issuer = origin(config ? String(config.issuer) : input.connection?.serverUrl ?? input.serverUrl ?? '');
-      const hostIssuer = input.connection?.serverUrl ?? input.serverUrl;
+      }, 'service').catch(error => {
+        input.signal.throwIfAborted();
+        // Older IM releases copied the standalone runner URL into the saved Default profile.
+        if (imRecord(error).reason !== 'service-unavailable') throw error;
+        if (projectId !== IM_PROJECT_ID || input.configuration?.name !== 'Default' || selectedApi?.href !== legacyDefaultApi || !hostIssuer) {
+          throw connectionError('environment-unavailable');
+        }
+        selectedApi = undefined;
+      }) : undefined;
+      const issuer = origin(config ? String(config.issuer) : hostIssuer ?? '');
       const useStudio = !!hostIssuer && sameIssuer(origin(hostIssuer)) === sameIssuer(issuer);
       if (input.interactive === false || !input.connection) {
         return { binding: { service: IM_SERVICE, apiBaseUrl: selectedApi?.href ?? issuer + '/api', bootstrap: null,

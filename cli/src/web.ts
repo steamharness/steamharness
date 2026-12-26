@@ -91,10 +91,14 @@ export async function main(argv: string[]): Promise<number> {
   const hostConversationProtocolVersion = input && host?.surface === 'editor' && host.folderBot?.background !== false ? 1 : undefined;
   const workflowScheduleProtocolVersion = input && host?.workflowScheduleKey && process.env.STEAMHARNESS_WEB_HOST === 'studio' ? 1 : undefined;
   const studioDetachProtocolVersion = input && process.env.STEAMHARNESS_WEB_HOST === 'studio' ? 1 : undefined;
+  const studioRuntimeRefresh = studioDetachProtocolVersion && process.env.STEAMHARNESS_STUDIO_RUNTIME === '1';
   console.log(options.json ? JSON.stringify({ type: 'ready', protocolVersion: 1, hostProtocolVersion: 1, studioPreviewProtocolVersion: host ? 1 : undefined,
     projectAuthorizationProtocolVersion: host ? 1 : undefined,
     projectCallProtocolVersion: channel ? PROJECT_CALL_PROTOCOL : undefined,
+    studioRuntimeRefreshVersion: studioRuntimeRefresh ? 1 : undefined,
     localStorageVersion: 2, studioDetachProtocolVersion, studioBotChatsVersion: studioDetachProtocolVersion,
+    studioProjectWorkbenchVersion: studioDetachProtocolVersion,
+    studioProjectWorkbenchNewRun: studioDetachProtocolVersion ? true : undefined,
     botCredentialCaptureReceiptVersion: credentials ? credentialCaptureReceiptVersion : undefined,
     botCredentialPreviewVersion: credentials && host?.botCredentialPreviewKey ? 1 : undefined,
     hostConversationProtocolVersion, workflowScheduleProtocolVersion, folderBotProtocolVersion: host?.folderBot ? 1 : undefined, folderBotProfileVersion: host?.folderBot?.profileRecord ? 1 : undefined, botArtifactProtocolVersion: host?.localBotArtifacts ? 1 : undefined, botMemoryProtocolVersion: host?.localBotArtifacts ? 1 : undefined, botCredentialProtocolVersion: credentials ? 1 : undefined, accountProtocolVersion: 1, webAppProtocolVersion: 1, ...(publishWebAppConfigurations ? { webAppConfigurationProtocolVersion: 1, webAppLoginProtocolVersion: 1, webAppConfigurations: app.webAppConfigurations } : {}), systemAiConnectionProtocolVersion: 2, projectAppearanceProtocolVersion: 3, restrictedConfigurationEntries: app.restrictedConfigurationEntries, entriesProtocolVersion: 1, traceProtocolVersion: 1, traceModelRequestProtocolVersion: host?.surface === 'editor' ? 1 : undefined, userSettingsProtocolVersion: 1, assistantProtocolVersion: host?.assistant ? ASSISTANT_PROTOCOL_VERSION : undefined, url: app.url,
@@ -116,6 +120,13 @@ export async function main(argv: string[]): Promise<number> {
             });
           }
           else if (message.type === 'studio-detached' && studioDetachProtocolVersion) { app.hostDetached(); }
+          else if (message.type === 'studio-runtime-refresh' && studioRuntimeRefresh) {
+            if (app.beginRuntimeRefresh()) {
+              // EX_TEMPFAIL asks attached Studio windows to reopen on the same port.
+              process.exitCode = 75;
+              break;
+            }
+          }
           else if (message.type === 'web-apps') { await app.setHostWebApps(parseWebAppBindings(message.webApps)); }
           else if (message.type === 'resource-projects') { app.setHostResourceProjects(parseHostResourceProjects(message.resourceProjects)); }
           else if (message.type === 'user-settings') { await app.setHostUserSettings(parseUserSettings(message.userSettings)); }

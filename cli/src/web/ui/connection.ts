@@ -72,6 +72,8 @@ export class BrowserConnection {
   private manual = false;
   private retryFailed = false;
   private token?: string | null;
+  private lastState?: Message;
+  private resyncing?: Promise<void>;
 
   constructor(private readonly emit: (message: Message) => void, private readonly live = true, showBanner = true,
     private readonly recoverHost?: () => Promise<string | undefined>, private returnTicket?: string,
@@ -167,6 +169,7 @@ export class BrowserConnection {
 
   private disconnect(): void {
     this.epoch++;
+    this.lastState = undefined;
     this.handshake?.abort(); this.handshake = undefined; this.connecting = undefined;
     this.source?.close(); this.source = undefined;
     clearTimeout(this.retry);
@@ -259,6 +262,7 @@ export class BrowserConnection {
         if (!this.live) { await this.snapshot(epoch, signal); return; }
         const eventsUrl = new URL(this.fileUrl(entryBase() + '/api/events'), location.href);
         eventsUrl.searchParams.set('clientId', this.clientId);
+        eventsUrl.searchParams.set('incremental', '1');
         if (this.conversationPage) eventsUrl.searchParams.set('conversationPage', '1');
         if (this.previousClientId) eventsUrl.searchParams.set('previousClientId', this.previousClientId);
         if (this.returnTicket) eventsUrl.searchParams.set('returnTicket', this.returnTicket);
@@ -283,6 +287,13 @@ export class BrowserConnection {
             try { message = this.publicFiles(JSON.parse(event.data)); }
             catch { this.interrupted(); finish(); return; }
             alive();
+            if (message.type === 'session-update') {
+              const merged = this.applySessionUpdate(message);
+              if (!merged) { void this.resyncState(epoch); return; }
+              message = merged;
+            } else if (message.type === 'state') {
+              this.lastState = message;
+            }
             if (message.type === 'state' && typeof message.project?.id === 'string') {
               this.applicationId ??= `${message.project.id}:${message.project.entryId}`;
               this.returnTicket = undefined;
@@ -304,6 +315,57 @@ export class BrowserConnection {
       if (this.manual) { this.manual = false; this.update(this.status); }
     });
     return this.connecting;
+  }
+
+  private applySessionUpdate(delta: Message): Message | undefined {
+    const base = this.lastState;
+    if (!base || base.serverInstanceId !== delta.serverInstanceId || !Array.isArray(base.sessions) || !Array.isArray(delta.sessions)) {
+      return undefined;
+    }
+    const updates = new Map<string, Message>();
+    for (const session of delta.sessions) {
+      if (typeof session?.id !== 'string') return undefined;
+      updates.set(session.id, session);
+    }
+    let matched = 0;
+    const sessions = base.sessions.map((session: Message) => {
+      const replacement = updates.get(session.id);
+      if (replacement) { matched++; return replacement; }
+      return session;
+    });
+    if (matched !== updates.size) return undefined;
+    if (typeof delta.stateRevision === 'number' && typeof base.stateRevision === 'number' && delta.stateRevision < base.stateRevision) {
+      return base;
+    }
+    const next: Message = {
+      ...base,
+      sessions,
+      ...(delta.stateRevision !== undefined ? { stateRevision: delta.stateRevision } : {}),
+      ...(delta.activeId !== undefined ? { activeId: delta.activeId } : {}),
+      ...(delta.running !== undefined ? { running: delta.running } : {}),
+      ...(delta.parameterValues !== undefined ? { parameterValues: delta.parameterValues } : {}),
+      ...(delta.conversationAccess !== undefined ? { conversationAccess: delta.conversationAccess } : {}),
+    };
+    this.lastState = next;
+    return next;
+  }
+
+  private resyncState(epoch: number): Promise<void> {
+    if (this.resyncing) return this.resyncing;
+    const task = (async () => {
+      try {
+        const replies = await this.request({ type: 'ready' });
+        if (epoch !== this.epoch || this.closed) return;
+        for (const reply of replies) {
+          if (reply.type === 'state') this.lastState = reply;
+          this.emit(reply);
+        }
+      } catch {
+        // The active EventSource heartbeat/error handling owns reconnection.
+      }
+    })().finally(() => { if (this.resyncing === task) this.resyncing = undefined; });
+    this.resyncing = task;
+    return task;
   }
 
   private async snapshot(epoch: number, signal = AbortSignal.timeout(10_000)): Promise<void> {
@@ -371,7 +433,17 @@ export class BrowserConnection {
         }
         if (this.closed || signal.aborted) { throw new ConnectionError(t("Connection changed.")); }
         if (!response.ok) { throw new Error(reply.message || 'Request failed.'); }
-        return (reply.messages ?? []).map((message: Message) => this.publicFiles(message));
+        const messages = (reply.messages ?? []).map((message: Message) => this.publicFiles(message));
+        if (epoch === this.epoch) {
+          for (const item of messages) {
+            if (item?.type === 'state' && (!this.lastState || this.lastState.serverInstanceId !== item.serverInstanceId
+              || typeof item.stateRevision !== 'number' || typeof this.lastState.stateRevision !== 'number'
+              || item.stateRevision >= this.lastState.stateRevision)) {
+              this.lastState = item;
+            }
+          }
+        }
+        return messages;
       }
     } finally { this.requests.delete(controller); }
   }
