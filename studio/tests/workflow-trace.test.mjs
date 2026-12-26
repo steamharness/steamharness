@@ -128,6 +128,39 @@ test('the board dock follows the clicked child without overwriting a live entry 
   assert.equal(dock.state().snapshot, undefined);
 });
 
+test('late board trace messages cannot replace a newer binding or revive a removed project', () => {
+  const board = { ...project('board', 'kanban'), entries: [{ type: 'workflow', entryId: 'child', name: 'Child' }] };
+  const store = new TraceStore();
+  store.update([board]);
+  const open = (binding, runId) => binding.receive({
+    type: 'workflow-trace', version: 1, kind: 'entry', target: { runId },
+    snapshot: snapshot({ ...board, entryId: 'child', projectType: 'workflow' }, { run: { id: runId } }),
+  });
+  const old = store.bind(board, 1, () => {});
+  assert.equal(open(old, 'old'), true);
+  const latest = store.bind(board, 1, () => {});
+  assert.equal(open(old, 'late'), false);
+  assert.equal(open(latest, 'current'), true);
+  old.dispose();
+  assert.equal(store.state().snapshot.run.id, 'current');
+  store.update([]);
+  assert.equal(open(latest, 'after-removal'), false);
+  assert.equal(store.state().snapshot, undefined);
+  assert.deepEqual(store.availableProjects(), []);
+});
+
+test('a different project at a reused location does not inherit cached execution data', () => {
+  const store = new TraceStore(), first = project('original', 'workflow');
+  const next = { ...first, id: 'replacement' };
+  store.update([first], first);
+  const original = store.bind(first, 1, () => {});
+  send(original, snapshot(first, { run: { id: 'old', logs: 'previous project' } }));
+  store.bind(next, 1, () => {});
+  store.select(key(next), { runId: 'old' });
+  assert.equal(store.state().snapshot, undefined);
+  assert.equal(store.state().run, undefined);
+});
+
 test('the right-hand tool receives repeat direct Bot opens but a detached trace keeps its selection', () => {
   const store = new TraceStore(), bot = project('assistant');
   store.update([bot], bot);

@@ -73,28 +73,31 @@ export class TraceStore {
   bind(project: Project, version: number | undefined, send: (message: unknown) => void, readModelRequest?: Source['readModelRequest']) {
     const token = ++this.shared.token;
     const key = projectWindowKey(project);
+    const previous = this.sources.get(key);
+    const sameProject = previous?.project.id === project.id && previous.project.projectType === project.projectType;
+    if (!project.assistant) this.assistants.delete(key);
     if (project.projectType === 'kanban') {
-      // A board is a transport, not a live provider. Register only the clicked
-      // snapshot, keyed by the owning dock rather than the target's live entry.
-      let disposed = false;
+      // Reserve the dock before the first click so replacement or removal
+      // invalidates late replies, without giving the board a command channel.
+      const board: Source = { project, token, ready: false, status: 'idle',
+        runs: new Map(), requested: new Set(), failed: new Set(), pending: new Map(), actionErrors: new Map() };
+      this.sources.set(key, board);
       return {
         receive: (message: Record<string, any>): boolean => {
-          if (disposed || version !== 1 || message.type !== 'workflow-trace' || message.version !== 1 || message.kind !== 'entry') return false;
+          if (this.sources.get(key) !== board || version !== 1 || message.type !== 'workflow-trace' || message.version !== 1 || message.kind !== 'entry') return false;
           const trace = embeddedTrace(project, message.snapshot, message.target);
           if (!trace) return false;
-          this.sources.set(key, { project, token, ready: true, status: 'snapshot', ...trace,
-            runs: new Map(), requested: new Set(), failed: new Set(), pending: new Map(), actionErrors: new Map() });
+          Object.assign(board, trace, { ready: true, status: 'snapshot' });
           ++this.reveal; this.select(key, trace.opened);
           return true;
         },
         dispose: () => {
-          disposed = true;
-          if (this.sources.get(key)?.token === token) this.sources.delete(key);
+          if (this.sources.get(key) === board) this.sources.delete(key);
         },
       };
     }
-    const previous = this.sources.get(projectWindowKey(project));
-    const source: Source = { project, token, ready: false, send, readModelRequest, snapshot: previous?.snapshot, runs: previous?.runs ?? new Map(), pending: new Map(), actionErrors: new Map(),
+    const source: Source = { project, token, ready: false, send, readModelRequest,
+      snapshot: sameProject ? previous.snapshot : undefined, runs: sameProject ? previous.runs : new Map(), pending: new Map(), actionErrors: new Map(),
       requested: new Set(), failed: new Set(), status: version === 1 ? 'connecting' : 'unsupported' };
     this.sources.set(projectWindowKey(project), source);
     ++this.generation;
