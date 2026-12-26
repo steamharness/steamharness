@@ -1,5 +1,6 @@
 import { parseWebAppBindings } from "./web/web-app-preview";
 import { localAccountDirectory } from "@steamharness/project-manifest/node";
+import { PROJECT_CALL_PROTOCOL, projectChannel, projectFrameLimit, type ProjectDispatch, type ProjectResult } from '@steamharness/project-manifest';
 import { prepareReleaseRun } from "./release/build";
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -75,12 +76,17 @@ export async function main(argv: string[]): Promise<number> {
   const credentials = input && (host?.localBotCredentials || host?.backgroundBotCredentials) && process.env.STEAMHARNESS_WEB_HOST === 'studio'
     ? createBotCredentialHost(message => console.log(JSON.stringify(message))) : undefined;
   const accountKey = options.accountKey ?? await resolveOnlineAccountKey(initialPlatform.project);
-  const app = await startWebServer({ ...options, accountKey, initialPlatform, host, botCredentialHost: credentials?.open, onWebAppConfigurationChanged: publishWebAppConfigurations ? (entryId, configuration) => {
+  const channel = input && host?.surface === 'editor' && !host.folderBot && !host.assistant && process.env.STEAMHARNESS_WEB_HOST === 'studio'
+    ? projectChannel<ProjectDispatch,ProjectResult>('project-call', message=>console.log(JSON.stringify(message)),
+      (request,signal):Promise<unknown>=>app.dispatchProject(request,signal)) : undefined;
+  const standalone = !input && !options.online.length && accountKey==='local';
+  const route = standalone ? (await (await import('./host/client')).terminalClients(options.projectDir)).route : channel?.request;
+  const app = await startWebServer({ ...options, accountKey, initialPlatform, host, projectRoute:route, sharedCliHistory:standalone, botCredentialHost: credentials?.open, onWebAppConfigurationChanged: publishWebAppConfigurations ? (entryId, configuration) => {
     console.log(JSON.stringify({ type: 'web-app-configuration', entryId, configuration }));
   } : undefined, onWebAppLogin: publishWebAppConfigurations ? (entryId, configuration) => {
     console.log(JSON.stringify({ type: 'web-app-login', entryId, configuration }));
   } : undefined }).catch(error => { input?.close(); throw error; });
-  const close = () => { process.off('SIGINT', close); process.off('SIGTERM', close); credentials?.close(); input?.close(); process.stdin.pause(); void app.close().catch(error => { console.error(error); process.exitCode = 1; }); };
+  const close = () => { process.off('SIGINT', close); process.off('SIGTERM', close); channel?.close(); credentials?.close(); input?.close(); process.stdin.pause(); void app.close().catch(error => { console.error(error); process.exitCode = 1; }); };
   process.once('SIGINT', close); process.once('SIGTERM', close);
   const hostConversationProtocolVersion = input && host?.surface === 'editor' && host.folderBot?.background !== false ? 1 : undefined;
   const workflowScheduleProtocolVersion = input && host?.workflowScheduleKey && process.env.STEAMHARNESS_WEB_HOST === 'studio' ? 1 : undefined;
@@ -88,19 +94,24 @@ export async function main(argv: string[]): Promise<number> {
   const studioRuntimeRefresh = studioDetachProtocolVersion && process.env.STEAMHARNESS_STUDIO_RUNTIME === '1';
   console.log(options.json ? JSON.stringify({ type: 'ready', protocolVersion: 1, hostProtocolVersion: 1, studioPreviewProtocolVersion: host ? 1 : undefined,
     projectAuthorizationProtocolVersion: host ? 1 : undefined,
+    projectCallProtocolVersion: channel ? PROJECT_CALL_PROTOCOL : undefined,
     studioRuntimeRefreshVersion: studioRuntimeRefresh ? 1 : undefined,
     localStorageVersion: 2, studioDetachProtocolVersion, studioBotChatsVersion: studioDetachProtocolVersion,
     studioProjectWorkbenchVersion: studioDetachProtocolVersion,
     studioProjectWorkbenchNewRun: studioDetachProtocolVersion ? true : undefined,
     botCredentialCaptureReceiptVersion: credentials ? credentialCaptureReceiptVersion : undefined,
     botCredentialPreviewVersion: credentials && host?.botCredentialPreviewKey ? 1 : undefined,
-    hostConversationProtocolVersion, workflowScheduleProtocolVersion, folderBotProtocolVersion: host?.folderBot ? 1 : undefined, folderBotProfileVersion: host?.folderBot?.profileRecord ? 1 : undefined, botArtifactProtocolVersion: host?.localBotArtifacts ? 1 : undefined, botMemoryProtocolVersion: host?.localBotArtifacts ? 1 : undefined, botCredentialProtocolVersion: credentials ? 1 : undefined, accountProtocolVersion: 1, webAppProtocolVersion: 1, ...(publishWebAppConfigurations ? { webAppConfigurationProtocolVersion: 1, webAppLoginProtocolVersion: 1, webAppConfigurations: app.webAppConfigurations } : {}), systemAiConnectionProtocolVersion: 2, projectAppearanceProtocolVersion: 3, restrictedConfigurationEntries: app.restrictedConfigurationEntries, entriesProtocolVersion: 1, traceProtocolVersion: 1, traceModelRequestProtocolVersion: host?.surface === 'editor' ? 1 : undefined, userSettingsProtocolVersion: 1, assistantProtocolVersion: host?.assistant ? ASSISTANT_PROTOCOL_VERSION : undefined, url: app.url, project: { id: app.project.id, name: app.project.name, entries: app.manifest.entries, defaultEntry: app.manifest.defaultEntry }, runtime: (app.project as unknown as { runtime: unknown }).runtime }) : `SteamHarness Web: ${app.url}`);
+    hostConversationProtocolVersion, workflowScheduleProtocolVersion, folderBotProtocolVersion: host?.folderBot ? 1 : undefined, folderBotProfileVersion: host?.folderBot?.profileRecord ? 1 : undefined, botArtifactProtocolVersion: host?.localBotArtifacts ? 1 : undefined, botMemoryProtocolVersion: host?.localBotArtifacts ? 1 : undefined, botCredentialProtocolVersion: credentials ? 1 : undefined, accountProtocolVersion: 1, webAppProtocolVersion: 1, ...(publishWebAppConfigurations ? { webAppConfigurationProtocolVersion: 1, webAppLoginProtocolVersion: 1, webAppConfigurations: app.webAppConfigurations } : {}), systemAiConnectionProtocolVersion: 2, projectAppearanceProtocolVersion: 3, restrictedConfigurationEntries: app.restrictedConfigurationEntries, entriesProtocolVersion: 1, traceProtocolVersion: 1, traceModelRequestProtocolVersion: host?.surface === 'editor' ? 1 : undefined, userSettingsProtocolVersion: 1, assistantProtocolVersion: host?.assistant ? ASSISTANT_PROTOCOL_VERSION : undefined, url: app.url,
+    project: { id: app.project.id, name: app.project.name, entries: app.manifest.entries, defaultEntry: app.manifest.defaultEntry,
+      imports: app.manifest.imports, exports: app.manifest.exports }, runtime: (app.project as unknown as { runtime: unknown }).runtime }) : `SteamHarness Web: ${app.url}`);
   if (lines) {
     void (async () => {
       try {
         for await (const line of { [Symbol.asyncIterator]: () => lines }) {
-          if (line.length > 256_000) { throw new Error('Web host message is too large.'); }
+          if (line.length > (channel ? projectFrameLimit : 256_000)) { throw new Error('Web host message is too large.'); }
           const message = JSON.parse(line);
+          if (channel?.handle(message)) continue;
+          if (line.length > 256_000) throw new Error('Web host message is too large.');
           if (message.type === 'auth') {
             const connections = parseHostAuthentication(message);
             // A slow verification must not prevent a newer connection, logout, or close.

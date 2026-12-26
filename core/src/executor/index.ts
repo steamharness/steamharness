@@ -141,7 +141,10 @@ export interface RunWorkspaceProjectOptions {
   runtimeHost?: import("../runtime-info").ProjectRuntimeHost;
   /** Trusted host restriction; nested entry calls inherit it. */
   readOnly?: boolean;
-  entryConversationHost?: import('../entries/index').EntryConversationHost;
+  entryBotHost?: import('../entries/index').EntryBotHost;
+  entryKanbanHost?: import('../entries/index').EntryKanbanHost;
+  entryProjectHost?: import('../entries/index').EntryProjectHost;
+  entryRunHost?: import('../entries/index').EntryRunHost;
   entryCall?: import('../entries/index').EntryCallSource;
   entryId?: string;
   actor?: AccessActor;
@@ -187,7 +190,10 @@ export interface RunLocalProjectOptions {
   readOnly?: boolean;
   /** Reject a source change that would run a different engine in the host's existing session. */
   expectedBotEngine?: "agent" | "llm";
-  entryConversationHost?: import('../entries/index').EntryConversationHost;
+  entryBotHost?: import('../entries/index').EntryBotHost;
+  entryKanbanHost?: import('../entries/index').EntryKanbanHost;
+  entryProjectHost?: import('../entries/index').EntryProjectHost;
+  entryRunHost?: import('../entries/index').EntryRunHost;
   entryCall?: import('../entries/index').EntryCallSource;
   entryId?: string;
   actor?: AccessActor;
@@ -1209,7 +1215,8 @@ export function inspectLocalProjectStructure(options: {
   const modulePath = options.sourceEntry === undefined ? declaration.modulePath : path.resolve(rootDir, options.sourceEntry);
   if (options.sourceEntry !== undefined && (path.relative(rootDir, modulePath).startsWith("..") || path.isAbsolute(path.relative(rootDir, modulePath)))) throw new Error("Alternate source entry must stay inside its registered root.");
   const projectName = options.projectName ?? registration.name;
-  const identity = { projectId: manifest.projectId, entryId: registration.entryId, entryName: registration.name, entries: manifest.entries, defaultEntry: manifest.defaultEntry };
+  const identity = { projectId: manifest.projectId, entryId: registration.entryId, entryName: registration.name, entries: manifest.entries, defaultEntry: manifest.defaultEntry,
+    ...(manifest.imports && {imports:manifest.imports}), ...(manifest.exports && {exports:manifest.exports}) };
   const configuration = readProjectConfigurationDefinition(declaration.projectDir, registration.entryId, { sourceEntry: options.sourceEntry });
   const released = readReleaseStructureSync(declaration.projectDir, registration.entryId);
   if (released) return { ...released.report, ...identity, distribution: "release", configuration, workflow: { ...released.report.workflow, dir: declaration.projectDir } } as StructureReport;

@@ -197,8 +197,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       const file = 'Folder Bot ' + (folderBots.length + 1), uri = URI.file('/profile/'+file+'.code-workspace').toString();
       const name = folderBots.length === 0 ? ${JSON.stringify(primaryFolderBotName)} : file;
       const avatarUrl=projectAvatarDataUrl({icon:'brain',iconColor:'#eef2ff',iconBackgroundColor:'#4338ca'},'bot');
-      window.folderBotAvatar=avatarUrl;
-      folderBots.push({uri,name,kind:'workspace',managed:true,parentUri:args[0],path:URI.parse(args[0]).fsPath,projectType:'bot',avatarUrl});
+      const entryAvatarUrl=projectAvatarDataUrl({icon:'bot',iconColor:'#f0f9ff',iconBackgroundColor:'#0369a1'},'bot');
+      window.folderBotAvatar=entryAvatarUrl;
+      folderBots.push({uri,name,kind:'workspace',managed:true,parentUri:args[0],path:URI.parse(args[0]).fsPath,projectType:'bot',avatarUrl,
+        botSource:{name:zh?'研发助手':'Developer assistant',entryName:zh?'开发助手':'Developer Bot',entryAvatarUrl}});
       kernelCommand('LibraryProjectCategoryChanged');
       return {workspace:uri};
     }
@@ -1569,10 +1571,14 @@ try {
         await page.locator('.lp-open-folder-bot').click();
         await page.locator('.lp-current-project',{hasText:primaryFolderBotName}).waitFor();
         const rail=page.locator('.lp-chat-tree');
-        const branch=rail.locator('.lp-index-branch').filter({hasText:'Research'});
-        const instance=branch.locator('.lp-index-row[data-kind=bot]');
+        const rows=kind=>rail.locator('.lp-index-projects > .lp-index-list > .lp-index-line > .lp-index-row[data-kind='+kind+']');
+        const directory=rows('folder').filter({hasText:'Research'});
+        const instance=rows('bot').filter({hasText:primaryFolderBotName});
         await instance.waitFor();
-        assert.ok(await branch.locator('.lp-index-row[data-kind=folder]').isVisible());
+        assert.ok(await directory.isVisible());
+        assert.equal(await rail.locator('.lp-index-branch').count(),0);
+        assert.equal(await directory.locator(':scope > .codicon-folder').count(),1);
+        assert.equal(await instance.locator(':scope > .codicon-folder + img').count(),1);
         const instanceUri=await instance.getAttribute('data-uri');
         await page.locator('.lp-chat-surface:not([inert]) iframe').contentFrame().locator('textarea').waitFor();
         await page.locator('.lp-chat-surface:not([inert]) iframe').contentFrame().locator('textarea').evaluate((_,uri)=>{
@@ -1580,7 +1586,7 @@ try {
           parent.folderChats={[uri]:[{id,title:'你好',updatedAt:Date.now(),pinnedAt:0},{id:crypto.randomUUID(),title:'hello',pinnedAt:1,updatedAt:Date.now()-3600000}]};
           parent.postMessage({fixtureHost:{type:'workflow-bot-chat',id}},'*');
         },instanceUri);
-        const inline=branch.locator('.lp-chat-link[aria-current=true]',{hasText:'你好'});
+        const inline=instance.locator('..').locator('.lp-chat-link[aria-current=true]',{hasText:'你好'});
         await inline.waitFor();
         const recent=rail.locator('.lp-index-recent .lp-chat-link',{hasText:'你好'});
         await recent.waitFor();
@@ -1588,6 +1594,14 @@ try {
         assert.equal(await rail.locator('.lp-chat-link[aria-current=true]').count(),1);
         const avatarSrc=await instance.locator(':scope > img').getAttribute('src');
         assert.equal(avatarSrc,await page.evaluate(()=>window.folderBotAvatar));
+        await instance.hover();
+        const origin=page.locator('.lp-workbench-tip:popover-open');
+        await origin.waitFor();
+        assert.deepEqual(await origin.locator('[data-identity] small').allTextContents(),language==='zh-cn'
+          ? ['工作目录','来源项目','Bot 入口']:['Working directory','Source project','Bot entry']);
+        assert.notEqual(await origin.locator('[data-identity=source] img').getAttribute('src'),avatarSrc);
+        assert.equal(await origin.locator('[data-identity=entry] img').getAttribute('src'),avatarSrc);
+        await page.keyboard.press('Escape');
         assert.equal(avatarSrc,await rail.locator('.lp-index-pinned-chats .lp-chat-link img').getAttribute('src'));
         await page.mouse.move(700,200);
         await page.locator('.lp-sidebar').screenshot({path:fileURLToPath(new URL(stem+'-folder-instance.png',proof))});
@@ -1606,13 +1620,10 @@ try {
         await page.locator('.lp-sidebar').screenshot({path:fileURLToPath(new URL(stem+'-instance-recent.png',proof))});
         await instance.click();
         await inline.waitFor();
-        await branch.locator('.lp-variants-toggle').click();
-        await recent.waitFor();
-        await branch.locator('.lp-variants-toggle').click();
-        await inline.waitFor();
         await projectTitle.click();
         await titleMenu.getByRole('menuitem',{name:language==='zh-cn'?'固定项目':'Pin project',exact:true}).click({delay:150});
-        assert.equal(await rail.locator('.lp-index-pinned .lp-index-row > img').getAttribute('src'),avatarSrc);
+        assert.equal(await rail.locator('.lp-index-pinned .lp-index-row > .codicon-folder + img').getAttribute('src'),avatarSrc);
+        assert.ok(await directory.isVisible());
         await projectTitle.click();
         await titleMenu.getByRole('menuitem',{name:language==='zh-cn'?'取消固定项目':'Unpin project',exact:true}).click({delay:150});
         await inline.waitFor();
@@ -1625,24 +1636,25 @@ try {
         },instanceUri);
         await instance.hover();
         await instance.locator('..').locator(':scope > .lp-row-tools .codicon-new-session').click();
-        await branch.locator('.lp-chat-link[aria-current=true]',{hasText:'Second chat'}).waitFor();
+        await instance.locator('..').locator('.lp-chat-link[aria-current=true]',{hasText:'Second chat'}).waitFor();
         const secondRecent=rail.locator('.lp-index-recent .lp-chat-link',{hasText:'Second chat'});
         assert.equal(await secondRecent.getAttribute('aria-current'),'false');
         await secondRecent.click();
-        const secondInline=branch.locator('.lp-chat-link',{hasText:'Second chat'});
+        const secondInline=instance.locator('..').locator('.lp-chat-link',{hasText:'Second chat'});
         assert.equal(await secondInline.getAttribute('aria-current'),'false');
         assert.equal(await secondRecent.getAttribute('aria-current'),'true');
         await secondInline.click();
         assert.equal(await secondInline.getAttribute('aria-current'),'true');
         assert.equal(await secondRecent.getAttribute('aria-current'),'false');
-        await branch.locator('.lp-index-row[data-kind=folder]').click();
+        await directory.click();
         await projectTitle.filter({hasText:'Research'}).waitFor();
         assert.equal(await prompt.count(),0);
         await page.locator('.lp-open-folder-bot').click();
         await page.locator('.quick-input-widget').getByText(primaryFolderBotName,{exact:true}).click();
         await projectTitle.filter({hasText:primaryFolderBotName}).waitFor();
-        assert.equal(await branch.locator('.lp-index-row').count(),2);
-        assert.equal(await branch.locator('.lp-chat-link').count(),2);
+        assert.equal(await directory.count(),1);
+        assert.equal(await instance.count(),1);
+        assert.equal(await instance.locator('..').locator('.lp-chat-link').count(),2);
       }
       for (const id of ['store', 'downloads', 'community', 'profile', 'library']) {
         await page.locator('#lp-tab-' + id).click();

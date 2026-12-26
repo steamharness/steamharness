@@ -48,6 +48,41 @@ window.steamHarnessKanban.methods.register({
 
 Targets include `projectId`, `entryId`, source, location and instance. Resource cards and previews also carry `entryId`. Validate business parameters and honor cancellation signals. Enumerate again after an instance refreshes or closes.
 
+## Call or embed another board
+
+Open the aggregate project in Studio or local CLI Web. You can query the task list even when the task board is closed. To select a task on a particular page, specify that page's instance instead.
+
+Declare the business method on the `tasks` entry in `steamharness.json`. Here `tasks.list` runs the `list` operation of the `api` Workflow in the same project. Include both entries in the release.
+
+```json
+{
+  "entryId": "tasks", "type": "kanban", "name": "Tasks", "root": ".",
+  "businessMethods": { "tasks.list": { "entryId": "api", "entrypointId": "list" } }
+}
+```
+
+```js
+const board = window.steamHarnessKanban.entries.kanban("tasks");
+const { tasks } = await board.call("tasks.list", { locale: "en" });
+```
+
+`call()` uses the operation's declared parameters and permissions. It neither opens a page nor adds a run to history. The target board registers page methods with `methods.register()`. Give the container a height, then invoke a method on the mounted instance:
+
+```js
+const view = await board.mount(document.querySelector("#panel"));
+await view.invoke("focusTask", { id: tasks[0].id });
+// When navigating away or unmounting the component
+await view.dispose();
+```
+
+To control an open tab or a different embedded instance, list pages with `await board.instances()`. Let the user pick an item, then call `await board.invoke(selected, "focusTask", { id: "UX-12" })` with that item. An empty list does not open a page. List or mount again when the page reloads, closes or changes configuration. Check the outcome before retrying a timed-out write.
+
+See `studio/examples/kanban-kanban` for a side-by-side comparison and API-only queries. Vue and React components can pass `mount(container, { signal })` and abort on unmount, even before mounting finishes. Only ordinary boards in the same project expose interactive page instances. A read-only preview does not register an instance. Account web apps, circular embeds and static Server previews are excluded.
+
+Use `getPresentation().instanceId` to distinguish live pages of the same board. Listen for `steamharness:kanban-presentation-change` to receive the ID assigned by the host. Read-only previews do not have this ID.
+
+From a [Bot](/en/core-api/define-bot#call-a-kanban-from-a-bot) or [Workflow](/en/core-api/run-workflow#call-a-kanban-from-a-workflow), use `context.entries.kanban("tasks")` to call a business method or control a selected page. Use `context.ui.present(board)` to show a card in the reply or run result.
+
 ## Hosts and security
 
 In Studio, page shortcuts take priority: call `event.preventDefault()` in a `keydown` handler to claim a shortcut. Unhandled keys reach Studio's keybinding service. This applies to both Kanban tabs and resource card previews. Kanban pages in a standalone browser retain normal browser keyboard behavior.
@@ -58,17 +93,33 @@ Publish the aggregate as one unit. See [Packaging](/en/cli/workspace/pack).
 
 ## Aggregate Workflow calls and Bot subscriptions
 
-In local CLI Web or Studio, call a registered Workflow with `window.steamHarnessKanban.entries.get("api").runEntrypoint("state", ["--payload", "{}"])`. The page cannot select a user or project identity. Keep business writes and message routing in that Workflow.
+In Studio or local CLI Web, use `window.steamHarnessKanban.entries.workflow("api").call("state", { payload: {} })` to call a Workflow in the same project. `api` identifies the entry and `state` identifies its operation. Supply declared field names instead of command-line flags. The host supplies the user and project identity.
 
 `await window.steamHarnessKanban.entries.list()` reads the local aggregate catalogue directly and returns `entryId`, `name`, `type`, and `status`. Show registered Conversations first, then load saved Bot profiles in the background. An entry does not imply that its profile or execution permissions are ready. Preserve the local list and retry guidance on failure.
 
-### Mount a native Bot
+In an embedded Bot chat or Workflow result, `context.ui.present()` shows the target inline by default. A Bot preview follows one request. A Workflow preview has result, flow, log and attachment tabs. A board runs in an isolated sandbox. Scroll or expand content taller than 360 pixels. Pass `{ preview: false }` to start collapsed. Calling an entry without presenting it does not create a preview.
 
-Open the aggregate project in Studio or local CLI Web. Use `bots.list()` to find a Bot and `bot.list()` to read its local conversations for the current account. This history is shared with the native Bot tab and excludes IM-managed conversations. steamharness assistant resource cards and Server static previews are read-only.
+Click the title to open the original chat, run or board from the same project on the right. Continue the chat or confirm a task there. Close the pane to return to the source. CLI Web also lets you open a separate tab from the pane toolbar. Viewing a record does not resend a message or start another run.
+
+To embed a read-only view in your own page, choose one of these calls. Set the container height and call `dispose()` on the returned view when unmounting.
 
 ```ts
-const { bots } = window.steamHarnessKanban;
-const bot = bots.get("assistant");
+const chatView = await chat.mount(container, { mode: "preview", requestId: receipt.requestId });
+const runView = await workflow.mount(container, { mode: "preview", runId: run.id });
+const mapView = await board.mount(container, {
+  mode: "preview", params: { port: "EMB", tons: 16 }
+});
+```
+
+Read `window.steamHarnessKanban.getPresentation().params` when the board loads and listen for `steamharness:kanban-presentation-change`. These values affect only this view, not saved configuration or other pages. Pass small, public JSON values. Do not include keys, HTML or access tokens.
+
+### Mount a native Bot
+
+Open the aggregate project in Studio or local CLI Web. Filter `await entries.list()` for `type === "bot"` and use `await bot.list()` to read a Bot's local conversations. This history is shared with the native Bot tab and excludes IM-managed conversations. steamharness assistant resource cards and static Server previews are read-only and cannot start a chat.
+
+```ts
+const { entries } = window.steamHarnessKanban;
+const bot = entries.bot("assistant");
 const client = await bot.open({ conversationId: "task-42" });
 const unsubscribe = client.subscribe(state => showStatus(state.running));
 const view = await client.mount(container, { mode: "conversation" });
@@ -76,6 +127,18 @@ await view.setMode("workspace");
 ```
 
 Omit `conversationId` to start a new chat, or reuse a stable ID to return to the same conversation. The optional `draft` fills only an empty draft. Set `locale` to `zh-CN` or `en`. Give the container a definite height, such as `height: 480px`.
+
+For a single reply, use `await bot.ask("Review this draft")`. To check the result later, keep the receipt from `send()`. You can retrieve the original reply even after disposing of the client:
+
+```ts
+const chat = await bot.open({ conversationId: "review-room" });
+const receipt = await chat.send("Review this draft", { requestId: "draft-1" });
+chat.dispose();
+const task = await bot.reconnect(receipt);
+const result = await task.wait();
+```
+
+`reconnect()` never resends a message or creates a chat. Use `snapshot()` for the current state, `subscribe()` for updates and `stop()` to stop that specific request. Cancelling `wait({ signal })` only stops the wait. On `waiting_for_input`, ask the user to respond in the native chat.
 
 | Mode | Call | Result |
 | --- | --- | --- |
@@ -100,7 +163,7 @@ To submit through a business Workflow, provide `submit: { entryId: "api", entryp
 Projects can supply custom `@` references and display slots to an embedded view. For example, turn project members into mention choices and resolve recipients in a business Workflow:
 
 ```ts
-const client = await window.steamHarnessKanban.bots.get("assistant").open({
+const client = await window.steamHarnessKanban.entries.bot("assistant").open({
   conversationId: "room-assistant",
   submit: { entryId: "api", entrypointId: "message-send", payload: { roomId } },
 });
@@ -189,26 +252,35 @@ Server static previews return `409` with safe code `ENTRY_RUNTIME_UNAVAILABLE` f
 
 ## Running a continuous Workflow from Kanban
 
-Local CLI Web and Studio provide `window.steamHarnessKanban.workflows.get(entryId)` for registered Workflows in the same aggregate. It uses native run history and managed attachments without direct access to host SQLite files.
+Use `call()` to query or update data without adding a record to run history. Use `start()` for progress, history, cancellation or user input. Both validate and convert strings, numbers, booleans, multiple selections and JSON according to the target operation's parameter declarations.
 
 ```js
-const capture = window.steamHarnessKanban.workflows.get("capture");
-const run = await capture.start({
-  entrypointId: "listen", params: { windowId: "42" },
-  requestId: crypto.randomUUID(), title: "Window capture",
-});
-const page = await capture.page(run.id); // Omit page to read the latest page
-await capture.stop(run.id);
+const workflow = window.steamHarnessKanban.entries.workflow("analysis");
+const params = { topic: "Weekly report", steps: 4 };
+const estimate = await workflow.call("preview", params);
+const run = await workflow.start("generate", params, { title: params.topic });
+const unsubscribe = run.subscribe(state => console.log(state.status));
+const view = await workflow.mount(container, { mode: "run", runId: run.id });
+const state = await run.wait();
+const page = state.output;
 ```
+
+See `studio/examples/kanban-workflow` in the source tree. Give the container a definite height. `workflow.mount(container)` shows the native workspace. Use `mode: "run"` to show one run, or skip `mount()` for API-only control. The same DOM API works in Vue and React.
+
+`wait()` returns a run summary with the latest output page in `output` when the run ends. For `waiting_for_input`, it returns only the summary. Let the user respond in the native view, then call `wait()` again or keep listening. `wait({ signal })` cancels only the wait. When leaving the page, call `unsubscribe()`, `view.dispose()` and `run.dispose()`. None of these stops the task.
 
 | Method | Purpose |
 | --- | --- |
-| `list({ offset?, limit? })` | Returns `runs`, `total`, `activeRunId` and `nextOffset`, with up to 100 summaries per request. |
-| `start({ entrypointId, params, requestId, title? })` | Returns a summary after persistence, without waiting for a continuous task to finish. Parameter values are strings or arrays of strings. |
-| `page(runId, { page? })` | Returns 100 output items per page, attachment summaries, total, revision and run status. |
-| `stop(runId)` | Stops only the specified active run and preserves saved output. |
-| `readImage(runId, fileId)` | Returns `mimeType` and an `ArrayBuffer` for an image generated by that run, up to 10 MiB. |
-| `timeline(runId, { from?, to?, at?, limit?, position?, direction? })` | Reads a bounded activity timeline across the complete local run. Returns time bounds, sampled frame references, activity counts, and the selected moment. |
+| `workflow.list({ offset?, limit? })` | Returns `runs`, `total`, `activeRunId` and `nextOffset`, with up to 100 summaries per request. |
+| `workflow.start(id, params, { requestId?, title? })` | Returns a handle after persistence. Reusing the request ID with the same inputs retrieves the existing run. |
+| `workflow.open(runId)` | Reconnects to a saved run. After a refresh, use its ID instead of starting again. |
+| `run.snapshot()`, `run.subscribe(listener, onError)` | Fetch a summary or listen for updates. Reconnection refreshes state without replaying writes. |
+| `run.page({ page? })` | Returns 100 output items per page, attachment summaries, total, revision and run status. Omit the page number to read the latest page. |
+| `run.stop()` | Stops only this run and preserves saved output. |
+| `run.readImage(fileId)` | Returns `mimeType` and an `ArrayBuffer` for an image generated by that run, up to 10 MiB. |
+| `run.timeline({ from?, to?, at?, limit?, position?, direction? })` | Reads a bounded activity timeline across the complete local run. Returns time bounds, sampled frame references, activity counts, and the selected moment. |
+
+Resource cards in the same project can read history and call operations marked `readOnly`. They cannot start or stop runs or mount a workspace. Server static previews do not execute Workflows.
 
 For a screen-history viewer, call `timeline` with `from`, `to`, and `at` as Unix milliseconds. Omit the range to discover the whole run; omit both `at` and `position` to select the latest event. `limit` controls thumbnail samples (1–48, default 16).
 

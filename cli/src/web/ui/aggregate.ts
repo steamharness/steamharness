@@ -7,6 +7,6 @@ export function mountAggregateToolbar() {
     const navigation = document.createElement('div'); navigation.className = 'aggregate-navigation';
     const create = toolbar.querySelector(':scope > #new');
     if (create) create.after(navigation); else toolbar.prepend(navigation);
-    mountEntryWindows(navigation);
+    return mountEntryWindows(navigation);
   }
 }

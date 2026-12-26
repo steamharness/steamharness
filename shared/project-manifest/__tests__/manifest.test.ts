@@ -9,6 +9,20 @@ const id = "3bd18168-f4f6-486b-842c-ab9f8098d9d4";
 const entry = (entryId: string, type = "workflow") => ({ entryId, type, name: entryId, root: ".", entry: type === "kanban" ? `dist/steamharness/build/${entryId}/index.html` : "index.ts" });
 const pkg = () => ({ id, name: "aggregate", version: "0.1.0",  entries: [entry("agent", "bot"), entry("one"), entry("two"), entry("board", "kanban")], defaultEntry: "agent"  });
 describe("aggregate project manifest", () => {
+  it('validates Kanban method mappings in root and child declarations', () => {
+    const methods = { 'tasks.list': {entryId:'one',entrypointId:'read'} };
+    const p = pkg();
+    Object.assign(p.entries[3]!, {businessMethods:methods});
+    expect(readProjectManifest(p).entries[3]?.businessMethods).toEqual(methods);
+    const child = {...p, entries:[entry('one'),{entryId:'board',root:'ui'}],defaultEntry:'board'};
+    expect(readProjectManifest(child,{ui:{type:'kanban',name:'Board',businessMethods:methods}}).entries[1]?.businessMethods).toEqual(methods);
+    for (const mapping of [{entryId:'agent',entrypointId:'read'}, {entryId:'absent',entrypointId:'read'},
+      {entryId:'one',entrypointId:'../file'}, {entryId:'one',entrypointId:'read',projectId:'other'}]) {
+      Object.assign(p.entries[3]!,{businessMethods:{read:mapping}});
+      expect(() => readProjectManifest(p)).toThrow('businessMethods');
+    }
+    expect(() => readProjectManifest({...pkg(),entries:[{...entry('agent','bot'),businessMethods:methods}]})).toThrow('Kanban');
+  });
   it("accepts mixed types and repeated types and selects the default", () => {
     const manifest = readProjectManifest(pkg());
     expect(selectProjectEntry(manifest).entryId).toBe("agent");

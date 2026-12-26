@@ -30,7 +30,7 @@ test('Kanban mounts only the trusted board entry without a history worker or a c
     commands: { registerCommand: (id, fn) => { assert.equal(id, 'studio.internalListKanbanBoards'); list = fn; return disposable; } },
     window: { registerWebviewViewProvider: (id, p) => { assert.equal(id, 'studio.launchpadKanban'); provider = p; return disposable; } } };
   const module = { exports: {} };
-  runInNewContext(bundle.text, { module, exports: module.exports, Buffer, URL, process, setTimeout, clearTimeout, AbortController, AbortSignal,
+  runInNewContext(bundle.text, { module, exports: module.exports, Buffer, URL, process, setTimeout, clearTimeout, AbortController, AbortSignal, DOMException,
     require: name => name === 'vscode' ? vscode : require(name) });
   for (const id of ['studio.internalListKanbanBoards', 'studio.launchpadKanban', 'studio.internalKanbanPreview']) assert.ok(inventory.services.includes(id));
   const scope = { workspace: { owner: 'a' }, lifetime: new AbortController() };
@@ -60,6 +60,13 @@ test('Kanban mounts only the trusted board entry without a history worker or a c
   assert.equal(mount[0].entryId, 'board');
   assert.equal(mount[3], undefined);
   assert.equal(mount[4], false);
+  view.visible = true;
+  vscode.commands.executeCommand = async () => 'cancelled';
+  await assert.rejects(mount[5]({ kind: 'workbench', target }), { name: 'AbortError' });
+  vscode.commands.executeCommand = async () => undefined;
+  await assert.rejects(mount[5]({ kind: 'workbench', target }), /Unable to open the resource/);
+  vscode.commands.executeCommand = async () => { view.visible = false; return undefined; };
+  await assert.rejects(mount[5]({ kind: 'project' }), { name: 'AbortError' });
   trusted = false;
   assert.equal(await resolved.check(), false);
   assert.equal((await list('a', [target])).groups.length, 0);

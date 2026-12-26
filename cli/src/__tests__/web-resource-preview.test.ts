@@ -59,9 +59,14 @@ describe('resource previews', () => {
     vi.mocked(runtime.inspect).mockImplementation(async (_paths, entryId) => ({ projects: entryId === 'workflow' ? [workflow] : [board], errors: [] }));
     runtime.run = vi.fn(async () => ({ status: 'success', result: { data: { errCode: 0, output: { errCode: 0, format: 'markdown', content: '# Workflow result' } } } }));
     const preview = await previews.open(card('kanban', { source: 'local', projectId: owner.id, entryId: 'main' }));
-    const call = { requestId: 'read', operation: 'entries.runEntrypoint', input: { entryId: 'workflow', entrypointId: 'read', args: [], requestId: 'read' } };
+    const call = { requestId: 'read', operation: 'entries.workflow', input: { entryId: 'workflow', action: 'call', entrypointId: 'read', params: {}, requestId: 'read' } };
     expect(await previews.bridge(preview.id, call)).toMatchObject({ content: '# Workflow result' });
     await expect(previews.bridge(preview.id, { ...call, input: { ...call.input, entrypointId: 'write' } })).rejects.toThrow('read-only');
+    await expect(previews.bridge(preview.id, { ...call, input: { ...call.input, action: 'start' } })).rejects.toThrow('read-only');
+    await expect(previews.bridge(preview.id, { ...call, input: { action:'mount',entryId:'workflow',viewId:crypto.randomUUID(),mode:'workspace' } })).rejects.toThrow('read-only');
+    for (const input of [{action:'mount',viewId:crypto.randomUUID()}, {action:'instances'}, {action:'call',method:'list',params:{},requestId:'read'}]) {
+      await expect(previews.bridge(preview.id,{...call,operation:'entries.kanban',input:{entryId:'board',...input}})).rejects.toThrow('read-only');
+    }
     const signal = vi.mocked(runtime.run).mock.calls.at(-1)![0].abortSignal!;
     previews.close(); expect(signal.aborted).toBe(true);
   });
@@ -334,6 +339,18 @@ describe('resource previews', () => {
     await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
     previews.clear(); finish({ private: 'previous account data' });
     await rejected;
+  });
+
+  it('resolves remote preview artwork from the target summary, not the parent Bot',async()=>{
+    const {owner,card,previews}=await fixture();
+    owner.projectCard={icon:'bot',iconBackgroundColor:'#234567'};
+    owner.aggregateProjectCard=owner.projectCard;
+    const projectCard={icon:'database',iconBackgroundColor:'#654321'};
+    vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(JSON.stringify({errCode:0,data:{
+      name:'Project',defaultEntry:'main',projectCard,entries:[{entryId:'main',name:'Board',type:'kanban'}]}})));
+    const target=await previews.resolve(card('kanban',{source:'server',projectId:'board'}));
+    expect(target?.projectCard).toBeUndefined();
+    expect(target?.aggregateProjectCard).toEqual(projectCard);
   });
 
   it('discards a pending remote asset after resource access changes', async () => {

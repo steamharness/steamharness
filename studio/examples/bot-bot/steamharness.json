@@ -1,0 +1,10 @@
+{
+  "id": "b4371e5a-4215-4fab-91c4-0c68fe36a7ca",
+  "name": "Bot · Bot",
+  "version": "0.1.0",
+  "defaultEntry": "assistant",
+  "entries": [
+    { "entryId": "assistant", "name": "Writing assistant", "type": "bot", "root": ".", "entry": "index.ts" },
+    { "entryId": "reviewer", "name": "Reviewer", "type": "bot", "root": ".", "entry": "reviewer.ts" }
+  ]
+}

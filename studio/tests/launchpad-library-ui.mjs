@@ -182,7 +182,14 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
     await openBot.click();
     if (number === 2) await page.getByText(t('New instance or another Bot…','新建分身或选择其他 Bot…'), { exact: true }).click();
     await home.locator('.lp-current-project', { hasText: botName(number) }).waitFor();
-    await home.locator('.lp-chat-tree .lp-index-row').filter({has:page.getByText(parent,{exact:true})}).waitFor({state:'detached'});
+    const rows=home.locator('.lp-chat-tree .lp-index-projects > .lp-index-list > .lp-index-line');
+    await rows.locator('.lp-index-row[data-kind=folder]').filter({hasText:parent}).waitFor();
+    for(let i=1;i<=number;i++) {
+      const bot=rows.locator('.lp-index-row[data-kind=bot]').filter({hasText:botName(i)});
+      await bot.locator(':scope > .codicon-folder + img').waitFor();
+      assert.equal(await bot.count(),1);
+    }
+    if (number === 2) await screenshot('folder-workbench-two-bots');
     assert.ok(await openBot.isVisible());
     if (number === 2) {
       await openBot.click();

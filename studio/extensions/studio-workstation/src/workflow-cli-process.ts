@@ -1,4 +1,5 @@
 import { openWebApp, type WebAppSession } from "./web-app-providers";
+import { PROJECT_CALL_PROTOCOL, projectChannel, projectError, type ProjectInvocation, type ProjectRoute } from '@steamharness/project-manifest';
 import { webAppFailureReason, type WebAppFailureReason } from "./web-app-errors";
 import { t, locale as currentLocale } from './localization';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
@@ -133,6 +134,7 @@ export async function startProjectCli(options: {
   botCredentialPreviewKey?: string;
   backgroundBotCredentials?: BackgroundBotCredentialAccess;
   workflowScheduleKey?: string;
+  projectRoute?: ProjectRoute;
   assistantProjectDir?: string;
   expectedProjectId?: string;
   webAppEntries?: import("@steamharness/project-manifest").ProjectEntry[];
@@ -141,7 +143,7 @@ export async function startProjectCli(options: {
   studioControl?: StudioControlConfiguration;
   userSettings?: StudioUserSettings;
   runtime?: NodeRuntime;
-  managed?: { manager: ProjectProcessManager; key: string; sources: ProjectProcessSources; release: boolean; entries: readonly { entryId: string }[] };
+  managed?: { manager: ProjectProcessManager; key: string; sources: ProjectProcessSources; release: boolean; interactiveBoards?: boolean; entries: readonly { entryId: string }[] };
   windowFocus?: { focused(): boolean; onDidFocus(listener: () => void): () => void };
 }): Promise<WebSession> {
   const { entry, version, studio, revision } = await resolveProjectCli(options.projectDir, options.signal);
@@ -156,6 +158,7 @@ export async function startProjectCli(options: {
     { id: options.expectedProjectId!, entryId, assistant: options.assistant }, options.folderBot?.id), 'activity'));
   const transport = managed && await managed.manager.launch({ key: digest(JSON.stringify([managed.key, entry, version, ...(revision ? [revision] : [])])), command: options.nodePath,
     args, env, directory: cwd, entryId: options.entryId, projectId: options.expectedProjectId, sources: managed.sources, activityRoots,
+    interactiveBoards: managed.interactiveBoards,
     controlUnavailable: options.studioControl && t('Open the project in Studio to use Studio Control.') },
     options.signal ?? new AbortController().signal, options.windowFocus?.focused() === true);
   const child: ChildProcess | NonNullable<typeof transport> = transport || spawn(options.nodePath, args,
@@ -304,12 +307,19 @@ export async function startProjectCli(options: {
     // The browser session URL does not grant access to private trace details.
     const pendingTrace = new Map<string, (request?: unknown) => void>();
     const pendingTurns = new Map<string, (value?: unknown, failed?: boolean) => void>();
-    if (ready.hostConversationProtocolVersion === 1 || ready.traceModelRequestProtocolVersion === 1 || ready.webAppConfigurationProtocolVersion === 1 || ready.webAppLoginProtocolVersion === 1 || ready.botCredentialProtocolVersion === 1) {
+    const projectCalls = ready.projectCallProtocolVersion === PROJECT_CALL_PROTOCOL && options.surface === 'editor' && !options.folderBot && !options.assistant
+      ? projectChannel<ProjectInvocation,unknown>('project-dispatch',frame=>{
+        if (closing || finished || !child.stdin?.writable) throw projectError('PROJECT_HOST_UNAVAILABLE');
+        child.stdin.write(JSON.stringify(frame)+'\n');
+      },options.projectRoute ?? (async()=>{ throw projectError('PROJECT_DEPENDENCY_UNBOUND'); })) : undefined;
+    if (projectCalls) void closed.then(()=>projectCalls.close());
+    if (projectCalls || ready.hostConversationProtocolVersion === 1 || ready.traceModelRequestProtocolVersion === 1 || ready.webAppConfigurationProtocolVersion === 1 || ready.webAppLoginProtocolVersion === 1 || ready.botCredentialProtocolVersion === 1) {
       const lines = createInterface({ input: child.stdout!, crlfDelay: Infinity });
       lines.on('line', line => {
         if (!line.startsWith('{')) return;
         try {
           const reply = JSON.parse(line);
+          if (projectCalls?.handle(reply)) return;
           if (ready.botCredentialProtocolVersion === 1 && options.botCredentials && (reply.type === 'bot-credential-request' || reply.type === 'bot-credential-cancel')) {
             if (closing || finished || typeof reply.id !== 'string' || !/^[a-f0-9-]{36}$/.test(reply.id)) return;
             if (reply.type === 'bot-credential-cancel') { credentialRequests.get(reply.id)?.abort(); return; }
@@ -384,6 +394,7 @@ export async function startProjectCli(options: {
       void closed.then(stopFocus);
     }
     return { ready, closed, close, retired, focus, workflowScheduleKey: transport?.getScheduleKey() ?? options.workflowScheduleKey,
+      dispatchProject: projectCalls?.request,
       botCredentialPreviewKey: ready.botCredentialPreviewVersion === 1 ? options.botCredentialPreviewKey : undefined,
       hostTurn: ready.hostConversationProtocolVersion !== 1 ? undefined : (entryId, input) => new Promise((resolve,reject) => {
         const id = globalThis.crypto.randomUUID(), line = JSON.stringify({ type:'host-turn', requestId:id, entryId, input });

@@ -401,10 +401,98 @@ Local CLI `debug-node` uses the selected entrypoint registry to debug one node. 
 }
 ```
 
-Each entry can configure `projectCard.icon`, `iconColor` and `iconBackgroundColor`, using `#RRGGBB` colors. Omitted properties use entry type defaults and do not inherit the root avatar. Entry lists carry these icons to window panels, tabs, Server and Store. The root `steamharness.json.projectCard` identifies the aggregate. Only root `steamharness.json.version` owns a version; entry declarations reject `version`.
+The root `steamharness.json.projectCard` identifies the project. Each entry can set its own `projectCard.icon`, `iconColor` and `iconBackgroundColor`. Use `#RRGGBB` for both colors. Omitted properties use the entry type defaults, not the project avatar. Entry icons appear in window panels, tabs, Server and Store.
+
+For a multi-entry project, the Studio Workbench sidebar lists only the entries you add. Each row shows the project and entry icons side by side. Choose distinct shapes for different tasks. For example, use `boxes` for the project, `database` for a data lookup Workflow and `file-text` for a report generator.
+
+Set the version only in the root `steamharness.json.version`. Entry declarations reject `version`.
 
 When you ask the steamharness assistant to create a project, it chooses an icon and colors to match the project's purpose. A single entry shares the project avatar. Multiple entries get distinct avatars based on their roles. You can also specify an icon and colors in your request.
 
 Paths must stay inside the aggregate directory and cannot contain `..`, absolute paths or host data directories. Static analysis scans each registered entry independently, allowing different executors in one aggregate. Each Workflow or Bot executor must match its registered type; Kanban points to built HTML. Only the root owns the SteamHarness identity. Child directories retain ordinary npm packages and dependencies.
 
-Use `context.entries.get(entryId)` for calls within the aggregate.
+[Bots](/en/core-api/define-bot#call-a-workflow-from-a-bot) and [Workflows](/en/core-api/run-workflow#call-another-workflow-entry) use `context.entries.workflow(entryId)` to call another Workflow in the same project. Use `call()` for a direct result or `start()` for a task with its own run history.
+
+To call a Bot, [Workflows](/en/core-api/run-workflow#call-a-bot-from-a-workflow) and [Bots](/en/core-api/define-bot#call-another-bot-from-a-bot) use `context.entries.bot(entryId)`. Use `ask()` for a reply or `open()` and `send()` for follow-ups and background requests.
+
+To call a Kanban, [Workflows](/en/core-api/run-workflow#call-a-kanban-from-a-workflow) and [Bots](/en/core-api/define-bot#call-a-kanban-from-a-bot) use `context.entries.kanban(entryId)`. Use `call()` without an open page or `invoke()` on a page the user selected.
+
+## Declare a dependency on another project
+
+Entries in the same project can call each other without a dependency declaration. For separate projects, declare the requested and offered capabilities in each project's root `steamharness.json`. The declarations ship with the project. They contain no local paths, installed copies or user grants.
+
+In `studio/examples/project-dependencies`, the order project (`consumer`) uses `inventory` as a local alias for the project providing the `stock` entry (`provider`). Add this field alongside `entries` in the consumer's root manifest:
+
+```json
+{
+  "imports": {
+    "inventory": {
+      "entries": { "stock": { "type": "workflow", "allow": ["call"] } }
+    }
+  }
+}
+```
+
+The provider exports its registered `stock` entry in its root manifest. If you select entries with `release.entries`, include every exported entry.
+
+```json
+{
+  "exports": {
+    "entries": { "stock": { "type": "workflow", "allow": ["call"] } }
+  }
+}
+```
+
+`allow` must contain at least one action and no duplicates. Omitting `exports` keeps all entries private to the project.
+
+| Target type | Available actions |
+| --- | --- |
+| `bot` | `ask`, `send`, `read`, `readAllHistory`, `stop`, `manage`, `mount` |
+| `workflow` | `call`, `start`, `read`, `readAllHistory`, `stop`, `mount` |
+| `kanban` | `call`, `instances`, `invoke`, `mount` |
+
+A board must declare `businessMethods` to export `call`. Account web apps cannot export `mount`. An alias starts with a lowercase letter and contains up to 64 lowercase letters, digits, underscores or hyphens. `constructor` is reserved.
+
+Use `context.entries` in a Bot or Workflow and `window.steamHarnessKanban.entries` on a board. `project.list()` lists only the entries, types and actions requested by the caller. It does not search installed projects.
+
+```ts
+const project = context.entries.project("inventory");
+const requestedEntries = project.list();
+const stock = project.workflow("stock");
+```
+
+Run `steamharness structure . --json` in each project. The entry IDs and types must match, and the provider must export every requested action.
+
+Given the two reports `consumer` and `provider`, a host can call `compareProjectCapabilities(consumer.imports.inventory, provider.exports)`. An empty array means the declarations match. Pass the declaration objects from the manifests, not the array returned by `project.list()`.
+
+Matching declarations do not grant access. Bind and authorize a specific copy in [Studio's project dependency settings](/en/guides/studio/create-import#manage-project-dependencies), then run the consumer in Studio. This call starts the inventory project on demand and returns 24 units for `A-17`. You do not need to open a tab for the provider.
+
+```ts
+const result = await stock.call("lookup", { sku: "A-17" });
+```
+
+Bots, Workflows and boards can call all three target types. `workflow.start()` requires `start`. Waiting for results and reopening a run also require `read`. Stopping a run requires `stop`. If `wait()` returns `waiting_for_input`, keep the run ID and ask the user to confirm in the target project. The caller cannot approve on the user's behalf.
+
+For one reply, a Bot only needs `ask`. With `send`, a caller can send a message and wait for its receipt. Neither grants access to history. By default, `read` covers only conversations and runs created through the current binding.
+
+To reconnect later, save the `conversationId` and `requestId` returned by `chat.send()` and pass them to `bot.reconnect()`. Reconnecting requires `read`. A custom request ID submitted by a board identifies duplicate submissions and may differ from the native ID in the receipt.
+
+To read other local history, both projects must declare `allow: ["read", "readAllHistory"]` for the Bot or Workflow entry. The user must also [grant access separately in Studio](/en/guides/studio/create-import#manage-project-dependencies). This adds only summaries and text from records attributable to the selected copy. It excludes IM conversations, drafts, attachments and traces. The caller cannot continue, stop or delete another source's records.
+
+`kanban.call()` works without an open page. In Studio, `instances()` lists only mounted boards. If none are mounted, it returns `[]` without opening the target project. Pass an instance from that list to `invoke()` to call a page method. After the page closes, calls to that instance return `KANBAN_METHOD_INSTANCE_UNAVAILABLE`.
+
+Use `mount(container, { mode: "preview" })` for a read-only dependency view. Specify a `runId` for a Workflow or a `requestId` for a Bot turn. The import, export and local grant must all include `mount`. It does not grant history access, sending or approval. Reading a run also requires `read`. A caller with only `ask` or `send` can read only the receipt for its own request. Get a new client after revocation or rebinding.
+
+For terminal runs, grant access separately with [CLI `deps bind`](/en/cli/steamharness#bind-a-local-dependency). Standalone CLI sessions do not use Studio bindings. After `workflow.start()` or `chat.send()`, you can [check the receipt in another terminal](/en/cli/steamharness#run-tasks-in-the-background).
+
+| Error code | What to check |
+| --- | --- |
+| `PROJECT_IMPORT_UNKNOWN` | The caller declares the alias in `imports`. |
+| `PROJECT_ENTRY_NOT_IMPORTED` | The alias includes the requested entry. |
+| `PROJECT_ENTRY_TYPE_MISMATCH` | The selector (`bot()`, `workflow()` or `kanban()`) matches the declared type. |
+| `PROJECT_CAPABILITY_DENIED` | The import, export and host grant cover the requested action. |
+| `PROJECT_DEPENDENCY_UNBOUND` | The host provides a binding for the alias. |
+| `PROJECT_BINDING_CHANGED` | Get a new `entries.project(alias)` after switching copies. Discard old handles. |
+| `PROJECT_HISTORY_DENIED` | Check the copy, binding and read-only scope. Do not retry with other record IDs. |
+| `PROJECT_HOST_UNAVAILABLE` | Both copies have Core and CLI versions that support project calls. |
+| `ENTRY_CALL_CYCLE` | Check for repeated entries in the same copy or a chain deeper than 16 levels. |

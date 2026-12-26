@@ -1,3 +1,4 @@
+import type { ProjectDependencies } from '@steamharness/project-manifest';
 import type {
   NodeExecutionHookFinishEvent,
   NodeExecutionHooks,
@@ -56,6 +57,7 @@ export type RunStatus = "running" | "waiting_for_input" | "success" | "failed" |
 export type RuntimeEvent = RuntimeEventPayload & { projectId?: string; entryId?: string };
 
 type RuntimeEventPayload =
+  | { type: 'entry_presented'; projectName: string; runId: string; requestId: string; card: unknown }
   | {
       type: "project_started";
       runId: string;
@@ -260,7 +262,7 @@ export interface DefinitionEvent {
   nodes: DefinedNode[];
 }
 
-export interface StructureReport {
+export interface StructureReport extends ProjectDependencies {
   distribution?: "release";
   releaseBuildId?: string;
   projectId?: string;

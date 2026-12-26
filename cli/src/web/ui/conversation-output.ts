@@ -1,6 +1,8 @@
+import { entryIconSource, resourceIconSource, setEntryIcon } from './entry-icon';
+import { InlineEntry } from './entry-preview';
 import { activityRecord, activityRecordFiles, renderActivityRecord } from './activity-record';
 import { t, locale } from '../localization';
-import type { ConversationMessage, Attachment, OutputItem, ResolvedInput, TimerRecord } from '../workflow-types';
+import type { ConversationMessage, Attachment, OutputItem, ResolvedInput, TimerRecord, Project } from '../workflow-types';
 import { conversationResourceCards, type ResourceCard } from '../resource-cards';
 import { captureSelection, escapeHtml, iconHtml, iconButton, markdownFor, mediaUrl, updateIcon } from './ui';
 import { agentActivity, activeAgentActivity, activityGroupSummary, activityValueText, retryStatus, visibleConversationItem, type AgentActivity } from './agent-activity';
@@ -15,6 +17,8 @@ import { imageKey, ReplyImages, reuseMarkdownImages, type LoadReplyImage } from 
 import { extractLocalUrls, stripAnsi } from './process-log';
 
 interface OutputOptions {
+  entryLinks?: boolean;
+  project?(): Project | undefined;
   composer?: boolean;
   runningIconOnly?: boolean;
   neutralActivities?: boolean;
@@ -30,7 +34,7 @@ interface OutputOptions {
   subagent?(conversationId: number, ownerId: string): void;
   image(src: string, title: string): void;
   loadImage?: LoadReplyImage;
-  resource(card: ResourceCard, action?: 'open' | 'inline' | 'window' | 'project', requestId?: string): void;
+  resource(card: ResourceCard, action?: 'open' | 'inline' | 'window' | 'project' | 'check', requestId?: string, bridge?:object): void;
 }
 interface OutputView { root: HTMLElement; signature: string; filesSignature: string }
 interface OutputEntry { key: string; item?: OutputItem; answer?: ResolvedInput; card?: ResourceCard; text?: string; timer?: TimerRecord; activity?: AgentActivity }
@@ -77,6 +81,7 @@ export class ConversationOutput {
   private plan?: ConversationPlan;
   private planState?: ConversationPlanState;
   private connected = true;
+  private readonly entries = new Map<HTMLElement,InlineEntry>();
   private readonly inlineLoaders = new WeakMap<HTMLElement, () => void>();
   private readonly progressSummary = document.createElement('div');
   private process?: { root: HTMLDetailsElement; list: HTMLDivElement };
@@ -101,6 +106,11 @@ export class ConversationOutput {
     if (reply.type === 'resource-preview' && reply.action === 'inline') {
       const frame = document.createElement('iframe'); frame.title = card.querySelector('.resource-title')!.textContent ?? '';
       const address = new URL(reply.url, location.href); address.searchParams.set('resourcePresentation', 'card');
+      const target = card.querySelector<HTMLElement>('.resource-target');
+      if (target && reply.project?.projectType) {
+        target.querySelector(':scope > .codicon')?.remove();
+        setEntryIcon(target, entryIconSource(reply.project.projectType, reply.project));
+      }
       const source = card.querySelector<HTMLElement>('.resource-source');
       if (source) {
         const name = reply.project?.name;
@@ -128,6 +138,8 @@ export class ConversationOutput {
     this.syncProcessToggle();
   }
   dispose(): void {
+    for (const view of this.entries.values()) view.dispose();
+    this.entries.clear();
     this.replyImages.dispose();
     window.removeEventListener('message', this.resourceReply); this.resourceTheme.disconnect();
     this.processToggle.remove();
@@ -146,6 +158,7 @@ export class ConversationOutput {
   }
 
   private release(root: HTMLElement): void {
+    this.entries.get(root)?.dispose(); this.entries.delete(root);
     this.displays.get(root)?.dispose(); this.displays.delete(root);
     this.planCards.get(root)?.observer?.disconnect(); this.planCards.delete(root);
     this.processCards.delete(root);
@@ -181,7 +194,7 @@ export class ConversationOutput {
       if (content?.tool === 'workflow-ui_present_card' && content.status === 'success' && !entry.card) { continue; }
       if (entry.item && !activityRecord(entry.item) && (content?.tool !== 'workflow-ui_present_card' || content.status !== 'success')) { entry.activity = agentActivity(entry.item, message); }
       if (entry.item && content?.tool !== 'workflow-ui_present_card' && !entry.card) { entry.card = conversationResourceCards([entry.item], projectId, entryId, conversationId, storageSource)[0]; }
-      if (entry.card && entry.card.kind !== 'file') { blocks.push({ key: `resource:${entry.key}`, card: entry.card, item: entry.item }); continue; }
+      if (entry.card && entry.card.kind !== 'file') { blocks.push({ key: `resource:${message.id}:${entry.key}`, card: entry.card, item: entry.item }); continue; }
       if (entry.activity) {
         const last = blocks.at(-1);
         const images = !!entry.activity.images;
@@ -417,6 +430,7 @@ export class ConversationOutput {
   setConnected(connected: boolean): void {
     if (this.connected === connected) return;
     this.connected = connected;
+    for (const view of this.entries.values()) view.setConnected(connected);
     if (this.planState) this.plan?.update(this.planState, connected);
     // Only incomplete, still-open previews need a fresh read after recovery.
     if (connected) {
@@ -769,7 +783,10 @@ export class ConversationOutput {
     const root = document.createElement('section'); root.className = 'resource-card'; root.dataset.cardId = card.id;
     const row = document.createElement('div'); row.className = 'resource-card-row';
     const button = document.createElement('button'); button.className = 'resource-target'; button.title = t('Open resource');
-    button.innerHTML = `${iconHtml(card.kind === 'browser' ? 'globe' : card.kind === 'file' ? 'file' : card.kind === 'kanban' ? 'layout' : 'folder')}<span class="resource-title">${escapeHtml(card.title)}</span>`;
+    const src = resourceIconSource(card, this.options.project?.());
+    const icon = src ? '' : iconHtml(card.kind === 'browser' ? 'globe' : card.kind === 'file' ? 'file' : 'folder');
+    button.innerHTML = `${icon}<span class="resource-title">${escapeHtml(card.title)}</span>`;
+    if (src) setEntryIcon(button, src);
     const kanban = card.kind === 'kanban';
     if (kanban) {
       row.classList.add('kanban-card-row');
@@ -778,7 +795,22 @@ export class ConversationOutput {
       button.querySelector<HTMLElement>('.resource-title')!.title = card.title;
       button.append(source);
     }
+    if (card.entryLink && this.options.entryLinks === false) {
+      button.disabled = true; button.title = t('The resource project is unavailable.');
+      row.append(button); root.append(row); return root;
+    }
+    if (card.entryLink) {
+      row.append(button);
+      const view = new InlineEntry(root,row,card,(action,id,bridge)=>this.options.resource(card,action,id,bridge));
+      button.addEventListener('click', () => view.open('open'));
+      this.entries.set(root,view); view.setConnected(this.connected);
+      return root;
+    }
     button.addEventListener('click', () => this.options.resource(card, 'open'));
+    if (card.kind === 'run' || card.kind === 'bot') {
+      const open = iconButton('link-external',t('Open resource'),() => this.options.resource(card,'open'));
+      open.dataset.action = `open-${card.kind}`; row.append(button,open); root.append(row); return root;
+    }
     const preview = document.createElement('div'); preview.className = 'resource-inline'; preview.hidden = true;
     const loadInline = () => {
       if (refresh) { refresh.disabled = true; updateIcon(refresh, 'loading'); }
@@ -799,8 +831,8 @@ export class ConversationOutput {
     separate.dataset.action = 'window'; row.append(button);
     if (refresh) { refresh.hidden = true; refresh.dataset.action = 'refresh'; row.append(refresh); }
     row.append(toggle, separate); root.append(row, preview);
-    if (card.kind === 'project' || card.kind === 'kanban') { row.append(iconButton('folder-opened', t('Open project'), () => this.options.resource(card, 'project'))); }
-    if (item) {
+    if (!card.entryLink && (card.kind === 'project' || card.kind === 'kanban')) { row.append(iconButton('folder-opened', t('Open project'), () => this.options.resource(card, 'project'))); }
+    if (item && !card.entryLink) {
       const details = document.createElement('div'); details.className = 'resource-call-details'; details.hidden = true;
       const data = document.createElement('pre'); data.textContent = JSON.stringify(item.content, null, 2); details.append(data);
       const inspect = iconButton('info', t('Tool call details'), () => { details.hidden = !details.hidden; inspect.setAttribute('aria-expanded', String(!details.hidden)); });

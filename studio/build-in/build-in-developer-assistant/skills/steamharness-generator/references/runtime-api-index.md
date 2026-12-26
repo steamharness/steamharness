@@ -11,17 +11,92 @@
 ### 聚合入口目录（`EntriesContext`）
 
 - `caller`
-- `conversations`
+- `project(alias)`
+- `bot(entryId)`
+- `kanban(entryId)`
+- `workflow(entryId)`
 - `list()`
-- `get(entryId)`
 
-### Workflow 入口（`EntryContext`）
+### 项目依赖声明与入口（`ImportedProject`）
 
-- `registration`
-- `listEntrypoints()`
-- `runEntrypoint(entrypointId, args, options)`
+- `alias`
+- `list()`
+- `bot(entryId)`
+- `workflow(entryId)`
+- `kanban(entryId)`
+
+### 看板业务和页面方法（`KanbanOperations`）
+
+- `call(method, params, options)`
+- `instances()`
+- `invoke(target, method, args)`
+
+### Bot 和 Workflow 调用看板（`EntryKanbanClient`）
+
+- `call(method, params, options)`
+- `instances(options)`
+- `invoke(target, method, args, options)`
+- `tools(bindings)`
+
+### Workflow 业务调用与运行管理（`RunOperations`）
+
+- `list(options)`
+- `call(operation, params, options)`
+- `start(operation, params, options)`
+- `open(runId)`
+
+### 持久运行句柄（`WorkflowRunHandle`）
+
+- `id`
+- `snapshot()`
+- `subscribe(listener, onError)`
+- `wait(options)`
+- `page(options)`
+- `timeline(query)`
+- `stop()`
+- `readImage(fileId)`
+- `dispose()`
+
+### Workflow 操作查询、调用和工具绑定（`EntryRunClient`）
+
+- `operations()`
+- `call(operation, params, options)`
+- `tools(bindings)`
+
+### 本地 Bot 调用和工具绑定（`EntryBotClient`）
+
+- `list()`
+- `ask(text, options)`
+- `open(options)`
+- `reconnect(receipt)`
+- `tools(bindings)`
+
+### 看板调用 Bot（`KanbanBotEntry`）
+
+- `list()`
+- `open(options)`
+- `ask(text, options)`
+- `reconnect(reference)`
+
+### Bot 会话发送（`EntryChat`）
+
+- `send(text, options)`
+
+### Bot 消息回执（`BotReceipt`）
+
+- `entryId`
+- `status`
+- `snapshot()`
+- `subscribe(listener, onError)`
+- `wait(options)`
+- `stop()`
+
+### Bot 和 Workflow 结果卡片 context.ui（`EntryUI`）
+
+- `present(resource, options)`
 
 会话运行存储按账号、projectId + entryId + conversationId 隔离。跨入口调用保留用户身份、取消信号与工具权限，加载目标配置快照。
+`entries.project(alias).list()` 只列出调用方在 `imports` 中请求的能力。`exports` 声明不能替代宿主绑定和用户授权。
 
 ## 运行时成员（`steamharness.*`）
 
@@ -62,6 +137,7 @@
 - `steamharness.createOutputItemChunk(...)`
 - `steamharness.createOutputNode(...)`
 - `steamharness.createOutputPayload(...)`
+- `steamharness.createProcessNode(...)`
 - `steamharness.createQuestionClassifierNode(...)`
 - `steamharness.createSkillTools(...)`
 - `steamharness.createUserInputNode(...)`

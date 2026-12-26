@@ -4,6 +4,7 @@ import type { AccountSectionProvider } from './account-section-types';
 import type { UserModelCatalogProvider } from './user-model-types';
 import { registerStartRecommendationsProvider } from './start-page-recommendations';
 import type { ProjectSidebar } from './project-sidebar';
+import type { ReadFolderBotIdentity } from './project-sidebar-types';
 import type { Launcher } from './workflow-cli-types';
 import type { RemoteProjectClient } from './remote-project-api.mjs';
 
@@ -21,7 +22,7 @@ interface LayerAccount {
 
 type LayerProjects = Pick<Launcher, 'inspect' | 'start' | 'readProjectDeclaration' | 'reidentifyInstalledProject' | 'packProject' | 'prepareDownloadedProject' | 'localAssistantDirectory' | 'readSidebarEntries'> & {
   avatar(uri: string): Promise<string | undefined>;
-  libraryIdentity(uri: string): Promise<{ avatarUrl?: string; accentColor?: string }>;
+  libraryIdentity: ReadFolderBotIdentity;
   recentFolderUris(): string[];
   listStoreInstallations(entryId: string): string[];
 };

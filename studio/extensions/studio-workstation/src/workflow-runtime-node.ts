@@ -3,6 +3,8 @@ import { promisify } from 'node:util';
 import { createProjectCliEnvironment, prepareProjectDistributionCli } from './workflow-cli-process';
 import { t } from './localization';
 import { AggregateWebHostPool } from './workflow-host-pool';
+import { ProjectDependencies } from './project-dependencies-node';
+import { ProjectExecutionHost } from './project-execution-host';
 import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { userHomeDirectory } from '@steamharness/project-manifest/filesystem';
@@ -59,6 +61,7 @@ import { FolderBotStore } from './services/folder-bot-store';
 import { backgroundModels } from './services/background-models';
 
 interface RuntimeScope {
+  projectHost?: ProjectExecutionHost;
   workspace?: AccountWorkspace;
   data: string;
   lifetime: AbortController;
@@ -279,6 +282,9 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     return PROJECT_UUID_PATTERN.test(id) && builds === 'builds' && /^[a-f0-9]{24}$/.test(stamp) && (!subdir || subdir === 'project') && !rest.length;
   };
   const applications = new Map<string, Promise<string>>();
+  const dependencies = account.sharesWorkspace && localProjectHost ? new ProjectDependencies(
+    () => account.workspaceRestoring ? undefined : account.workspace(), isBuiltinProjectDirectory, () => account.getState().serverUrl ?? '') : undefined;
+  if (dependencies) account.setProjectDependencies(dependencies);
   const cached = (data: string, id: string, load: () => Promise<string>): Promise<string> => {
     const key = JSON.stringify([data, id]);
     const previous = applications.get(key);
@@ -430,7 +436,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       env: createProjectCliEnvironment(process.env, undefined, runtime, authRoot) });
   };
   const archive = localProjectHost ? new ChatArchiveService(context, account, captureScope) : undefined;
-  return {
+  const launcher: Launcher = {
     available: true,
     botChats: localProjectHost ? createBotChatRuntime(path.join(context.extensionUri.fsPath, 'dist', 'project-usage-worker.cjs'), captureScope, chatTarget, 'bot', archive) : undefined,
     workflowWorkbench: localProjectHost ? createBotChatRuntime(path.join(context.extensionUri.fsPath, 'dist', 'project-usage-worker.cjs'), captureScope, chatTarget, 'workflow', archive) : undefined,
@@ -635,8 +641,8 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       const scopeSignal = AbortSignal.any([scope.lifetime.signal, controller.signal, ...(signal ? [signal] : [])]);
       const runtime = await selectedRuntime();
       const embeddedAccount = account.platform && options?.embedded === true && !project.entries.some(entry => entry.webApp);
-      const localArtifacts = options?.embedded === true && desktop && !project.folderBot?.background && project.entries.some(entry => entry.type === 'bot');
-      const browserCredentialKey = webCredentials && options?.embedded === true && !project.folderBot?.background && project.entries.some(entry => entry.type === 'bot')
+      const localArtifacts = options?.embedded === true && desktop && !options.background && !project.folderBot?.background && project.entries.some(entry => entry.type === 'bot');
+      const browserCredentialKey = webCredentials && options?.embedded === true && !options.background && !project.folderBot?.background && project.entries.some(entry => entry.type === 'bot')
         ? await Promise.resolve(vscode.commands.executeCommand<string | undefined>('studio.internalWebBotCredentialLeaseKey')).catch(() => undefined) : undefined;
       const webCredentialHost = webCredentials && browserCredentialKey && options?.embedded === true && !project.folderBot?.background
         && project.entries.some(entry => entry.type === 'bot');
@@ -718,7 +724,13 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         // Prewarming hosted Web apps in the launchpad does not use local model keys.
         if (project.entries.some(entry => !entry.webApp)) await account.loadUserModels?.();
         runSignal.throwIfAborted();
+        const projectHost = dependencies && !assistant && !builtin && !project.folderBot && surface === 'editor'
+          ? scope.projectHost ??= new ProjectExecutionHost(dependencies,launcher,async directory => vscode.workspace.isTrusted
+            && !!await vscode.commands.executeCommand<boolean>('studio.internalSidebarProjectTrust',vscode.Uri.file(directory).toString(),false),
+            scope.lifetime.signal,scope.processes?.dispatchMountedBoard.bind(scope.processes))
+          : undefined;
         const session = await startProjectCli({ projectDir: projectDirectory, nodePath: runtime.nodePath, runtime, followRuntimeChanges: true,
+          projectRoute:projectHost?.route({...project,folderPath:projectDirectory},runSignal),
           assistantProjectDir: assistant ? project.folderPath : undefined,
           folderBot: project.folderBot,
           localBotArtifactLabel: localArtifacts ? project.folderBot ? project.name : project.aggregateName || project.name : undefined,
@@ -746,6 +758,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
           surface: assistant ? 'assistant' : surface, platform: account.platform, authRoot, locale: vscode.env.language, assistant,
           studioControl, userSettings: readUserSettings([]), signal: runSignal, port, windowFocus,
           managed: manager && { manager, key: JSON.stringify([key, assistant, studioControl ? desktop : null, ...(previewKey ? [previewKey] : [])]), release: project.distribution === 'release', entries: project.entries,
+            interactiveBoards:!!projectHost && !options?.background && project.entries.some(entry=>entry.type==='kanban' && !entry.webApp),
             sources: [projectDirectory, ...(options?.resourceProjects ?? []), ...assistant?.roots.map(root => root.folderPath) ?? [], ...(project.folderBot ? [project.folderBot.directory] : [])] } });
         if (runSignal.aborted || !vscode.workspace.isTrusted) {
           await session.close();
@@ -897,4 +910,5 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     cliEntry: async folder => { assertAvailable(); return (await resolveProjectCli(folder)).entry; },
     dispose: () => { controller.abort(); retireScope(); accountScopeChanged?.dispose(); userSettingsChanged.dispose(); userModelsChanged?.dispose(); windowFocusChanged?.dispose(); focusListeners.clear(); clearTimeout(settingsTimer); clearTimeout(runtimeRefresh); },
   };
+  return launcher;
 }

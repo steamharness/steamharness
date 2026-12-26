@@ -1,0 +1,236 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+index 7eeba52de27518f8af9f6783b06d373ec7c59482..95b38fda67afeb029957f791120b955bdbfc2d07 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
++++ b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+@@ -21,7 +21,11 @@
+ }
+ .lp-workbench-tip .lp-tip-line { display: flex; align-items: center; gap: 9px; padding: 8px; color: var(--lp-muted); }
+ .lp-workbench-tip .lp-tip-line:first-child { color: var(--lp-strong); font-weight: 550; }
+-.lp-workbench-tip .lp-tip-line > span:nth-child(2) { min-width: 0; flex: 1; overflow-wrap: anywhere; }
++.lp-workbench-tip .lp-tip-line > span:nth-child(2),.lp-workbench-tip .lp-tip-heading > span:first-child { min-width: 0; flex: 1; overflow-wrap: anywhere; }
++.lp-workbench-tip .lp-tip-identity > :is(img,.codicon) { flex: none; width: 18px; height: 18px; border-radius: 3px; }
++.lp-workbench-tip .lp-tip-identity > span:nth-child(2) { color: var(--lp-strong); }
++.lp-workbench-tip .lp-tip-identity > small { max-width: 42%; text-align: end; overflow-wrap: anywhere; color: var(--lp-muted); font-weight: 400; }
++.lp-workbench-tip .lp-tip-identity + .lp-tip-line:not(.lp-tip-identity) { border-top: 1px solid var(--lp-line); }
+ .lp-workbench-tip .lp-tip-line:last-of-type:not(:first-child) { border-top: 1px solid var(--lp-line); }
+ .lp-workbench-tip .lp-tip-meta { display: grid; gap: 5px; margin: 0; padding: 8px; border-top: 1px solid var(--lp-line); font-size: 12px; }
+ .lp-workbench-tip .lp-tip-meta-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index 8d48bab92d58fcd4c75c4b65f0f07035e0e13c7c..535888cdacefb13a3a3d35945e9a0cc145afe937 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -46,10 +46,15 @@ interface Selection {
+ 	revealRecord?: boolean;
+ 	saved?: boolean; standby?: boolean; pending?: BotChatRequest; pinPending?: boolean;
+ }
++interface RowIdentity {
++	role: 'folder' | 'workingProject' | 'project' | 'source' | 'entry' | 'instance';
++	card: LaunchpadProject;
++}
+ interface EntryCopy extends LaunchpadProject {
+ 	group: Group;
+ 	hostUri: string;
+ 	parentProject?: LaunchpadProject;
++	identities: readonly RowIdentity[];
+ }
+ type ChatAction = 'rename' | 'pin' | 'export' | 'new';
+ const active = (chat: Chat) => historyBusy(chat.status);
+@@ -768,7 +773,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	private showProjectTransition(uri: string, kind: EntryKind, entryId?: string, message?: string): void {
+ 		const project = this.projects.get(uri);
+ 		if (!project) { this.showTransition(kind, basename(URI.parse(uri)), undefined, message); return; }
+-		const avatar = project.entries?.find(e => e.type === kind && e.entryId === entryId)?.avatarUrl ?? project.avatarUrl;
++		const avatar = this.entryAvatar(project, project.entries?.find(e => e.type === kind && e.entryId === entryId));
+ 		this.showTransition(kind, this.entryName(project, kind, entryId), avatar, message);
+ 	}
+ 
+@@ -1016,7 +1021,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			if (this.isJoined(project, entry) !== joined) { return []; }
+ 			const item = project.entries?.find(e => e.type === entry.type && e.entryId === entry.entryId);
+ 			return [{ ...project, projectType: entry.type, entry, entries: item ? [item] : undefined,
+-				name: this.entryName(project, entry.type, entry.entryId, !joined), avatarUrl: item?.avatarUrl ?? project.avatarUrl }];
++				name: this.entryName(project, entry.type, entry.entryId, !joined), avatarUrl: this.entryAvatar(project, item) }];
+ 		}));
+ 	}
+ 
+@@ -1155,10 +1160,10 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 				if (!project) { continue; }
+ 				const entry = project.entries?.find(e => e.type === group.kind && e.entryId === group.entryId);
+ 				const name = this.entryName(project, group.kind, group.entryId);
+-				const parentProject = this.entryParent(project, entry);
++				const identities = this.rowIdentities(project, group.kind, entry);
+ 				const pinnedAt = this.sources.get(group.kind)!.pinnedAt(hostUri, project, entry?.entryId);
+-				copies.push({ ...project, group, hostUri, name, pinnedAt, parentProject,
+-					avatarUrl: entry?.avatarUrl ?? (project.managed || !parentProject ? project.avatarUrl : undefined),
++				copies.push({ ...project, group, hostUri, name, pinnedAt, identities,
++					parentProject: identities.length > 1 ? identities[0].card : undefined, avatarUrl: identities.at(-1)!.card.avatarUrl,
+ 					projectType: group.kind === 'folder' ? undefined : group.kind, entries: entry ? [entry] : undefined, entryTypes: [group.kind] });
+ 			}
+ 		}
+@@ -1166,11 +1171,47 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		return copies.sort((a, b) => order.get(a.hostUri)! - order.get(b.hostUri)! || position(a) - position(b));
+ 	}
+ 
+-	private entryParent(project: LaunchpadProject, entry: StudioProjectEntry | undefined): LaunchpadProject | undefined {
+-		if (project.managed) { return this.instanceFolder(project); }
+-		if (!entry) { return undefined; }
+-		// A single entry mirrored from the project is one identity, not two copies of the same icon.
+-		return (project.entries?.length ?? 0) > 1 || entry.avatarUrl && entry.avatarUrl !== project.avatarUrl ? project : undefined;
++	private entryAvatar(project: LaunchpadProject, entry?: StudioProjectEntry): string | undefined {
++		if (project.managed && project.botSource) { return project.botSource.entryAvatarUrl; }
++		return entry?.avatarUrl ?? project.avatarUrl;
++	}
++
++	/** Rows show the endpoints; the hover explains the entire path without creating new runtime targets. */
++	private rowIdentities(project: LaunchpadProject, kind: EntryKind, entry?: StudioProjectEntry): RowIdentity[] {
++		if (kind === 'folder') { return [{ role: 'folder', card: project }]; }
++		if (project.managed) {
++			const folder = this.instanceFolder(project) ?? { kind: 'folder', uri: '', path: '', name: basename(URI.file(project.path)) };
++			const source = project.botSource;
++			const trail: RowIdentity[] = [{ role: 'folder', card: folder }];
++			if (!source) {
++				trail.push({ role: 'instance', card: { ...project, avatarUrl: this.entryAvatar(project, entry) } });
++				return trail;
++			}
++			const origin = { ...project, name: source.name, projectType: 'bot' };
++			// Two copies can have identical names, IDs and icons. Only the host can confirm directory identity.
++			if (source.sameDirectory) { trail[0] = { role: 'workingProject', card: origin }; }
++			else { trail.push({ role: 'source', card: origin }); }
++			trail.push({ role: 'entry', card: { ...origin, name: source.entryName, avatarUrl: source.entryAvatarUrl } });
++			return trail;
++		}
++		if (entry && ((project.entries?.length ?? 0) > 1 || entry.avatarUrl && entry.avatarUrl !== project.avatarUrl)) {
++			return [{ role: 'project', card: project }, { role: 'entry', card: { ...project, name: entry.name, projectType: kind, avatarUrl: entry.avatarUrl } }];
++		}
++		return [{ role: 'project', card: { ...project, projectType: kind, avatarUrl: this.entryAvatar(project, entry) } }];
++	}
++
++	private identityLabel(identity: RowIdentity): string {
++		switch (identity.role) {
++			case 'folder': return this.t('Working directory', '工作目录');
++			case 'workingProject': return this.t('Working project', '工作项目');
++			case 'project': return this.t('Project', '项目');
++			case 'source': return this.t('Source project', '来源项目');
++			case 'instance': return this.t('Bot instance', 'Bot 分身');
++			case 'entry': {
++				const type = typeLabel(identity.card.projectType, this.t);
++				return this.t(`${type} entry`, `${type} 入口`);
++			}
++		}
+ 	}
+ 
+ 	private copyVariants(copies: EntryCopy[]): Map<string, LibraryVariant> {
+@@ -1191,7 +1232,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 
+ 	private rowLocation(copy: EntryCopy, variant?: LibraryVariant): string | undefined {
+ 		if (variant || !copy.managed) { return variant?.location; }
+-		const folder = copy.parentProject?.name;
++		const folder = copy.parentUri && copy.parentProject?.name;
+ 		return folder && !copy.name.startsWith(folder + ' · ') ? folder : undefined;
+ 	}
+ 
+@@ -1412,7 +1453,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		return { menu, details, pinned, label, toggle, focusKey };
+ 	}
+ 
+-	private bindProjectActions(line: HTMLElement, row: HTMLButtonElement, kind: EntryKind, uri: string, entryId?: string, copy?: EntryCopy): void {
++	private bindProjectActions(line: HTMLElement, row: HTMLButtonElement, kind: EntryKind, uri: string, entryId: string | undefined, identities: readonly RowIdentity[], copy?: EntryCopy): void {
+ 		const more = this.tool(this.t('Project actions', '项目操作'), 'ellipsis', () => menu());
+ 		const { menu, details, pinned, label, toggle, focusKey } = this.bindProjectMenu(row, kind, uri, entryId, more);
+ 		const pin = button('', pinned ? 'pinned' : 'pin', toggle, 'lp-index-pin');
+@@ -1427,11 +1468,25 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		}
+ 		line.append(row, tools);
+ 		const project = this.projects.get(uri)!;
+-		const title = copy?.name || project.name;
++		const labels = identities.map(identity => this.identityLabel(identity));
++		const blocked = !copy && kind !== 'folder' ? workbenchLabels(kind, this.t).blocked : undefined;
++		const description = identities.map(({ card }, i) => `${labels[i]}: ${card.name}`);
++		if (blocked) { description.push(blocked); }
++		row.ariaDescription = description.join(' · ');
+ 		this.tips.bind(row, card => {
+-			const heading = tipLine(this.entryGlyph(kind), title);
+-			heading.append(pin);
+-			card.append(heading);
++			if (project.managed && project.botSource) {
++				const heading = element('div', 'lp-tip-line lp-tip-heading');
++				heading.append(element('span', '', project.name), pin);
++				card.append(heading);
++			}
++			for (const [index, identity] of identities.entries()) {
++				const line = element('div', 'lp-tip-line lp-tip-identity');
++				line.dataset.identity = identity.role;
++				line.append(projectMark(identity.card), element('span', '', identity.card.name), element('small', '', labels[index]));
++				if (!card.firstChild) { line.append(pin); }
++				card.append(line);
++			}
++			if (blocked) { card.append(tipLine('lock', blocked)); }
+ 			if (copy && hasHistory(kind)) {
+ 				const count = copy.group.sessions.length;
+ 				card.append(tipLine('comment-discussion', kind === 'bot' ? this.t(`${count} chats`, `${count} 条对话`) : this.t(`${count} runs`, `${count} 条运行记录`)));
+@@ -1451,7 +1506,8 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		else if (copy.windowId !== undefined) { dot('open', this.t('Open', '已打开')); }
+ 		if (copy.group.kind === 'bot' && this.linked.has(copy.uri)) { dot('linked', this.t('Bot linked to chat', 'Bot 已加入对话')); }
+ 		if (statuses.childElementCount) {
+-			row.setAttribute('aria-description', Array.from(statuses.children, e => e.getAttribute('title')).join(' · ')); row.append(statuses);
++			row.ariaDescription = [row.ariaDescription, ...Array.from(statuses.children, e => e.getAttribute('title'))].filter(Boolean).join(' · ');
++			row.append(statuses);
+ 		}
+ 	}
+ 
+@@ -1503,7 +1559,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		row.dataset.uri = copy.hostUri; row.dataset.entry = copy.group.entryId;
+ 		row.dataset.kind = copy.group.kind;
+ 		this.watchIntent(row, copy);
+-		this.bindProjectActions(line, row, copy.group.kind, copy.hostUri, copy.entries?.[0]?.entryId, copy);
++		this.bindProjectActions(line, row, copy.group.kind, copy.hostUri, copy.entries?.[0]?.entryId, copy.identities, copy);
+ 		const selected = this.isSelected(copy);
+ 		if (selected) {
+ 			row.dataset.selected = 'true';
+@@ -1652,15 +1708,11 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 				const name = this.entryName(p, source.kind, item.entryId);
+ 				const check = button('', 'lock', () => this.actions.workspace(p, item.entryId), 'lp-chat-blocked');
+ 				const entry = p.entries?.find(entry => entry.type === source.kind && entry.entryId === item.entryId);
+-				const parent = this.entryParent(p, entry);
+-				if (parent || p.managed) {
+-					const avatarUrl = entry?.avatarUrl ?? (p.managed ? p.avatarUrl : undefined);
+-					check.prepend(parent ? projectMark(parent) : icon('folder'), projectMark({ ...p, projectType: source.kind, avatarUrl }));
+-				}
++				const identities = this.rowIdentities(p, source.kind, entry);
++				if (identities.length > 1) { check.prepend(projectMark(identities[0].card), projectMark(identities.at(-1)!.card)); }
+ 				check.append(element('span', 'lp-ellipsis', name));
+ 				const line = element('div', 'lp-index-line');
+-				this.bindProjectActions(line, check, source.kind, item.uri, item.entryId);
+-				check.title = workbenchLabels(source.kind, t).blocked;
++				this.bindProjectActions(line, check, source.kind, item.uri, item.entryId, identities);
+ 				const time = source.pinnedAt(item.uri, p, item.entryId);
+ 				if (time) { pinned.push({ time, line }); } else { entries.push(line); }
+ 			}
+diff --git a/src/vs/workbench/browser/studioLaunchpadCards.ts b/src/vs/workbench/browser/studioLaunchpadCards.ts
+index 71ef0efaffa7855b390ccf9f2b51cfd39993f568..673f7798235e49062824f459ff0272fb1dc5a63b 100644
+--- a/src/vs/workbench/browser/studioLaunchpadCards.ts
++++ b/src/vs/workbench/browser/studioLaunchpadCards.ts
+@@ -34,6 +34,8 @@ export interface LaunchpadProject extends StudioProjectDetails {
+ 	builtin?: true;
+ 	managed?: true;
+ 	parentUri?: string;
++	/** Verified presentation only. Not a project reference or an entry to register. */
++	botSource?: { name: string; entryName: string; entryAvatarUrl?: string; sameDirectory?: true };
+ }
+ 
+ export function isPlainFolder(project: LaunchpadProject): boolean {
+diff --git a/src/vs/workbench/browser/studioWorkbenchHover.ts b/src/vs/workbench/browser/studioWorkbenchHover.ts
+index e9c170bbfd83af9790c4da4b29b7d94076833c2c..cfbf725ebbe3425fa049a0b416ec112aea6009d1 100644
+--- a/src/vs/workbench/browser/studioWorkbenchHover.ts
++++ b/src/vs/workbench/browser/studioWorkbenchHover.ts
+@@ -22,7 +22,9 @@ export class WorkbenchHover extends Disposable {
+ 		rail.append(this.card);
+ 		this.card.onpointerenter = () => this.dismiss.cancel();
+ 		this.card.onpointerleave = () => this.dismiss.schedule();
+-		this._register(addDisposableListener(rail, 'scroll', () => this.hide(), true));
++		this._register(addDisposableListener(rail, 'scroll', event => {
++			if (event.target !== this.card) { this.hide(); }
++		}, true));
+ 		this._register(addDisposableListener(rail.ownerDocument, 'keydown', event => { if (event.key === 'Escape') { this.hide(); } }));
+ 		this._register(addDisposableListener(rail.ownerDocument, 'pointerdown', event => {
+ 			if (!this.card.contains(event.target as Node)) { this.hide(); }

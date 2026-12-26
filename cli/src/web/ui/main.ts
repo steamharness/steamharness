@@ -82,6 +82,7 @@ function initialize(): void {
   const launchpad = conversationView && window.parent !== window && !embeddedConversation && viewQuery.get('studioBotChats') === '1';
   let initialConversation = conversationView ? viewQuery.get('conversationId') : undefined;
   const linkedConversation = viewQuery.get('studioConversation');
+  const entryConversation = viewQuery.get('entryConversation');
   let waitingForLinkedConversation = linkedConversation && linkedConversation === initialConversation && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(linkedConversation) ? linkedConversation : undefined;
   const createInitialConversation = viewQuery.get('createConversation') === '1';
   let avoidOccupiedOnOpen = !embeddedConversation && !linkedConversation && !createInitialConversation;
@@ -131,7 +132,9 @@ function initialize(): void {
     open: () => { if (state) { parameterActions.close(); dialogs.projectInfo(state.project, 'configurations'); } },
     isOpen: () => dialogs.activeSection === 'configurations',
   });
-  mountAggregateToolbar();
+  const entryWindows = mountAggregateToolbar();
+  let onEntryNavigation:(()=>void)|undefined;
+  addEventListener('entry-navigation',()=>onEntryNavigation?.());
 
   interface State { conversationUi?: KanbanConversationUi; project: Project; sessions: ConversationSession[]; activeId: string; running: boolean; localWorkingFolders?: boolean; conversationAccess?: ConversationAccess; parameterValues?: Record<string, ParamValues>; account?: AccountState; authenticationRevision?: number; parameterRevision?: number; serverInstanceId?: string; botArtifacts?: ArtifactAvailability; botMemory?: MemoryAvailability; botMemoryDirectories?: MemoryDirectoryScope; botCredentials?: boolean; botSettings?: 'ready' | 'upgrade'; botSettingsChildren?: boolean; artifactRemovalRevision?: number; botArtifactScope?: { instance: boolean; label: string } }
   interface FieldView {
@@ -719,6 +722,7 @@ function initialize(): void {
       requestAnimationFrame(() => {
         scheduled = false;
         const composer = document.querySelector<HTMLElement>('.composer-area')!, menu = document.querySelector<HTMLElement>('#mention-menu');
+        if (!composer || !textarea.isConnected) return;
         const inputHeight = Math.max(0, (parseFloat(textarea.style.height) || 72) - textarea.getBoundingClientRect().height);
         const height = promptDock.hidden ? composer.getBoundingClientRect().height + inputHeight : promptDock.scrollHeight;
         const value = { type: 'view-layout', composerHeight: Math.max(40, Math.ceil(height)),
@@ -1056,7 +1060,7 @@ function initialize(): void {
     const invocation = document.querySelector<HTMLElement>('#bot-invocation')!;
     invocation.hidden = !hostHistory();
     invocation.querySelector('span')!.textContent = waitingForLinkedConversation && waitingForLinkedConversation === state.activeId
-      ? t('Waiting for Bot conversation') : t('Bot invocation · Read-only');
+      ? entryConversation === state.activeId ? t('Conversation no longer exists.') : t('Waiting for Bot conversation') : t('Bot invocation · Read-only');
     accessNotice.hidden = !readOnly() || !oldEngine() && (hostHistory() || state.conversationAccess?.reason === 'pending' || avoidOccupiedOnOpen && (navigationNeeded || !!navigationRequest));
     takeOver.hidden = accessNotice.hidden || !!embeddedConversation || oldEngine() || !state.conversationAccess?.canTakeOver;
     const accessReason = state.conversationAccess?.reason;
@@ -1256,6 +1260,10 @@ function initialize(): void {
     for (const id of readOnlyDrafts) { if (!sessions.some(entry => entry.id === id)) readOnlyDrafts.delete(id); }
     if (waitingForLinkedConversation && next.project.projectType === 'bot') {
       preferredSessionId = waitingForLinkedConversation;
+      if (entryConversation === preferredSessionId) {
+        const hosted = sessions.findIndex(entry => entry.id === entryConversation && entry.origin === 'host');
+        if (hosted >= 0) sessions.splice(hosted,1);
+      }
       const existing = sessions.find(entry => entry.id === preferredSessionId);
       if (existing) waitingForLinkedConversation = undefined;
       else sessions.push({ ...blankSession(preferredSessionId), origin: 'host', title: t('Bot conversation') });
@@ -1444,6 +1452,8 @@ function initialize(): void {
       view.configureModel.setAttribute('aria-haspopup', 'dialog'); view.configureModel.setAttribute('aria-controls', 'project-information-dialog');
       view.feedback.append(view.configureModel);
       view.output = new ConversationOutput(view.content, {
+        entryLinks: !document.body.dataset.remoteViewer && !hostHistory(),
+        project: () => state?.project,
         displayText: text => displayMentions(text),
         composer: true,
         runningIconOnly: state?.project.projectType === 'bot',
@@ -1454,7 +1464,15 @@ function initialize(): void {
         path: target => post({ type: 'open-path', ...target, path: resolveSessionPath(target.path) }), checkPaths: checkSessionOutputPaths,
         browser: url => post({ type: 'open-url', url }),
         subagent: (conversationId, ownerId) => post({ type: 'agent-open', conversationId, agentOwner: ownerId, requestId: beginAgentNavigation('open') }),
-        image: (src, title) => dialogs.image(src, title), resource: (card, action, requestId) => post({ type: 'resource', messageId: view.message.id, cardId: card.id, action, requestId }),
+        image: (src, title) => dialogs.image(src, title), resource: (card, action, requestId, bridge) => {
+          if (card.entryLink) {
+            post({ type: action==='inline' || action==='check' ? 'preview-entry-card' : 'open-entry-card',
+              messageId:view.message.id,cardId:card.id,requestId:requestId ?? crypto.randomUUID(),check:action==='check',workbench:action==='project',...(bridge && {bridge}) });
+            return;
+          }
+          if (card.kind === 'run' || card.kind === 'bot') { showError(t('The resource project is unavailable.')); return; }
+          post({ type: 'resource', messageId: view.message.id, cardId: card.id, action, requestId });
+        },
       });
       view.metadata.after(view.output.processToggle);
       const actions = root.querySelector('.message-actions')!;
@@ -1848,6 +1866,18 @@ function initialize(): void {
     if (!session.messages.length) promptDock.replaceChildren();
     promptDock.hidden = !promptDock.childElementCount;
     messageIndex.update(indexedMessages);
+    const confirmEntry=()=>{
+      const turnId=entryWindows?.navigation?.turnId;
+      const turn=turnId && session.messages.find(message=>message.role==='assistant' && (message.sessionRequestId ?? message.id)===turnId);
+      if(turn && turn.id && entryWindows?.navigation?.conversationId===session.id) {
+        const target=messages.get(turn.id)?.root;
+        if(target && target.dataset.entryTurn!==turnId) {
+          target.dataset.entryTurn=turnId!; requestAnimationFrame(()=>target.scrollIntoView({block:'nearest'}));
+        }
+      }
+      if (!session.origin) entryWindows?.rendered({projectId:next.project.id,entryId:next.project.entryId,conversationId:session.id,...(turn && {turnId})});
+    };
+    confirmEntry(); onEntryNavigation=confirmEntry;
     contentSearch.refresh();
     if (fromServer) { retryingMessage = undefined; }
     updateMessageRetries();
@@ -2197,15 +2227,18 @@ function initialize(): void {
       dialogs.skillsResult(event.data.requestId, event.data.value, event.data.type === 'error' ? event.data.message : undefined); return;
     }
     const message = event.data;
+    // Studio can already see a newly saved turn while a retained Bot page is
+    // still showing the preceding history snapshot. Use the same exact-ID
+    // handoff as a side tab instead of dropping the workbench selection.
+    const reveal = message?.revealConversation ?? (launchpad && message?.botChat?.action === 'open' && !message.botChat.avoidOccupied ? message.botChat.id : undefined);
     if (conversationView && !embeddedConversation && event.source === window.parent && message?.type === 'workflow-host'
-      && typeof message.revealConversation === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(message.revealConversation)) {
+      && typeof reveal === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(reveal)) {
       avoidOccupiedOnOpen = false;
-      const id = message.revealConversation;
-      if (state?.sessions.some(item => item.id === id)) { navigate(id); }
+      if (state?.sessions.some(item => item.id === reveal)) { navigate(reveal); }
       else {
         // The request can arrive before the first snapshot or the next history poll.
         if (state) saveDraft(false);
-        waitingForLinkedConversation = id;
+        waitingForLinkedConversation = reveal;
       }
       return;
     }
@@ -2271,7 +2304,7 @@ function initialize(): void {
       return;
     }
     // ConversationOutput owns inline preview errors, including late replies from older cards.
-    if (message.type === 'error' && message.requestType === 'resource' && message.requestId) { return; }
+    if (message.type === 'error' && (message.requestType === 'resource' || message.requestType === 'preview-entry-card') && message.requestId) { return; }
     // Execution diagnostics belong to the run and Studio Trace, never the composer alert.
     if (isExecutionError(message)) { return; }
     if (['stopped', 'agent-receipt', 'error'].includes(message.type) && finishStop(message)) { return; }

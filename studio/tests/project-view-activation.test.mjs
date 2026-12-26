@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { register } from 'tsx/esm/api';
 
 register();
+const { entryNavigation, revealEntry } = await import('../extensions/studio-workstation/src/entry-navigation.ts');
 const { projectEntryCatalog } = await import('../extensions/studio-workstation/src/project-window-appearance.ts');
 const [{ parseHostConfiguration }, { configureLocalization, t: localize }, { projectOpeningHtml }] = await Promise.all([
   import('../../cli/src/web/host-config.ts'), import('../extensions/studio-workstation/src/localization.ts'),
@@ -97,6 +98,21 @@ test('a library selection opens the selected entry from the matching folder and 
   const selected = await resolve(uri, 'other', { id: 'video', current: () => true });
   assert.equal(selected.folderPath, '/board');
   assert.equal(externalProjects.get('file:///board#entry=other'), selected);
+});
+
+test('inspecting another card does not invalidate a library tab while its runtime starts', async () => {
+  const uri = { scheme: 'file', fsPath: '/board', toString: () => 'file:///board' };
+  const project = { uri: uri.toString(), folderPath: uri.fsPath, entryId: 'pilot', id: 'orbit' };
+  const externalProjects = new Map([['file:///board#entry=pilot', project]]);
+  const resolve = load('resolveProjectTab', {
+    findProject: load('findProject', { externalProjects }), disposed: false, externalProjects,
+    findWorkspace: () => undefined, starting: new Map([[new AbortController(), project]]),
+    launcher: { inspect: async () => ({ projects: [project, { ...project, entryId: 'atlas' }], errors: [] }) },
+  });
+  const library = { id: project.id, current: () => true };
+  assert.equal((await resolve(uri, 'atlas', library)).entryId, 'atlas');
+  assert.equal(await resolve(uri, 'pilot', library), project);
+  assert.equal(externalProjects.get('file:///board#entry=pilot'), project);
 });
 
 test('Steam targets its primary project while a different tool has focus and restores IDE selection', () => {
@@ -257,8 +273,12 @@ function workspaceFixture({ assistant = false, language = 'en' } = {}) {
   const disposable = { dispose() {} }, settling = new Map(), opening = new Map();
   const makePanel = (viewType = 'studio.projectTool', _title, showOptions) => {
     const f = panelFixture();
-    const panel = Object.assign(f.panel, { viewType, showOptions, disposed: false, webview: {
-      options: {}, postMessage: async () => true, onDidReceiveMessage: callback => { panel.receive = callback; return disposable; },
+    const receivers=new Set(),posted=[];
+    const panel = Object.assign(f.panel, { viewType, showOptions, disposed: false, posted,
+      receive: message => { for (const fn of receivers) fn(message); },
+      webview: {
+      options: {}, postMessage: async message => {posted.push(message);return true;},
+      onDidReceiveMessage(fn) {receivers.add(fn);return {dispose:()=>receivers.delete(fn)};},
     }, dispose() { if (!panel.disposed) { panel.disposed = true; f.close(); } } });
     panels.push(panel); return panel;
   };
@@ -285,7 +305,7 @@ function workspaceFixture({ assistant = false, language = 'en' } = {}) {
     appearanceChanges: { event(callback) { appearanceListeners.add(callback); return { dispose: () => appearanceListeners.delete(callback) }; },
       fire() { for (const listener of appearanceListeners) listener(); } },
     vscode, launcher, workspaces, sessions, settling, opening, t: localize, account: { platform: false }, starting: new Map(), startingDone: new Map(), startingSources: new Map(),
-    sessionSources: new Map(), sessionScopes: new WeakMap(), resourceEpoch: 0, sessionStops: new Map(), provider, externalProjects, projectAvailable: () => true,
+    sessionSources: new Map(), sessionScopes: new WeakMap(), resourceEpoch: 0, sessionStops: new Map(), provider, externalProjects, sidebarProjects:new Set(),entryPanels:new Map(),entryNavigation,revealEntry, projectAvailable: () => true,
     assertNotUpgrading() {}, projectDisplayName: project => project.name, theme: () => 'dark',
     trace: { bind: adapter }, fileIcons: { bind: adapter }, bindProjectClipboard: adapter,
     bindProjectPathPicker: webview => ({ ...adapter(), receive: message => {
@@ -300,6 +320,7 @@ function workspaceFixture({ assistant = false, language = 'en' } = {}) {
     chromeFor: () => ({ active: false }),
     projectOpeningHtml, revealProject, trackProjectOpening: load('trackProjectOpening', { opening }), findWorkspace: load('findWorkspace', { workspaces }),
     createProjectPanel: load('createProjectPanel', { vscode, projectDisplayName: project => project.name }),
+    projectConversationId: id => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id),
     projectFrameHtml: (...args) => { frames.push(args); return args[0]; }, output: { appendLine: line => logs.push(line) },
     createWorkspace: (...args) => createWorkspace(...args),
     resolveProjectTab: async (_uri, entryId) => projects.find(project => project.entryId === entryId),
@@ -534,6 +555,127 @@ for (const language of ['en', 'zh-cn']) {
     assert.equal(f.launches.length, 0);
   });
 }
+
+test('a workbench preview opens its project dock, waits for the visible run and reuses the tab',async()=>{
+  const f=workspaceFixture(), project=f.projects[2];
+  const source=f.makePanel('studio.launchpadKanban'); delete source.reveal; source.visible=true;
+  const requests=[];
+  await f.createWorkspace(project,undefined,source,undefined,undefined,false,undefined,undefined,undefined,
+    async resource=>{requests.push(resource.kind);return 3;});
+  const message={type:'workflow-open-entry',version:1,projectId:project.id,entryId:'workflow',requestId:crypto.randomUUID(),runId:crypto.randomUUID()};
+  const confirmations=()=>source.posted.filter(value=>value.entryOpened);
+  try {
+    source.receive(message);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(requests,['project']);
+    const target=f.panels[1];target.visible=true;
+    assert.equal(target.showOptions.viewColumn,3);
+    target.receive({type:'workflow-frame-ready'});
+    assert.equal(target.posted.find(m=>m.entryNavigation).entryNavigation.runId,message.runId);
+    assert.equal(confirmations().length,0);
+    target.receive({...message,type:'workflow-entry-ready'});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(confirmations()[0].entryOpened.error,undefined);
+    const again={...message,requestId:crypto.randomUUID()};
+    source.receive(again);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(f.panels.length,2);
+    target.receive({...again,type:'workflow-entry-ready'});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(confirmations()[1].entryOpened.requestId,again.requestId);
+  } finally {for(const panel of f.panels) panel.dispose();}
+});
+
+async function boardPreview(t) {
+  const f = workspaceFixture({ language: 'zh-cn' }), project = f.projects[2];
+  const source = f.makePanel('studio.launchpadKanban');
+  delete source.reveal;
+  source.visible = true;
+  t.after(() => { for (const panel of f.panels) panel.dispose(); });
+  await f.createWorkspace(project, undefined, source, undefined, undefined, false, undefined, undefined, undefined, async () => 3);
+  const message = { type: 'workflow-open-entry', version: 1, projectId: project.id, entryId: 'agent',
+    requestId: crypto.randomUUID(), conversationId: crypto.randomUUID(), turnId: crypto.randomUUID() };
+  const results = () => structuredClone(source.posted.filter(m => m.entryOpened).map(m => m.entryOpened));
+  const send = async value => { source.receive(value); await new Promise(resolve => setImmediate(resolve)); };
+  return { ...f, source, message, send, results };
+}
+
+test('closing a side preview before the destination acknowledges it cancels only that navigation', async t => {
+  const f = await boardPreview(t);
+  await f.send(f.message);
+  const target = f.panels[1];
+  target.visible = true;
+  target.receive({ type: 'workflow-frame-ready' });
+  target.dispose();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.results(), [{ requestId: f.message.requestId, cancelled: true }]);
+  assert.equal(f.leases[0].closes, 0);
+  assert.equal(f.leases[1].closes, 1);
+});
+
+test('opening the same card twice supersedes the first receipt without closing the reused tab', async t => {
+  const { message: first, send, panels, results } = await boardPreview(t);
+  const second = { ...first, requestId: crypto.randomUUID() };
+  await send(first);
+  const target = panels[1];
+  target.visible = true;
+  await send(second);
+  target.receive({ type: 'workflow-frame-ready' });
+  assert.deepEqual(target.posted.filter(m => m.entryNavigation).map(m => m.entryNavigation.requestId), [second.requestId]);
+  target.receive({ ...first, type: 'workflow-entry-ready' });
+  target.receive({ ...second, type: 'workflow-entry-ready' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(results(), [{ requestId: first.requestId, cancelled: true }, { requestId: second.requestId }]);
+  assert.equal(target.disposed, false);
+});
+
+test('the latest click still receives a real startup failure on a reused tab', async t => {
+  const { message: first, send, panels, results, bindings } = await boardPreview(t);
+  const starting = Promise.withResolvers();
+  bindings.launcher.start = () => starting.promise;
+  const second = { ...first, requestId: crypto.randomUUID() };
+  await send(first);
+  await send(second);
+  assert.equal(panels.length, 2);
+  starting.reject(new Error('Runtime unavailable'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(results(), [{ requestId: first.requestId, cancelled: true }, { requestId: second.requestId, error: 'Runtime unavailable' }]);
+  assert.equal(panels[1].disposed, true);
+});
+
+test('a Bot card restores only the registered conversation and never creates a replacement', async () => {
+  const f = workspaceFixture({assistant:true}), project = f.projects[0];
+  const sidebar = f.makePanel('studio.developerAssistant'); delete sidebar.reveal;
+  await f.createWorkspace(project,undefined,sidebar);
+  const conversationId = '4b42523f-f46f-45a5-a424-ec524b153b4c';
+  const open = {type:'workflow-open-entry',version:1,projectId:project.id,entryId:'agent',conversationId};
+  sidebar.receive({...open,projectId:'other'});
+  sidebar.receive({...open,entryId:'workflow'});
+  sidebar.receive({...open,conversationId:'../bad'});
+  sidebar.receive(open);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.frames.length,2);
+  assert.equal(f.frames[1][7],'restore');
+  assert.equal(f.frames[1][11].id,conversationId);
+  assert.equal(f.frames[1][11].entry,true);
+  for (const panel of f.panels) panel.dispose();
+});
+
+test('a Bot run card opens only a registered Workflow with the original run selected', async () => {
+  const f = workspaceFixture({assistant:true}), project = f.projects[0];
+  const sidebar = f.makePanel('studio.developerAssistant'); delete sidebar.reveal;
+  await f.createWorkspace(project,undefined,sidebar);
+  const runId = '97f394cc-6a14-4998-9648-48ea4acb2ada';
+  const open = {type:'workflow-open-entry',version:1,projectId:project.id,entryId:'workflow',runId};
+  sidebar.receive({...open,projectId:'other'});
+  sidebar.receive({...open,entryId:'board'});
+  sidebar.receive({...open,runId:'../bad'});
+  sidebar.receive(open);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.frames.length,2);
+  assert.equal(f.frames[1][12].showScheduledRun,runId);
+  for (const panel of f.panels) panel.dispose();
+});
 
 for (const entryId of ['agent', 'workflow']) {
   test(`Assistant sidebar opens the ${entryId} entry repeatedly using the assistant CLI contract`, async () => {

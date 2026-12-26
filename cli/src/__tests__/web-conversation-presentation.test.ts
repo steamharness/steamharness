@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
+import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
 import { ContentSearch } from '../web/ui/content-search';
 import { ConversationOutput } from '../web/ui/conversation-output';
 import { collapseIntermediateDefault } from '../web/ui/conversation-presentation';
@@ -21,9 +22,9 @@ const memory = (name: string, status = 'success'): OutputItem => ({ ...tool, id:
 const turn = (): ConversationMessage => ({ id: 'a', role: 'assistant', content: 'Checking files\nFinal reply', status: 'success', durationMs: 1056000,
   model: 'MiniMax-M3.1-Flash', tokenUsage: { enabled: true, display: true, run: { totalTokens: 1677738 } },
   items: [text('progress', 'Checking files'), tool, text('final', 'Final reply')] });
-function setup() {
+function setup(project?: Project) {
   const header = document.createElement('header'), root = document.createElement('div'); document.body.append(header, root);
-  const output = new ConversationOutput(root, { copy() {}, plan() {}, file() {}, image() {}, resource() {} }); outputs.push(output);
+  const output = new ConversationOutput(root, { project: () => project, copy() {}, plan() {}, file() {}, image() {}, resource() {} }); outputs.push(output);
   header.append(output.processToggle);
   const update = (message: ConversationMessage, enabled = true) => output.update(message, 'project', "main", 'session', [], 'local', '[]', enabled);
   return { root, output, update, process: () => root.querySelector<HTMLDetailsElement>('.conversation-process')! };
@@ -174,6 +175,152 @@ it('keeps a plan, trailing citations, usage and resource previews visible outsid
   expect(view.root.querySelector(':scope > .resource-card')).toBe(resource); expect(resource.contains(frame)).toBe(true);
   view.update({ ...turn(), items: [text('progress', 'Planning'), tool, { id: 'plan', content: 'The final plan', contentType: 'markdown', collapsed: true, metadata: { kind: 'agent-notice', plan: true } }] });
   expect(view.root.querySelector(':scope > .plan-card')).not.toBeNull(); expect(view.process().textContent).toContain('Planning');
+});
+
+it('shows the target entry, project or matching type icon even on collapsed titles', () => {
+  const own = {icon:'code',iconBackgroundColor:'#333333'} as const;
+  const projectIcon = {icon:'boxes',iconBackgroundColor:'#115e59'} as const;
+  const custom = {icon:'zap',iconBackgroundColor:'#673a52',iconColor:'#feedaa'} as const;
+  const project = {id:'project',entryId:'main',projectType:'bot',projectCard:own,aggregateProjectCard:projectIcon,
+    entries:[{entryId:'tasks',type:'kanban'},{entryId:'jobs',type:'workflow',projectCard:custom},{entryId:'pilot',type:'bot'}]} as Project;
+  const items = ['tasks','jobs','pilot'].map((entryId,index)=>({id:'entry-card:'+entryId,metadata:{kind:'entry-card'},
+    content:{entryId,cardId:entryId,title:entryId,preview:false,...(index===1 && {runId:crypto.randomUUID()}),
+      ...(index===2 && {conversationId:crypto.randomUUID()})}}));
+  const view=setup(project);
+  view.update({...turn(),items});
+  const icons=(root:Element)=>Array.from(root.querySelectorAll<HTMLImageElement>('.resource-target > img.entry-title-icon'));
+  const images=icons(view.root);
+  expect(images.map(image=>image.src)).toEqual([projectAvatarDataUrl(projectIcon,'kanban'),
+    projectAvatarDataUrl(custom,'workflow'),projectAvatarDataUrl(projectIcon,'bot')]);
+  expect(images.every(image=>image.alt==='' && image.nextElementSibling?.className==='resource-title')).toBe(true);
+  view.update({...turn(),items,status:'running'});
+  expect(icons(view.root)[0]).toBe(images[0]);
+  const plain=setup({...project,aggregateProjectCard:undefined,entries:[]});
+  plain.update({...turn(),items});
+  expect(icons(plain.root).map(image=>image.src)).toEqual(['kanban','workflow','bot'].map(type=>projectAvatarDataUrl(undefined,type as Project['projectType'])));
+});
+
+it('separates preview visibility from reading size and keeps the same content when zooming', async () => {
+  const view = setup();
+  const conversationId = crypto.randomUUID();
+  view.update({ ...turn(), items: [{ id: 'entry-card:pilot', metadata: { kind: 'entry-card' },
+    content: { entryId: 'pilot', cardId: 'pilot', title: 'Pilot', conversationId, preview: false } }] });
+  await Promise.resolve();
+  const card = view.root.querySelector<HTMLElement>('.entry-preview')!;
+  const content = card.querySelector<HTMLElement>('.entry-content')!;
+  const toggle = card.querySelector<HTMLButtonElement>('[data-action=inline]')!;
+  const zoom = card.querySelector<HTMLButtonElement>('[data-action=expand]')!;
+  expect(toggle.title).toBe('Expand preview');
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(zoom.hidden).toBe(true);
+  toggle.click();
+  const requestId = card.dataset.previewRequest;
+  window.dispatchEvent(new MessageEvent('message', { data: { type: 'entry-preview', requestId,
+    preview: { id: conversationId, entryId: 'pilot', kind: 'bot', status: 'success', content: [{ text: 'Short reply' }] } } }));
+  const body = content.querySelector('.entry-body');
+  expect(body?.textContent).toContain('Short reply');
+  expect(toggle.title).toBe('Collapse preview');
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(zoom.hidden).toBe(false);
+  expect(zoom.title).toBe('Enlarge preview');
+  expect(zoom.getAttribute('aria-pressed')).toBe('false');
+  zoom.click();
+  expect(zoom.title).toBe('Restore preview size');
+  expect(zoom.getAttribute('aria-pressed')).toBe('true');
+  expect(toggle.title).toBe('Collapse preview');
+  expect(content.classList.contains('expanded')).toBe(true);
+  zoom.click();
+  expect(zoom.getAttribute('aria-pressed')).toBe('false');
+  expect(content.classList.contains('expanded')).toBe(false);
+  expect(content.querySelector('.entry-body')).toBe(body);
+  expect(card.dataset.previewRequest).toBe(requestId);
+  toggle.click();
+  expect(content.hidden).toBe(true);
+  expect(zoom.hidden).toBe(true);
+});
+
+it('keeps a failed open on the clicked entry, preserves its preview and clears it on retry', async () => {
+  const root = document.createElement('div'), resource = vi.fn();
+  document.body.append(root);
+  const output = new ConversationOutput(root, { copy() {}, plan() {}, file() {}, image() {}, resource });
+  outputs.push(output);
+  const conversationId = crypto.randomUUID();
+  const item = { id: 'entry-card:pilot', metadata: { kind: 'entry-card' }, content: {
+    entryId: 'pilot', cardId: 'pilot', title: 'Pilot', conversationId,
+  } };
+  output.update({ ...turn(), items: [item] }, 'project', 'main', 'session', []);
+  await Promise.resolve();
+  const card = root.querySelector<HTMLElement>('.entry-preview')!;
+  const reply = (data: object) => window.dispatchEvent(new MessageEvent('message', { data }));
+  reply({ type: 'entry-preview', requestId: card.dataset.previewRequest,
+    preview: { id: conversationId, entryId: 'pilot', kind: 'bot', status: 'success', content: [{ text: 'Pilot result' }] } });
+  const click = (selector: string) => {
+    card.querySelector<HTMLButtonElement>(selector)!.click();
+    const requestId = resource.mock.calls.at(-1)![2];
+    expect(requestId).toBeTruthy();
+    return requestId;
+  };
+  const fail = (requestId: string) => reply({ type: 'entry-open-error', requestId, message: 'Missing turn' });
+  const previous = click('.resource-target');
+  const current = click('[data-action=open-bot]');
+  fail(previous);
+  expect(card.querySelector('[role=alert]')).toBeNull();
+  fail(current);
+  expect(card.querySelector('[role=alert]')?.textContent).toBe('Missing turn');
+  expect(card.querySelector('.entry-content')?.textContent).toContain('Pilot result');
+  click('.resource-target');
+  fail(current);
+  expect(card.querySelector('[role=alert]')).toBeNull();
+});
+
+it('does not borrow a local namesake icon or load a URL from a dependency preview',async()=>{
+  const view=setup({id:'project',entries:[{entryId:'pilot',type:'bot',projectCard:{icon:'code',iconBackgroundColor:'#efefef'}}]} as Project);
+  const conversationId=crypto.randomUUID();
+  const item={id:'entry-card:pilot',metadata:{kind:'entry-card'},content:{entryId:'pilot',cardId:'pilot',title:'Pilot',conversationId,
+    dependency:{alias:'tools',bindingId:crypto.randomUUID(),sourceRunId:'source'}}};
+  view.update({...turn(),items:[item]});
+  await Promise.resolve();
+  const root=view.root.querySelector<HTMLElement>('.entry-preview')!;
+  const icon=root.querySelector<HTMLImageElement>('.entry-title-icon')!;
+  expect(icon.src).toBe(projectAvatarDataUrl(undefined,'bot'));
+  const projectCard={icon:'brain',iconBackgroundColor:'#456789',iconUrl:'https://example.invalid/remote.png'} as const;
+  const reply=(requestId?:string)=>window.dispatchEvent(new MessageEvent('message',{data:{type:'entry-preview',requestId,
+    preview:{id:conversationId,entryId:'pilot',kind:'bot',status:'success',projectCard}}}));
+  reply('obsolete');
+  expect(icon.src).toBe(projectAvatarDataUrl(undefined,'bot'));
+  reply(root.dataset.previewRequest);
+  expect(icon.src).toBe(projectAvatarDataUrl(projectCard,'bot'));
+  expect(root.querySelectorAll('.entry-title-icon')).toHaveLength(1);
+  expect(icon.src).not.toContain('example.invalid');
+});
+
+it('scopes identical board previews to their owner and keeps embedded run links inert', async () => {
+  const view = setup();
+  const item: OutputItem = {id:'entry-card:tasks',metadata:{kind:'entry-card'},contentType:'application/json',
+    content:{cardId:'tasks',entryId:'tasks',title:'Tasks',preview:true}};
+  const first = {...turn(),items:[item]};
+  view.update(first);
+  await Promise.resolve();
+  const getCard = () => view.root.querySelector<HTMLElement>('.resource-card')!;
+  const original = getCard();
+  expect(original.dataset.previewRequest).toBeTruthy();
+  view.update({...first,status:'running'});
+  expect(getCard()).toBe(original);
+  view.update(first);
+  expect(getCard()).toBe(original);
+  view.update({...first,id:'second'});
+  await Promise.resolve();
+  expect(original.isConnected).toBe(false);
+  expect(getCard().dataset.previewRequest).not.toBe(original.dataset.previewRequest);
+  const root = document.createElement('div'), resource = vi.fn();
+  document.body.append(root);
+  const output = new ConversationOutput(root,{entryLinks:false,copy(){},plan(){},file(){},image(){},resource});
+  outputs.push(output);
+  output.update(first,'project','summary','session',[]);
+  await Promise.resolve();
+  expect(root.querySelector<HTMLButtonElement>('.resource-target')?.disabled).toBe(true);
+  expect(root.querySelector('.resource-inline')).toBeNull();
+  expect(resource).not.toHaveBeenCalled();
 });
 
 it('keeps Kanban metadata and refresh in one row and ignores obsolete replies', () => {

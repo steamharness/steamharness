@@ -9,6 +9,7 @@ import path from 'node:path';
 const root = path.resolve(import.meta.dirname, '..');
 const output = path.join(root, 'dist/web');
 await mkdir(output, { recursive: true });
+await build({ absWorkingDir: root, entryPoints: ['src/web/ui/entry-view.ts'], outfile: path.join(output,'entry-view.js'),bundle:true,platform:'browser',target:'es2022',logLevel:'info' });
 await build({ absWorkingDir: root, entryPoints: ['src/web/ui/main.ts'], outfile: path.join(output, 'workflow-ui.js'), bundle: true, platform: 'browser', target: 'es2022', logLevel: 'info', loader: { '.svg': 'dataurl' } });
 await build({ absWorkingDir: root, entryPoints: ['src/web/ui/workflow-main.ts'], outfile: path.join(output, 'workflow-workspace.js'), bundle: true, platform: 'browser', target: 'es2022', logLevel: 'info' });
 await build({ absWorkingDir: root, entryPoints: ['src/web/ui/kanban-main.ts'], outfile: path.join(output, 'kanban-workspace.js'), bundle: true, platform: 'browser', target: 'es2022', logLevel: 'info' });
@@ -34,7 +35,7 @@ const mathStyles = (await readFile(katexCss, 'utf8')).replace(/src:url\((fonts\/
   const bytes = readFileSync(path.resolve(path.dirname(katexCss), font));
   return `src:url(data:font/woff2;base64,${bytes.toString('base64')}) format("woff2")`;
 });
-const webApps = ['workflow-ui', 'workflow-workspace', 'kanban-workspace', 'resource-preview'];
+const webApps = ['workflow-ui', 'workflow-workspace', 'kanban-workspace', 'resource-preview', 'entry-view'];
 for (const ui of webApps) {
   const file = path.join(output, `${ui}.css`);
   const icons = ui === 'workflow-ui' ? sharedStyles.outputFiles[0].text : '';

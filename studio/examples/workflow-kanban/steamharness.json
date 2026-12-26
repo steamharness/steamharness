@@ -1,0 +1,12 @@
+{
+  "id": "32f8b626-cbb9-4f51-9f9f-93ab3aa7c2ec",
+  "name": "Workflow · Kanban",
+  "version": "0.1.0",
+  "defaultEntry": "summary",
+  "entries": [
+    { "entryId": "summary", "name": "Sprint review", "type": "workflow", "root": ".", "entry": "index.ts" },
+    { "entryId": "tasks", "name": "Sprint", "type": "kanban", "root": ".",
+      "businessMethods": { "tasks.list": { "entryId": "api", "entrypointId": "list" } } },
+    { "entryId": "api", "name": "Sprint data", "type": "workflow", "root": ".", "entry": "api.ts" }
+  ]
+}

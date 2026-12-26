@@ -96,6 +96,23 @@ function createDefinitionChecker(): DefinitionChecker {
 }
 
 describe("steamharness-generator contract", () => {
+  it('distinguishes declared board operations from methods on an explicit page', async () => {
+    for (const file of [path.join(root,'assistant-prompt.ts'),path.join(skillRoot,'SKILL.md'),path.join(skillRoot,'references','steamharness-api.md')]) {
+      const text = await readFile(file,'utf8');
+      for (const api of ['entries.kanban(', 'businessMethods', 'instances()', 'invoke(selected,', 'view.invoke(']) expect(text).toContain(api);
+      for (const api of ['context.entries.kanban(', 'context.ui.present(board', 'board.tools(']) expect(text).toContain(api);
+      expect(text).toMatch(/Workflow[^\n]*context\.entries\.kanban\(/);
+      expect(text).toContain('KANBAN_METHOD_INSTANCE_UNAVAILABLE');
+      for (const api of ['context.entries.workflow(', 'operations()', 'context.ui.present(run)', 'waiting_for_input']) expect(text).toContain(api);
+      expect(text).not.toContain('context.entries.get(');
+      for (const api of ['context.entries.bot(', 'bot.ask(', 'chat.send(', 'bot.reconnect(receipt)', 'context.ui.present(receipt)']) expect(text).toContain(api);
+      expect(text).not.toContain('entries.conversations');
+      expect(text).toContain('window.steamHarnessKanban.entries.bot(');
+      expect(text).not.toContain('steamHarnessKanban.bots');
+      for (const value of ['entries.project(alias)','imports','exports','PROJECT_DEPENDENCY_UNBOUND','readAllHistory']) expect(text).toContain(value);
+      expect(text).not.toContain('resolveInput(');
+    }
+  });
   it("distinguishes binary file migration from project publication and global runtime discovery", async () => {
     const rules = await readFile(path.join(skillRoot, "SKILL.md"), "utf8");
     const prompt = await readFile(path.join(root, "assistant-prompt.ts"), "utf8");
@@ -225,6 +242,8 @@ describe("steamharness-generator contract", () => {
     const api = await readFile(path.join(skillRoot, "references/steamharness-api.md"), "utf8");
     expect(skill).toContain("默认设置项目和入口头像");
     expect(skill).toContain("脚手架生成的头像只是占位");
+    expect(skill).toContain("尽量为项目和各入口选用不同的图标");
+    expect(api).toContain("不要只换底色");
     expect(skill).not.toContain("项目卡片只在用户明确要求时写入");
     expect(api).not.toContain("只有用户明确要求品牌化展示信息时才写入");
     const example = api.match(/## 项目卡片[^]*?```json\s*([^]*?)```/u);

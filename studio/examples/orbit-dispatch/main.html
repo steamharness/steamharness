@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Orbit Dispatch</title>
+  <link rel="stylesheet" href="main.css"><script type="module" src="main.js"></script>
+</head>
+<body>
+  <div id="console">
+    <header>
+      <h1><svg class="logo" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <circle cx="16" cy="16" r="10"/><ellipse cx="16" cy="16" rx="16" ry="5" transform="rotate(-36 16 16)"/>
+        <circle cx="26" cy="6" r="3" fill="currentColor" stroke="none"/>
+      </svg><span data-text="title"></span></h1>
+      <div class="controls">
+        <label><span data-text="port"></span><select id="port"></select></label>
+        <label><span data-text="tons"></span><select id="tons"></select></label>
+      </div>
+    </header>
+    <div id="banner"><div id="atlas"></div><div role="status" id="skyStatus" data-text="loading"></div></div>
+    <main>
+      <section id="matrix">
+        <div class="bar">
+          <h2 data-text="matrix"></h2>
+          <div id="meter"></div><span id="count" role="status"></span>
+        </div>
+        <div id="routes">
+          <div class="axis"><span data-text="target"></span> →<br><span data-text="caller"></span> ↓</div>
+        </div>
+        <footer>
+          <div class="actions">
+            <button id="local"><i data-icon="cpu"></i><span data-text="local"></span></button>
+            <button id="all" class="primary"><i data-icon="play"></i><span data-text="all"></span></button>
+            <button id="stop" hidden><i data-icon="stop"></i><span data-text="stop"></span></button>
+          </div>
+          <small><i data-icon="info"></i><span data-text="modelNote"></span></small>
+        </footer>
+      </section>
+      <section id="detail">
+        <div class="bar"><h2 data-text="detail"></h2><div id="state"></div></div>
+        <div id="path"></div>
+        <p id="about"></p>
+        <pre><code id="sample"></code></pre>
+        <div class="bar"><h3 data-text="result"></h3><span id="duration"></span></div>
+        <div id="output" role="status"></div>
+        <details id="receipt" hidden><summary data-text="receipt"></summary><pre id="payload"></pre></details>
+        <div class="actions">
+          <button id="open" hidden><i data-icon="expand"></i><span></span></button>
+          <button id="one"><i data-icon="play"></i><span data-text="execute"></span></button>
+        </div>
+      </section>
+    </main>
+  </div>
+  <div id="viewer" hidden>
+    <header><button id="back"><i data-icon="back"></i><span data-text="back"></span></button><h2 id="heading"></h2>
+      <nav id="links" hidden><button id="sourceView"></button><span>→</span><button id="targetView"></button></nav></header>
+    <div id="viewStatus" role="status"></div>
+    <div id="native"></div>
+  </div>
+</body>
+</html>

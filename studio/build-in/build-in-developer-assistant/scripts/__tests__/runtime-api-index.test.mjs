@@ -13,8 +13,18 @@ import {
 
 /** A Core source tree holding just the files the readers look at. */
 async function createCoreSource(files) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "runtime-api-index-"));
+  const dir = path.join(await mkdtemp(path.join(os.tmpdir(), "runtime-api-index-")), 'src');
   await mkdir(path.join(dir, "entries"), { recursive: true });
+  await mkdir(path.join(dir,'../vendor/shared/kanban-project'),{recursive:true});
+  await mkdir(path.join(dir,'../vendor/shared/project-manifest'),{recursive:true});
+  await writeFile(path.join(dir,'../vendor/shared/project-manifest/dependencies.ts'),'export interface ImportedProject { list():void }');
+  await writeFile(path.join(dir,'../vendor/shared/kanban-project/boards.ts'),'export interface KanbanOperations { call():void }');
+  await writeFile(path.join(dir,'../vendor/shared/kanban-project/bots.ts'),'export interface KanbanBotEntry { ask():void }');
+  await writeFile(path.join(dir,'entries/kanban.ts'),'export interface EntryKanbanClient { tools():void }');
+  await writeFile(path.join(dir,'entries/presentation.ts'),'export interface EntryUI { present():void }');
+  await writeFile(path.join(dir,'entries/runs.ts'),'export interface EntryRunClient { tools():void }');
+  await writeFile(path.join(dir,'entries/bots.ts'),'export interface EntryBotClient { ask():void }; export interface EntryChat { send():void }; export interface BotReceipt { wait():void }');
+  await writeFile(path.join(dir,'../vendor/shared/kanban-project/workflow.ts'),'export interface RunOperations { start():void }; export interface WorkflowRunHandle { wait():void }');
   for (const [relative, contents] of Object.entries(files)) {
     await writeFile(path.join(dir, relative), contents, "utf8");
   }
@@ -35,8 +45,15 @@ describe("the runtime API index", () => {
 
   it("lists entry capabilities", async () => {
     const { resourceContexts } = await readRuntimeApiIndex();
-    expect(resourceContexts.find(context => context.name === "EntryContext").members.map(member => member.signature)).toContain("runEntrypoint(entrypointId, args, options)");
-    expect(resourceContexts.map(context => context.name)).toEqual(["EntriesContext", "EntryContext"]);
+    expect(resourceContexts.find(context=>context.name==='EntriesContext').members.map(member=>member.signature)).not.toContain('conversations');
+    expect(resourceContexts.find(context => context.name === "EntryRunClient").members.map(member => member.signature)).toContain("operations()");
+    expect(resourceContexts.map(context => context.name)).toEqual(["EntriesContext", "ImportedProject", "KanbanOperations", "EntryKanbanClient", "RunOperations", "WorkflowRunHandle", "EntryRunClient", "EntryBotClient", "KanbanBotEntry", "EntryChat", "BotReceipt", "EntryUI"]);
+    expect(resourceContexts[0].members.map(member=>member.signature)).toContain('project(alias)');
+    expect(resourceContexts.flatMap(context => context.members.map(member => member.signature))).toEqual(expect.arrayContaining([
+      'kanban(entryId)', 'call(method, params, options)', 'instances()', 'invoke(target, method, args)', 'tools(bindings)', 'present(resource, options)',
+      'workflow(entryId)', 'start(operation, params, options)', 'open(runId)', 'snapshot()', 'wait(options)', 'stop()',
+      'bot(entryId)', 'ask(text, options)', 'send(text, options)', 'reconnect(receipt)',
+    ]));
   });
 
   it("carries the boundary in words, next to the list", async () => {
@@ -60,8 +77,7 @@ describe("the runtime API index", () => {
 
   it("refuses a context member it cannot name", async () => {
     const coreSource = await createCoreSource({
-      "entries/index.ts": "export interface EntriesContext { list(): void }; export interface EntryContext { run(): void }",
-      "entries/index.ts": "export interface EntriesContext { [key: string]: unknown }; export interface EntryContext { run(): void }",
+      "entries/index.ts": "export interface EntriesContext { [key: string]: unknown }",
     });
 
     await expect(readResourceContextMembers(coreSource)).rejects.toThrow(/cannot read/);
@@ -69,8 +85,7 @@ describe("the runtime API index", () => {
 
   it("refuses a context that publishes no members", async () => {
     const coreSource = await createCoreSource({
-      "entries/index.ts": "export interface EntriesContext { list(): void }; export interface EntryContext { run(): void }",
-      "entries/index.ts": "export interface EntriesContext {}; export interface EntryContext { run(): void }",
+      "entries/index.ts": "export interface EntriesContext {}",
     });
 
     await expect(readResourceContextMembers(coreSource)).rejects.toThrow(/no members to publish/);

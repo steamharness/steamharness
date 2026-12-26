@@ -31,6 +31,17 @@
       "type": "bot",
       "folderContext": true,
       "name": "steamharness assistant",
+      "projectInfo": {
+        "localizedNames": {
+          "zh-CN": "steamharness 助手",
+          "en": "steamharness assistant"
+        }
+      },
+      "projectCard": {
+        "icon": "bot",
+        "iconColor": "#f0f9ff",
+        "iconBackgroundColor": "#0369a1"
+      },
       "root": ".",
       "entry": "index.ts",
       "configuration": "configuration.json"

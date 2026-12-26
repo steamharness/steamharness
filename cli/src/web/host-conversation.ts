@@ -33,8 +33,8 @@ export async function hostConversation(
   } else if (session && opening && !session.origin) {
     // Older hosts did not mark their sessions. Match the stdio host's stable ID
     // and require a submission receipt if the conversation already has turns.
-    const hasReceipt = session.messages.some(message => message.role === 'user' && message.input?.entrySubmission) ||
-      session.queuedInputs?.some(input => input.entrySubmission);
+    const hasReceipt = session.messages.some(message => message.role === 'user' && message.input?.entrySubmission && !message.input.botOrigin) ||
+      session.queuedInputs?.some(input => input.entrySubmission && !input.botOrigin);
     if (session.agentOwnerId || session.forkSource || !hasReceipt && (session.messages.length || session.queuedInputs?.length)) {
       throw new Error('This conversation is not owned by the background host.');
     }
@@ -152,12 +152,9 @@ export async function hostConversation(
               ),
           }
         : undefined;
-    return entries.invoke(
-      'submit',
+    return entries.submit(
       { conversationId, requestId, text: input.text, params: input.params },
-      undefined,
-      files,
-      credentials?.authorized ? true : undefined,
+      { files, allowHostCredentials: credentials?.authorized ? true : undefined },
     );
   }
   if (

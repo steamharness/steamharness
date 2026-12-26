@@ -32,7 +32,7 @@ Bot 必须显式声明 `engine`。需要计划、项目记忆或持久执行时�
 
 Core 统一解析文本、图片与 OpenAI 宿主输入。`prepareInput(input, context)` 返回扩展的 `AgentInput`，可读取配置、调用聚合入口或加载索引；context 提供资源、取消信号、args 与 paramValues。工具工厂 `agent.createTools(context, input)` 和 session 工厂 `agent.createSession(context, input)` 接收准备后的输入。会话队列、durable、recovery、用量和网关由 Core 固定提供；`conversation` 仅定制展示、命令、输入交互和 `recovery.startup: "automatic" | "manual"`。
 
-`onCompleted({ requestId, output }, context)` 接收成功结果的只读快照，返回 void。按 requestId 幂等保存业务回执，不修改输出或再次运行模型。Core 持久化结果与通知状态；通知失败单独报告，恢复只补通知。持久宿主的后续消息也经过输入钩子与完成通知。`conversationId`、会话历史及 `context.entries.conversations` 继续表示会话。
+`onCompleted({ requestId, output }, context)` 接收成功结果的只读快照，返回 void。按 requestId 幂等保存业务回执，不修改输出或再次运行模型。Core 持久化结果与通知状态；通知失败单独报告，恢复只补通知。持久宿主的后续消息也经过输入钩子与完成通知。
 
 Bot 使用 GPT-6.3 Astra 且用户要求持续推理时，在 `agent.effort` 或 `llm.effort` 中指定 `"persistent"`。它要求 OpenAI Responses 和托管 `clock` 工具。保留用户的固定档位选择，不把 `max` 自动升级为持续推理。需要跨进程恢复的任务使用 Agent Bot。
 
@@ -41,7 +41,8 @@ Bot 使用 GPT-6.3 Astra 且用户要求持续推理时，在 `agent.effort` 或
 - 一个根 steamharness.json.id UUID 注册多个 steamharness.json.entries，并指定 defaultEntry。每项含 entryId、type、name、root、entry，可选 configuration/schedulePresets。可注册同类型多入口，根不声明单一类型。entryId 是窗口身份，entrypointId 是 Workflow 操作身份。
 - Workflow/Bot 从相对 entry.root 的注册模块加载 executor。Kanban 的 entry 相对聚合根，指向当前源码根的 build/<entryId>/index.html：根入口使用 dist/steamharness/build/<entryId>/，子入口使用 dist/steamharness/entries/<encodeURIComponent(完整 entry.root)>/build/<entryId>/。可重建产物使用聚合根 dist/steamharness/；构建器仅清理自身子目录。
 - entryId 不得使用 steamharness、cache、reports、release、tmp 或 Windows 设备名 con、prn、aux、nul、com1–com9、lpt1–lpt9；显式入口路径位于 dist 时必须进入当前源码根对应的 build/<entryId>/，不得占用 generated 或其他入口的输出。打包名称只用单个可移植目录名，源码位置用 --path 指定。下载校验入口与生成清单，拒绝运行数据及未登记产物。
-- 使用 context.entries.get(entryId) 列举和调用聚合内 Workflow 操作；保留原用户、取消与工具权限，并重新校验目标配置快照。
+- Bot 和 Workflow 在本地 CLI Web 或 Studio 调用同项目 Bot 时都用 `const bot = context.entries.bot(entryId)`。单次提问用 `bot.ask(text)`，续聊用 `bot.open({ conversationId })` 和 `chat.send(text)`。保存 `conversationId`、`requestId`，用 `bot.reconnect(receipt)` 重连，`await context.ui.present(receipt)` 在回复或运行结果中显示会话卡片。`waiting_for_input` 交给用户在目标会话确认。用完 `chat.dispose()` 释放订阅。仅通过 `bot.tools()` 绑定有明确工具策略的目标，不读 IM、不代审。
+- Bot 和 Workflow 都用 `context.entries.workflow(entryId)` 获取同项目 Workflow。`operations()` 列操作，`list()` 查运行历史。按声明传结构化参数：`call(operation, params)` 直接返回结果，`start(operation, params)` 在本地 CLI Web 或 Studio 中创建持久任务。用 `await context.ui.present(run)` 显示运行卡片，用 `open(runId)` 重连。`waiting_for_input` 时交给用户在原生界面处理，不能代审。只有复用当前上下文的已导入定义才用 `runProject()`。
 - 一个聚合是一个商品、版本和安装单元。发行所有注册入口、依赖清单及静态产物；安装后由宿主校验身份和授权。普通 npm 依赖按包管理。
 
 
@@ -60,7 +61,7 @@ Bot 使用 GPT-6.3 Astra 且用户要求持续推理时，在 `agent.effort` 或
 - Workflow entrypoint 是同一项目下可独立启动的扁平入口，不表达强制父子关系。需要组合业务流程时在 workflow 内显式调用 `steamharness.runProject(...)`；不要生成多级入口路径或让子入口先运行默认入口。
 - 多入口项目按业务域折叠时，在入口对象上声明静态 `group: { id, title, order? }`。`group` 必须是内联对象字面量且只含这三个属性；`id`、`title` 是非空静态字符串，`order` 一旦声明就必须是非负整数（写 `order: undefined` 也算失败）；同一个 `group.id` 在所有入口上的 `title` 和 `order` 必须逐字一致。分区只影响 Desktop Run 区和 CLI Web 的折叠展示，本地 CLI、MCP 和 OpenAI 接口 仍只按 `entrypoint.id` 执行；不要把业务层级编码进 `group.id`。单入口或不需要分组的项目不要声明 `group`。
 - 需要被宿主识别的失败、暂停和取消必须抛 `steamharness.HarnessError({ type, message, nodeName?, metadata? })`，类型取 `input_validation`、`execution_aborted`、`user_input_required`、`tool_permission_denied`、`node_execution`、`provider_call`、`project_execution`、`stream_interrupted`。普通 `Error` 只会被归类成 `project_execution`；`runNode` 抛出的 `user_input_required` 与 `execution_aborted` 必须原样向上传递，不要吞掉或包装。
-- 在根 `steamharness.json` 和各入口声明中写入 `projectCard`。单入口与项目使用相同头像；多入口按职责区分。根目录入口写在 `entries[].projectCard`，子目录入口写在子目录的 `steamharness.json`，不要给父清单里的子目录引用添加字段。
+- 在根 `steamharness.json` 和各入口声明中写入 `projectCard`。单入口与项目使用相同头像。新建多入口项目或给项目新增入口时，尽量为项目和各入口选用不同的图标。同类型入口也按职责区分，不要只换底色。根目录入口写在 `entries[].projectCard`，子目录入口写在子目录的 `steamharness.json`，不要给父清单里的子目录引用添加字段。
 - 根据用途选择注册的 `icon`，例如文档整理用 `file-text`、数据查询用 `database`、代码审查用 `git-branch`。`iconColor` 和 `iconBackgroundColor` 用对比鲜明的 `#RRGGBB` 颜色，不同项目避免重复同一组合。遵循用户指定的样式，修改已有项目时保留自定义头像。完整字段见 `references/steamharness-api.md` 的「项目卡片」。
 - 音频输入用 `type: "file"` 加 `control: "audio"` 和可选 `audio: { maxDurationSeconds, maxBytes }`；音频参数必须单文件、不能声明 `options`、不能放进 Quick，限制值必须是正的有限数（`maxBytes` 必须是正整数）。Bot 视频附件只有在 `conversation.attachments.videos: true` 时才走 `--videos`，否则继续走 `--files`；视频输出使用 `contentType: "video"` 的 item，`content` 为 `{ src, mimeType: "video/mp4", name, durationMs?, format? }`，`src` 只接受 `data:video/...;base64,...` 或 `http(s)` URL。
 - 图片参数沿用 `type: "file"`、`accept` 与文件引用 JSON，用内联 `image: { crop: true, minWidth, minHeight, maxWidth, maxHeight }` 开启上传前裁剪。尺寸为可选正整数像素，最小值不超过对应最大值；裁剪不固定比例，确认后等比缩放并按需补白边，取消保留原值。省略或 false 关闭编辑器，终端直接传入的文件引用仍由工作流校验。
@@ -238,12 +239,32 @@ rg '<requestId>|postgres|database|storage' server/.data/logs/server.log
 
 测试数据库使用本机 Docker PostgreSQL 与本机 Server，分配专用资源、账号、项目和入口。不得复用宿主实际资源或删除其数据。通过 --entry 选择运行入口；会话使用独立 conversationId/sessionKey。安装依赖时查询所选通道并固定可用的精确版本。
 
+## 独立项目依赖
+
+同项目入口直接用 `entries.bot()`、`entries.workflow()` 或 `entries.kanban()`。只有目标属于独立项目时，才在调用方根 `steamharness.json` 写 `imports`，在提供方根清单写 `exports`。按 `references/steamharness-api.md` 的「独立项目依赖」声明最少动作，不写本机路径、凭据或授权。
+
+Bot 和 Workflow 的 `entries` 来自 `context.entries`，看板来自 `window.steamHarnessKanban.entries`。用 `entries.project(alias)` 选择依赖。`list()` 只反映调用方声明。`PROJECT_DEPENDENCY_UNBOUND` 表示宿主未绑定，不能改调同名本地入口，也不能声称已经执行。
+
+不要默认申请 `readAllHistory`。`read` 只读当前绑定创建的历史。需要读取其他本地历史时，双方还须声明 `readAllHistory`，由用户在 Studio 按入口单独授权。IM 托管会话始终排除。不代用户审批，不通过更换记录 ID 重试被拒绝的访问。
+
 ## 多 Bot 聚合工作台
 
-在本地 Studio 或 CLI Web 中，用 `window.steamHarnessKanban.bots.list()` 发现 Bot，`const client = await window.steamHarnessKanban.bots.get(entryId).open({ conversationId })` 连接会话。用 `client.mount(container, { mode: "conversation" })` 复用原生聊天，`workspace` 模式还显示会话列表。纯 API 模式只用客户端，不需要挂载。用 `client.subscribe()` 订阅状态，按 `requestId` 匹配回复。离开页面时调用 `client.dispose()`。审批和敏感输入交给原生界面，steamharness 助手资源卡片和 Server 静态预览保持只读。
+在本地 Studio 或 CLI Web 中，用 `window.steamHarnessKanban.entries.list()` 发现入口。`const bot = window.steamHarnessKanban.entries.bot(entryId)` 选择 Bot。`bot.ask(text)` 等待一次回复，`const client = await bot.open({ conversationId })` 连接会话。保留 `client.send(text)` 的回执，后续用 `bot.reconnect(receipt)` 重连，不重复发送。
 
-Kanban 调用业务 Workflow 使用 `entries.get(id).runEntrypoint`；业务发送可在 `open()` 时设置 `submit`。Workflow 用 `context.entries.conversations.get(id)` 复用已登记 Bot 的原生控制器和持久队列。业务身份从可信 `context.entries.caller` 与会话关联推导，不接受 sender 参数。提交立即返回持久回执，不另造 Agent 调度器或复制 Core 执行历史。需要重开后显式恢复时声明 `recovery: { enabled: true, startup: "manual" }`。详细接口与隔离要求见 API 参考。
+用 `client.mount(container, { mode: "conversation" })` 复用原生聊天，`workspace` 模式还显示会话列表。纯 API 模式不需要挂载。用 `client.subscribe()` 订阅状态，按 `requestId` 匹配回复。离开页面时调用 `client.dispose()`。审批和敏感输入交给原生界面，steamharness 助手资源卡片和 Server 静态预览保持只读。
+
+看板用 `window.steamHarnessKanban.entries.workflow(entryId)` 获取同项目 Workflow。短操作用 `call(operation, params)`，持久任务用 `start(operation, params)`，参数按声明的字段名传对象。用 `mount(container, { mode: "workspace" })` 嵌入原生工作区，或传 `{ mode: "run", runId: run.id }` 展示一次运行。刷新后用 `open(runId)` 重新连接。确认请求只能由用户在原生界面处理。
+
+看板调用同项目看板用 `window.steamHarnessKanban.entries.kanban(entryId)`。业务方法在目标入口声明 `businessMethods`，用 `call(method, params)` 调用，不依赖页面。页面方法先用 `instances()` 让用户指定实例，再用 `invoke(selected, method, args)`；嵌入时用 `const view = await board.mount(container, { signal })` 和 `view.invoke()`，卸载时 `await view.dispose()`。禁止隐藏开页、循环嵌入和自动重试写操作。
+
+在本地 CLI Web 或 Studio 中，Bot 和 Workflow 调用同项目看板用 `const board = context.entries.kanban(entryId)`。`board.call()` 不依赖页面，业务方法不能映射回调用方 Workflow。`await context.ui.present(board)` 在当前回复或运行结果里展示卡片，只读预览不提供页面控制。
+
+让用户从 `board.instances()` 里选定页面，再调用 `board.invoke(selected, method, args)`。没有页面时返回空列表，遇到 `KANBAN_METHOD_INSTANCE_UNAVAILABLE` 请用户重新选择，不猜测首个实例。Bot 在 `createTools` 中用 `board.tools()` 显式绑定已声明工具，模型不能修改实例标识。
+
+Kanban 的 Bot 嵌入可在 `open()` 时设置 `submit`。Workflow 通过 `context.entries.bot(id)` 使用 Bot 的原生控制器和持久队列。业务身份从可信 `context.entries.caller` 与会话关联推导，不接受 sender 参数。`accepted` 和 `queued` 只表示已接收，按回执查询结果。需要重开后显式恢复时声明 `recovery: { enabled: true, startup: "manual" }`。详细接口与隔离要求见 API 参考。
 
 ## 项目发行
 
 使用 `steamharness release .` 生成 `dist/steamharness/release/project/`；通过根清单 `release.entries`、`entryOverrides`、`build`、`files` 和 `externals` 控制发行内容。裁剪能力时拆分模块依赖并使用发行专用入口；配置 profile 白名单不能代替代码裁剪。发行包保留明文项目、入口摘要和配置定义；`structure.json` v2 使用 `brotli-base64` 编码内部结构，宿主统一解码且不回退旧格式，其余 JSON 单行压缩。文件清单验证覆盖压缩后的内容，排除源码、source map、凭据及运行数据。`run/json/web --release` 使用固定构建快照；发行与开发运行数据在宿主/用户目录分开保存。上传 `--mode auto|source|release`，auto 检测发行结果并自动重建，不得失败后回退上传源码。Studio 源码项目只展示本地版本，发行安装启用升级检查且固定 Steam 模式。
+
+`folderSelection` is an opt-in Bot conversation setting for choosing the execution working folder before the first message.

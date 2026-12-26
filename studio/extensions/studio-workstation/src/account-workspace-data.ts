@@ -1,4 +1,5 @@
 import type { ImportedProject, RecentProject } from './projects';
+import type { ProjectBinding } from './project-dependencies';
 
 export interface ProjectHistory { recent: RecentProject[]; imported: ImportedProject[] }
 
@@ -15,6 +16,8 @@ export interface AccountWorkspace {
   readonly schedules: string;
   readHistory(): ProjectHistory;
   updateHistory(edit: (history: ProjectHistory) => ProjectHistory): boolean;
+  readDependencies(): { history: ProjectHistory; bindings: ProjectBinding[]; revision: string };
+  updateDependencies(revision: string, edit: (history: ProjectHistory, bindings: ProjectBinding[]) => ProjectBinding[]): boolean;
   readRemoteProjects(): RemoteLibraryProject[];
   updateRemoteProjects(edit: (projects: RemoteLibraryProject[]) => RemoteLibraryProject[]): void;
   prepare(): void;

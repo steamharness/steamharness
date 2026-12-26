@@ -1,0 +1,8 @@
+{
+  "name": "workflow-bot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "devDependencies": { "@steamharness/cli": "0.2.21", "steamharness": "0.2.21" },
+  "scripts": { "dev": "steamharness web .", "release": "steamharness release ." }
+}

@@ -1,0 +1,355 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+index 02591ca413e6318670f350514aded2c03c09fdc0..7eeba52de27518f8af9f6783b06d373ec7c59482 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
++++ b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+@@ -3,8 +3,7 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ .lp-row-tools { display: flex; gap: 2px; align-items: center; opacity: 0; pointer-events: none; }
+-.lp-chat-tree .lp-index-header { grid-template-columns: minmax(0,1fr) 20px; }
+-.lp-chat-tree .lp-index-children { margin-inline-start: 15px; }
++.lp-chat-tree :is(.lp-index-row,.lp-chat-blocked) > .codicon-folder:first-child { width: 18px; }
+ .lp-chat-tree .lp-index-line > :is(.lp-index-row,.lp-chat-blocked) { grid-area: 1 / 1; }
+ .lp-chat-tree .lp-index-line > .lp-row-tools { grid-area: 1 / 1; position: relative; justify-self: end; align-self: center; margin-inline-end: 3px; }
+ .studio-launchpad .lp-row-tools > .lp-tool { width: 25px; height: 25px; border-radius: 50%; }
+@@ -51,7 +50,6 @@
+ .monaco-workbench .studio-workbench-menu .monaco-menu .menu-item-check.studio-menu-symbol { visibility: visible; opacity: 1; }
+ .lp-chat-tree p { color: var(--lp-muted); text-align: center; }
+ .lp-chat-history { display: grid; gap: 2px; min-width: 0; margin: 2px 0 6px 21px; }
+-.lp-index-children .lp-chat-history { margin-inline-start: 14px; }
+ .lp-chat-history .lp-chat-none { padding: 6px; }
+ .lp-chat-tree .lp-index-dot-waiting { color: var(--vscode-editorWarning-foreground); }
+ .lp-chat-link > :is(img,.lp-chat-project-mark) { flex: none; width: 18px; height: 18px; border-radius: 3px; }
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index 6d6f640316ad43b8c2000d0f9aac9df5a245b302..8d48bab92d58fcd4c75c4b65f0f07035e0e13c7c 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -9,6 +9,7 @@ import { bindHistoryMenu, createHistoryRow, historyBusy, historyLimitFor, histor
+ import { type IAction, Separator, toAction } from '../../base/common/actions.js';
+ import { mainWindow } from '../../base/browser/window.js';
+ import { RunOnceScheduler } from '../../base/common/async.js';
++import { groupByMap } from '../../base/common/collections.js';
+ import { Disposable, DisposableMap } from '../../base/common/lifecycle.js';
+ import { Schemas } from '../../base/common/network.js';
+ import { basename } from '../../base/common/resources.js';
+@@ -30,7 +31,7 @@ import { WorkbenchHover, tipLine } from './studioWorkbenchHover.js';
+ import { StudioLoading } from './studioLoading.js';
+ import { newTaskLabel, WorkbenchHome, type WorkbenchHomeItem } from './studioLaunchpadHome.js';
+ import { LaunchpadLibrary } from './studioLaunchpadLibrary.js';
+-import { compareLibraryRows, displayVersion, libraryGroups, libraryVariants, type LibraryGroup, type LibraryVariant } from './studioLaunchpadVariants.js';
++import { displayVersion, libraryVariants, type LibraryVariant } from './studioLaunchpadVariants.js';
+ import { button, element, icon, LaunchpadLabel, LaunchpadPicker, type LaunchpadSearch, type LaunchpadSearchOption, type HistoryHit } from './studioLaunchpadPicker.js';
+ import { onDidChangeStoreUpgrade, projectAvatarSource, storeInstallation, type StudioProjectEntry } from './studioProjectDetails.js';
+ import type { LaunchpadState } from './studioLaunchpadView.js';
+@@ -447,16 +448,18 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		for (const request of this.imports.values()) { request.reveal = false; }
+ 	}
+ 
+-	private joinParentFolder(project: LaunchpadProject): WorkbenchCatalogue | undefined {
+-		const uri = project.managed && project.parentUri;
+-		const folder = uri && this.projects.get(uri);
+-		if (!uri || !folder || !workbenchEntries(folder).some(entry => entry.type === 'folder')) { return; }
+-		// Choosing an instance already answers the folder's first-open prompt.
+-		this.actions.storage.remove(this.folderPromptKey(folder), StorageScope.PROFILE);
+-		const source = this.sources.get('folder')!;
+-		if (source.isJoined(uri, folder)) { return; }
+-		source.setJoined(uri, folder, undefined, true);
+-		return source;
++	/** A folder is context for its Bots, not an implicit Workbench member. */
++	private instanceFolder(project: LaunchpadProject): LaunchpadProject | undefined {
++		if (!project.managed || !project.parentUri) { return undefined; }
++		const folder: LaunchpadProject = { kind: 'folder', uri: project.parentUri, path: project.path, name: basename(URI.parse(project.parentUri)) };
++		const uri = this.actions.localUri(folder);
++		const parent = uri && this.projects.get(uri);
++		return parent && parent.kind === 'folder' ? parent : folder;
++	}
++
++	private dismissFolderPrompt(project: LaunchpadProject): void {
++		const folder = this.instanceFolder(project);
++		if (folder) { this.actions.storage.remove(this.folderPromptKey(folder), StorageScope.PROFILE); }
+ 	}
+ 
+ 	private applyImports(): void {
+@@ -482,8 +485,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			const entry = entries.find(e => e.primary) ?? entries[0];
+ 			if (!entry) { continue; }
+ 			const source = this.sources.get(entry.type)!;
+-			const parent = this.joinParentFolder(project);
+-			if (parent) { changed.add(parent); }
++			this.dismissFolderPrompt(project);
+ 			if (!source.isJoined(uri, project, entry.entryId)) {
+ 				source.setJoined(uri, project, entry.entryId, true);
+ 				if (entry.type === 'folder' && this.folderBotsAvailable) {
+@@ -581,14 +583,12 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		this.cancelReveal();
+ 		this.pending?.complete?.();
+ 		this.pending = { kind, uri, entryId, newTask };
+-		const parent = this.joinParentFolder(current);
+-		if (parent) { this.updateTargets(parent); }
+-		const added = !source.isJoined(uri, current, entryId);
+-		if (added) {
++		this.dismissFolderPrompt(current);
++		if (!source.isJoined(uri, current, entryId)) {
+ 			source.setJoined(uri, current, entryId, true);
+ 			this.updateTargets(source);
++			this.membershipChanged();
+ 		}
+-		if (parent || added) { this.membershipChanged(); }
+ 		if (source.loaded && !source.failed) { this.reconcile(); }
+ 		else {
+ 			if (!this.load.isScheduled()) { this.refresh(source); }
+@@ -637,11 +637,9 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		if (this.scope && !this.suspended && !this.incomplete && this.loaded && ![...this.sources.values()].some(s => s.failed)) {
+ 			const copies = this.copies();
+ 			const variants = this.copyVariants(copies);
+-			writeWorkbenchSnapshot(this.actions.storage, this.scope, copies.map(copy => {
+-				const variant = variants.get(copy.uri);
+-				return { ...copy, location: copy.parentProject ? variant?.location : undefined,
+-					name: copy.parentProject ? copy.name : [copy.name, variant?.edition, variant?.location].filter(Boolean).join(' · ') };
+-			}), this.selected);
++			writeWorkbenchSnapshot(this.actions.storage, this.scope, copies.map(copy => ({
++				...copy, location: this.rowLocation(copy, variants.get(copy.uri)),
++			})), this.selected);
+ 		}
+ 	}
+ 
+@@ -699,8 +697,8 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		const positions = new Map(rows.map((item, index) => [item, index]));
+ 		const entry = (item: PreviewEntry) => {
+ 			const line = element('div', 'lp-index-line');
+-			const parent = item.parentProject && { ...project(item), ...item.parentProject };
+-			const row = LaunchpadLibrary.indexRow(project(item), t, parent ? 'entry' : item.workbenchPinnedAt ? 'shortcut' : 'root',
++			const parent: LaunchpadProject | undefined = item.parentProject && { ...item.parentProject, kind: 'folder', path: '', uri: '' };
++			const row = LaunchpadLibrary.indexRow(project(item), t, 'entry',
+ 				() => this.previewAction(item), { parent, location: item.location, showType: false });
+ 			row.classList.add('lp-preview-row');
+ 			row.dataset.previewIndex = String(positions.get(item));
+@@ -1160,7 +1158,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 				const parentProject = this.entryParent(project, entry);
+ 				const pinnedAt = this.sources.get(group.kind)!.pinnedAt(hostUri, project, entry?.entryId);
+ 				copies.push({ ...project, group, hostUri, name, pinnedAt, parentProject,
+-					avatarUrl: parentProject ? entry?.avatarUrl : entry?.avatarUrl ?? project.avatarUrl,
++					avatarUrl: entry?.avatarUrl ?? (project.managed || !parentProject ? project.avatarUrl : undefined),
+ 					projectType: group.kind === 'folder' ? undefined : group.kind, entries: entry ? [entry] : undefined, entryTypes: [group.kind] });
+ 			}
+ 		}
+@@ -1169,15 +1167,32 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	}
+ 
+ 	private entryParent(project: LaunchpadProject, entry: StudioProjectEntry | undefined): LaunchpadProject | undefined {
+-		if (!entry || project.managed) { return undefined; }
++		if (project.managed) { return this.instanceFolder(project); }
++		if (!entry) { return undefined; }
+ 		// A single entry mirrored from the project is one identity, not two copies of the same icon.
+ 		return (project.entries?.length ?? 0) > 1 || entry.avatarUrl && entry.avatarUrl !== project.avatarUrl ? project : undefined;
+ 	}
+ 
+ 	private copyVariants(copies: EntryCopy[]): Map<string, LibraryVariant> {
+ 		// Sibling entries share a location. Only different project copies need a disambiguating label.
+-		const projects = new Map(copies.map(copy => [copy.hostUri, copy.parentProject ?? copy]));
+-		return libraryVariants([...projects.values()], this.t);
++		const projects = new Map(copies.map(copy => [copy.hostUri, copy.managed ? copy : copy.parentProject ?? copy]));
++		const variants = libraryVariants([...projects.values()], this.t);
++		// Two instances can share both their name and their directory. Never show their workspace UUIDs.
++		for (const peers of groupByMap([...projects.values()], p => JSON.stringify([p.name, p.path])).values()) {
++			if (peers.length < 2) { continue; }
++			peers.sort((a, b) => a.uri.localeCompare(b.uri)).forEach((project, index) => {
++				const variant = variants.get(project.uri)!;
++				const label = this.instanceFolder(project)?.name ?? variant.version ?? variant.edition;
++				variant.location = `${label} · ${index + 1}`;
++			});
++		}
++		return variants;
++	}
++
++	private rowLocation(copy: EntryCopy, variant?: LibraryVariant): string | undefined {
++		if (variant || !copy.managed) { return variant?.location; }
++		const folder = copy.parentProject?.name;
++		return folder && !copy.name.startsWith(folder + ' · ') ? folder : undefined;
+ 	}
+ 
+ 	private historyCopies(copies: EntryCopy[]): Map<Chat, EntryCopy> {
+@@ -1425,16 +1440,16 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		});
+ 	}
+ 
+-	private status(row: HTMLButtonElement, copies: EntryCopy[]): void {
++	private status(row: HTMLButtonElement, copy: EntryCopy): void {
+ 		const statuses = element('span', 'lp-index-status');
+ 		const dot = (state: string, label: string) => {
+ 			const mark = element('span', `lp-index-dot lp-index-dot-${state}`); mark.title = label; statuses.append(mark);
+ 		};
+-		const live = copies.flatMap(copy => copy.group.sessions.filter(chat => active(chat) && (!chat.executingUri || chat.executingUri === copy.hostUri)));
++		const live = copy.group.sessions.filter(chat => active(chat) && (!chat.executingUri || chat.executingUri === copy.hostUri));
+ 		if (live.some(chat => chat.status === 'waiting')) { dot('waiting', this.t('Waiting for input', '待处理')); }
+ 		if (live.some(chat => chat.status === 'running' || chat.status === 'background')) { dot('running', this.t('Task running', '任务正在运行')); }
+-		else if (copies.some(p => p.windowId !== undefined)) { dot('open', this.t('Open', '已打开')); }
+-		if (copies.some(p => p.group.kind === 'bot' && this.linked.has(p.uri))) { dot('linked', this.t('Bot linked to chat', 'Bot 已加入对话')); }
++		else if (copy.windowId !== undefined) { dot('open', this.t('Open', '已打开')); }
++		if (copy.group.kind === 'bot' && this.linked.has(copy.uri)) { dot('linked', this.t('Bot linked to chat', 'Bot 已加入对话')); }
+ 		if (statuses.childElementCount) {
+ 			row.setAttribute('aria-description', Array.from(statuses.children, e => e.getAttribute('title')).join(' · ')); row.append(statuses);
+ 		}
+@@ -1467,18 +1482,18 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		return rows;
+ 	}
+ 
+-	private indexLine(copy: EntryCopy, layout: 'root' | 'child' | 'shortcut' | 'entry', variant?: LibraryVariant, parent?: LaunchpadProject, location?: string): HTMLElement {
++	private indexLine(copy: EntryCopy, variant?: LibraryVariant): HTMLElement {
+ 		const line = element('div', 'lp-index-line');
+ 		const key = this.entryKey(copy.group, copy.hostUri);
+ 		const collapsible = hasHistory(copy.group.kind) && copy.group.sessions.some(chat => !chat.pinnedAt);
+-		const row = LaunchpadLibrary.indexRow(copy, this.t, layout, event => {
++		const row = LaunchpadLibrary.indexRow(copy, this.t, 'entry', event => {
+ 			if (!collapsible || copy.group.unavailable) { this.selectEntry(copy.group, copy.hostUri); return; }
+ 			const selection = event.detail > 0 ? row.ownerDocument.getSelection() : null;
+ 			if (selection && !selection.isCollapsed && row.contains(selection.anchorNode)) { return; }
+ 			this.tips.hide();
+ 			if (this.expandedProjects.has(key)) { this.expandedProjects.delete(key); } else { this.expandedProjects.add(key); }
+ 			updateHistory();
+-		}, { parent, variant, location, showType: false });
++		}, { parent: copy.parentProject, variant, location: this.rowLocation(copy, variant), showType: false });
+ 		if (collapsible) {
+ 			// Repeated clicks toggle the list. Keep ordinary drag selection available for copying.
+ 			row.addEventListener('mousedown', event => {
+@@ -1494,7 +1509,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			row.dataset.selected = 'true';
+ 			if (!copy.group.sessions.some(chat => chat.id === this.selected?.id)) { row.setAttribute('aria-current', 'page'); }
+ 		}
+-		this.status(row, [copy]);
++		this.status(row, copy);
+ 		let history: HTMLElement | undefined;
+ 		const updateHistory = () => {
+ 			const expanded = this.expandedProjects.has(key);
+@@ -1503,7 +1518,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			history ??= this.projectHistory(copy);
+ 			line.append(history);
+ 		};
+-		if (hasHistory(copy.group.kind) && (collapsible || !copy.group.sessions.length || copy.group.unavailable)) { updateHistory(); }
++		if (hasHistory(copy.group.kind) && (collapsible || !copy.managed && !copy.group.sessions.length || copy.group.unavailable)) { updateHistory(); }
+ 		return line;
+ 	}
+ 
+@@ -1517,44 +1532,6 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		return history;
+ 	}
+ 
+-	private branch(group: LibraryGroup<EntryCopy>): HTMLElement {
+-		const members = group.projects.slice(), expansion = this.expansion;
+-		const first = group.roots[0];
+-		const variants = libraryVariants(group.projects, this.t);
+-		const key = `copies:${first.group.kind}:${group.title}`;
+-		const branch = element('div', 'lp-index-branch'), header = element('div', 'lp-index-header');
+-		const children = element('div', 'lp-index-children');
+-		const title = button('', '', () => toggle.click(), 'lp-variants-toggle');
+-		title.append(projectMark(first), element('span', 'lp-project-name lp-ellipsis', group.title));
+-		title.title = group.title; title.ariaLabel = group.title; title.dataset.chatFocus = key;
+-		const selected = members.some(p => this.isSelected(p));
+-		const highlight = selected && !members.some(p => this.isSelected(p) && p.group.sessions.some(chat => chat.id === this.selected?.id));
+-		const toggle = button('', '', () => {
+-			const expanded = !!children.hidden;
+-			expansion.set(key, expanded);
+-			update(expanded);
+-		}, 'lp-index-toggle');
+-		const update = (expanded: boolean) => {
+-			children.hidden = !expanded;
+-			toggle.replaceChildren(icon(expanded ? 'chevron-down' : 'chevron-right'));
+-			toggle.title = `${expanded ? this.t('Collapse', '收起') : this.t('Expand', '展开')}: ${group.title}`;
+-			toggle.ariaLabel = toggle.title;
+-			for (const b of [title, toggle]) { b.setAttribute('aria-expanded', String(expanded)); }
+-			if (!expanded && highlight) { title.setAttribute('aria-current', 'page'); } else { title.removeAttribute('aria-current'); }
+-			title.querySelector('.lp-index-status')?.remove(); title.removeAttribute('aria-description');
+-			if (!expanded) { this.status(title, members); }
+-		};
+-		update(expansion.get(key) ?? selected);
+-		const identity = (p: EntryCopy) => p.managed ? p.name : `${edition(p, this.t)}:${displayVersion(p.version) ?? ''}`;
+-		for (const copy of members.sort(compareLibraryRows)) {
+-			const variant = variants.get(copy.uri);
+-			const ambiguous = group.projects.some(other => other !== copy && identity(copy) === identity(other));
+-			const parent = copy.managed ? group.roots.find(p => p.uri === copy.parentUri) : undefined;
+-			children.append(this.indexLine(copy, 'child', variant, parent, ambiguous ? variant?.location ?? copy.path : undefined));
+-		}
+-		header.append(title, toggle); branch.append(header, children); return branch;
+-	}
+-
+ 	private updateFolderBot(): void {
+ 		const project = this.selected && this.projects.get(this.selected.uri);
+ 		this.folderBot.hidden = !this.folderBotsAvailable || !project || (this.selected?.kind !== 'folder' && !(project.managed && project.parentUri));
+@@ -1658,28 +1635,15 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			if (entries.length) { nodes.append(LaunchpadLibrary.section(key, title, entries, this.expansion, false, 'lp-workbench-')); }
+ 		};
+ 		const mine = copies.filter(copy => !copy.pinnedAt);
+-		// A folder and its managed Bots can still form a branch. A project entry is always a root row,
+-		// even when its directory also hosts a managed Bot or another copy has the same display name.
+-		const groups = libraryGroups(mine.filter(copy => !copy.parentProject), copy => JSON.stringify([copy.group.kind, copy.name]));
+-		const roots = new Map(groups.map(group => [group.roots[0], group]));
+ 		const shortcuts = this.historyCopies(copies);
+ 		const recent = [...shortcuts].filter(([chat]) => !chat.pinnedAt).sort(([a], [b]) => b.updatedAt - a.updatedAt);
+ 		section('pinned-chats', t('Pinned history', '已固定记录'), [...shortcuts].filter(([chat]) => chat.pinnedAt > 0)
+ 			.sort(([a], [b]) => b.pinnedAt - a.pinnedAt || b.updatedAt - a.updatedAt)
+ 			.map(([chat, copy]) => this.row(copy, chat, true)));
+ 		const variants = this.copyVariants(copies);
+-		const lineFor = (copy: EntryCopy) => {
+-			const variant = variants.get(copy.uri);
+-			if (copy.parentProject) { return this.indexLine(copy, 'entry', variant, copy.parentProject, variant?.location); }
+-			return copy.pinnedAt ? this.indexLine(copy, 'shortcut', variant, undefined, variant?.location) : this.indexLine(copy, 'root');
+-		};
++		const lineFor = (copy: EntryCopy) => this.indexLine(copy, variants.get(copy.uri));
+ 		const pinned = copies.filter(copy => copy.pinnedAt).map(copy => ({ time: copy.pinnedAt!, line: lineFor(copy) }));
+-		const entries = mine.flatMap(copy => {
+-			if (copy.parentProject) { return [lineFor(copy)]; }
+-			const group = roots.get(copy);
+-			if (!group) { return []; }
+-			return [group.projects.length === 1 ? lineFor(copy) : this.branch(group)];
+-		});
++		const entries = mine.map(lineFor);
+ 		for (const source of this.sources.values()) {
+ 			if (source.kind === 'folder') { continue; }
+ 			for (const item of source.joinedBlocked) {
+@@ -1688,8 +1652,10 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 				const name = this.entryName(p, source.kind, item.entryId);
+ 				const check = button('', 'lock', () => this.actions.workspace(p, item.entryId), 'lp-chat-blocked');
+ 				const entry = p.entries?.find(entry => entry.type === source.kind && entry.entryId === item.entryId);
+-				if (this.entryParent(p, entry)) {
+-					check.prepend(projectMark(p), projectMark({ ...p, projectType: source.kind, avatarUrl: entry?.avatarUrl }));
++				const parent = this.entryParent(p, entry);
++				if (parent || p.managed) {
++					const avatarUrl = entry?.avatarUrl ?? (p.managed ? p.avatarUrl : undefined);
++					check.prepend(parent ? projectMark(parent) : icon('folder'), projectMark({ ...p, projectType: source.kind, avatarUrl }));
+ 				}
+ 				check.append(element('span', 'lp-ellipsis', name));
+ 				const line = element('div', 'lp-index-line');
+@@ -1894,9 +1860,8 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	}
+ 
+ 	private revealRow(row: HTMLElement): void {
+-		for (const list of [row.closest('.lp-index-list'), row.closest('.lp-index-children')]) {
+-			if (list?.hasAttribute('hidden')) { list.previousElementSibling?.querySelector('button')?.click(); }
+-		}
++		const list = row.closest('.lp-index-list');
++		if (list?.hasAttribute('hidden')) { list.previousElementSibling?.querySelector('button')?.click(); }
+ 		row.scrollIntoView({ block: 'nearest' });
+ 	}
+ 
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index b25bf97bbc6be7e90c8ab57051eadd9ac653b171..6344345e3f949fd367b9dcf99f85324d24f98507 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -776,7 +776,7 @@ export class LaunchpadLibrary extends Disposable {
+ 		{ parent, variant, location, showType = true }: { parent?: LaunchpadProject; variant?: LibraryVariant; location?: string; showType?: boolean } = {}): HTMLButtonElement {
+ 		const child = layout === 'child', shortcut = layout === 'shortcut';
+ 		const copy = edition(p, t), version = displayVersion(p.version);
+-		const prefix = parent ? parent.name + ' · ' : '';
++		const prefix = parent && !(layout === 'entry' && p.managed) ? parent.name + ' · ' : '';
+ 		const shortName = prefix && p.name.startsWith(prefix) ? p.name.slice(prefix.length) || p.name : p.name;
+ 		const name = child && !p.managed ? copy : shortName;
+ 		const row = button('', '', select, 'lp-index-row');
+@@ -791,7 +791,7 @@ export class LaunchpadLibrary extends Disposable {
+ 			if (p.managed && showType) { caption.append(element('small', 'lp-purpose lp-ellipsis', t('Instance', '分身'))); }
+ 			if (!p.managed && version) { caption.append(element('small', 'lp-card-version lp-ellipsis', version)); }
+ 		} else {
+-			if (layout === 'entry' && parent) { row.append(projectMark(parent)); }
++			if (layout === 'entry' && (parent || p.managed)) { row.append(parent ? projectMark(parent) : icon('folder')); }
+ 			row.append(projectMark(p));
+ 			if (layout === 'entry') {
+ 				if (location) { caption.append(element('small', 'lp-variant-location lp-ellipsis', location)); }

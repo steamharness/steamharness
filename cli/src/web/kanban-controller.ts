@@ -4,7 +4,7 @@ import { configurationSnapshot, type ProjectConfigurationState } from '@steamhar
 import { watch, type FSWatcher } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { createKanbanBridgeError, parseKanbanBridgeCall, type KanbanBridgeCall, type KanbanInjectedConfiguration, type KanbanParamDefinition } from '@steamharness/kanban-project';
+import { createKanbanBridgeError, parseKanbanBridgeCall, validateBoardOperation, type KanbanBridgeCall, type KanbanInjectedConfiguration, type KanbanParamDefinition } from '@steamharness/kanban-project';
 import { KanbanPreview } from './kanban-preview';
 import { KanbanMethodHub } from './kanban-methods';
 import { KanbanDiagnostics, failureCategory, failureLogReason, type KanbanReadAttempt } from './kanban-diagnostics';
@@ -13,9 +13,17 @@ import type { WebConnection } from './runtime';
 import type { Project, Runtime } from './workflow-types';
 import { readConfigurationFile } from './configuration-files';
 import { requestStudioAnalysis } from './local-analysis';
+import type { WorkflowView, WorkflowTarget } from './workflow-view';
 
 type Message = Record<string, any>;
-interface Hooks { changed(): void; emit(message: Record<string, unknown>): void; connection(): WebConnection | undefined; log(message: string): void; webAppBinding?(): WebAppBinding | undefined; webAppLogin?(configuration: KanbanInjectedConfiguration): void }
+interface Hooks { changed(): void; emit(message: Record<string, unknown>, clientId?: string): void; connection(): WebConnection | undefined; log(message: string): void; webAppBinding?(): WebAppBinding | undefined; webAppLogin?(configuration: KanbanInjectedConfiguration): void;
+  boards?: import('./board-views').BoardViews;
+  userId?(): string | undefined;
+  openRunView?(target: WorkflowTarget, signal: AbortSignal): Promise<WorkflowView>;
+}
+interface WorkflowOwner {
+  clientId: string; entryId: string; lifetime: AbortController; ticket?: string; expires: number; proof: string; view?: WorkflowView;
+}
 export class KanbanController {
   workspace!: ProjectConfigurationState;
   params: KanbanParamDefinition[] = [];
@@ -33,6 +41,66 @@ export class KanbanController {
   private readonly viewOwners = new Map<string, { clientId: string; documentId: string; lifetime: AbortController;
     mountId?: number; document?: { ticket?: string; expires: number; proof: string } }>();
   private readonly conversationViews = new Map<string, import("./conversation-view").ConversationView>();
+  private readonly workflowViews = new Map<string, WorkflowOwner>();
+  private businessMethods?: import('@steamharness/project-manifest').KanbanBusinessMethods;
+  get userId() { return this.hooks.userId?.(); }
+  emitTo(clientId: string, message: Message) { this.hooks.emit(message, clientId); }
+  async boardOperation(input: Record<string,unknown>, signal: AbortSignal, execute: (call: KanbanBridgeCall, signal: AbortSignal) => Promise<unknown>) {
+    signal.throwIfAborted();
+    validateBoardOperation(this.project.entryId,input);
+    if (this.disposed) throw Object.assign(new Error('Kanban closed.'),{code:'KANBAN_METHOD_INSTANCE_UNAVAILABLE'});
+    if (input.action === 'instances') return this.methods.list().filter(item => item.ready);
+    if (input.action === 'invoke') {
+      const {instanceId,configurationId,method,args} = input;
+      return this.methods.invoke({instanceId,configurationId,method,args},{signal});
+    }
+    const method = String(input.method), requestId = input.action === 'describe' ? randomUUID() : String(input.requestId);
+    const mapping = this.businessMethods && Object.hasOwn(this.businessMethods, method) && this.businessMethods[method];
+    if (!mapping) throw Object.assign(new Error('Unknown Kanban business method.'), {code:'KANBAN_METHOD_UNAVAILABLE'});
+    const call = parseKanbanBridgeCall({ operation:'entries.workflow', requestId,
+      input:{action:'call',...mapping,params:input.params ?? {},requestId} });
+    const generation = this.generation;
+    const lifetime = new AbortController(); this.requests.add(lifetime);
+    try {
+      // The target owns the declaration, but the original caller owns the request and its permissions.
+      const result = await execute(call,AbortSignal.any([signal,lifetime.signal]));
+      if (generation !== this.generation || this.disposed) throw new Error('The Kanban configuration changed.');
+      return result;
+    } finally { this.requests.delete(lifetime); }
+  }
+  callMappedOperation(call: KanbanBridgeCall, signal: AbortSignal, targetId:string) {
+    if (!this.runtime.kanbanBridge) throw Object.assign(new Error('Execution host unavailable.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
+    return this.runtime.kanbanBridge(this.project,call,signal,targetId === this.project.entryId ? undefined : targetId);
+  }
+  workflowChanged(entryId: string) {
+    if (!this.disposed && this.preview) this.hooks.emit({ type: 'kanban-workflow-changed', entryId, nonce: this.preview.nonce });
+  }
+  private releaseRunView(id: string) {
+    this.workflowViews.get(id)?.lifetime.abort(); this.workflowViews.delete(id);
+  }
+  private async mountRunView(target: WorkflowTarget, clientId: string) {
+    if (!this.hooks.openRunView) throw Object.assign(new Error('Workflow host unavailable.'), { code: 'ENTRY_RUNTIME_UNAVAILABLE' });
+    for (const [id, owner] of this.workflowViews) if (owner.ticket && owner.expires < Date.now()) this.releaseRunView(id);
+    if (this.workflowViews.size >= 8 || this.workflowViews.has(target.viewId)) throw Object.assign(new Error('Too many Workflow views.'), { code: 'KANBAN_BRIDGE_BUSY' });
+    const owner: WorkflowOwner = { clientId, entryId: target.entryId, lifetime: new AbortController(), proof: randomUUID(), expires: 0 };
+    this.workflowViews.set(target.viewId, owner);
+    try {
+      owner.view = await this.hooks.openRunView(target, owner.lifetime.signal);
+      owner.lifetime.signal.throwIfAborted();
+      owner.ticket = randomUUID(); owner.expires = Date.now() + 30_000;
+      return { url: `/entries/${this.project.entryId}/kanban/${this.preview.nonce}/.workflow/${owner.ticket}` };
+    } catch (error) {
+      if (this.workflowViews.get(target.viewId) === owner) this.releaseRunView(target.viewId);
+      throw error;
+    }
+  }
+  async workflowDocument(ticket: string) {
+    const owner = [...this.workflowViews.values()].find(item => item.ticket === ticket);
+    if (!owner?.view || owner.expires < Date.now()) return;
+    delete owner.ticket;
+    const html = await owner.view.render(owner.proof,this.hooks.boards?.depth(owner.clientId));
+    if (!owner.lifetime.signal.aborted) return html;
+  }
   private closeView(id: string): void {
     const owner = this.viewOwners.get(id), view = this.conversationViews.get(id);
     this.viewOwners.delete(id); this.conversationViews.delete(id);
@@ -44,17 +112,24 @@ export class KanbanController {
       const document = owner.document;
       if (!document || document.ticket !== ticket || document.expires < Date.now()) continue;
       delete document.ticket;
-      const html = await this.conversationViews.get(id)?.render(document.proof);
+      const html = await this.conversationViews.get(id)?.render(document.proof,this.hooks.boards?.depth(owner.clientId));
       if (owner.document === document && !owner.lifetime.signal.aborted) return html;
     }
   }
-  private closeViews() { for (const id of this.viewOwners.keys()) this.closeView(id); }
+  private closeViews() {
+    this.hooks.boards?.invalidate(this);
+    for (const request of this.requests) request.abort();
+    for (const id of this.viewOwners.keys()) this.closeView(id);
+    for (const id of this.workflowViews.keys()) this.releaseRunView(id);
+  }
   disconnectClient(clientId: string) {
+    this.hooks.boards?.invalidate(this,clientId);
+    for (const [id, owner] of this.workflowViews) if (owner.clientId === clientId) this.releaseRunView(id);
     for (const [id, owner] of this.viewOwners) if (owner.clientId === clientId) this.closeView(id);
   }
   readonly methods: KanbanMethodHub;
   constructor(readonly project: Project, private readonly runtime: Runtime, private readonly storageDir: string, private readonly hooks: Hooks) {
-    this.methods = new KanbanMethodHub(() => this.configuration(), message => hooks.emit(message));
+    this.methods = new KanbanMethodHub(() => this.configuration(), (message, owner) => hooks.emit(message, owner));
   }
   configuration(): KanbanInjectedConfiguration { const snapshot = configurationSnapshot(this.workspace, undefined, false); return { id: snapshot.id, name: snapshot.name, params: snapshot.values }; }
   configurationChanged(state: ProjectConfigurationState): void {
@@ -89,6 +164,9 @@ export class KanbanController {
       path.join(declaration.rootDir, 'steamharness.json'), path.join(declaration.rootDir, 'package.json'), declaration.configurationPath,
     ].filter((file): file is string => typeof file === 'string').map(file => path.relative(this.project.folderPath, file).replaceAll('\\', '/')));
     this.project.entryRoot = declaration.rootDir;
+    this.project.imports = declaration.manifest.imports;
+    this.project.exports = declaration.manifest.exports;
+    this.businessMethods = declaration.registration.businessMethods;
     this.project.kanban = { artifactDir: path.posix.dirname(declaration.registration.entry), entry: path.posix.basename(declaration.registration.entry), webApp: declaration.registration.webApp };
     this.newPreview();
     if (this.webApp) await this.setWebAppBinding(this.binding);
@@ -109,13 +187,28 @@ export class KanbanController {
     if (this.disposed || epoch !== this.webAppEpoch) { await app.close(); return; }
     this.webApp = app; this.hooks.changed();
   }
-  private newPreview() { this.generation++; this.closeViews(); this.methods.clear(); this.diagnostics.clear(); this.preview = new KanbanPreview(this.project.folderPath, this.project.kanban!, () => this.configuration()); }
+  private newPreview() { this.generation++; this.closeViews(); this.methods.clear(); this.diagnostics.clear(); this.preview = new KanbanPreview(this.project.folderPath, this.project.kanban!, () => this.configuration(), undefined, this.project.imports); }
   async handle(message: Message): Promise<Message[]> {
+    if (message.type === 'kanban-board') {
+      if (!this.hooks.boards) throw new Error('Embedded Kanban unavailable.');
+      return [{type:'kanban-board-result',requestId:message.requestId,value:await this.hooks.boards.receive(this,message)}];
+    }
+    if (message.type === 'kanban-workflow-native') {
+      const owner = this.workflowViews.get(message.viewId);
+      if (!owner?.view || owner.ticket || owner.clientId !== message.clientId || owner.proof !== message.proof) {
+        throw Object.assign(new Error('Invalid native Workflow view.'), { code: 'KANBAN_BRIDGE_SESSION_INVALID' });
+      }
+      const messages = await owner.view.request(message.message);
+      owner.lifetime.signal.throwIfAborted();
+      return [{ type: 'kanban-workflow-result', requestId: message.requestId, messages }];
+    }
     if (message.type === 'kanban-native') {
       const owner = this.viewOwners.get(message.viewId), view = this.conversationViews.get(message.viewId);
-      if (!view || !owner?.document || owner.clientId !== message.clientId || owner.document.proof !== message.proof
-        || !['resume', 'tool-policy'].includes(message.message?.type)) throw new Error('Invalid native Bot view.');
+      const document = owner?.document;
+      if (!view || !owner || !document || document.ticket || owner.clientId !== message.clientId || document.proof !== message.proof
+        || !['resume', 'tool-policy', 'open-entry-card', 'preview-entry-card'].includes(message.message?.type)) throw new Error('Invalid native Bot view.');
       const replies = await view.request(message.message, true);
+      if (owner.lifetime.signal.aborted || owner.document !== document) throw new Error('Invalid native Bot view.');
       return [{ type: 'kanban-native-result', requestId: message.requestId, messages: replies }];
     }
     if (message.type === 'kanban-diagnostics') {
@@ -157,6 +250,14 @@ export class KanbanController {
   }
   async bridge(call: Parameters<NonNullable<Runtime['kanbanBridge']>>[1], clientId = 'local', diagnosticId?: string): Promise<unknown> {
     if (this.disposed) throw new Error('Kanban has closed.');
+    if (call.operation === 'entries.workflow') {
+      if (call.input.action === 'mount') return this.mountRunView(call.input as unknown as WorkflowTarget, clientId);
+      if (call.input.action === 'unmount') {
+        const id = String(call.input.viewId), owner = this.workflowViews.get(id);
+        if (owner && (owner.clientId !== clientId || owner.entryId !== call.input.entryId)) throw new Error('Invalid Workflow view.');
+        this.releaseRunView(id); return { closed: true };
+      }
+    }
     if (call.operation === 'conversations.closeView' && !this.viewOwners.has(String(call.input.viewId))) return { closed: true };
     if (call.operation === 'conversations.viewMessage' && !this.viewOwners.has(String(call.input.viewId))) {
       const message = call.input.message as Message;
@@ -207,7 +308,10 @@ export class KanbanController {
       try {
       const view = await this.runtime.openConversationView({ projectId: this.project.id, entryId: this.project.entryId, clientId, signal: owner.lifetime.signal },
         call.input as unknown as Parameters<NonNullable<Runtime['openConversationView']>>[1], messages => {
-          if (!this.disposed && generation === this.generation && this.viewOwners.get(id) === owner) this.hooks.emit({ type: 'kanban-conversation-view', nonce, viewId: id, messages });
+          if (!this.disposed && generation === this.generation && this.viewOwners.get(id) === owner) {
+            const event = { type:'kanban-conversation-view',nonce,viewId:id,messages };
+            if (!this.hooks.boards?.deliver(clientId, {...event,type:'steamharness:kanban-conversation-view'})) this.hooks.emit(event,clientId);
+          }
         });
       if (this.disposed || generation !== this.generation || this.viewOwners.get(id) !== owner) { view.close(); throw Object.assign(new Error('Kanban preview changed.'), { code: 'KANBAN_BRIDGE_SESSION_INVALID' }); }
       this.conversationViews.set(id, view);
@@ -219,20 +323,25 @@ export class KanbanController {
     const configurationId = this.configuration().id, started = Date.now(), attempts: KanbanReadAttempt[] = [];
     const diagnostic = this.diagnostics.start(call, configurationId, started, attempts, diagnosticId);
     const abort = new AbortController(); this.requests.add(abort);
+    const parent = this.hooks.boards?.signal(clientId);
+    const signal = parent ? AbortSignal.any([parent,abort.signal]) : abort.signal;
     try {
       let result:unknown;
       if (call.operation === 'files.readFile') {
         attempts.push({ source: 'configuration-cache' });
         result = await readCachedConfigurationFile(this.project.folderPath, String(call.input.fileId), {entryId:this.project.entryId});
         if (result === undefined) result = await readConfigurationFile(this.project.id, this.workspace, String(call.input.fileId), this.hooks.connection(), {
-          entryId:this.project.entryId,target:this.workspace.template?.projectVersion,signal:abort.signal,
+          entryId:this.project.entryId,target:this.workspace.template?.projectVersion,signal,
           onRequest: () => attempts.push({ source: 'configuration-attachment' }),
           onResponse: status => { attempts.at(-1)!.status = status; },
         });
       }
       if (result === undefined) {
         attempts.push({ source: call.operation === 'studio.getLocalAnalysis' ? 'host' : 'local' });
-        result = call.operation === 'studio.getLocalAnalysis' ? await requestStudioAnalysis(process.env, abort.signal) : await this.runtime.kanbanBridge!(this.project, call, abort.signal);
+        if (call.operation === 'entries.kanban') {
+          if (!this.hooks.boards) throw Object.assign(new Error('Local aggregate required.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
+          result = await this.hooks.boards.invoke(this,clientId,call.input,signal);
+        } else result = call.operation === 'studio.getLocalAnalysis' ? await requestStudioAnalysis(process.env, signal) : await this.runtime.kanbanBridge!(this.project, call, signal);
       }
       if (generation !== this.generation || this.disposed) throw Object.assign(new Error('Kanban preview changed.'), { code: 'KANBAN_BRIDGE_SESSION_INVALID' });
       this.diagnostics.finish(diagnostic);

@@ -1,5 +1,11 @@
-import { validateWorkflowCall } from './workflow';
+import { createRunClients, validateWorkflowCall, type WorkflowClient } from './workflow';
+import { createBoardClients, validateBoardCall, type KanbanClient } from './boards';
+import { createProjectLookup, type ImportedProject, type ProjectImports } from '@steamharness/project-manifest';
+import { createPreviewMount } from './preview';
+import { createDependencyClients } from './dependency-clients';
+export * from './boards';
 export * from './workflow';
+export * from './workflow-input';
 import type { ParamDefinition } from "./run-workspace/types";
 import { createKanbanMethodsBridgeScript, type KanbanBrowserMethodsApi } from "./methods";
 import { installProjectKeyboardBridge } from "./keyboard";
@@ -56,18 +62,23 @@ export interface KanbanInjectedConfiguration {
 export type KanbanPresentationMode = "fullscreen" | "phone" | "tablet" | "card";
 
 export interface KanbanPresentation {
+  /** Ephemeral, per-view data. Never merged into the saved configuration. */
+  params?: Record<string, unknown>;
   mode: KanbanPresentationMode;
+  /** Live entry only. A read-only resource preview is not an addressable board. */
+  instanceId?: string;
 }
 
 import { assertConversationUi } from "./conversation";
 import type { KanbanConversationUi } from "./conversation";
-import { createBotClients, type KanbanBots } from './bots';
+import { botTurn, createBoardBot, createBotClients, type KanbanBotEntry } from './bots';
 export * from './bots';
 export * from "./conversation";
 
 export interface KanbanConversationViewTarget {
   entryId: string;
   conversationId: string;
+  existingOnly?: boolean;
   draft?: string;
   locale?: KanbanRuntimeLocale;
   ui?: KanbanConversationUi;
@@ -75,8 +86,13 @@ export interface KanbanConversationViewTarget {
 }
 
 export interface KanbanBrowserApi {
-  entries: { list(): Promise<{ entryId: string; name: string; type: string; status: string }[]>; get(entryId: string): { runEntrypoint(entrypointId: string, args?: readonly string[], options?: { requestId?: string }): Promise<unknown> } };
-  bots: KanbanBots;
+  entries: {
+    list(): Promise<{ entryId: string; name: string; type: string; status: string }[]>;
+    project(alias:string): ImportedProject<KanbanBotEntry,WorkflowClient,KanbanClient>;
+    bot(entryId:string): KanbanBotEntry;
+    workflow(entryId: string): WorkflowClient;
+    kanban(entryId: string): KanbanClient;
+  };
   getConfiguration(): KanbanInjectedConfiguration;
   getPresentation(): KanbanPresentation;
   getRuntimeLocale(): Promise<KanbanRuntimeLocale>;
@@ -95,13 +111,15 @@ export type KanbanJsonValue =
   | { [key: string]: KanbanJsonValue };
 
 export type KanbanBridgeOperation =
+  | 'entries.preview'
+  | 'entries.project'
   | "entries.list"
   | "entries.workflow"
+  | "entries.kanban"
   | "conversations.list"
   | "conversations.openView"
   | "conversations.viewMessage"
   | "conversations.closeView"
-  | "entries.runEntrypoint"
   | "runtime.getLocale"
   | "studio.getLocalAnalysis"
   | "files.readFile";
@@ -121,6 +139,20 @@ export interface KanbanBridgeError {
 }
 
 const KANBAN_BRIDGE_SAFE_ERRORS = {
+  PROJECT_DEPENDENCY_UNBOUND: 'Project dependency is not bound.',
+  PROJECT_CAPABILITY_DENIED: 'The project dependency does not allow this operation.',
+  PROJECT_HISTORY_DENIED: 'This resource does not belong to the dependency.',
+  PROJECT_CALL_FAILED: 'The target project could not complete the operation.',
+  PROJECT_BINDING_CHANGED: 'The project dependency changed.',
+  PROJECT_HOST_UNAVAILABLE: 'The target project is unavailable.',
+  ENTRY_CALL_CYCLE: 'Circular entry call or maximum call depth exceeded.',
+  KANBAN_EMBED_CYCLE: 'A Kanban cannot embed itself or one of its parent boards.',
+  KANBAN_EMBED_LIMIT: 'Too many nested Kanban views. Close an unused view and try again.',
+  KANBAN_METHOD_INSTANCE_UNAVAILABLE: 'This Kanban instance closed or changed. List instances again.',
+  KANBAN_METHOD_UNAVAILABLE: 'The target Kanban does not provide this method.',
+  KANBAN_METHOD_TIMEOUT: 'The Kanban method timed out. Check the result before retrying.',
+  KANBAN_METHOD_STALE: 'The Kanban configuration changed. List instances again.',
+  KANBAN_METHOD_BUSY: 'Too many Kanban method calls are pending.',
   ENTRY_RUNTIME_UNAVAILABLE: "Open this project in a local SteamHarness CLI or Studio execution host.",
   KANBAN_BRIDGE_INVALID_REQUEST: "The Kanban bridge request is invalid.",
   KANBAN_BRIDGE_BUSY: "Too many Kanban bridge requests are pending.",
@@ -139,13 +171,15 @@ const KANBAN_BRIDGE_SAFE_ERRORS = {
 
 const KANBAN_BRIDGE_CALL_FIELDS = new Set(["requestId", "operation", "input"]);
 const KANBAN_BRIDGE_INPUT_FIELDS: Record<KanbanBridgeOperation, readonly string[]> = {
+  'entries.preview': ['alias','entryId','kind','bindingId','runId','sessionId','requestId','phase'],
+  'entries.project': ['alias','entryId','kind','input','bindingId'],
   "entries.list": [],
+  "entries.kanban": ["entryId", "action", "viewId", "method", "params", "requestId", "args", "instanceId", "configurationId"],
   "conversations.list": ["entryId"],
-  "entries.workflow": ["entryId", "action", "entrypointId", "params", "requestId", "title", "runId", "page", "fileId", "offset", "limit", "from", "to", "at", "position", "direction"],
-  "conversations.openView": ["entryId", "conversationId", "viewId", "documentId", "draft", "locale", "submit", "ui"],
+  "entries.workflow": ["entryId", "action", "entrypointId", "params", "requestId", "title", "runId", "page", "fileId", "offset", "limit", "from", "to", "at", "position", "direction", "mode", "viewId"],
+  "conversations.openView": ["entryId", "conversationId", "existingOnly", "viewId", "documentId", "draft", "locale", "submit", "ui"],
   "conversations.viewMessage": ["viewId", "message"],
   "conversations.closeView": ["viewId"],
-  "entries.runEntrypoint": ["entryId", "entrypointId", "args", "requestId"],
   "runtime.getLocale": [],
   "studio.getLocalAnalysis": [],
   "files.readFile": ["fileId"],
@@ -348,9 +382,13 @@ export function createInjectedKanbanParams(
   ]));
 }
 
+export interface EmbeddedBoardChannel { viewId: string; proof: string; depth: number }
 export function createKanbanBridgeScript(
   configuration: KanbanInjectedConfiguration,
   nonce: string,
+  embedded?: EmbeddedBoardChannel,
+  imports?: ProjectImports,
+  dependencies = false,
 ): string {
   const initial = JSON.stringify(configuration).replaceAll("<", "\\u003c");
   const safeNonce = JSON.stringify(nonce);
@@ -364,10 +402,23 @@ export function createKanbanBridgeScript(
   return `<script nonce=${safeNonce}>(function(){
 let current=${initial};
 let presentation={mode:"fullscreen"};
+${embedded ? `const {port1,port2}=new MessageChannel();
+const hostPost=message=>port1.postMessage(message);
+const onHost=listener=>port1.addEventListener('message',listener);
+let hostWindow=window.parent;
+for(let i=0;i<${embedded.depth};i++)hostWindow=hostWindow.parent;
+hostWindow.postMessage(${JSON.stringify({type:'steamharness:board-connect',viewId:embedded.viewId,proof:embedded.proof}).replaceAll('<','\\u003c')},location.origin,[port2]);
+port1.start();
+window.addEventListener('pagehide',()=>{hostPost({type:'steamharness:board-close'});port1.close();},{once:true});
+onHost(({data})=>{if(data?.type==='steamharness:kanban-theme'&&['light','dark'].includes(data.theme)){
+  document.documentElement.dataset.theme=data.theme;document.documentElement.style.colorScheme=data.theme;
+  window.dispatchEvent(new CustomEvent('steamharness:kanban-theme-change',{detail:{theme:data.theme}}));
+}});` : `const hostPost=message=>window.parent.postMessage(message,'*');
+const onHost=listener=>window.addEventListener('message',event=>{if(event.source===window.parent)listener(event);});`}
 let keyboardHost=false,editHost=false;
-(${installProjectKeyboardBridge.toString()})(window,()=>keyboardHost,event=>window.parent.postMessage({type:"steamharness:kanban-keyboard",version:1,nonce:${safeNonce},event},"*"));
-window.addEventListener("message",event=>{
-  if(event.source===window.parent&&event.data?.nonce===${safeNonce}&&event.data.type==="steamharness:kanban-keyboard-host")keyboardHost=event.data.version===1&&event.data.enabled===true;
+(${installProjectKeyboardBridge.toString()})(window,()=>keyboardHost,event=>hostPost({type:"steamharness:kanban-keyboard",version:1,nonce:${safeNonce},event}));
+onHost(event=>{
+  if(event.data?.nonce===${safeNonce}&&event.data.type==="steamharness:kanban-keyboard-host")keyboardHost=event.data.version===1&&event.data.enabled===true;
 });
 let sequence=0;
 const safeErrorMessages=${safeErrorMessages};
@@ -382,15 +433,15 @@ const copyText=text=>{
   return new Promise(resolve=>{
     const timer=window.setTimeout(()=>{copyRequests.delete(requestId);resolve(false);},10000);
     copyRequests.set(requestId,{resolve,timer});
-    window.parent.postMessage({type:"steamharness:kanban-copy",version:1,nonce:${safeNonce},requestId,text},"*");
+    hostPost({type:"steamharness:kanban-copy",version:1,nonce:${safeNonce},requestId,text});
   });
 };
 const contextMenu=(value,sourceFrame)=>{
   if(!editHost)return;
   const rect=sourceFrame?.getBoundingClientRect();
-  window.parent.postMessage({type:"steamharness:kanban-contextmenu",version:1,nonce:${safeNonce},...value,
+  hostPost({type:"steamharness:kanban-contextmenu",version:1,nonce:${safeNonce},...value,
     x:rect?rect.left+value.x*rect.width/(sourceFrame.clientWidth||rect.width||1):value.x,
-    y:rect?rect.top+value.y*rect.height/(sourceFrame.clientHeight||rect.height||1):value.y},"*");
+    y:rect?rect.top+value.y*rect.height/(sourceFrame.clientHeight||rect.height||1):value.y});
 };
 const copyBridge=window.document?.addEventListener?(${installProjectCopyBridge.toString()})(window,{enabled:()=>editHost,writeText:copyText,
   contextMenu:value=>{contextConversation=undefined;contextMenu(value);},
@@ -417,38 +468,38 @@ const isJsonValue=(value,seen=new Set())=>{
   finally{seen.delete(value);}
   return valid;
 };
-const ready=()=>{window.parent.postMessage({type:${readyMessage},nonce:${safeNonce},documentId:methodDocumentId},"*");publishKanbanMethods();};
+const ready=()=>{hostPost({type:${readyMessage},nonce:${safeNonce},documentId:methodDocumentId});publishKanbanMethods();};
 const request=(operation,input)=>{
   input=Object.fromEntries(Object.entries(input).filter(([,value])=>value!==undefined));
   if(!isJsonValue(input))return Promise.reject(invalidRequest());
   if(pending.size>=${KANBAN_BRIDGE_MAX_PENDING_REQUESTS})return Promise.reject(createError("Too many Kanban bridge requests are pending.","KANBAN_BRIDGE_BUSY"));
   const requestId=Date.now().toString(36)+"-"+(++sequence).toString(36);
   return new Promise((resolve,reject)=>{
-    const timeout=window.setTimeout(()=>{pending.delete(requestId);reject(describeError("Kanban bridge request timed out.","KANBAN_BRIDGE_TIMEOUT",operation));},operation.startsWith("files.")?${KANBAN_FILE_BRIDGE_REQUEST_TIMEOUT_MS}:(operation==="entries.runEntrypoint"||operation==="conversations.viewMessage")?${KANBAN_ENTRY_BRIDGE_REQUEST_TIMEOUT_MS}:${KANBAN_BRIDGE_REQUEST_TIMEOUT_MS});
+    const timeout=window.setTimeout(()=>{pending.delete(requestId);reject(describeError("Kanban bridge request timed out.","KANBAN_BRIDGE_TIMEOUT",operation));},operation.startsWith("files.")?${KANBAN_FILE_BRIDGE_REQUEST_TIMEOUT_MS}:(operation==="entries.project"||operation==="entries.workflow"||operation==="entries.kanban"||operation==="conversations.viewMessage")?${KANBAN_ENTRY_BRIDGE_REQUEST_TIMEOUT_MS}:${KANBAN_BRIDGE_REQUEST_TIMEOUT_MS});
     pending.set(requestId,{resolve,reject,timeout,operation});
-    try{window.parent.postMessage({type:${requestMessage},nonce:${safeNonce},requestId,operation,input},"*");}
+    try{hostPost({type:${requestMessage},nonce:${safeNonce},requestId,operation,input});}
     catch{window.clearTimeout(timeout);pending.delete(requestId);reject(invalidRequest());}
   });
 };
 ${createKanbanMethodsBridgeScript(nonce)}
-const entries=Object.freeze({list:()=>request("entries.list",{}),get:(entryId)=>Object.freeze({runEntrypoint:(entrypointId,args=[],options={})=>request("entries.runEntrypoint",{entryId,entrypointId,args,requestId:options.requestId||Date.now().toString(36)+"-operation-"+(++sequence)})})});
-const workflows=Object.freeze({get:(entryId)=>Object.freeze({
- list:(options={})=>request("entries.workflow",{...options,entryId,action:"list"}),
- start:(input)=>request("entries.workflow",{...input,entryId,action:"start"}),
- page:(runId,options={})=>request("entries.workflow",{...options,entryId,runId,action:"page"}),
- timeline:(runId,options={})=>request("entries.workflow",{...options,entryId,runId,action:"timeline"}),
- stop:(runId)=>request("entries.workflow",{entryId,runId,action:"stop"}),
- readImage:async(runId,fileId)=>{const file=await request("entries.workflow",{entryId,runId,fileId,action:"file"});const bytes=Uint8Array.from(atob(file.base64),value=>value.charCodeAt(0));return {mimeType:file.mimeType,buffer:bytes.buffer};}
-})});
 // tsx decorates named callbacks in development. The serialized client has no module scope.
 const __name=fn=>fn;
+const mountPreview=(${createPreviewMount.toString()})(request,invalidRequest);
+const workflows=(${createRunClients.toString()})(request,invalidRequest,undefined,undefined,mountPreview);
+const boards=(${createBoardClients.toString()})(request,invalidRequest,mountPreview);
+const project=(${createProjectLookup.toString()})(${JSON.stringify(imports ?? {}).replaceAll('<','\\u003c')},'kanban'${dependencies && imports ? `,(${createDependencyClients.toString()})(request,invalidRequest,(${createRunClients.toString()}),(${createBoardClients.toString()}),(${createBotClients.toString()}),(${createBoardBot.toString()}),(${botTurn.toString()}),mountPreview)` : ''});
+const entries=Object.freeze({project,list:()=>request('entries.list',{}),bot:entryId=>(${createBoardBot.toString()})(entryId,bots.bot(entryId),(${botTurn.toString()})),workflow:workflows.workflow,kanban:boards.kanban});
+window.addEventListener('pagehide',boards.clear);
+window.addEventListener('pagehide',workflows.clear);
 const bots=(${createBotClients.toString()})({request,connect:(target,receiveState,reportError,invalidate)=>{
   target=JSON.parse(JSON.stringify(target));
+  delete target.receiptId;
   let viewId='bot-'+crypto.randomUUID();
   let disposed=false,renderer,revision=-1,offset=0,connected=false,mountSequence=0;
   const check=()=>{if(disposed)throw createError('Bot session expired.','KANBAN_BRIDGE_SESSION_INVALID');};
   const deliver=message=>{
     if(disposed)return;
+    if(message.type==='bot-closed'){invalidate();return;}
     if(message.type==='bot-state'){
       if(message.value.revision<=revision)return;
       revision=message.value.revision;target.conversationId=message.value.conversationId;receiveState({...message.value,revision:revision+offset});return;
@@ -470,6 +521,7 @@ const bots=(${createBotClients.toString()})({request,connect:(target,receiveStat
     connected=true;
     if(disposed){release();check();}
     delete target.draft;
+    target.existingOnly=true;
     for(const message of result.messages)deliver(message);
   };
   const close=()=>{if(disposed)return;disposed=true;renderer?.stop();conversationViews.delete(viewId);release();};
@@ -483,10 +535,15 @@ const bots=(${createBotClients.toString()})({request,connect:(target,receiveStat
   };
   const channel={deliver,stop:invalidate,reconnect,get frame(){return renderer?.frame;}};
   conversationViews.set(viewId,channel);
-  return {start,close,command:message=>command(message,true),mount:async(container,options={})=>{
+  return {start,close,command:message=>command(message.type==='send'&&!target.submit?{...message,type:'entry-send'}:message,true),mount:async(container,options={})=>{
   check();
   if(!(container instanceof HTMLElement))throw invalidRequest();
   renderer?.stop();
+  if(options.mode==='preview'){
+    const view=await mountPreview(container,{kind:'bot',entryId:target.entryId,sessionId:target.conversationId,requestId:options.requestId},options);
+    if(disposed){view.dispose();throw invalidRequest();}
+    renderer={stop:view.dispose,deliver:()=>{},reload:()=>Promise.resolve()};return view;
+  }
   let mode=options.mode??'conversation',mountId;
   target.ui=options.ui;
   const frame=document.createElement("iframe");
@@ -565,14 +622,17 @@ const bots=(${createBotClients.toString()})({request,connect:(target,receiveStat
 }});
 window.addEventListener("pagehide",clearConversations);
 window.addEventListener("pagehide",()=>{copyBridge.dispose();for(const item of copyRequests.values()){window.clearTimeout(item.timer);item.resolve(false);}copyRequests.clear();});
-Object.defineProperty(window,"steamHarnessKanban",{configurable:false,enumerable:true,value:Object.freeze({entries,workflows,bots,getConfiguration:clone,getPresentation:()=>({...presentation}),getRuntimeLocale:()=>request("runtime.getLocale",{}),studio:Object.freeze({getLocalAnalysis:()=>request("studio.getLocalAnalysis",{})}),methods})});
-window.addEventListener("message",function(event){
-  if(event.source!==window.parent||!event.data||event.data.nonce!==${safeNonce})return;
+Object.defineProperty(window,"steamHarnessKanban",{configurable:false,enumerable:true,value:Object.freeze({entries,getConfiguration:clone,getPresentation:()=>structuredClone(presentation),getRuntimeLocale:()=>request("runtime.getLocale",{}),studio:Object.freeze({getLocalAnalysis:()=>request("studio.getLocalAnalysis",{})}),methods})});
+onHost(function(event){
+  if(!event.data||event.data.nonce!==${safeNonce})return;
   if(event.data.type==="steamharness:kanban-edit-host"&&event.data.version===1){editHost=event.data.enabled===true;for(const view of conversationViews.values())view.deliver({type:"conversation-edit-host",enabled:editHost});return;}
   if(event.data.type==="steamharness:kanban-edit-command"&&["copy","cut","paste","selectAll","undo","redo"].includes(event.data.command)){copyBridge.command(event.data.command,event.data.restoreFocus===true,event.data.clipboardData);return;}
   if(event.data.type==="steamharness:kanban-copy-result"&&event.data.version===1){const item=copyRequests.get(event.data.requestId);if(item){copyRequests.delete(event.data.requestId);window.clearTimeout(item.timer);item.resolve(event.data.ok===true);}return;}
   if(handleKanbanMethodMessage(event.data))return;
+  if(event.data.type==='steamharness:board-closed'){boards.closed(event.data.viewId);return;}
+  if(event.data.type==='steamharness:workflow-changed'){workflows.changed(event.data.entryId);return;}
   if(event.data.type==="steamharness:kanban-conversation-view-connection"){
+    if(event.data.status==='connected')workflows.reconnect();
     window.dispatchEvent(new CustomEvent("steamharness:kanban-connection-change",{detail:{status:event.data.status}}));
     for(const view of conversationViews.values()){view.deliver({type:"connection",status:event.data.status==="connected"?"reconnecting":event.data.status});if(event.data.status==="connected")view.reconnect().then(messages=>{for(const message of messages||[])view.deliver(message);}).catch(error=>view.deliver({type:"error",message:error.message}));}
     return;
@@ -582,15 +642,17 @@ window.addEventListener("message",function(event){
   }
   if(event.data.type===${presentationMessage}){
     const mode=event.data.presentation?.mode;
-    if(!["fullscreen","phone","tablet","card"].includes(mode)||presentation.mode===mode)return;
-    presentation={mode};
-    window.dispatchEvent(new CustomEvent(${presentationEvent},{detail:{...presentation}}));
+    const instanceId=event.data.presentation?.instanceId;
+    const params=event.data.presentation?.params;
+    if(!["fullscreen","phone","tablet","card"].includes(mode)||presentation.mode===mode&&presentation.instanceId===instanceId&&JSON.stringify(params)===JSON.stringify(presentation.params))return;
+    presentation={mode,...(params&&typeof params==="object"&&!Array.isArray(params)?{params:structuredClone(params)}:{}),...(typeof instanceId==='string'&&instanceId.length<=200?{instanceId}:{})};
+    window.dispatchEvent(new CustomEvent(${presentationEvent},{detail:structuredClone(presentation)}));
     return;
   }
   if(event.data.type==="steamharness:kanban-configuration"){
     // Hosts resend configuration after ready; identical snapshots must not acknowledge each other forever.
     if(JSON.stringify(event.data.configuration)===JSON.stringify(current))return;
-    if(event.data.configuration?.id!==current.id){resetKanbanMethods();clearConversations();}
+    if(event.data.configuration?.id!==current.id){resetKanbanMethods();clearConversations();workflows.clear();boards.clear();}
     current=event.data.configuration;
     window.dispatchEvent(new CustomEvent(${eventName},{detail:clone()}));
     ready();
@@ -672,8 +734,11 @@ export function injectKanbanBridge(
   html: string,
   configuration: KanbanInjectedConfiguration,
   nonce: string,
+  embedded?: EmbeddedBoardChannel,
+  imports?: ProjectImports,
+  dependencies = false,
 ): string {
-  const bridge = createKanbanBridgeScript(configuration, nonce);
+  const bridge = createKanbanBridgeScript(configuration, nonce, embedded, imports, dependencies);
   const htmlWithNoncedScripts = html.replace(/<script\b([^>]*)>/gi, (tag, attributes: string) => {
     if (/\bsrc\s*=/.test(attributes)) return tag;
     const withoutNonce = attributes.replace(/\s+nonce\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
@@ -789,7 +854,19 @@ function validateKanbanBridgeInput(
     throw new Error(`Kanban bridge ${operation} input contains unsupported fields.`);
   }
   switch (operation) {
-    case "entries.workflow": validateWorkflowCall(input); return;
+    case 'entries.preview':
+      if (typeof input.entryId!=='string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(input.entryId)
+        || !['bot','workflow','kanban'].includes(String(input.kind)) || !['load','read','check'].includes(String(input.phase))
+        || Object.entries(input).some(([,value])=>typeof value!=='string' || !value || value.length>200)) throw new Error('Invalid preview target.');
+      return;
+    case 'entries.project':
+      if (typeof input.alias !== 'string' || typeof input.entryId !== 'string' || !isRecord(input.input) || !isKanbanJsonValue(input)
+        || !['bot','workflow','kanban'].includes(String(input.kind))) throw new Error('Invalid project operation.');
+      return;
+    case 'entries.kanban': validateBoardCall(input); return;
+    case "entries.workflow":
+      if (!isKanbanJsonValue(input)) throw new Error('Expected JSON Workflow input.');
+      validateWorkflowCall(input); return;
     case "entries.list": return;
     case "conversations.list":
       if (typeof input.entryId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(input.entryId)) throw new Error('Invalid target entry.');
@@ -803,19 +880,12 @@ function validateKanbanBridgeInput(
         if (input.documentId !== undefined && (typeof input.documentId !== "string" || input.documentId.length > 200)) throw new Error("Invalid view document.");
         if (typeof input.entryId !== "string" || !/^[a-z][a-z0-9_-]{0,63}$/.test(input.entryId)) throw new Error("Invalid target entry.");
         if (readNonEmptyString(input.conversationId, "conversationId").length > 200) throw new Error("Invalid conversation identity.");
+        if (input.existingOnly !== undefined && typeof input.existingOnly !== 'boolean') throw new Error('Invalid conversation lookup.');
         if (input.locale !== undefined && input.locale !== "zh-CN" && input.locale !== "en") throw new Error("Invalid view locale.");
         if (input.draft !== undefined && (typeof input.draft !== "string" || input.draft.length > 100_000)) throw new Error("Invalid conversation draft.");
         if (input.ui !== undefined) assertConversationUi(input.ui);
         if (input.submit !== undefined && (!isRecord(input.submit) || Object.keys(input.submit).some(key => !["entryId", "entrypointId", "payload"].includes(key)) || typeof input.submit.entryId !== "string" || !/^[a-z][a-z0-9_-]{0,63}$/.test(input.submit.entryId) || typeof input.submit.entrypointId !== "string" || !/^[a-zA-Z][a-zA-Z0-9_.-]{0,99}$/.test(input.submit.entrypointId) || !isRecord(input.submit.payload) || !isKanbanJsonValue(input.submit.payload))) throw new Error("Invalid Workflow submission adapter.");
       } else if (operation === "conversations.viewMessage" && (!isRecord(input.message) || !isKanbanJsonValue(input.message))) throw new Error("Invalid conversation message.");
-      return;
-    }
-    case "entries.runEntrypoint": {
-      if (JSON.stringify(input).length > 262_144) throw new Error('Entry request is too large.');
-      if (typeof input.entryId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(input.entryId)) throw new Error('Invalid target entry.');
-      if (typeof input.entrypointId !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_.-]{0,99}$/.test(input.entrypointId)) throw new Error('Invalid Workflow operation.');
-      if (!Array.isArray(input.args) || input.args.length > 256 || !input.args.every(arg => typeof arg === 'string')) throw new Error('Invalid Workflow arguments.');
-      if (readNonEmptyString(input.requestId, 'requestId').length > 200) throw new Error('Invalid operation requestId.');
       return;
     }
     case "runtime.getLocale":
@@ -830,7 +900,8 @@ function validateKanbanBridgeInput(
 }
 
 function isKanbanBridgeOperation(value: unknown): value is KanbanBridgeOperation {
-  return value === 'entries.workflow' || value === 'entries.list' || value === 'conversations.list' || value === 'conversations.openView' || value === 'conversations.viewMessage' || value === 'conversations.closeView' || value === 'entries.runEntrypoint' || value === "runtime.getLocale" ||
+  if (value === 'entries.project' || value === 'entries.preview') return true;
+  return value === 'entries.kanban' || value === 'entries.workflow' || value === 'entries.list' || value === 'conversations.list' || value === 'conversations.openView' || value === 'conversations.viewMessage' || value === 'conversations.closeView' || value === "runtime.getLocale" ||
     value === "studio.getLocalAnalysis" ||
     value === "files.readFile";
 }

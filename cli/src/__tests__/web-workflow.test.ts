@@ -101,6 +101,17 @@ describe('Workflow workspace controller', () => {
       const runs = (await desktop.state()).runs;
       expect(runs.map((run: RunRecord) => run.status)).toEqual(['success', 'success']);
       expect(runs[1].id).toBe(first.id);
+
+      // A dependency task owns its slot while paused, but its user answers in another editor process.
+      vi.mocked(desktop.executor.run).mockResolvedValueOnce({status:'waiting_for_input',pendingUserInput:request});
+      const task = await desktop.app.projectController!.start({entrypointId:'other',params:{},entryRequest:{
+        sourceEntryId:'caller',bindingId:crypto.randomUUID(),requestId:'external',signature:'external',
+      }});
+      await desktop.app.projectController!.idle();
+      expect((await desktop.state()).runs[0]).toMatchObject({id:task.id,status:'waiting_for_input'});
+      expect((await web.post('workflow-resume',{id:task.id,requestId:request.requestId,values:{approved:true}})).status).toBe(200);
+      await web.app.projectController!.idle();
+      expect((await desktop.state()).runs[0]).toMatchObject({id:task.id,status:'success'});
     } finally { release(); }
   });
 
@@ -255,6 +266,18 @@ describe('Workflow workspace controller', () => {
     expect(save.mock.calls.at(-1)![0].runs[0].error).toBe(error);
     await c.start({ entrypointId: 'other', params: {} }); await c.idle();
     expect(c.runs[0].status).toBe('success');
+  });
+
+  it('restores a waiting entry task without resolving its input or replaying a write', async () => {
+    const {controller:c,runtime:r,save} = controller();
+    vi.mocked(r.run).mockResolvedValueOnce({status:'waiting_for_input',pendingUserInput:request});
+    const record = await c.start({entrypointId:'main',params:{subject:'Review'},entryRequest:{sourceEntryId:'chat',conversationId:'conversation',runId:'turn',requestId:'r',signature:'signature'}});
+    await c.idle(); c.dispose(); await c.persist();
+    const next = controller(save.mock.calls.at(-1)![0]);
+    expect(next.controller.occupied).toMatchObject({id:record.id,status:'waiting_for_input',pendingInput:request});
+    expect(next.runtime.run).not.toHaveBeenCalled();
+    await next.controller.resume(record.id,request.requestId,{approved:'true'}); await next.controller.idle();
+    expect(next.runtime.run).toHaveBeenCalledWith(expect.objectContaining({entryCall:{entryId:'chat',conversationId:'conversation',runId:'turn'}}),expect.any(Function));
   });
 
   it('marks unfinished records interrupted after restart, retaining durable input and independent drafts', async () => {

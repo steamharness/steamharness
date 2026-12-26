@@ -122,7 +122,11 @@ steamharness 助手新建项目时，先从 `workflow-studio_studio_state` 的 `
 
 每个入口可指定相对其 root 的 configuration JSON 和 schedulePresets。会话、草稿、工具权限、运行记录、定时计划、配置方案及快照按 projectId + entryId 隔离。配置修改在下一次执行生效。
 
-`context.entries.list()` 列出注册；`context.entries.get("jobs").listEntrypoints()` 列举 Workflow 操作；`runEntrypoint("refresh", ["--limit", "10"])` 调用操作。保留原用户、取消信号和工具权限，重新校验目标配置快照及授权。嵌套调用上限 16。
+`context.entries.list()` 列出注册入口。Bot 和 Workflow 使用 `const jobs = context.entries.workflow("jobs")`，`await jobs.operations()` 列操作。独立 Core、CLI 和 MCP 中的 Workflow 可用 `await jobs.call("refresh", { limit: 10 })`，不创建原生运行记录。使用 `runProject()` 复用当前上下文内的定义。禁止自调用和循环调用，嵌套调用上限 16。
+
+本地 CLI Web 或 Studio 中的 Bot 和 Workflow 调用同项目 Workflow 使用 `const jobs = context.entries.workflow("jobs")`，不要拼接 CLI 参数。`await jobs.call("estimate", { count: 3 })` 不写运行历史。用 `const run = await jobs.start("generate", { count: 3 }, { requestId, title })` 启动持久任务，保存 `run.id`。使用 `await context.ui.present(run)` 直接在当前回复展示运行状态和输出。Bot 的结果或回执引用具体请求，追问不会改写旧预览。工具声明 `present:true` 同样默认展开。传 `{preview:false}` 初始折叠。纯后台调用省略展示。需要操作时让用户点击标题在右侧打开。用 `jobs.list()` 列出运行，`jobs.open(runId)` 重连。用 `run.snapshot()`、`run.subscribe(listener)`、`run.page()`、`run.timeline()` 读取状态和结果。`await run.wait({ signal })` 在完成或需要用户确认时返回；`waiting_for_input` 时让用户点击卡片进入原生界面，不能代审。取消等待或 `run.dispose()` 不停止任务；用户要求停止时才用 `run.stop()`。
+
+模型工具先在 Bot 顶层 `tools` 声明同名权限，再在 `createTools` 中返回 `jobs.tools({ estimate_report: { call: "estimate" }, generate_report: { start: "generate", present: true, titleFrom: "topic" } })`。`titleFrom` 只能指定目标已声明的字符串字段。启动回执不代表任务成功。写操作超时先查询历史，不自动重放。
 
 一个聚合是一个上传、版本和 Store 安装单元。打包包含所有注册代码、配置、依赖清单和 Kanban 静态产物。普通 npm dependencies 保持包管理行为。Server 只处理静态元数据和文件，不加载执行项目代码。
 
@@ -144,7 +148,8 @@ steamharness 助手新建项目时，先从 `workflow-studio_studio_state` 的 `
 
 - `icon` 必须是注册的图标名：`workflow`、`message-circle`、`bot`、`sparkles`、`code`、`git-branch`、`boxes`、`zap`、`database`、`file-text`、`cpu`、`brain`。
 - `iconColor` 和 `iconBackgroundColor` 使用 `#RRGGBB`，前景和背景的对比度建议至少为 4.5:1。仅在用户指定自定义图片时填 `iconUrl`，只接受 `http://` 或 `https://`。不要写 `kind`。
-- 入口不会继承项目头像。单入口项目把同一份头像同时写入根和唯一入口；多入口按职责选用不同图标或底色。`root: "."` 的入口在 `entries[]` 内声明头像；子目录入口写入自己的 `steamharness.json`，父清单只登记 `entryId` 和 `root`。
+- 入口不会继承项目头像。`root: "."` 的入口在 `entries[]` 内声明头像；子目录入口写入自己的 `steamharness.json`，父清单只登记 `entryId` 和 `root`。
+- 单入口项目把同一份头像同时写入根和唯一入口。多入口项目在工作台并排显示项目图标和入口图标，尽量按职责选用不同的图形。例如，项目用 `boxes`，查询数据的 Workflow 用 `database`，生成报告的 Workflow 用 `file-text`。不要只换底色。
 - 交付前回读根清单和登记的入口声明，检查头像字段、图标名和颜色。用户另有要求时按其要求处理；不要顺手替换已有项目的自定义头像。
 
 ## Workflow 定时建议
@@ -1065,7 +1070,7 @@ Studio 提供通用的 `https.get-json`（Bearer、Basic 或自定义请求头�
 
 Core 统一解析文本、图片与 OpenAI 宿主输入。`prepareInput(input, context)` 返回扩展的 `AgentInput`，可读取配置、调用聚合入口或加载索引；context 提供资源、取消信号、args 与 paramValues。工具工厂 `agent.createTools(context, input)` 和 session 工厂 `agent.createSession(context, input)` 接收准备后的输入。会话队列、durable、recovery、用量和网关由 Core 固定提供；`conversation` 仅定制展示、命令、输入交互和 `recovery.startup: "automatic" | "manual"`。
 
-`onCompleted({ requestId, output }, context)` 接收成功结果的只读快照，返回 void。按 requestId 幂等保存业务回执，不修改输出或再次运行模型。Core 持久化结果与通知状态；通知失败单独报告，恢复只补通知。持久宿主的后续消息也经过输入钩子与完成通知。`conversationId`、会话历史及 `context.entries.conversations` 继续表示会话。
+`onCompleted({ requestId, output }, context)` 接收成功结果的只读快照，返回 void。按 requestId 幂等保存业务回执，不修改输出或再次运行模型。Core 持久化结果与通知状态；通知失败单独报告，恢复只补通知。持久宿主的后续消息也经过输入钩子与完成通知。
 
 独立 Workflow 用 `steamharness.createAgentNode` 创建节点，再在 `run(input, context)` 里调用 `await steamharness.runStreamNode(node, input, context)`。节点发送标准输出项，返回的 `output` 是 `AgentOutputPayload`，可继续处理 `output.items` 或直接作为入口结果。需要工具时在 Workflow 的 `defineEntrypoint({ tools: [...] })` 中声明权限，再在节点选项中允许对应工具。
 
@@ -1437,7 +1442,7 @@ key 标识批次/状态流，requestId 标识事件，均最多 256 字符，必
 
 运行配置授权持续拒绝保留 `turns[].reason: "configuration_error"`；配置校验重试使用 `retry.kind: "configuration"`，连续拒绝耗尽后同一输入不再取得新预算。模型与宿主执行错误分别保留 `model_error`、`execution_error`，detail 保留原原因。
 
-Native tool 用 `steamharness.readAgentWorkContext(api, ctx)` 获取获授权的角色、workId、attempt、父会话与 metadata。进度保存在会话级 family 文档，结束后仍可读取：`tx.doc(steamharness.AgentWorkProgressDoc, parentConversationId, String(taskId), null)`，更新 `completed`、`total`、`phase` 及可选 JSON `data`。非空 `error` 表示业务核验失败；重试成功时清空它，不能把仅结束模型输出视为业务完成。跨入口调用使用 `context.entries.get(id).runEntrypoint(operation, args, { abortSignal: ctx.abortSignal })`，工作项取消与父宿主取消共同生效。
+Native tool 用 `steamharness.readAgentWorkContext(api, ctx)` 获取获授权的角色、workId、attempt、父会话与 metadata。进度保存在会话级 family 文档，结束后仍可读取：`tx.doc(steamharness.AgentWorkProgressDoc, parentConversationId, String(taskId), null)`，更新 `completed`、`total`、`phase` 及可选 JSON `data`。非空 `error` 表示业务核验失败；重试成功时清空它，不能把仅结束模型输出视为业务完成。Bot 中使用 `context.entries.workflow(id)` 获取目标，等待持久任务时传 `run.wait({ signal: ctx.abortSignal })`，取消等待不等于停止任务。
 
 重试不能证明外部副作用失败。付费请求或写入结果未知时，先读取服务状态或业务回执；保留稳定业务 ID、草稿和阶段检查点，索引冲突仅重试索引阶段，不重放已提交正文。
 
@@ -1457,31 +1462,61 @@ Bot 需要处理独立于源码的本机文件夹时，把 `folderContext: true`
 
 Core 将该目录设为 Bot 内置工具的工作目录。项目显式权限优先，未设置或 `inherit` 时使用宿主用户设置。`permissionCeiling` 超限时拒绝执行，不是沙箱，也不能限制自定义工具。
 
-CLI Web / Studio 的聚合宿主提供 `context.entries.conversations.get(entryId)`。目标必须是已登记的 Conversation，所有操作复用原生控制器、执行 owner、持久输入队列及 Core 历史，不创建第二份执行会话：
+在本地 CLI Web 或 Studio 的 Workflow、Agent Bot 或 LLM Bot 中，用 `context.entries.bot(entryId)` 获取同项目 Bot。卡片显示在当前 Workflow 运行结果或 Bot 回复中，点击才打开原会话。
 
 ```ts
-const bot = context.entries.conversations.get("assistant");
-const receipt = await bot.submit({
-  conversationId: "support-room", requestId: "stable-request-id", text: "整理待办",
-});
-const snapshot = await bot.snapshot(receipt.conversationId);
-// 其它操作：list()、resolveInput({ conversationId, messageId, requestId, values })、
-// cancel({ conversationId, requestId })、resumeQueue({ conversationId, requestId })。
+const bot = context.entries.bot("reviewer");
+const result = await bot.ask("独立检查这份文案");
+await context.ui.present(result);
+const chat = await bot.open({ conversationId: "task-001" });
+try {
+  const receipt = await chat.send("继续审阅第二稿");
+  await context.ui.present(receipt);
+  // 保存 receipt 的 conversationId、requestId。后续用 await bot.reconnect(receipt) 取回句柄。
+} finally { chat.dispose(); }
 ```
 
-`submit` 在输入持久化后返回 `{ conversationId, requestId, messageId, status }`，不等待模型；相同会话与请求 ID 的相同内容不会重复执行，不同内容会失败。省略参数时复用该会话的参数与宿主模型默认值。失败、停止或重开保留队列，显式调用 `resumeQueue` 后继续。项目可用 `conversation.recovery: { enabled: true, startup: "manual" }` 要求重开后的未完成轮次也等待恢复；默认 `automatic` 保持原恢复行为。
+`ask()` 默认独立会话，指定 `conversationId` 则续聊。`chat.subscribe()` 订阅会话，`receipt.subscribe()` 只看本轮。`receipt.wait()` 返回 `status`、`text` 和回执 ID；遇到 `waiting_for_input` 或 `paused` 先返回，待用户在目标会话处理后再查。`receipt.stop()` 只停止本轮；`chat.stop()` 停止会话。禁止读取 IM 历史、修改权限、代用户批准或循环调用。
 
-快照含 `ownerId`、递增 `revision`、消息、待确认请求、运行状态和 FIFO 队列位置。消费者拒绝旧 revision，并在 owner 更换后丢弃退休 owner 的结果。宿主凭据、用户设置和运行参数不会进入此投影。业务共享聊天可以保存投影与回执，执行历史仍以 Core 为准。
+用顶层 `tools` 声明策略，再在 `llm.createTools` 或 `agent.createTools` 返回 `bot.tools({ review: { action: "ask", description: "审阅文案", present: true } })`。只把 `text` 交给模型，目标入口、会话及 `ask` 或 `send` 由代码绑定。
+
+`chat.send(text, { requestId })` 在输入持久化后返回回执，不等模型完成。`accepted` 或 `queued` 都不表示任务成功。相同会话内同一请求 ID 只能用于相同内容。保存回执的两个 ID，在后续 Workflow 中用 `const task = await bot.reconnect(receipt)` 和 `await task.snapshot()` 查询，不要重新发送。暂停的队列由 `chat.queue.run()` 恢复。
+
+Workflow 从用户输入恢复时，同一次运行按原顺序执行的 Bot 调用会复用自动生成的 ID。跨运行或分支顺序可能改变时，给同一业务步骤指定稳定的 `conversationId` 和 `requestId`。不要把调用顺序当作业务身份。需要重开后手动恢复时声明 `conversation.recovery: { enabled: true, startup: "manual" }`。
 
 `context.entries.caller` 是可信直接调用来源 `{ entryId, conversationId?, runId? }`；由宿主或 Core 设置，不从业务参数读取。Bot 身份应从此来源及受控会话关联识别。调用保留用户、项目、权限和取消信号，并再次验证目标授权。单独命令运行或 Server 静态预览没有执行宿主，返回 `ENTRY_RUNTIME_UNAVAILABLE`；Server 不执行项目代码。
 
+## 独立项目依赖
+
+在调用方根 `steamharness.json` 声明 `"imports": { "inventory": { "entries": { "stock": { "type": "workflow", "allow": ["call"] } } } }`。在提供方根清单声明 `"exports": { "entries": { "stock": { "type": "workflow", "allow": ["call"] } } }`。导出的入口必须实际注册，且纳入发行包。不要记录具体副本、路径、凭据或授权。
+
+Bot 可声明 `ask`、`send`、`read`、`stop`、`manage`、`mount`；Workflow 可声明 `call`、`start`、`read`、`stop`、`mount`；Kanban 可声明 `call`、`instances`、`invoke`、`mount`。只选需要的动作。导出看板的 `call` 还需声明 `businessMethods`。跨项目通过 `entries.project(alias)` 获取已绑定客户端。用 `mount(container,{mode:"preview"})` 展示只读内容。声明、导出、授权都需要 `mount`。它不包含 `read`、`readAllHistory`、发送消息或批准工具的权限。
+
+`ask`、`send` 仅返回本次回复或回执。`read` 默认只读当前绑定的历史。只有用户明确需要查看目标副本的其他记录时，才在 Bot 或 Workflow 的 `read` 之外声明 `readAllHistory`。双方都要声明，用户还须在 Studio 单独打开开关。其他历史只读，不含 IM、草稿、附件或跟踪；不得替用户授权或审批工具。
+
+用 `const project = entries.project(alias)` 选择依赖。`entries` 来自 `context.entries` 或 `window.steamHarnessKanban.entries`。`project.list()` 返回声明的 `entryId`、`type` 和 `allow`。`project.workflow("stock").call("lookup", { sku: "A-17" })` 需要执行宿主确认绑定、导出和授权。`PROJECT_DEPENDENCY_UNBOUND` 时停止调用，不查找其他项目或退回本地同名入口。
+
 ## 调用聚合内 Workflow 与订阅会话
 
-在本地 CLI Web 或 Studio 中，页面通过 `window.steamHarnessKanban.entries.get("api").runEntrypoint("state", ["--payload", "{}"])` 调用已登记 Workflow 的操作。页面不能指定用户或项目身份；数据写入与消息路由可以统一放在该 Workflow 中。
+在本地 CLI Web 或 Studio 中，页面通过 `window.steamHarnessKanban.entries.workflow("api").call("state", { payload: {} })` 调用同项目 Workflow 的操作。使用声明的参数名，不拼接命令行。页面不能指定用户或项目身份。
+
+同项目看板互调使用 `const board = window.steamHarnessKanban.entries.kanban("tasks")`。在目标看板入口声明 `"businessMethods": { "tasks.list": { "entryId": "api", "entrypointId": "list" } }`，并将 Workflow `api` 一同打包。`await board.call("tasks.list", {})` 不要求打开目标页面，不创建运行历史。
+
+在本地 CLI Web 或 Studio 的 Workflow 中，用 `const board = context.entries.kanban("tasks")`。`await board.call("tasks.list", { team: "QA" }, { signal })` 按目标声明传参。请映射到另一个 Workflow，避免循环。`await context.ui.present(board, { preview: true })` 把只读预览放进运行结果。点击标题才打开真实看板。
+
+`await board.instances()` 只列出可操作的页面，用户选定后再调用 `await board.invoke(selected, "focusTask", { id })`。遇到 `KANBAN_METHOD_INSTANCE_UNAVAILABLE` 请用户重新选择，不自动打开或切到另一个页面。Workflow 不调用 `mount()`，只读预览和独立单次执行没有本地看板宿主。
+
+Agent Bot 和 LLM Bot 在本地交互式对话中用 `const board = context.entries.kanban("tasks")`。`await board.call("tasks.list", {})` 读取业务结果；`await context.ui.present(board, { title: "本周迭代" })` 在当前回复直接预览看板。可以传 `params:{team:"QA"}`，看板在启动时以及 `steamharness:kanban-presentation-change` 事件中通过 `getPresentation().params` 读取。不要写入配置或传凭据。同一回复的 `cardId` 可更新。用户点击标题打开看板，预览只读。用 `await board.instances()` 列出真实页面，再用 `await board.invoke(selected, "focusTask", { id })` 控制用户选中的页面。刷新、关闭或切换配置后重新选择，不自动重放写操作。
+
+工具名和权限在 Bot 顶层 `tools` 明确声明，`agent.createTools` 或 `llm.createTools` 返回 `board.tools({ list_tasks: "tasks.list", focus_task: { method: "focusTask", instance: selected } })`。没有选定页面时省略 `focus_task`。参数 Schema 来自 Workflow 操作和页面注册的方法。Bot 不调用 `mount()`；IM 托管对话和 Server 静态预览不提供该调用通道。
+
+只有看板页面可以嵌入另一个看板。给容器设置高度，调用 `const view = await board.mount(container, { signal })` 后使用 `await view.invoke("focusTask", { id })` 操作该实例通过 `methods.register()` 注册的方法。用 `await view.dispose()` 等待清理，或在组件卸载时中止信号。没有实例时 `instances()` 返回空列表；刷新、关闭或配置更改后需重新获取实例。禁止循环嵌入。Server 静态预览和资源卡片不提供这组操作。
 
 `await window.steamHarnessKanban.entries.list()` 直接读取本地聚合入口目录，返回 `entryId`、`name`、`type` 和 `status`。可以先显示本地 Conversation，再后台读取已保存的 Bot 档案。入口存在不代表档案或执行权限已经就绪；加载失败时保留本地列表及重试指引。
 
-`window.steamHarnessKanban.bots.list()` 发现本地 Bot。用 `const bot = window.steamHarnessKanban.bots.get(entryId)` 选择入口，`await bot.list()` 查询当前账号、项目和 Bot 共享的本地历史，不含 IM 托管会话。`const client = await bot.open({ conversationId, draft, locale, signal })` 连接同一原生控制器，参数均可省略，不传会话 ID 时新建会话。
+用 `const bot = window.steamHarnessKanban.entries.bot(entryId)` 选择入口，`await bot.list()` 查询当前账号、项目和 Bot 共享的本地历史，不含 IM 托管会话。`const client = await bot.open({ conversationId, draft, locale, signal })` 连接同一原生控制器，参数均可省略，不传会话 ID 时新建会话。
+
+`await bot.ask(text)` 等待一次回复。`const receipt = await client.send(text, { requestId })` 返回回执，`await receipt.wait()` 按请求等待。`await bot.reconnect(receipt)` 只读取已有请求。遇到 `waiting_for_input` 请用户在对应的原生会话确认。使用 `submit` 转交消息时，目标 Workflow 要声明 JSON 格式的 `payload` 参数，并由业务层管理投递回执。
 
 原生聊天优先使用 `const view = await client.mount(container, { mode: "conversation" })`，容器应有明确高度。`await view.setMode("workspace")` 展开原生工作区和历史侧栏。纯 API 模式无需挂载。Vue 和 React 用容器引用挂载，通过 `AbortController` 在组件卸载时取消连接，避免异步挂载泄漏。`view.dispose()` 只卸载界面；`client.dispose()` 同时释放连接和订阅，不停止已提交的任务。
 
@@ -1492,7 +1527,7 @@ const snapshot = await bot.snapshot(receipt.conversationId);
 项目可以给嵌入界面提供自定义 `@` 内容和展示插槽。例如，由项目把 Bot 成员转换为提及选项，并在业务 Workflow 中解析目标：
 
 ```ts
-const client = await window.steamHarnessKanban.bots.get("assistant").open({
+const client = await window.steamHarnessKanban.entries.bot("assistant").open({
   conversationId: "room-assistant",
   submit: { entryId: "api", entrypointId: "message-send", payload: { roomId } },
 });
@@ -1605,7 +1640,7 @@ Bot 的 `conversation.collapseIntermediate` 默认 true：成功后收起中间�
 
 Workflow entrypoint 可声明静态 `readOnly: true`，类型为可选 boolean，默认 false。可信宿主的 runLocalProjectWithReport({ readOnly: true }) 在执行前核对实际定义，并传递限制至嵌套入口；不允许修改 Bot 会话。这是作者对代码行为的声明，不是文件系统沙箱。
 
-Kanban 只读预览允许 entries.list 和对已声明 readOnly 操作的 runEntrypoint，不接受写操作。
+对话中的同项目 Kanban 只读预览允许 entries.list 和对已声明 readOnly 操作的 call，不接受写操作。
 
 ## 本地 Workflow 长期监听与输出分页
 
@@ -1625,12 +1660,16 @@ Workflow 最新页在新增输出及图片高度变化时跟随底部；用户�
 
 ## Kanban 的后台 Workflow 与分页结果
 
-本地浏览器宿主提供 `window.steamHarnessKanban.workflows.get(entryId)`，仅控制同一聚合中已登记的 Workflow。`start({ entrypointId, params, requestId, title? })` 在宿主持久化运行后立即返回摘要，使用稳定请求 ID 去重，不能用长时间等待的 runEntrypoint 代替。`list({offset?,limit?})` 返回 runs/total/activeRunId/nextOffset（limit 1–100）；`page(runId,{page?})` 固定每页 100 条 OutputItem，省略 page 取最新；`stop(runId)` 只停止指定活动运行；`readImage(runId,fileId)` 返回该运行图片的 mimeType/buffer，最多 10 MiB。
+通过 `const workflow = window.steamHarnessKanban.entries.workflow(entryId)` 获取同一项目内的 Workflow。`workflow.call(operation, params)` 直接返回业务结果，不写运行历史。`const run = await workflow.start(operation, params, { requestId, title })` 在持久化后返回句柄。第三个参数可省略；重复启动使用相同请求 ID 和参数。
 
-此接口复用原生 Controller、运行日志、附件和租约。刷新时先 list 并连接 activeRunId，不重复启动；选旧页保持页码，按 revision 和请求代次忽略旧响应。图片按需读取并释放 Blob URL。不得在业务项目中直接读取宿主 SQLite、另存重复历史或通过 URL/参数选择项目、账号与路径。只读资源预览限 list/page/readImage；Server 静态预览不执行本地 Workflow。
+`workflow.mount(container)` 显示原生工作区，`workflow.mount(container, { mode: "run", runId: run.id })` 只显示指定运行。容器应有明确高度。`view.dispose()` 卸载界面，`run.dispose()` 释放监听，两者都不会停止运行。只需要调用时省略挂载。
+
+`run.snapshot()` 异步读摘要；`run.subscribe(listener, onError)` 返回取消订阅函数。`run.wait({ signal })` 在任务结束后返回摘要及最新页 `output`，取消等待不停止任务。`waiting_for_input` 只返回摘要，交给用户在原生界面处理。`run.page({page})` 每页 100 条，省略参数取最新页。`run.stop()` 只停止本次运行。`run.readImage(fileId)` 返回 mimeType 和 buffer，上限 10 MiB。
+
+刷新时先用 `workflow.list({offset,limit})` 获取 runs、total、activeRunId、nextOffset，再用 `workflow.open(runId)` 连接已有运行，不重复启动。limit 为 1–100。选旧页保持页码，按 revision 和请求代次忽略旧响应。图片按需读取并释放 Blob URL。不直接读取宿主 SQLite 或复制历史。Server 静态预览不执行本地 Workflow。
 
 
-画面回看使用 `timeline(runId, { from?, to?, at?, limit?, position?, direction? })`，复用本地 SQLite 输出日志，不另存历史。`from/to/at` 是 Unix 毫秒时间戳；不传范围读取整次运行，不传定位选中最新事件。返回 `run/runId/total/revision/bounds/from/to/frames/buckets/selection`。`limit` 为 1–48，默认 16；最多返回该数量的抽样截图元数据、80 个活动区间，以及一个完整选中 item 和最多九条附近事件摘要。`selection.point` 包含 `id/position/timestamp/kind/title/imageFileId?/fields`；`selection.frame` 是附近截图的定位信息。缩略图和附近事件没有完整 OCR 正文，图片仍走 `readImage`。
+画面回看使用 `run.timeline({ from?, to?, at?, limit?, position?, direction? })`，复用本地 SQLite 输出日志，不另存历史。`from/to/at` 是 Unix 毫秒时间戳；不传范围读取整次运行，不传定位选中最新事件。返回 `run/runId/total/revision/bounds/from/to/frames/buckets/selection`。`limit` 为 1–48，默认 16；最多返回该数量的抽样截图元数据、80 个活动区间，以及一个完整选中 item 和最多九条附近事件摘要。`selection.point` 包含 `id/position/timestamp/kind/title/imageFileId?/fields`；`selection.frame` 是附近截图的定位信息。缩略图和附近事件没有完整 OCR 正文，图片仍走 `run.readImage`。
 
 时间轴只投影 `metadata.kind: "activity-record"`、`content.version: 1` 且带有效时间戳的 snapshot/click/input 输出。同一时间按稳定输出位置排序，支持混合秒与毫秒精度及延迟事件。传入 `selection.point.position` 可保持选中事件，附带 `direction: "previous" | "next"` 可跳转相邻图片。请求范围为空档时不得伪造连续记录。拖动暂停实时跟随，保留当前位置并提示新增记录；异步响应须校验运行及请求序号，缩略图缓存和读取队列须有上限。存储未实现时间轴时明确失败，不全量载入历史来模拟。
 

@@ -1,11 +1,18 @@
 import { randomUUID } from 'node:crypto';
+import type { KanbanMethodClient } from '@steamharness/kanban-project';
 import { assertKanbanMethodJson, parseKanbanMethodDefinitions, parseKanbanMethodInvocation, type KanbanInjectedConfiguration, type KanbanMethodState, type KanbanJsonValue } from '@steamharness/kanban-project';
 
 export class KanbanMethodHub {
+  private readonly embedded = new Map<string, KanbanMethodClient>();
+  registerView(client: KanbanMethodClient) {
+    if (this.instances.has(client.instanceId) || this.embedded.has(client.instanceId)) throw new Error('Duplicate Kanban instance.');
+    this.embedded.set(client.instanceId,client);
+    return () => { this.embedded.delete(client.instanceId); };
+  }
   private readonly clients = new Map<string, object>();
   private readonly instances = new Map<string, KanbanMethodState & { seen: number; clientId: string }>();
-  private readonly pending = new Map<string, { instanceId: string; finish(error?: Error, value?: KanbanJsonValue): void }>();
-  constructor(private readonly configuration: () => KanbanInjectedConfiguration, private readonly emit: (message: Record<string, unknown>) => void) {}
+  private readonly pending = new Map<string, { clientId: string; instanceId: string; finish(error?: Error, value?: KanbanJsonValue): void }>();
+  constructor(private readonly configuration: () => KanbanInjectedConfiguration, private readonly emit: (message: Record<string, unknown>, clientId: string) => void) {}
   connect(clientId: string): () => void {
     if (!/^[a-zA-Z0-9-]{1,200}$/.test(clientId)) { throw new Error('Invalid Kanban client.'); }
     this.disconnect(clientId);
@@ -17,8 +24,8 @@ export class KanbanMethodHub {
     this.instances.delete(instanceId);
     for (const [requestId, request] of this.pending) {
       if (request.instanceId !== instanceId) { continue; }
-      request.finish(new Error('Kanban preview changed or closed.'));
-      this.emit({ type: 'kanban-method-cancel', requestId, instanceId });
+      request.finish(Object.assign(new Error('Kanban preview changed or closed.'), {code:'KANBAN_METHOD_INSTANCE_UNAVAILABLE'}));
+      this.emit({ type: 'kanban-method-cancel', requestId, instanceId },request.clientId);
     }
   }
   private disconnect(clientId: string): void {
@@ -29,27 +36,47 @@ export class KanbanMethodHub {
     if (!this.clients.has(value.clientId) || typeof value.instanceId !== 'string' || !value.instanceId || value.instanceId.length > 200 || value.configurationId !== this.configuration().id
       || typeof value.ready !== 'boolean' || !['fullscreen', 'phone', 'tablet', 'card'].includes(value.presentation?.mode)) { throw new Error('Invalid Kanban method instance.'); }
     const existing = this.instances.get(value.instanceId);
-    if (existing && existing.clientId !== value.clientId) { throw new Error('Kanban method instance belongs to another client.'); }
+    if (this.embedded.has(value.instanceId) || existing && existing.clientId !== value.clientId) { throw new Error('Kanban method instance belongs to another client.'); }
+    const methods = parseKanbanMethodDefinitions(value.methods);
+    // A browser client owns one root document; embedded boards have their own sessions.
+    for (const [id, instance] of this.instances) {
+      if (instance.clientId === value.clientId && id !== value.instanceId) this.remove(id);
+    }
     this.instances.set(value.instanceId, { ready: value.ready, configurationId: value.configurationId, configurationName: this.configuration().name, presentation: value.presentation,
-      methods: parseKanbanMethodDefinitions(value.methods), seen: Date.now(), clientId: value.clientId });
+      methods, seen: Date.now(), clientId: value.clientId });
   }
   list() {
     for (const [id, instance] of this.instances) { if (Date.now() - instance.seen > 15_000) { this.remove(id); } }
-    return [...this.instances].map(([instanceId, { seen: _, clientId: __, ...state }]) => ({ instanceId, ...state }));
+    const tabs = [...this.instances].map(([instanceId, { seen: _, clientId: __, ...state }]) => ({ instanceId, ...state }));
+    return [...tabs, ...[...this.embedded.values()].map(view => ({instanceId:view.instanceId,...view.getState()}))];
   }
-  async invoke(value: unknown, options: { readOnly?: boolean } = {}): Promise<KanbanJsonValue> {
+  async invoke(value: unknown, options: { readOnly?: boolean; signal?: AbortSignal } = {}): Promise<KanbanJsonValue> {
+    options.signal?.throwIfAborted();
     const call = parseKanbanMethodInvocation(value); this.list();
-    const instance = this.instances.get(call.instanceId);
-    if (!instance?.ready || instance.configurationId !== call.configurationId || call.configurationId !== this.configuration().id) { throw new Error('Kanban method instance changed. List instances again.'); }
+    const embedded = this.embedded.get(call.instanceId);
+    const tab = this.instances.get(call.instanceId);
+    const instance = embedded?.getState() ?? tab;
+    if (!instance?.ready || instance.configurationId !== call.configurationId || call.configurationId !== this.configuration().id) { throw Object.assign(new Error('Kanban method instance changed. List instances again.'), {code:'KANBAN_METHOD_INSTANCE_UNAVAILABLE'}); }
     const method = instance.methods.find(method => method.name === call.method);
-    if (!method) { throw new Error('Kanban page did not register this method.'); }
+    if (!method) { throw Object.assign(new Error('Kanban page did not register this method.'), {code:'KANBAN_METHOD_UNAVAILABLE'}); }
     if (options.readOnly && method.readOnly !== true) { throw new Error('Kanban diagnostics can only invoke methods declared readOnly.'); }
-    if ([...this.pending.values()].filter(item => item.instanceId === call.instanceId).length >= 4) { throw new Error('Too many Kanban method calls.'); }
+    if (embedded) return embedded.invoke(call,options.signal);
+    const {clientId} = tab!;
+    if ([...this.pending.values()].filter(item => item.instanceId === call.instanceId).length >= 4) { throw Object.assign(new Error('Too many Kanban method calls.'), {code:'KANBAN_METHOD_BUSY'}); }
     const requestId = randomUUID();
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.get(requestId)?.finish(new Error('Kanban method timed out. Inspect state before retrying.')); this.emit({ type: 'kanban-method-cancel', requestId, instanceId: call.instanceId }); }, 15_000);
-      this.pending.set(requestId, { instanceId: call.instanceId, finish: (error, result) => { if (!this.pending.delete(requestId)) { return; } clearTimeout(timer); error ? reject(error) : resolve(result!); } });
-      this.emit({ type: 'kanban-method-invoke', requestId, ...call });
+      const cancel = () => {
+        this.pending.get(requestId)?.finish(options.signal?.reason ?? Object.assign(new Error('Kanban method timed out. Inspect state before retrying.'), {code:'KANBAN_METHOD_TIMEOUT'}));
+        this.emit({ type: 'kanban-method-cancel', requestId, instanceId: call.instanceId },clientId);
+      };
+      const timer = setTimeout(cancel, 15_000);
+      options.signal?.addEventListener('abort',cancel,{once:true});
+      this.pending.set(requestId, { clientId, instanceId: call.instanceId, finish: (error, result) => {
+        if (!this.pending.delete(requestId)) return;
+        clearTimeout(timer); options.signal?.removeEventListener('abort',cancel);
+        error ? reject(error) : resolve(result!);
+      } });
+      this.emit({ type: 'kanban-method-invoke', requestId, ...call },clientId);
     });
   }
   reply(message: Record<string, any>): void {
@@ -59,7 +86,7 @@ export class KanbanMethodHub {
     else { request.finish(new Error(typeof message.error === 'string' ? message.error.slice(0, 2_000) : 'Kanban method failed.')); }
   }
   clear(): void {
-    this.instances.clear();
-    for (const [requestId, request] of this.pending) { request.finish(new Error('Kanban preview changed or closed.')); this.emit({ type: 'kanban-method-cancel', requestId, instanceId: request.instanceId }); }
+    this.embedded.clear();
+    for (const id of this.instances.keys()) this.remove(id);
   }
 }

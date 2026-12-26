@@ -48,6 +48,18 @@ export class ProjectIcons implements vscode.Disposable {
   getVersion(uri: string): string | undefined { return this.metadata(uri)?.version; }
   getAvatarUrl(uri: string): string | undefined { return this.metadata(uri)?.avatarUrl; }
 
+  /** Resolve the saved Bot, never the replacement occupying its path or another default entry. */
+  async folderBotIdentity(uri: string, projectId: string, entryId: string) {
+    const [project] = await this.resolveMany([uri]);
+    if (!project?.projectName || project.projectId !== projectId) return;
+    const entry = project.entries?.find(item => item.entryId === entryId && item.type === 'bot');
+    if (!entry) return;
+    return {
+      avatarUrl: project.avatarUrl, accentColor: project.artwork?.accentColor,
+      botSource: { name: project.projectName, entryName: entry.name, entryAvatarUrl: entry.avatarUrl },
+    };
+  }
+
   /** The launchpad has no workspace roots, so a workspace glob cannot see edits in other windows. */
   watchLibraryManifests(projects: Iterable<RecentProject>): void {
     if (this.disposed || vscode.workspace.workspaceFolders?.length) return;

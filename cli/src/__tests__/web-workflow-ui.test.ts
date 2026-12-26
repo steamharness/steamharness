@@ -3,13 +3,18 @@ import { validateProjectValues, type Project } from '../web/workflow-types';
 import type { RunRecord } from '../web/workflow-workspace';
 
 const host = vi.hoisted(() => ({ postMessage: vi.fn(), getState: vi.fn(), setState: vi.fn(), reloadProject: vi.fn() }));
+const outputOptions = vi.hoisted(() => vi.fn());
 const fileOptions = vi.hoisted(() => ({ current: undefined as { pasteFile(name: string): void } | undefined }));
-vi.mock('../web/ui/aggregate', () => ({ mountAggregateToolbar: () => ({ update() {} }) }));
+vi.mock('../web/ui/aggregate', () => ({ mountAggregateToolbar: () => ({ update() {}, rendered() {} }) }));
 vi.mock('../web/ui/host', () => ({ acquireProjectHost: () => host }));
 vi.mock('../web/ui/workflow-fields', () => ({ Fields: class { constructor(_root: unknown, _actions: unknown, options: { pasteFile(name: string): void }) { fileOptions.current = options; } close() {} render() {} update() {} } }));
 const follow = vi.hoisted(() => ({ setScope: vi.fn(), resume: vi.fn(), dispose: vi.fn() }));
 vi.mock('../web/ui/output-follow', () => ({ OutputFollow: class { setScope = follow.setScope; resume = follow.resume; dispose = follow.dispose; } }));
-vi.mock('../web/ui/conversation-output', () => ({ ConversationOutput: class { update() {} setConnected() {} } }));
+vi.mock('../web/ui/conversation-output', () => ({ ConversationOutput: class {
+  constructor(_root: unknown, options: unknown) { outputOptions(options); }
+  update() {}
+  setConnected() {}
+} }));
 vi.mock('../web/ui/conversation-tools', () => ({ ConversationTools: class { closeUsage() {} close() {} skillsResult() {} } }));
 vi.mock('../web/ui/project-configurations', () => ({ projectConfigurationsButton: () => '', mountProjectConfigurations: () => {} }));
 
@@ -86,11 +91,15 @@ function record(status: RunRecord['status']): RunRecord {
 beforeEach(() => { vi.resetModules(); vi.clearAllMocks(); });
 afterEach(() => { vi.unstubAllGlobals(); });
 
-async function fixture(workbench = false, initial: ReturnType<typeof state> & { runtimeStorage?: { ready: boolean } } = state()) {
+async function fixture(workbench = false, initial: ReturnType<typeof state> & { runtimeStorage?: { ready: boolean } } = state(), surface: 'local' | 'remote' | 'embedded' = 'local') {
   const elements = new Map<string, Element>();
   const element = (id: string) => { if (!elements.has(id)) { elements.set(id, new Element()); } return elements.get(id)!; };
   let receive!: (event: { data: unknown; source: null | Window }) => void;
-  vi.stubGlobal('document', { querySelectorAll: () => [], querySelector: element, getElementById: element, createElement: () => new Element(), addEventListener() {} });
+  vi.stubGlobal('location', { href: 'http://localhost/entries/example/' });
+  const body = element('body');
+  if (surface === 'remote') body.dataset.remoteViewer = 'true';
+  vi.stubGlobal('document', { body, documentElement: { lang: 'en', dataset: surface === 'embedded' ? {workflowLayout:'run'} : {} },
+    querySelectorAll: () => [], querySelector: element, getElementById: element, createElement: () => new Element(), addEventListener() {} });
   vi.stubGlobal('window', { addEventListener() {}, location: { search: workbench ? '?projectView=view&studioProjectWorkbench=1' : '' }, parent: { postMessage: vi.fn() } });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {} }));
   vi.stubGlobal('addEventListener', (_type: string, callback: typeof receive) => { receive = callback; });
@@ -106,6 +115,13 @@ async function fixture(workbench = false, initial: ReturnType<typeof state> & { 
   return { element, emit, request, fail, select, workbenchAction };
 }
 
+it.each(['local','remote','embedded'] as const)('gates entry cards in the %s run surface', async surface => {
+  await fixture(false, state(), surface);
+  expect(outputOptions).toHaveBeenCalledWith(expect.objectContaining({
+    entryLinks: surface !== 'remote',
+  }));
+});
+
 it('reveals the active form on first open and reopens its collapsed group on New run without resetting the draft', async () => {
   const { element, emit } = await fixture(true);
   const detail = element('workflow-form').parentElement!;
@@ -119,6 +135,14 @@ it('reveals the active form on first open and reopens its collapsed group on New
   expect([group.open, detail.open]).toEqual([true, true]);
   expect(detail.scrollIntoView).toHaveBeenCalledTimes(2);
   expect(element('raw-args').value).toBe('["draft"]');
+});
+
+it('keeps preview read errors local, without replacing the running workspace alert',async()=>{
+  const {emit,element}=await fixture(false,state(),'embedded');
+  emit({type:'error',requestType:'preview-entry-card',requestId:'preview',message:'Unavailable preview'});
+  expect(element('error').textContent).not.toContain('Unavailable preview');
+  emit({type:'error',requestType:'open-entry-card',requestId:'open',message:'Missing run'});
+  expect(element('error').textContent).toContain('Missing run');
 });
 
 it('waits for Workflow storage before opening a run, never resolves a hidden form, and allows starting concurrent runs', async () => {

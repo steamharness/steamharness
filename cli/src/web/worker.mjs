@@ -32,9 +32,9 @@ function waitForInput(request, signal = controller.signal) {
     signal.addEventListener('abort', abort, { once: true });
   });
 }
-const entryConversationHost = { invoke: (entryId, action, input, identity) => new Promise((resolve, reject) => {
+const invokeEntry = (entryId, action, input, identity) => new Promise((resolve, reject) => {
   const signal = identity.abortSignal ?? controller.signal;
-  if (!process.connected || ownerDisconnected) { reject(new Error('Conversation entry control requires a local execution host.')); return; }
+  if (!process.connected || ownerDisconnected) { reject(new Error('Entry control requires a local execution host.')); return; }
   if (signal.aborted) { reject(signal.reason); return; }
   const id = crypto.randomUUID();
   const finish = (error, value) => {
@@ -42,15 +42,30 @@ const entryConversationHost = { invoke: (entryId, action, input, identity) => ne
     clearTimeout(timer); signal.removeEventListener('abort', aborted);
     error ? reject(error) : resolve(value);
   };
-  const aborted = () => finish(signal.reason ?? new Error('Entry call stopped.'));
+  const stop = error => {
+    if (process.connected) process.send({type:'entry-runtime-cancel',id}, () => {});
+    finish(error);
+  };
+  const aborted = () => stop(signal.reason ?? new Error('Entry call stopped.'));
   // Admission includes target initialization and persisting its receipt, but never
   // waits for the model. Match the Workflow bridge budget for these mutations.
-  const timeout = ['submit', 'resumeQueue', 'resolveInput', 'cancel'].includes(action) ? 120_000 : 15_000;
-  const timer = setTimeout(() => finish(new Error('Entry runtime request timed out.')), timeout);
+  const timeout = 120_000;
+  const timer = setTimeout(() => stop(Object.assign(new Error('Entry request timed out. Check its result before retrying.'), {code:'ENTRY_RUNTIME_TIMEOUT'})), timeout);
   pendingEntryCalls.set(id, { finish });
   signal.addEventListener('abort', aborted, { once: true });
   process.send({ type: 'entry-runtime', id, call: { entryId, action, input } }, error => { if (error) finish(error); });
-}) };
+});
+const entryKanbanHost = { invoke:(entryId,input,identity) => invokeEntry(entryId,'kanban',input,identity) };
+const entryListeners = new Map();
+const entryRunHost = {
+  invoke:(entryId,input,identity) => invokeEntry(entryId,'runs',input,identity),
+  observe(entryId,refresh) {
+    const listeners = entryListeners.get(entryId) ?? new Set();
+    entryListeners.set(entryId,listeners); listeners.add(refresh);
+    return () => { listeners.delete(refresh); if (!listeners.size) entryListeners.delete(entryId); };
+  },
+};
+const entryBotHost = {invoke:(entryId,input,identity) => invokeEntry(entryId,'bot',input,identity), observe:entryRunHost.observe};
 const dispatchAgentControl = message => {
   const pending = handleAgentControl(message);
   activeAgentControls.add(pending);
@@ -90,13 +105,17 @@ process.on('disconnect', disconnectOwner);
 // Controls can arrive while stdin, Core or configuration is still loading.
 // Keep them from the first IPC listener until the session handler is installed.
 process.on('message', message => {
+  if (message?.type === 'entry-changed') {
+    for (const refresh of entryListeners.get(message.entryId) ?? []) refresh();
+    return;
+  }
   if (message?.type === 'live-input') {
     pendingLiveInputs.get(message.input?.requestId)?.(message.input);
     return;
   }
   if (message?.type === 'entry-runtime-result') {
     const waiting = pendingEntryCalls.get(message.id);
-    waiting?.finish(message.error ? new Error(message.error) : undefined, message.value);
+    waiting?.finish(message.error ? Object.assign(new Error(message.error),{code:message.code}) : undefined, message.value);
     return;
   }
   if (message?.type === 'cancel') shutdown(false);
@@ -211,6 +230,7 @@ try {
           entryId: registration.entryId, entryRoot: path.resolve(folderPath, registration.root),
           aggregateName: resolveProjectName(pkg.name, projectInfo, language),
           entries: manifest.entries, defaultEntry: manifest.defaultEntry,
+          imports: manifest.imports, exports: manifest.exports,
           runtime: { harnessVersion: coreManifest.version, harnessPath, botSettingsChildVersion: settingsChildren, botMemoryManagementVersion: memoryManagement, botMemoryDirectoryVersion: memoryDirectories, folderBotProfileVersion: core.LOCAL_BOT_PROFILE_PROTOCOL_VERSION, botCredentialInputVersion: core.BOT_CREDENTIAL_INPUT_VERSION, botCredentialUseVersion: core.BOT_CREDENTIAL_USE_VERSION },
           folderPath,
           name: resolveProjectName(registration.name, readProjectInfo(registration), language),
@@ -393,7 +413,12 @@ try {
         runtimeHost: request.runtimeHost,
         uploadDirectory: path.join(dataDir, 'files', 'uploads'),
         folderContext: request.folderBot && { directory: request.folderBot.directory, projectId: request.folderBot.projectId, permissionCeiling: request.folderBot.permissionCeiling, profile: request.folderBotProfile },
-        entryConversationHost,
+        entryBotHost: request.allowEntryCalls === true ? entryBotHost : undefined,
+        entryKanbanHost: request.allowEntryCalls === true ? entryKanbanHost : undefined,
+        entryRunHost: request.allowEntryCalls === true ? entryRunHost : undefined,
+        entryProjectHost: request.allowEntryCalls === true ? {
+          request: (operation, identity) => invokeEntry(operation.entryId, 'project', operation, identity),
+        } : undefined,
         entryCall: request.entryCall,
         readOnly: request.readOnly === true,
         expectedBotEngine: request.project.conversation?.engine,
@@ -417,7 +442,7 @@ try {
             return input && { ...input, submittedAt: new Date(input.submittedAt), request: input.request && { ...input.request, createdAt: new Date(input.request.createdAt) } };
           },
           requestInput: () => undefined,
-          waitForInput,
+          ...(request.transientCall !== true && {waitForInput}),
           ...(request.allowBotCredentialInput === true && request.runtimeHost?.kind === 'studio' && !request.readOnly && core.BOT_CREDENTIAL_INPUT_VERSION === 1
             ? { ...(Array.isArray(core.BOT_CREDENTIAL_KINDS) && { credentialKinds: core.BOT_CREDENTIAL_KINDS.filter(kind =>
               ['api-key', 'password', 'ssh-private-key'].includes(kind) || kind === 'structured' && request.allowBotCredentialStructured === true) }),

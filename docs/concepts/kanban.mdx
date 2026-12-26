@@ -48,6 +48,41 @@ window.steamHarnessKanban.methods.register({
 
 方法目标包括 `projectId`、`entryId`、来源、位置与实例。资源卡片及预览同样携带 `entryId`。方法必须验证业务参数并响应取消信号；刷新或关闭实例后重新枚举。
 
+## 调用或嵌入另一个看板
+
+在 Studio 或本地 CLI Web 中打开聚合项目。要查询任务列表，即使任务看板没有打开，也可以调用它声明的业务方法。要让某个页面选中任务，则需要指定那个页面的实例。
+
+在 `steamharness.json` 的 `tasks` 入口声明业务方法。下面的 `tasks.list` 由同一项目中 `api` 这个 Workflow 的 `list` 操作执行。打包时要同时包含这两个入口。
+
+```json
+{
+  "entryId": "tasks", "type": "kanban", "name": "Tasks", "root": ".",
+  "businessMethods": { "tasks.list": { "entryId": "api", "entrypointId": "list" } }
+}
+```
+
+```js
+const board = window.steamHarnessKanban.entries.kanban("tasks");
+const { tasks } = await board.call("tasks.list", { locale: "zh-CN" });
+```
+
+`call()` 使用目标操作声明的参数和权限，不打开页面，也不新增运行历史。页面方法由目标看板用 `methods.register()` 注册。给容器设置高度，挂载完成后可以直接操作这个实例：
+
+```js
+const view = await board.mount(document.querySelector("#panel"));
+await view.invoke("focusTask", { id: tasks[0].id });
+// 切换页面或卸载组件时
+await view.dispose();
+```
+
+要操作已打开的标签或另一个嵌入实例，先用 `await board.instances()` 列出页面。让用户选择目标后，调用 `await board.invoke(selected, "focusTask", { id: "UX-12" })`。`selected` 是列表中的一项。列表为空时不自动打开页面；页面刷新、关闭或配置改变后，旧引用失效，重新列举或挂载。写操作超时后先核对结果。
+
+`studio/examples/kanban-kanban` 演示了双实例对照和纯 API 查询。Vue 和 React 组件可传入 `mount(container, { signal })`，卸载时取消信号，即使挂载尚未完成也能清理。可操作的页面实例仅支持同一项目内的普通看板。只读预览不注册页面实例。账号 Web 应用、循环嵌入和 Server 静态预览不支持这种调用。
+
+在真实看板里，`getPresentation().instanceId` 可用来区分同一入口的多个页面。监听 `steamharness:kanban-presentation-change` 获取宿主分配的编号。只读预览没有这个编号。
+
+从 [Bot](/core-api/define-bot#从-bot-调用看板) 或 [Workflow](/core-api/run-workflow#从-workflow-调用看板) 访问同一看板，用 `context.entries.kanban("tasks")` 调用业务方法或操作已选页面。`context.ui.present(board)` 在回复或运行结果里显示看板卡片。
+
 ## 安全与宿主
 
 Studio 中的快捷键以页面处理为先：在 `keydown` 处理函数中调用 `event.preventDefault()` 可保留项目快捷键；未处理的按键交给 Studio 的快捷键系统。该规则同时适用于独立 Kanban 标签和资源卡片预览。普通浏览器中的 Kanban 保留浏览器的按键行为。
@@ -58,17 +93,33 @@ CLI Web 使用 `/entries/map/`；Studio 可以将入口打开为独立标签；�
 
 ## 调用聚合内 Workflow 与订阅会话
 
-在本地 CLI Web 或 Studio 中，页面通过 `window.steamHarnessKanban.entries.get("api").runEntrypoint("state", ["--payload", "{}"])` 调用已登记 Workflow 的操作。页面不能指定用户或项目身份；数据写入与消息路由可以统一放在该 Workflow 中。
+在 Studio 或本地 CLI Web 中，使用 `window.steamHarnessKanban.entries.workflow("api").call("state", { payload: {} })` 调用同一项目中的 Workflow。`api` 是入口 ID，`state` 是操作 ID。参数使用目标操作声明的字段名，不用拼接命令行。宿主提供用户和项目身份。
 
 `await window.steamHarnessKanban.entries.list()` 直接读取本地聚合入口目录，返回 `entryId`、`name`、`type` 和 `status`。可以先显示本地 Bot，再后台读取已保存的 Bot 档案。入口存在不代表档案或执行权限已经就绪；加载失败时保留本地列表及重试指引。
 
-### 挂载原生 Bot
+在看板内嵌的 Bot 对话或 Workflow 结果中，`context.ui.present()` 默认就地显示目标。Bot 预览跟随指定请求，Workflow 可以切换结果、流程、日志和附件，看板在独立沙箱里显示。内容超过 360 像素时可以滚动或展开。传入 `{ preview: false }` 可让预览初始折叠。只调用入口、不调用 `present()` 不会自动显示预览。
 
-在 Studio 或本地 CLI Web 中打开聚合项目。用 `bots.list()` 找到项目中的 Bot，再用 `bot.list()` 读取当前账号在这个 Bot 下的本地会话。这里和原生 Bot 标签页共享历史，不包含 IM 托管会话。steamharness 助手的资源卡片和 Server 静态预览只读，不能发起聊天。
+点击标题在右侧打开同一项目的原会话、运行记录或看板。需要继续对话或确认任务时，在右侧操作。关闭右侧页面可返回来源。CLI Web 还可以从右侧工具栏打开独立标签。查看记录不会重新发送消息或启动任务。
+
+需要在自己的页面只读展示时，使用下面三种挂载方式之一。为容器设置高度，卸载时调用返回对象的 `dispose()`。
 
 ```ts
-const { bots } = window.steamHarnessKanban;
-const bot = bots.get("assistant");
+const chatView = await chat.mount(container, { mode: "preview", requestId: receipt.requestId });
+const runView = await workflow.mount(container, { mode: "preview", runId: run.id });
+const mapView = await board.mount(container, {
+  mode: "preview", params: { port: "EMB", tons: 16 }
+});
+```
+
+看板用 `window.steamHarnessKanban.getPresentation().params` 读取本次展示参数。页面初始化时读取一次，再监听 `steamharness:kanban-presentation-change`。这些参数不会修改项目配置或其他已打开页面。只传简短的公开 JSON 数据，不要传密钥、HTML 或访问令牌。
+
+### 挂载原生 Bot
+
+在 Studio 或本地 CLI Web 中打开聚合项目。从 `await entries.list()` 中筛选 `type === "bot"` 的入口，用 `await bot.list()` 查看该 Bot 的本地会话。这里和原生 Bot 标签页共享历史，不包含 IM 托管会话。steamharness 助手的资源卡片和 Server 静态预览只读，不能发起聊天。
+
+```ts
+const { entries } = window.steamHarnessKanban;
+const bot = entries.bot("assistant");
 const client = await bot.open({ conversationId: "task-42" });
 const unsubscribe = client.subscribe(state => showStatus(state.running));
 const view = await client.mount(container, { mode: "conversation" });
@@ -76,6 +127,18 @@ await view.setMode("workspace");
 ```
 
 `open()` 不传 `conversationId` 时新建会话。传入固定 ID 可以再次打开同一会话。可选的 `draft` 只填充空草稿，`locale` 可选 `zh-CN` 或 `en`。给容器设置明确的高度，例如 `height: 480px`。
+
+只想等一次回复，用 `await bot.ask("检查这段文案")`。需要稍后查看结果时，保存 `send()` 的回执。下面的代码即使在释放客户端后也能取回原回复：
+
+```ts
+const chat = await bot.open({ conversationId: "review-room" });
+const receipt = await chat.send("检查这段文案", { requestId: "draft-1" });
+chat.dispose();
+const task = await bot.reconnect(receipt);
+const result = await task.wait();
+```
+
+`reconnect()` 不会重发消息或创建会话。`snapshot()` 查询当前状态，`subscribe()` 订阅进度，`stop()` 停止回执对应的请求。`wait({ signal })` 取消时只结束等待。遇到 `waiting_for_input`，请用户在原生会话里处理。
 
 | 使用方式 | 调用 | 结果 |
 | --- | --- | --- |
@@ -100,7 +163,7 @@ Vue 在 `onMounted` 中、React 在 `useEffect` 中取得容器节点。把 `Abo
 项目可以给嵌入界面提供自定义 `@` 内容和展示插槽。例如，由项目把 Bot 成员转换为提及选项，并在业务 Workflow 中解析目标：
 
 ```ts
-const client = await window.steamHarnessKanban.bots.get("assistant").open({
+const client = await window.steamHarnessKanban.entries.bot("assistant").open({
   conversationId: "room-assistant",
   submit: { entryId: "api", entrypointId: "message-send", payload: { roomId } },
 });
@@ -191,26 +254,35 @@ Server 静态预览对这些执行操作返回 `409` 和安全代码 `ENTRY_RUNT
 
 ## 在看板中持续运行 Workflow
 
-本地 CLI Web 和 Studio 提供 `window.steamHarnessKanban.workflows.get(entryId)`。它控制同一聚合中已登记的 Workflow，使用原生运行历史和附件，不读取宿主的 SQLite 文件。
+查询或更新业务数据时，用 `call()` 直接获取结果。它不会在运行列表里新增记录。需要进度、历史、停止或人工确认时，用 `start()`。两种方式都按目标操作的参数声明验证和转换字符串、数字、布尔值、多选项及 JSON。
 
 ```js
-const capture = window.steamHarnessKanban.workflows.get("capture");
-const run = await capture.start({
-  entrypointId: "listen", params: { windowId: "42" },
-  requestId: crypto.randomUUID(), title: "窗口监听",
-});
-const page = await capture.page(run.id); // 省略 page 时取最新页
-await capture.stop(run.id);
+const workflow = window.steamHarnessKanban.entries.workflow("analysis");
+const params = { topic: "每周简报", steps: 4 };
+const estimate = await workflow.call("preview", params);
+const run = await workflow.start("generate", params, { title: params.topic });
+const unsubscribe = run.subscribe(state => console.log(state.status));
+const view = await workflow.mount(container, { mode: "run", runId: run.id });
+const state = await run.wait();
+const page = state.output;
 ```
+
+示例来自源码的 `studio/examples/kanban-workflow`。给容器设置明确高度。`workflow.mount(container)` 显示原生工作区；`mode: "run"` 只显示指定运行。纯 API 模式省略 `mount()`。同一个 DOM 接口也适用于 Vue 和 React。
+
+`wait()` 在任务结束时返回运行摘要和最新输出页 `output`。遇到 `waiting_for_input` 时只返回摘要，请用户在原生界面确认，再次调用 `wait()` 或继续监听。`wait({ signal })` 只取消等待。页面卸载时调用 `unsubscribe()`、`view.dispose()` 和 `run.dispose()`，这些操作都不会停止任务。
 
 | 方法 | 用途 |
 | --- | --- |
-| `list({ offset?, limit? })` | 返回 `runs、total、activeRunId、nextOffset`，每次最多 100 个运行摘要。 |
-| `start({ entrypointId, params, requestId, title? })` | 持久化后立即返回运行摘要，不等待长期任务结束。参数值为字符串或字符串数组。 |
-| `page(runId, { page? })` | 每页 100 个 `OutputItem`，返回当前页、附件摘要、总数、revision 和运行状态。 |
-| `stop(runId)` | 只停止指定的活动运行，保留已保存的输出。 |
-| `readImage(runId, fileId)` | 读取该运行生成的图片，返回 `mimeType` 和 `ArrayBuffer`，上限 10 MiB。 |
-| `timeline(runId, { from?, to?, at?, limit?, position?, direction? })` | 按时间读取完整本地运行中的活动记录，返回时间范围、抽样截图引用、活动数量和选中时刻。 |
+| `workflow.list({ offset?, limit? })` | 返回 `runs`、`total`、`activeRunId` 和 `nextOffset`，每次最多 100 个运行摘要。 |
+| `workflow.start(id, params, { requestId?, title? })` | 持久化后返回句柄。重复提交相同请求 ID 和参数会返回原运行，不会重复启动。 |
+| `workflow.open(runId)` | 重新连接已有运行。刷新页面后使用已保存的 ID，不要重新启动。 |
+| `run.snapshot()`、`run.subscribe(listener, onError)` | 异步读取最新摘要或订阅状态变化。重连后重新读取，不重放写入。 |
+| `run.page({ page? })` | 每页 100 个 `OutputItem`，省略页码取最新页，同时返回附件摘要、总数、版本和状态。 |
+| `run.stop()` | 只停止该句柄指向的活动运行，保留已保存的输出。 |
+| `run.readImage(fileId)` | 读取该运行生成的图片，返回 `mimeType` 和 `ArrayBuffer`，上限 10 MiB。 |
+| `run.timeline({ from?, to?, at?, limit?, position?, direction? })` | 按时间读取本地运行的活动记录，返回时间范围、抽样截图引用、活动数量和选中时刻。 |
+
+对话中的同项目资源卡片只能读取历史或调用标为 `readOnly` 的操作，不能启动、停止或挂载工作区。Server 静态预览不执行 Workflow。
 
 制作画面回看界面时，`from`、`to`、`at` 使用 Unix 毫秒时间戳。不传范围可发现整次运行，不传 `at` 和 `position` 则选中最新事件。`limit` 控制抽样缩略图数量，范围为 1–48，默认 16。
 

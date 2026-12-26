@@ -76,6 +76,7 @@ export async function activate(
   bindProjectHistory(context, () => account.workspace());
   const icons = new ProjectIcons(launcher, message => output.appendLine(message), [], () => readProjectHistory(context).imported);
   const recent = new RecentProjectsProvider(context, icons, () => !!account.workspace());
+  context.subscriptions.push(recent.onDidChangeTreeData(() => account.refreshProjectDependencies()));
   const recentLimit = () => account.workspace() ? 50 : vscode.workspace.getConfiguration('studio').get<number>('recentProjects.limit', 12);
   context.subscriptions.push(output, recent, icons, icons.onDidChange(updates => {
     recent.refresh();
@@ -370,10 +371,7 @@ export async function activate(
     prepareDownloadedProject: launcher.prepareDownloadedProject,
     readSidebarEntries: launcher.readSidebarEntries,
     async avatar(uri) { return (await icons.resolveMany([uri]))[0]?.avatarUrl; },
-    async libraryIdentity(uri) {
-      const [project] = await icons.resolveMany([uri]);
-      return { avatarUrl: project?.avatarUrl, accentColor: project?.artwork?.accentColor };
-    },
+    libraryIdentity: (uri, projectId, entryId) => icons.folderBotIdentity(uri, projectId, entryId),
     recentFolderUris: () => readProjectHistory(context).recent.filter(project => project.kind === 'folder' && project.uri.startsWith('file:')).map(project => project.uri),
   }, remoteProjects, services);
   const accountReady = account.waitForWorkspaceAccount();

@@ -1,6 +1,9 @@
 import { t } from './localization';
+import { isEffortSelector, projectParamValue, projectParamEffectiveValue, validateProjectValues as validateForm } from '@steamharness/kanban-project';
+export { projectFormValue, projectParamArgs, projectParamEffectiveValue, projectParamValue } from '@steamharness/kanban-project';
 import { offersPersistentReasoning } from '@steamharness/project-configuration';
 import type { KanbanArtifactConfig, KanbanBridgeCall } from '@steamharness/kanban-project';
+import type { ProjectDependencies } from '@steamharness/project-manifest';
 import type { ProjectInfoContract } from '@steamharness/project-info';
 import type { LLMBotModelRequestSnapshot } from 'steamharness';
 import type { AgentSessionCommand, AgentSessionReceipt, AgentSessionSnapshot } from 'steamharness/agent';
@@ -19,6 +22,7 @@ export interface Field {
   command?: string;
   required?: boolean;
   defaultValue?: string;
+  fixedValue?: string;
   userSetting?: import("steamharness").UserSettingParamBinding;
   /** Current host value for display only; inherited values are never serialized as overrides. */
   userSettingValue?: string;
@@ -87,7 +91,7 @@ export interface ParamRequest {
   trigger: { kind: 'init' | 'input' } | { kind: 'param'; paramName: string };
 }
 
-export interface Project extends Parameters {
+export interface Project extends Parameters, ProjectDependencies {
   distribution?: 'source' | 'release';
   sourceUri?: string;
   releasePreview?: boolean;
@@ -223,6 +227,8 @@ export interface Run {
   /** Local host cancellation; never serialized to project workers. */
   abortSignal?: AbortSignal;
   entryCall?: import('steamharness').EntryCallSource;
+  entryChain?: string[];
+  transientCall?: true;
   userSettings?: import('steamharness').UserSettings;
   /** Reattach the durable owner without resubmitting a historical input. */
   resumeAgent?: boolean;
@@ -241,6 +247,7 @@ export interface Run {
   toolPermissionPolicies?: ToolPolicies;
   /** Internal host admission; never read from browser or model arguments. */
   allowBotSettings?: true;
+  allowEntryCalls?: true;
   allowBotArtifactPublish?: true;
   allowBotCredentialInput?: true;
   allowBotCredentialStructured?: true;
@@ -260,7 +267,7 @@ export interface Runtime {
   forkAgentConversation?(project: Project, conversationId: string, command: Extract<AgentSessionCommand, { type: 'fork' }>): Promise<AgentSessionReceipt>;
   isolateAgentConversation?(project: Project, sourceConversationId: string, conversationId: string, targetId: number, retireSource: boolean, fileIds: string[], allowEmptySource?: boolean): Promise<{ replacements: { from: string; to: string }[]; files: Attachment[]; empty?: true }>;
   available: boolean;
-  kanbanBridge?(project: Project, call: KanbanBridgeCall, signal?: AbortSignal): Promise<unknown>;
+  kanbanBridge?(project: Project, call: KanbanBridgeCall, signal?: AbortSignal, viaBoard?: string): Promise<unknown>;
   inspect(paths: string[], entryId?: string): Promise<{ projects: Omit<Project, 'uri'>[]; errors: string[] }>;
   resolveParams(project: Project, request: ParamRequest, entrypointId?: string): Promise<{ params?: Record<string, ParamState> }>;
   run(request: Run, onEvent: (event: Record<string, unknown>) => void, onModelRequest?: (request: LLMBotModelRequestSnapshot) => void): Promise<Report>;
@@ -276,6 +283,7 @@ export interface Runtime {
 }
 
 export interface ConversationMessage {
+  botOrigin?: BotOrigin;
   userSettings?: import('steamharness').UserSettings;
   folderBotProfile?: Run['folderBotProfile'];
   allowBotArtifactPublish?: true;
@@ -322,12 +330,15 @@ export interface ConversationMessage {
   timers?: TimerRecord[];
 }
 
-export interface ConversationQueuedInput { entrySubmission?: { params: ParamValues; fileKeys?: string[] }; configurationSelection?: Run['configurationSelection']; configurationPending?: boolean; hostQueued?: boolean; allowBotArtifactPublish?: true; allowBotCredentialInput?: true; id: string; requestId?: string; text: string; params: ParamValues; states?: Record<string, ParamState>; entrypointId?: string; attachments: Attachment[]; references?: PathReference[]; workdir?: string; createdAt: number }
+interface BotOrigin { caller: import('steamharness').EntryCallSource; chain: string[] }
+export interface ConversationQueuedInput { botOrigin?: BotOrigin; entrySubmission?: { params: ParamValues; fileKeys?: string[] }; configurationSelection?: Run['configurationSelection']; configurationPending?: boolean; hostQueued?: boolean; allowBotArtifactPublish?: true; allowBotCredentialInput?: true; id: string; requestId?: string; text: string; params: ParamValues; states?: Record<string, ParamState>; entrypointId?: string; attachments: Attachment[]; references?: PathReference[]; workdir?: string; createdAt: number }
 
 export interface ConversationSession {
+  dependencyBinding?: string;
+  historyCopy?: string;
   origin?: 'host';
   engine?: NonNullable<Project['conversation']>['engine'];
-  agentParameters?: { userSettings?: import('steamharness').UserSettings; folderBotProfile?: Run['folderBotProfile']; allowBotArtifactPublish?: true; allowBotCredentialInput?: true; configurationRevision?: number; configurationSelection?: Run['configurationSelection']; args: string[]; entrypointId?: string; policies: unknown };
+  agentParameters?: { botOrigin?: BotOrigin; userSettings?: import('steamharness').UserSettings; folderBotProfile?: Run['folderBotProfile']; allowBotArtifactPublish?: true; allowBotCredentialInput?: true; configurationRevision?: number; configurationSelection?: Run['configurationSelection']; args: string[]; entrypointId?: string; policies: unknown };
   /** Fixed after the first message when folder selection is enabled. */
   workdir?: string;
   agent?: AgentSessionSnapshot;
@@ -428,11 +439,6 @@ export function projectParameters(project: Project, entrypointId?: string): Para
 
 // Older Bot descriptors include empty and "off" choices. Keep the web picker,
 // restored drafts and submitted arguments on the same reasoning level.
-function isEffortSelector(field: Field): boolean {
-  return field.name === 'effort' && field.flag === '--effort' && field.type === 'string' && field.control === 'select'
-    && !field.multiple && !!field.options?.some(option => option.value === 'high');
-}
-
 export function projectParamOptions(field: Field, state?: ParamState) {
   const options = state?.resolvedOptions ?? field.options ?? [];
   return isEffortSelector(field) ? options.filter(option => option.value !== '' && option.value !== 'off') : options;
@@ -461,45 +467,6 @@ export function projectWithUserSettings(project: Project, settings: import('stea
   return { ...project, fields: fields(project), entrypoints: project.entrypoints.map(entry => ({ ...entry, fields: fields(entry) })) };
 }
 
-export function projectParamEffectiveValue(field: Field, value?: ParamValue): ParamValue {
-  const raw = projectParamValue(field, value);
-  return field.userSetting && (field.userSetting.mode === 'fixed' || raw === '') ? field.userSettingValue ?? (field.userSetting.key === 'agent.model' ? '' : 'auto') : raw;
-}
-
-export function projectParamValue(field: Field, value: ParamValue = field.defaultValue ?? ''): ParamValue {
-  if (field.userSetting && (field.userSetting.mode === 'fixed' || field.userSetting.key === 'agent.permissionPolicy' && value === 'inherit')) { return ''; }
-  if ((value === '' || value === 'off') && isEffortSelector(field)) return 'high';
-  if (field.type === 'file' || field.control === 'audio' || !(field.multiple || field.control === 'checkboxes') || Array.isArray(value)) { return value; }
-  if (!value.trim()) { return []; }
-  try {
-    const parsed: unknown = JSON.parse(value);
-    if (Array.isArray(parsed)) { return parsed.filter((entry) => ['string', 'number', 'boolean'].includes(typeof entry)).map(String); }
-  } catch { /* A single selection can also be an ordinary string. */ }
-  return [value];
-}
-
-export function projectFormValue(field: Field, value: unknown): ParamValue {
-  if (value === undefined || value === null) { return projectParamValue(field); }
-  if (typeof value === 'string') { return projectParamValue(field, value); }
-  if (field.type === 'file' || field.control === 'audio' || field.format === 'json') { return JSON.stringify(value); }
-  return projectParamValue(field, Array.isArray(value) ? value.map(String) : String(value));
-}
-
-export function projectParamArgs(fields: Field[], values: ParamValues, states: Record<string, ParamState> = {}): string[] {
-  const args: string[] = [];
-  for (const field of fields) {
-    if (states[field.name]?.visible === false) { continue; }
-    if (field.userSetting?.mode === 'fixed') { continue; }
-    const value = projectParamValue(field, values[field.name]);
-    const entries = Array.isArray(value) ? value.length ? [JSON.stringify(value)] : [] : [value];
-    for (const entry of entries) {
-      if (entry === '') { continue; }
-      if (field.flag) { args.push(field.flag, entry); }
-      else if (field.type === 'positional') { args.push(entry); }
-    }
-  }
-  return args;
-}
 
 export function applyOutputChunk(items: OutputItem[], value: unknown): void {
   if (!value || typeof value !== 'object') { return; }
@@ -544,27 +511,7 @@ export function outputText(items: OutputItem[]): string {
 }
 
 export function validateProjectValues(fields: Field[], values: ParamValues, states: Record<string, ParamState> = {}): void {
-  for (const field of fields) {
-    if (states[field.name]?.visible === false || states[field.name]?.disabled) { continue; }
-    const value = projectParamEffectiveValue(field, values[field.name]);
-    const label = field.label || field.name;
-    if (field.required && (typeof value === 'string' && !value.trim() || Array.isArray(value) && !value.length)) { throw new Error(t("Please enter {0}.", label)); }
-    if (value === '' || Array.isArray(value) && !value.length) { continue; }
-    if (field.type === 'number' && (typeof value !== 'string' || !Number.isFinite(Number(value)))) { throw new Error(t("{0} must be a valid number.", label)); }
-    if (field.control === 'range' && field.range && (!String(value).trim() || Number(value) < field.range.min || Number(value) > field.range.max)) { throw new Error(t('{0} must be between {1} and {2}.', label, field.range.min, field.range.max)); }
-    if (field.type === 'boolean' && value !== 'true' && value !== 'false') { throw new Error(t("{0} must be a valid boolean.", label)); }
-    if (field.format === 'json' || field.type === 'file' || field.control === 'audio') {
-      let parsed: unknown;
-      try { parsed = JSON.parse(typeof value === 'string' ? value : JSON.stringify(value)); }
-      catch { throw new Error(t("{0} must be valid JSON.", label)); }
-      if (field.required && (field.type === 'file' || field.control === 'audio') && (parsed === null || Array.isArray(parsed) && !parsed.length)) { throw new Error(t("Please enter {0}.", label)); }
-    }
-    const choices = states[field.name]?.resolvedOptions ?? field.options;
-    if (choices) {
-      const allowed = new Set(choices.filter((option) => states[field.name]?.options?.[option.value]?.visible !== false && !states[field.name]?.options?.[option.value]?.disabled).map((option) => option.value));
-      if ((Array.isArray(value) ? value : [value]).some((entry) => !allowed.has(entry))) { throw new Error(t("The options for {0} have changed. Please select again.", label)); }
-    }
-  }
+  validateForm(fields,values,states,t);
 }
 
 export function validateConversationCommandStates(fields: Field[], states: Record<string, ParamState>, definitions: ConversationCommandDefinition[] = []): void {

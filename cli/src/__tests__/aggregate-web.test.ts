@@ -30,7 +30,7 @@ async function fixture(options: {
   configurationChanged?: Parameters<typeof startWebServer>[0]['onWebAppConfigurationChanged'];
   restrictedEntry?: string; botSettings?: boolean; botSettingsChildren?: boolean; localHistory?: ConversationSession[];
   folderHistory?: ConversationSession[];
-  recovery?: 'manual' | 'automatic'; durable?: boolean; inputQueue?: boolean;
+  recovery?: 'manual' | 'automatic'; durable?: boolean; inputQueue?: boolean; submission?:boolean;
   credentials?: { host: BotCredentialHost; policy?: 'read-only' | 'workspace' | 'auto'; ceiling?: 'read-only' | 'workspace' | 'auto'; legacy?: boolean; previewKey?: string };
 } = {}) {
   const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'aggregate-web-'))); folders.push(directory);
@@ -75,6 +75,9 @@ async function fixture(options: {
       : { version: 1, fields: [{ name: 'label', type: 'string' }] }));
   }
   const projects: Project[] = entries.map(entry => ({ id, entryId: entry.entryId, name: entry.name, aggregateName: pkg.name, entries, defaultEntry: 'agent', entryRoot: path.join(directory, entry.root), folderPath: directory, uri: '', projectType: entry.type, fields: [], entrypoints: entry.type === 'workflow' ? [{ id: 'operation', title: 'Operation', fields: [] }] : [], ...(entry.type === 'workflow' ? { defaultEntrypoint: 'operation' } : entry.type === 'kanban' ? { kanban: { artifactDir: 'dist/steamharness/entries/board/build/board', entry: 'index.html', ...(options.webApp ? { webApp: { service: 'sample.app' } } : {}) } } : {}) }));
+  if (options.submission) projects.find(item=>item.projectType==='workflow')!.entrypoints[0]!.fields = [
+    {name:'payload',type:'string',format:'json',flag:'--submission',required:true},
+  ];
   if (options.botSettings) projects[0].tools = [{ name: 'bot_vars', enabled: true, autoApprove: true }];
   if (options.inputQueue) projects[0].conversation = { inputQueue: { enabled: true } };
   const storage = temporaryRuntimePersistence(history, 'agent');
@@ -160,12 +163,41 @@ it.each(['disabled', 'manual', 'automatic'] as const)('settles interrupted IM hi
   }
 });
 
+it.each(['ask','send'])('only ties foreground Bot requests to the caller lifetime (%s)', async type => {
+  const f = await fixture({inputQueue:true});
+  const stop = new AbortController(), requestId = randomUUID(), sessionId = randomUUID();
+  const query = {projectId:f.app.project.id,entryId:'agent',sourceEntryId:'assistant',sourceRunId:'turn',sourceConversationId:'source',actor:{isSystemAdmin:false},action:'bot' as const};
+  const input = {type,sessionId,requestId,params:{},text:'hello',mode:'followUp'};
+  await f.app.invokeEntry({...query,input,abortSignal:stop.signal});
+  await vi.waitFor(()=>expect(f.active.has('agent')).toBe(true));
+  await expect(f.app.invokeEntry({...query,input:{...input,sessionId:randomUUID()}})).rejects.toThrow(/another conversation/);
+  expect(f.runtime.run).toHaveBeenCalledOnce();
+  const queuedId = randomUUID();
+  await f.app.invokeEntry({...query,input:{...input,type:'send',requestId:queuedId,text:'queued'}});
+  await f.app.invokeEntry({...query,input:{type:'stop',sessionId,requestId:queuedId}});
+  expect(f.runtime.cancel).not.toHaveBeenCalled();
+  expect(await f.app.invokeEntry({...query,input:{type:'snapshot',sessionId}})).toMatchObject({state:{queue:[],running:true}});
+  stop.abort();
+  if (type === 'ask') await vi.waitFor(()=>expect(f.runtime.cancel).toHaveBeenCalledWith(requestId));
+  else {
+    expect(f.runtime.cancel).not.toHaveBeenCalled();
+    f.active.get('agent')!.finish({status:'success',output:{items:[]}});
+  }
+});
+
 it('keeps a standard hosted Bot conversation read-only for Web clients across restarts', async () => {
   const f = await fixture({ platform: false });
   const conversationId = randomUUID(), requestId = randomUUID(), clientId = randomUUID();
   const hostTurn = (input: object) => f.app.hostTurn('agent', { conversationId, requestId, ...input });
   const select = (id: string) => f.call('agent', { type: 'navigate', clientId, id, requestId: 1, updates: [] });
   await hostTurn({ action: 'ensure', title: 'IM history' });
+  const query = {projectId:f.app.project.id,entryId:'agent',sourceEntryId:'assistant',sourceRunId:'turn',sourceConversationId:'source',actor:{isSystemAdmin:false}};
+  const listed = await f.app.invokeEntry({...query,action:'bot',input:{type:'list'}});
+  expect(JSON.stringify(listed)).not.toContain(conversationId);
+  for (const type of ['snapshot','open','stop']) await expect(f.app.invokeEntry({...query,action:'bot',input:{type,sessionId:conversationId}})).rejects.toThrow(/IM/);
+  const fromRun={...query,sourceEntryId:'workflow',action:'bot' as const};
+  expect(JSON.stringify(await f.app.invokeEntry({...fromRun,input:{type:'list'}}))).not.toContain(conversationId);
+  for (const type of ['snapshot','open','stop']) await expect(f.app.invokeEntry({...fromRun,input:{type,sessionId:conversationId}})).rejects.toThrow(/IM/);
   const first = await f.state('agent');
   expect(first.activeId).not.toBe(conversationId);
   await select(conversationId);
@@ -294,6 +326,31 @@ it('announces restricted entries before account connection and restores Build on
   await f.app.setHostConnection(undefined);
   expect(await profiles()).toEqual(['ask']);
   expect(f.app.restrictedConfigurationEntries).toEqual(['assistant']);
+});
+
+it('rechecking a signed-in board keeps its mounted view but changing account invalidates the proof', async () => {
+  const fetcher = globalThis.fetch;
+  const connection = { serverUrl:'https://settings-view.invalid',accessToken:'profile-one' };
+  vi.spyOn(globalThis,'fetch').mockImplementation((input,init)=>{
+    if (!String(input).startsWith(connection.serverUrl+'/')) return fetcher(input,init);
+    const userId = new Headers(init?.headers).get('authorization') === 'Bearer profile-one' ? 'alice' : 'bob';
+    return Promise.resolve(Response.json({errCode:0,data:{profile:{userId,email:null,displayName:userId}}}));
+  });
+  const f = await fixture({platform:true,connection});
+  const board = await f.state('board');
+  const viewId = randomUUID(), clientId = randomUUID();
+  const mounted = await f.call('board',{type:'kanban-bridge',clientId,nonce:board.kanban.preview.nonce,
+    call:{operation:'entries.workflow',requestId:randomUUID(),input:{action:'mount',entryId:'workflow',mode:'workspace',viewId}}});
+  const html = await (await fetch(new URL(mounted.value.url,f.app.url),{headers:{'sec-fetch-dest':'iframe'}})).text();
+  const proof = /"proof":"([a-f0-9-]+)"/.exec(html)![1];
+  const read = () => f.post('board',{type:'kanban-workflow-native',clientId,viewId,proof,requestId:randomUUID(),message:{type:'ready'}});
+  expect((await read()).status).toBe(200);
+  await f.call('board',{type:'verify'});
+  expect((await f.state('board')).kanbanViewRevision).toBe(board.kanbanViewRevision);
+  expect((await read()).status).toBe(200);
+  await f.app.setHostConnection({...connection,accessToken:'profile-two'});
+  expect((await f.state('board')).kanbanViewRevision).toBeGreaterThan(board.kanbanViewRevision);
+  expect((await read()).status).toBe(400);
 });
 
 it('shows the hosted recovery document in an iframe while keeping recovery APIs and foreign origins blocked', async () => {
@@ -556,10 +613,11 @@ it('keeps a newly admitted Conversation stable while native history refreshes du
   let finish!: (value: Resolved) => void;
   const preparing = new Promise<Resolved>(resolve => { finish = resolve; });
   vi.mocked(f.runtime.resolveParams).mockReturnValueOnce(preparing);
-  const submission = f.app.invokeEntry({ projectId: f.app.project.id, entryId: 'agent', sourceEntryId: 'board', actor: { isSystemAdmin: false },
-    action: 'submit', input: { conversationId: 'new-bot-session', requestId: 'new-bot-request', text: 'hello' } });
+  const sessionId=randomUUID(),requestId=randomUUID();
+  const submission = f.app.invokeEntry({ projectId: f.app.project.id, entryId: 'agent', sourceEntryId: 'workflow', actor: { isSystemAdmin: false },
+    sourceRunId:'parent',sourceConversationId:'scope',action:'bot',input:{type:'send',sessionId,requestId,text:'hello',params:{},mode:'followUp'} });
   // Attach the rejection handler before forcing the historical refresh.
-  const receipt = expect(submission).resolves.toMatchObject({ requestId: 'new-bot-request', status: 'accepted' });
+  const receipt = expect(submission).resolves.toMatchObject({state:{conversationId:sessionId},replies:[{type:'sent',requestId}]});
   await vi.waitFor(() => expect(f.runtime.resolveParams).toHaveBeenCalled());
   await f.state('agent');
   finish({ params: {} });
@@ -601,11 +659,11 @@ it('routes nonce-bound Kanban operations to the aggregate Workflow and streams t
   const nonce=board.kanban.preview.nonce, conversationId=native.activeId;
   const original=vi.mocked(f.runtime.run).getMockImplementation()!;
   vi.mocked(f.runtime.run).mockImplementation(async (request,emit) => request.project.entryId==='workflow'
-    ? {status:'success',result:{ok:true,data:{output:{errCode:0,errMessage:'',data:'receipt'}}}} as Report
+    ? {status:'success',result:{ok:true,data:{errCode:0,output:{errCode:0,errMessage:'',data:'receipt'}}}} as Report
     : original(request,emit));
   // Read the same controller selected by the native Conversation page.
   const bridge=(operation:string,input:Record<string,unknown>)=>f.call('board',{type:'kanban-bridge',nonce,requestId:randomUUID(),call:{requestId:randomUUID(),operation,input}});
-  const reply=await bridge('entries.runEntrypoint',{entryId:'workflow',entrypointId:'operation',args:[],requestId:'api-call'});
+  const reply=await bridge('entries.workflow',{entryId:'workflow',action:'call',entrypointId:'operation',params:{},requestId:'api-call'});
   expect(reply).toMatchObject({type:'kanban-bridge-result',ok:true,value:{data:'receipt'}});
   expect(vi.mocked(f.runtime.run).mock.calls.at(-1)![0]).toMatchObject({entryCall:{entryId:'board'},project:{entryId:'workflow'}});
   await f.call('agent',{type:'send',text:'native text',params:{},attachments:[],requestId:randomUUID()});
@@ -617,6 +675,79 @@ it('routes nonce-bound Kanban operations to the aggregate Workflow and streams t
   f.active.get('agent')!.finish({status:'success',output:{items:[]}});
 });
 
+
+it('binds the native Workflow document to a page, one run and a one-use ticket', async () => {
+  const child=randomUUID(), requestId=randomUUID();
+  const f = await fixture({localHistory:[{id:child,title:'Pilot',messages:[
+    {id:requestId,role:'assistant',content:'First reply',status:'success'},
+    {id:randomUUID(),role:'assistant',content:'Later reply',status:'success'},
+  ]}]}), board = await f.state('board');
+  const nonce = board.kanban.preview.nonce, clientId = randomUUID(), viewId = randomUUID();
+  const bridge = (input: object, page = clientId) => f.call('board', { type: 'kanban-bridge', clientId: page, nonce,
+    call: { requestId: randomUUID(), operation: 'entries.workflow', input: { entryId: 'workflow', ...input } } });
+  const start = { action: 'start', entrypointId: 'operation', params: {}, requestId: randomUUID() };
+  const run = (await bridge(start)).value;
+  expect((await bridge(start)).value.id).toBe(run.id);
+  expect((await bridge({ action: 'list' })).value.total).toBe(1);
+  expect((await bridge({ action: 'mount', mode: 'run', runId: 'missing', viewId })).ok).toBe(false);
+  const mounted = await bridge({ action: 'mount', mode: 'run', runId: run.id, viewId });
+  const url = new URL(mounted.value.url, f.app.origin);
+  const navigation = () => fetch(url, { headers: { 'sec-fetch-dest': 'iframe' } });
+  expect((await fetch(url)).status).toBe(404);
+  const response = await navigation();
+  expect(response.headers.get('content-security-policy')).toContain('sandbox allow-scripts');
+  const html = await response.text();
+  expect(html).toContain('data-workflow-layout="run"');
+  expect(html).not.toContain(new URLSearchParams(new URL(f.app.url).hash.slice(1)).get('session'));
+  expect((await navigation()).status).toBe(404);
+  const proof = /"proof":"([a-f0-9-]+)"/.exec(html)![1];
+  expect(JSON.stringify(mounted)).not.toContain(proof);
+  const native = (message: object, options: object = {}) => f.post('board', { type: 'kanban-workflow-native', requestId: randomUUID(), clientId, viewId, proof, message, ...options });
+  const ready = { type: 'ready' };
+  expect((await native(ready, { proof: randomUUID() })).status).toBe(400);
+  expect((await native(ready, { clientId: randomUUID() })).status).toBe(400);
+  const state = (await (await native(ready)).json()).messages[0].messages[0];
+  expect(state).toMatchObject({ run: { id: run.id }, runs: [], drafts: {} });
+  expect(state.configurations).toBeUndefined(); expect(state.account).toBeUndefined();
+  await vi.waitFor(() => expect(f.active.has('workflow')).toBe(true));
+  f.active.get('workflow')!.emit({ type: 'entry_presented', runId: run.id, requestId: run.id, card: {
+    action: 'upsert', kind: 'bot', title: 'Pilot', conversationId: child, requestId, cardId: 'review',
+    target: { projectId: board.project.id, entryId: 'agent', source: 'current' },
+  } });
+  const click = { type: 'open-entry-card', runId: run.id, cardId: 'review' };
+  // Visiting Studio settings refreshes model/permission snapshots even while this document is hidden.
+  await f.app.setHostUserSettings({agent:{permissionPolicy:'read-only',models:[]}});
+  const refreshed=await native(ready);
+  expect(refreshed.status,await refreshed.clone().text()).toBe(200);
+  const next=(await refreshed.json()).messages[0].messages[0];
+  expect(next.run.id).toBe(run.id);
+  expect(next.parameterRevision).toBeGreaterThan(state.parameterRevision);
+  const updatedBoard=await f.state('board');
+  expect(updatedBoard.kanban.preview.nonce).toBe(nonce);
+  // Studio can renew just the delegated AI credential without changing the project principal.
+  await f.app.setHostConnection(undefined,{serverUrl:'https://model.invalid',accessToken:'ai-refresh-fixture'});
+  const rotated=await f.state('board');
+  expect(rotated.authenticationRevision).toBeGreaterThan(updatedBoard.authenticationRevision);
+  expect(rotated.kanbanViewRevision).toBe(updatedBoard.kanbanViewRevision);
+  expect((await native(ready)).status).toBe(200);
+  const inline=await native({...click,type:'preview-entry-card',requestId:randomUUID()});
+  const preview=(await inline.json()).messages[0].messages[0].preview;
+  expect(preview).toMatchObject({id:child,requestId,content:[{text:'First reply'}]});
+  expect(JSON.stringify(preview)).not.toContain('Later reply');
+  const opened = await native({ ...click, entryId: 'assistant', conversationId: randomUUID() });
+  expect((await opened.json()).messages[0].messages).toEqual([{ type: 'entry-target',
+    target: { source: 'local', projectId: board.project.id, entryId: 'agent', conversationId: child,requestId } }]);
+  expect((await native(click, { proof: randomUUID() })).status).toBe(400);
+  for (const message of [{ ...click, runId: randomUUID() }, { ...click, cardId: 'missing' }, {type:'workflow-run'}, {type:'workflow-select'}, {type:'workflow-output-page',runId:'other'},
+    {type:'workflow-resume',id:'other'}, {type:'tool-policy'}, {type:'project-configuration'}]) {
+    expect((await native(message)).status).toBe(400);
+  }
+  expect((await bridge({ action:'unmount', viewId }, randomUUID())).ok).toBe(false);
+  expect((await bridge({ action:'unmount', viewId })).ok).toBe(true);
+  expect((await native(ready)).status).toBe(400);
+  expect((await bridge({ action:'snapshot', runId:run.id })).value.status).toBe('running');
+  await bridge({ action:'stop', runId:run.id });
+});
 
 it('serves a child Kanban HTML, JavaScript and CSS from aggregate dist over HTTP', async () => {
   const f = await fixture(), state = await f.state('board');
@@ -635,6 +766,45 @@ it('serves a child Kanban HTML, JavaScript and CSS from aggregate dist over HTTP
   expect((await fetch(new URL('steamharness.json', htmlUrl), { headers })).status).toBe(404);
 });
 
+it('resolves a native Bot click from the saved reply only and rejects project messages and expired documents', async () => {
+  const sessionId = randomUUID(), runId = randomUUID(), clientId = randomUUID(), viewId = randomUUID();
+  const f = await fixture({ localHistory: [{ id: sessionId, title: 'Captain', messages: [
+    { id: 'reply', role: 'assistant', status: 'success', content: 'Route', items: [
+      { id: 'entry-card:flight', metadata: { kind: 'entry-card' }, contentType: 'application/json',
+        content: { title: 'Flight', cardId: 'flight', entryId: 'workflow', runId } },
+      { id: 'ordinary', metadata: { kind: 'agent-part', partType: 'tool' },
+        content: { tool: 'workflow-ui_present_card', status: 'success', output: {
+          action: 'upsert', kind: 'kanban', cardId: 'map', target: { source: 'current', entryId: 'board' },
+        } } },
+    ] },
+  ] }] });
+  const board = await f.state('board');
+  const bridge = (operation: string, input: object) => f.call('board', { type: 'kanban-bridge', clientId,
+    nonce: board.kanban.preview.nonce, call: { requestId: randomUUID(), operation, input: { viewId, ...input } } });
+  await bridge('conversations.openView', { entryId: 'agent', conversationId: sessionId });
+  const send = (message: object) => bridge('conversations.viewMessage', { message });
+  const mount = await send({ type: 'view-mount', mountId: 1, mode: 'workspace', ui: {} });
+  expect(mount.ok, JSON.stringify(mount.error)).toBe(true);
+  const url = new URL(mount.value.at(-1).url, f.app.url);
+  const html = await (await fetch(url, { headers: { 'sec-fetch-dest': 'iframe' } })).text();
+  const proof = /proof:"([a-f0-9-]+)"/.exec(html)![1];
+  const click = { type: 'open-entry-card', sessionId, messageId: 'reply', cardId: 'flight' };
+  const native = (message: object, key = proof) => f.post('board', {
+    type: 'kanban-native', clientId, viewId, proof: key, requestId: randomUUID(), message,
+  });
+  expect((await send(click)).ok).toBe(false);
+  const result = await native({ ...click, target: { entryId: 'board' } });
+  // A signed reference alone is not evidence that the record still exists.
+  expect(result.status).toBe(400);
+  expect((await native({...click,type:'preview-entry-card'})).status).toBe(400);
+  expect((await native(click, randomUUID())).status).toBe(400);
+  for (const change of [{ sessionId: randomUUID() }, { messageId: 'missing' }, { cardId: 'map' }, { cardId: 'missing' }]) {
+    expect((await native({ ...click, ...change })).status).toBe(400);
+  }
+  await send({ type: 'view-unmount', mountId: 1 });
+  expect((await native(click)).status).toBe(400);
+});
+
 it('discovers local entries and embeds one existing controller without exposing other sessions or project configuration', async () => {
   const f = await fixture();
   const privateKey = 'native-model-secret-for-test';
@@ -646,9 +816,11 @@ it('discovers local entries and embeds one existing controller without exposing 
   const listed = await bridge('entries.list', {});
   expect(listed.value.map((entry: any) => entry.entryId)).toEqual(f.entries.map(entry => entry.entryId));
   const agent = await f.state('agent');
-  const viewId = 'view-isolated', conversationId = 'bot-private-workbench';
-  const opened = await bridge('conversations.openView', { viewId, entryId: 'agent', conversationId, draft: `Native draft ${privateKey}` });
+  const viewId = 'view-isolated', key = 'bot-private-workbench';
+  const opened = await bridge('conversations.openView', { viewId, entryId: 'agent', conversationId:key, draft: `Native draft ${privateKey}` });
   expect(opened.ok).toBe(true);
+  const conversationId = opened.value.messages[0].value.conversationId;
+  expect(conversationId).toMatch(/^[a-f0-9-]{36}$/);
   expect(opened.value.html).toBeUndefined();
   expect(opened.value.messages[0]).toMatchObject({ type: 'bot-state', value: { conversationId, entryId: 'agent' } });
   const mounted = await bridge('conversations.viewMessage', { viewId, message: { type: 'view-mount', mountId: 1, mode: 'conversation', ui: {} } });
@@ -658,9 +830,12 @@ it('discovers local entries and embeds one existing controller without exposing 
   expect(html).toContain('steamharness-conversation-view');
   expect(html).not.toContain(new URLSearchParams(new URL(f.app.url).hash.slice(1)).get('session'));
   expect((await fetch(url, { headers: { 'sec-fetch-dest': 'iframe' } })).status).toBe(404);
+  // Refreshing the host's model list must not close a mounted Bot or replace its draft.
+  await f.app.setHostUserSettings({agent:{permissionPolicy:'workspace',models:[]}});
   // A profile check advances the check epoch without changing the identity.
   await f.call('agent', { type: 'verify' });
   const ready = await bridge('conversations.viewMessage', { viewId, message: { type: 'ready' } });
+  expect(ready.ok,JSON.stringify(ready.error)).toBe(true);
   const snapshot = ready.value.find((message: any) => message.type === 'state');
   expect(snapshot.activeId).toBe(conversationId);
   expect(snapshot.sessions).toHaveLength(1);
@@ -687,11 +862,11 @@ it('discovers local entries and embeds one existing controller without exposing 
 });
 
 it('returns all authorized Workflow receipts to an embedded composer without waiting for models', async () => {
-  const f = await fixture(), board = await f.state('board');
+  const f = await fixture({submission:true}), board = await f.state('board');
   const receipts = [{ id: 'durable-1', conversationId: 'researcher-session', status: 'queued', botId: 'researcher' },
     { id: 'durable-2', conversationId: 'executor-session', status: 'queued', botId: 'executor' }];
   vi.mocked(f.runtime.run).mockResolvedValueOnce({ status: 'success', result: { ok: true,
-    data: { output: { data: { errCode: 0, errMessage: '', data: receipts } } } } } as Report);
+    data: { errCode:0,errMessage:'',output: { data: { errCode: 0, errMessage: '', data: receipts } } } } } as Report);
   const bridge = (operation: string, input: object) => f.call('board', { type: 'kanban-bridge', nonce: board.kanban.preview.nonce,
     call: { requestId: randomUUID(), operation, input } });
   const viewId = 'multi-bot-composer';
@@ -701,19 +876,20 @@ it('returns all authorized Workflow receipts to an embedded composer without wai
   expect(sent.ok, JSON.stringify(sent)).toBe(true);
   expect(sent.value.find((message: any) => message.type === 'sent')).toMatchObject({ requestId: 'stable-submission', receiptId: 'durable-1', external: true, submissionResult: receipts });
   const request = vi.mocked(f.runtime.run).mock.calls.at(-1)![0];
-  expect(request.entryCall).toMatchObject({ entryId: 'board' });
+  expect(request.entryCall).toMatchObject({ entryId: 'board',conversationId:'composer-session' });
+  expect(request.args[0]).toBe('--submission');
   expect(request.args).toContain(JSON.stringify({ threadId: 'topic', conversationId: 'composer-session', text: '@bot:all review', params: {}, requestId: 'stable-submission' }));
   await bridge('conversations.closeView', { viewId });
 });
 
 it('shows a Workflow business rejection and links embedded send failures to Kanban diagnostics', async () => {
-  const f = await fixture(), board = await f.state('board');
+  const f = await fixture({submission:true}), board = await f.state('board');
   const bridge = (operation: string, input: object) => f.call('board', { type: 'kanban-bridge', nonce: board.kanban.preview.nonce,
     call: { requestId: randomUUID(), operation, input } });
   const viewId = 'rejected-composer';
   expect((await bridge('conversations.openView', { viewId, entryId: 'agent', conversationId: 'composer-session',
     submit: { entryId: 'workflow', entrypointId: 'operation', payload: { threadId: 'topic' } } })).ok).toBe(true);
-  vi.mocked(f.runtime.run).mockResolvedValueOnce({ status: 'success', result: { data: { output: { data: {
+  vi.mocked(f.runtime.run).mockResolvedValueOnce({ status: 'success', result: { data: { errCode:0,errMessage:'',output: { data: {
     errCode: 409, errMessage: '请先恢复对话，再继续运行。',
   } } } } } as Report);
   const rejected = await bridge('conversations.viewMessage', { viewId, message: { type: 'send', text: 'Continue', params: {}, requestId: 'rejected' } });
@@ -723,7 +899,7 @@ it('shows a Workflow business rejection and links embedded send failures to Kanb
     operation: 'conversations.viewMessage', diagnosticId: rejected.error.diagnosticId, ok: false,
     error: expect.objectContaining({ code: 'KANBAN_SUBMISSION_REJECTED' }),
   }));
-  vi.mocked(f.runtime.run).mockResolvedValueOnce({ status: 'success', result: { data: { output: { data: { errCode: 0, errMessage: '', data: [] } } } } } as Report);
+  vi.mocked(f.runtime.run).mockResolvedValueOnce({ status: 'success', result: { data: { errCode:0,errMessage:'',output: { data: { errCode: 0, errMessage: '', data: [] } } } } } as Report);
   const invalid = await bridge('conversations.viewMessage', { viewId, message: { type: 'send', text: 'Continue', params: {}, requestId: 'invalid' } });
   expect(invalid).toMatchObject({ ok: false, error: { code: 'KANBAN_SUBMISSION_INVALID_RECEIPT' } });
   await bridge('conversations.closeView', { viewId });
@@ -851,7 +1027,7 @@ it('checks the writer before dispatching an embedded Workflow submission', async
 
 it('keeps embedded draft navigation scoped and drops its late reply after close', async () => {
   const f = await fixture(), board = await f.state('board'), original = (await f.state('agent')).activeId;
-  const page = randomUUID(), id = 'embedded-topic', viewId = 'composer';
+  const page = randomUUID(), id = randomUUID(), viewId = 'composer';
   const bridge = (operation: string, input: object) => f.call('board', { type: 'kanban-bridge', clientId: page, nonce: board.kanban.preview.nonce,
     call: { requestId: randomUUID(), operation, input } });
   const navigate = (requestId: number, text: string, attachments: object[] = []) => bridge('conversations.viewMessage', { viewId,
@@ -878,7 +1054,7 @@ it('keeps embedded draft navigation scoped and drops its late reply after close'
 
 it('expires an embedded view when its conversation is removed without claiming the default conversation', async () => {
   const f = await fixture(), board = await f.state('board'), original = (await f.state('agent')).activeId;
-  const viewId = 'removed-view', id = 'remove-this-topic', clientId = randomUUID();
+  const viewId = 'removed-view', id = randomUUID(), clientId = randomUUID();
   const bridge = (operation: string, input: object) => f.call('board', { type: 'kanban-bridge', nonce: board.kanban.preview.nonce,
     call: { requestId: randomUUID(), operation, input } });
   expect((await bridge('conversations.openView', { viewId, entryId: 'agent', conversationId: id })).ok).toBe(true);

@@ -17,7 +17,9 @@ test("Bot declarations use Core while conversation protocol terms remain valid",
     assert.doesNotThrow(() => validateStandaloneDocsSource("guides/releases/core/v0.1.0.mdx", source));
   }
   assert.doesNotThrow(() => validateStandaloneDocsSource("guide.mdx",
-    'steamharness.defineBot({}); conversationId; context.entries.conversations; presentation: "conversation"'));
+    'steamharness.defineBot({}); conversationId; context.entries.bot("assistant"); presentation: "conversation"'));
+  assert.throws(() => validateStandaloneDocsSource('guide.mdx','context.entries.conversations.get("assistant")'), /removed conversation client/);
+  assert.doesNotThrow(() => validateStandaloneDocsSource('en/guides/releases/core/v0.1.0.mdx','context.entries.conversations'));
 });
 
 test("current documentation rejects old project and storage contracts while preserving release history", () => {

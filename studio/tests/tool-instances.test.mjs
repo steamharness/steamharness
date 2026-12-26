@@ -35,7 +35,7 @@ function fixture(t, options = {}) {
     createWebviewPanel: (type, title, column, webviewOptions) => { const created = panel(type, title); created.options = webviewOptions; return created; },
   } };
   const module = { exports: {} };
-  runInNewContext(toolCode, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : { t: value => value } });
+  runInNewContext(toolCode, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : { t: value => value, projectWindowKey:p=>p.uri+'#entry='+p.entryId } });
   const manager = new module.exports.ToolInstances(context, (kind, subscriptions, restored) => {
     const instance = { kind, restored, updates: [], selected: undefined,
       update(projects, preferred) { instance.updates.push([projects, preferred]); instance.selected ??= preferred; return options.update?.(); },

@@ -6,7 +6,7 @@ import type { Project, ProjectKind } from './workflow-types';
 import { projectConversationId } from './workflow-webview';
 
 export type BotChatPreview = (target: { kind: 'file'; uri: vscode.Uri; line?: number; column?: number; view?: string }
-  | { kind: 'browser'; url: string } | { kind: 'panel' }) => Promise<vscode.ViewColumn>;
+  | { kind: 'browser'; url: string } | { kind: 'panel' | 'project' } | {kind:'workbench';target:import('./entry-navigation').EntryNavigation}) => Promise<vscode.ViewColumn>;
 type Mount = (project: Project, view: vscode.WebviewView, signal: AbortSignal, conversationId?: string, create?: boolean, preview?: BotChatPreview, explicitConversation?: boolean) => Promise<AssistantConversation>;
 
 export class ChatUpgradeRequired extends Error {}
@@ -49,8 +49,11 @@ export function registerBotChatView(launcher: Launcher, mount: Mount, kind: Proj
           if (!target || target.project.projectType !== kind || lifetime.signal.aborted) { fail('missing'); return; }
           const preview: BotChatPreview = async resource => {
             if (lifetime.signal.aborted || !view.visible) throw new Error(t('Unable to open the resource.'));
-            const column = await vscode.commands.executeCommand<number>(config.preview, input.request, resource);
-            if (!column || lifetime.signal.aborted || !view.visible) throw new Error(t('Unable to open the resource.'));
+            const column = await vscode.commands.executeCommand<number | 'cancelled'>(config.preview, input.request, resource);
+            if (column === 'cancelled' || resource.kind === 'project' && !view.visible) {
+              throw new DOMException('Navigation cancelled.', 'AbortError');
+            }
+            if (!column || lifetime.signal.aborted || resource.kind!=='workbench' && !view.visible) throw new Error(t('Unable to open the resource.'));
             return column;
           };
           running = await mount(target.project, view, lifetime.signal, kind === 'bot' ? input.conversationId : undefined, kind === 'bot' && input.create === true && !input.conversationId, preview, input.explicitConversation);

@@ -82,6 +82,144 @@ In other permission modes, tools follow Core's Plan/Build approval rules. To con
 
 While an Agent Bot waits for tool approval in Studio or CLI Web, you can read the text it wrote before requesting the tool. Choose **Stop** to cancel the pending approval. The tool does not run, and earlier messages stay in the conversation.
 
+## Call another Bot from a Bot
+
+Open `studio/examples/bot-bot` in Studio or local CLI Web. The project has a writing assistant (`assistant`) and a reviewer (`reviewer`). In a hook on the writing assistant, select the reviewer by entry ID. Both Agent and LLM Bots support these calls.
+
+### Wait for a reply
+
+```ts
+const reviewer = context.entries.bot("reviewer");
+const result = await reviewer.ask("Review: We will reply soon.");
+if (result.status === "success") console.log(result.text);
+await context.ui.present(result);
+```
+
+`ask()` starts a separate conversation by default. To follow up, pass `{ conversationId: result.conversationId }` as the second argument. `present()` shows the question and answer inline. The preview follows the original `conversationId` and `requestId`, so a follow-up does not replace the earlier answer. Click the title to open the conversation on the right.
+
+If the reviewer needs confirmation, `ask()` and `wait()` return `waiting_for_input`. Ask the user to open the card and decide, then check the same receipt again. If the task or queue is `paused`, check the target conversation. The caller cannot submit approvals, change permissions or access IM-managed conversations.
+
+### Send in the background and reconnect
+
+```ts
+const reviewer = context.entries.bot("reviewer");
+const chat = await reviewer.open({ conversationId: "task-001" });
+try {
+  const receipt = await chat.send("Review the second draft", { requestId: "draft-2" });
+  await context.ui.present(receipt);
+  return { conversationId: receipt.conversationId, requestId: receipt.requestId };
+} finally {
+  chat.dispose();
+}
+```
+
+Neither `accepted` nor `queued` means the review is complete. `dispose()` releases the subscription. The reviewer continues while the local host runs. You can supply stable short keys. The receipt contains native IDs. In the same conversation, sending the same request ID and content twice produces one turn. Use a new ID for different content. After a timeout, check the original request first.
+
+In a later call, pass the two IDs returned above as `saved`:
+
+```ts
+const task = await context.entries.bot("reviewer").reconnect(saved);
+const off = task.subscribe(turn => console.log(turn.status));
+try {
+  const result = await task.wait();
+  await context.ui.present(result);
+} finally {
+  off();
+}
+```
+
+`task.snapshot()` and `task.stop()` apply to one request. `chat.snapshot()`, `chat.subscribe()` and `chat.stop()` apply to the selected conversation. Use `reviewer.list()` to find conversations. The chat also provides `setDraft()`, `setParams()`, `queue`, `retry(messageId)`, `trace(messageId)` and `logs(messageId)`. Writes may fail while another window is editing the conversation.
+
+### Expose selected tools to the model
+
+Declare the enabled and approval policies for `ask_reviewer` in the top-level `tools` list. Return the following from `llm.createTools(context)` or `agent.createTools(context)`:
+
+```ts
+return context.entries.bot("reviewer").tools({
+  ask_reviewer: { action: "ask", description: "Review a passage", present: true },
+});
+```
+
+The model can supply only `text`. Set `action` to `"send"` for background delivery. Code selects the entry and optional `conversationId`. The host rejects self-calls, cycles and chains deeper than 16 calls. This API is unavailable across projects and in read-only previews.
+
+## Call a Workflow from a Bot
+
+Open an aggregate project containing a Bot and a Workflow in Studio or local CLI Web. Both Agent and LLM Bots can use `context.entries.workflow(entryId)` in a hook. Pass fields by their declared names, without command-line flags.
+
+The `analysis` entry in `studio/examples/bot-workflow` can estimate or generate a report. Use `call()` for an estimate without adding a run to history:
+
+```ts
+const reports = context.entries.workflow("analysis");
+const estimate = await reports.call("estimate", { topic: "Weekly update", steps: 3 });
+```
+
+Use `start()` when you need saved output, progress updates or user input. In `prepareInput(input, context)`, start a task and add a link to that specific run to the current reply:
+
+```ts
+const run = await reports.start("generate", {
+  topic: "Release review", steps: 3, review: true,
+}, { requestId: input.requestId, title: "Release review" });
+await context.ui.present(run);
+const result = await run.wait();
+```
+
+When `start()` returns a handle, the task may still be running. In the same Bot conversation, starting again with the same `requestId` and arguments returns the existing run. Use a new ID for a different task. If a write times out, check `reports.list()` before retrying.
+
+`wait()` returns on `waiting_for_input`. Ask the user to click the card and confirm in the native run view. The Bot cannot submit the form or approve tools on their behalf. On completion, `result.output` contains the last output page. Use `run.page({ page: 1 })` for the first page.
+
+| Task | API |
+| --- | --- |
+| Reconnect | Keep `run.id` and call `await reports.open(runId)` later |
+| Read status and progress | `await run.snapshot()` or `const off = run.subscribe(listener)`; call `off()` to unsubscribe |
+| Read timeline and attachments | `await run.timeline()`, `await run.page()`, `await run.readImage(fileId)` |
+| Cancel a wait or release a handle | `run.wait({ signal })` and `run.dispose()` leave the task running |
+| Stop that run | `await run.stop()` |
+
+To let the model choose operations, declare tool names and approval policies in the Bot's top-level `tools` array. Return bindings from `llm.createTools` or `agent.createTools`:
+
+```ts
+return context.entries.workflow("analysis").tools({
+  estimate_report: { call: "estimate" },
+  generate_report: { start: "generate", present: true, titleFrom: "topic" },
+});
+```
+
+The SDK derives the parameter schema from the operation. `present: true` adds a card when the run starts. `titleFrom` names a string parameter to use as its title. The card does not open a window automatically. These operations require a local execution host and are unavailable in IM-managed conversations and read-only previews.
+
+## Call a Kanban from a Bot
+
+In Studio or local CLI Web, both Agent and LLM Bots can use a [Kanban](/en/concepts/kanban) in the same project. Map `tasks.list` to a Workflow operation in the target entry's `businessMethods`. Then query tasks and show a card from a Bot hook such as `prepareInput`:
+
+```ts
+const board = context.entries.kanban("tasks");
+const result = await board.call("tasks.list", { team: "QA" });
+await context.ui.present(board, { title: "Weekly sprint" });
+```
+
+`call()` works even when the page is closed. The reply shows a read-only board by default. Pass `preview: false` to start collapsed. Pass `params: { team: "QA" }` to scope the view to this query. Clicking the title opens the board on the right with the same parameters. Reusing a `cardId` updates the existing card in that reply. The default is `kanban:` followed by the entry ID.
+
+To focus a task, list open pages with `await board.instances()`. Let the user choose one, then pass that item as `selected` to `await board.invoke(selected, "focusTask", { id: "QA-06" })`. The list is empty when no pages are open. Previews are not controllable instances. Ask the user to select again after a reload, closure or configuration change.
+
+### Expose selected methods to the model
+
+Declare tool names and approval policies in the top-level `tools` array. Return bindings from `llm.createTools` or `agent.createTools`. This example exposes just one query. The SDK derives its parameters from the target Workflow operation:
+
+```ts
+export const executor = steamharness.defineBot({
+  engine: "llm",
+  tools: [{ name: "list_tasks", enabled: true, autoApprove: true }],
+  llm: {
+    createTools(context) {
+      return context.entries.kanban("tasks").tools({ list_tasks: "tasks.list" });
+    },
+  },
+});
+```
+
+For a page tool, bind the instance as well as the method: `board.tools({ focus_task: { method: "focusTask", instance: selected } })`. The model supplies method arguments and cannot switch pages. Bot permissions still apply. See `studio/examples/bot-kanban` for a working example.
+
+These calls require an interactive local conversation. A missing local execution host or an IM-managed conversation returns `ENTRY_RUNTIME_UNAVAILABLE`. An expired instance returns `KANBAN_METHOD_INSTANCE_UNAVAILABLE`. Check the outcome before retrying a timed-out write.
+
 ## Project memory
 
 Agent Bots enable project memory by default. Conversations in the same project and Bot entry share memories. Other projects and entries have separate storage. Each entry has a `category` and `key`, so project facts, decisions and procedures can be kept apart.

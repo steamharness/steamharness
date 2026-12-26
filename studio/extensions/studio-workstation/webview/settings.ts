@@ -3,6 +3,7 @@ import { createArchiveSettings } from './settings-archive';
 import { SettingsGrants } from './settings-grants';
 import { SettingsModels } from './settings-models';
 import { SettingsSidebar } from './settings-sidebar';
+import { SettingsDependencies } from './settings-dependencies';
 import { SettingsPreviews } from './settings-previews';
 import { SettingsRemoteAccess } from './settings-remote-access';
 import { locale, t } from './localization';
@@ -68,6 +69,10 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
           </section>
         </section>
         <section id="settings-models" class="settings-panel" aria-label="${t('Models')}" hidden></section>
+        <section id="settings-project-dependencies" class="settings-panel" aria-label="${t('Project dependencies')}" hidden>
+          <button id="settings-show-dependencies" type="button" class="secondary" hidden>${t('Project dependencies')}</button>
+          <div id="settings-dependency-content"></div>
+        </section>
         <section id="settings-remote-access" class="settings-panel" aria-label="${t('Remote Access')}" hidden></section>
         <section id="settings-sidebar" class="settings-panel" aria-label="${t('Right Sidebar')}" hidden></section>
         <section id="settings-account" class="settings-panel" aria-label="${t('Account')}" hidden></section>
@@ -126,6 +131,8 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
   const main = find<HTMLElement>('settings-main');
   const sections = find<HTMLElement>('account-sections');
   const sidebar = new SettingsSidebar(find('settings-sidebar'), message => vscode.postMessage(message));
+  const dependencies = new SettingsDependencies(find('settings-dependency-content'), message => vscode.postMessage(message));
+  find('settings-show-dependencies').addEventListener('click', () => navigate('project-dependencies'));
   const previewGroup = find<HTMLElement>('settings-previews');
   const previews = platform ? new SettingsPreviews(previewGroup, message => vscode.postMessage(message)) : undefined;
   const saveStatus = find<HTMLElement>('settings-save-status');
@@ -156,7 +163,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
 
   function closeDropdowns(): void {
     for (const dropdown of dropdowns.values()) { dropdown.close(); }
-    targetDropdown.close(); languageDropdown?.close(); models.closeDropdowns();
+    targetDropdown.close(); languageDropdown?.close(); models.closeDropdowns(); dependencies.close();
   }
 
   function persist(): void {
@@ -173,6 +180,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
       ...(snapshot?.sidebar ? [{ id: 'sidebar', label: t('Right Sidebar'), icon: 'layout-sidebar-right' }] : []),
       { id: 'models', label: t('Models'), icon: 'sparkle' },
       { id: 'permissions', label: t('Permissions'), icon: 'shield' },
+      ...(snapshot?.projectDependencies ? [{ id: 'project-dependencies', label: t('Project dependencies'), icon: 'references' }] : []),
       ...(snapshot?.remoteAccess ? [{ id: 'remote-access', label: t('Remote Access'), icon: 'remote' }] : []),
       ...(snapshot?.items.some(item => item.section === 'notifications') ? [{ id: 'notifications', label: t('Notifications'), icon: 'bell' }] : []),
       ...(snapshot?.providers ?? []).map(provider => ({ id: `provider:${provider.id}`, label: provider.title, icon: provider.icon ?? 'extensions' })),
@@ -436,7 +444,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     const selected = categories().find(category => category.id === view.section) ?? categories().find(category => category.id === 'general')!;
     const activeSection = selected.id;
     let matches = 0;
-    for (const section of ['general', 'editor', 'permissions', 'notifications', 'models', 'sidebar', 'remote-access', 'account', 'provider', 'archive', 'about']) {
+    for (const section of ['general', 'editor', 'permissions', 'project-dependencies', 'notifications', 'models', 'sidebar', 'remote-access', 'account', 'provider', 'archive', 'about']) {
       const pane = find<HTMLElement>(`settings-${section}`);
       let visible = searching ? false : section === (activeSection.startsWith('provider:') ? 'provider' : activeSection);
       if (section === 'general' || section === 'editor' || section === 'permissions' || section === 'notifications') {
@@ -486,6 +494,10 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
         matches += matching.length;
       }
       pane.hidden = !visible;
+      if (section === 'project-dependencies') {
+        find('settings-show-dependencies').hidden = !searching;
+        find('settings-dependency-content').hidden = searching;
+      }
       if (section === 'remote-access') remoteAccess.setActive(visible);
       if (section === 'archive') archive.setActive(!!snapshot?.archiveAvailable && visible);
       if (section === 'about' && updateActive !== visible) {
@@ -598,6 +610,10 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
       if (snapshot) snapshot.sidebar = message.state;
       sidebar.update(message.state, message.done, message.error);
       renderNavigation(); filter();
+    } else if (message.type === 'settings-dependencies') {
+      dependencies.update(message.state, message.error);
+    } else if (message.type === 'settings-dependencies-reset') {
+      dependencies.update();
     } else if (message.type === 'project-grants') {
       grants.update(message.rows);
     } else if (message.type === 'project-grants-reset') {

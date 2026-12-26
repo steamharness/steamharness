@@ -47,18 +47,18 @@ it.each([false, true])('clears accepted and restored Send now previews after con
     expect(submissions.busy('project', 'chat')).toBe(false);
     expect(submissions.list()).toEqual([]);
   }
-  expect(conversationProjection('main', controller.current, 'owner', 1).messages.find(message => message.id === 'steer:correction')?.requestId).toBe('correction');
+  expect(conversationProjection('main',controller.current,1,false,{}).messages.find(message => message.id === 'steer:correction')?.requestId).toBe('correction');
 });
 
 it('deduplicates consumed steered input and validates cross-entry replays against its saved identity', async () => {
   const controller = fixture({ legacy: true });
   const command = vi.spyOn(controller, 'agentCommand').mockResolvedValue({ requestId: 'correction', conversationId: 1, status: 'accepted' });
   await controller.send({ text: 'Queued correction', params: {}, attachments: [] }, controller.current, true, 'correction', 'steer');
-  const api = new EntryConversations(controller, session => conversationProjection('main', session, 'owner', 1));
+  const api = new EntryConversations(controller);
   const input = { conversationId: 'chat', requestId: 'correction', text: 'Queued correction', params: {} };
-  await api.invoke('submit', input);
-  const reopened = new EntryConversations(controller, session => conversationProjection('main', session, 'owner', 1));
-  await expect(reopened.invoke('submit', { ...input, text: 'Different content' })).rejects.toThrow(/requestId/);
+  await api.submit(input);
+  const reopened = new EntryConversations(controller);
+  await expect(reopened.submit({ ...input, text: 'Different content' })).rejects.toThrow(/requestId/);
   expect(command).not.toHaveBeenCalled();
 });
 

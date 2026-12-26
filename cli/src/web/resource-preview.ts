@@ -20,7 +20,7 @@ import { KanbanPreview } from './kanban-preview';
 import { KanbanMethodHub } from './kanban-methods';
 import { KanbanDiagnostics, type KanbanReadAttempt } from './kanban-diagnostics';
 import { t, locale } from './localization';
-import { readLocalWorkflowResource } from './local-resource-reader';
+import { readLocalEntryResource } from './local-resource-reader';
 
 export interface ResourcePreviewData {
   card: ResourceCard;
@@ -127,6 +127,7 @@ export class ResourcePreviews {
       return { ...this.owner, id, entryId, entries: summary.entries, defaultEntry: summary.defaultEntry,
         uri: `workflow-server:${id}/${entryId}`, folderPath: '', entryRoot: '', aggregateName: summary.name,
         name: registration.name, projectType: registration.type,
+        projectCard: registration.projectCard, aggregateProjectCard: summary.projectCard,
         fields: [], entrypoints: [] };
     }
     const workspace = card.kind === 'kanban' || card.kind === 'project' ? this.owner.assistant?.workdir : undefined;
@@ -352,12 +353,12 @@ export class ResourcePreviews {
       if (data.card.target.source === 'server' || project.id !== this.owner.id) throw new Error('A local project is required.');
       return (await this.runtime.inspect([project.folderPath])).projects.map(entry => ({ entryId: entry.entryId, name: entry.name, type: entry.projectType, status: 'ready' }));
     }
-    if (call.operation === 'entries.runEntrypoint') {
+    if (call.operation === 'entries.workflow' && call.input.action === 'call') {
       if (data.card.target.source === 'server' || project.id !== this.owner.id) throw new Error('A local project is required.');
-      return readLocalWorkflowResource(this.runtime, project, String(call.input.entryId), { entrypointId: call.input.entrypointId, args: call.input.args }, this.entries.get(id)?.controller?.signal ?? this.lifetime.signal);
+      return readLocalEntryResource(this.runtime, project, String(call.input.entryId), { entrypointId: call.input.entrypointId }, this.entries.get(id)?.controller?.signal ?? this.lifetime.signal, call.input.params as Record<string, unknown>);
     }
     if (call.operation === 'entries.workflow') {
-      if (data.card.target.source === 'server' || project.id !== this.owner.id || !['list','page','timeline','file'].includes(String(call.input.action))) throw new Error(t('This resource preview is read-only.'));
+      if (data.card.target.source === 'server' || project.id !== this.owner.id || !['list','snapshot','page','timeline','file'].includes(String(call.input.action))) throw new Error(t('This resource preview is read-only.'));
       if (!this.runtime.kanbanBridge) throw new Error('Local Workflow history is unavailable.');
       const generation = this.generation, entry = this.entries.get(id);
       const result = await this.runtime.kanbanBridge(project, call, entry?.controller?.signal ?? this.lifetime.signal);

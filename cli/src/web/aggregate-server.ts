@@ -3,14 +3,23 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
-import { selectProjectEntry } from '@steamharness/project-manifest';
-import { readProjectManifestFromDirectory } from '@steamharness/project-manifest/node';
+import { authorizeProjectOperation, projectError, PROJECT_UUID_PATTERN, selectProjectEntry, type ProjectDispatch, type ProjectOperation } from '@steamharness/project-manifest';
+import { nativeBotId, readProjectManifestFromDirectory } from '@steamharness/project-manifest/node';
 import { startEntryWebServer, type WebOptions } from './server';
 import type { Project } from './workflow-types';
 import { t } from './localization';
 import { sharedWebLogin } from './account-auth';
 import type { AggregateEntryCall } from './entry-conversations';
 import { studioPreviewMount } from './studio-preview-mount';
+import { BoardViews } from './board-views';
+import { validateBoardOperation, validateBotOperation, validateRunOperation } from '@steamharness/kanban-project';
+
+function validateOperation({kind, entryId, input}: ProjectOperation) {
+  if ((kind === 'bot' ? input.type : input.action) === 'mount') return;
+  if (kind === 'bot') validateBotOperation(input);
+  else if (kind === 'workflow') validateRunOperation(entryId,input);
+  else validateBoardOperation(entryId,input);
+}
 
 type EntryHost = Awaited<ReturnType<typeof startEntryWebServer>>;
 const escape = (value: string) => value.replace(/[&<>"']/g, value => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[value]!));
@@ -35,6 +44,8 @@ export async function startAggregateWebServer(options: WebOptions) {
   const selectedId = selectProjectEntry(manifest, options.entryId).entryId;
   const credentials = { capability: randomBytes(32).toString('hex'), cookie: `project_web_${randomBytes(8).toString('hex')}` };
   const entries = new Map<string, EntryHost>(), failures = new Map<string, string>();
+  const boards = new BoardViews(id => closing || replacing ? undefined : entries.get(id)?.kanbanController);
+  const entryObservers = new Set<(entryId:string) => void>();
   const starting = new Map<string, Promise<void>>();
   let activeCalls = 0;
   const trackCall = async (call: () => Promise<unknown>) => {
@@ -45,9 +56,57 @@ export async function startAggregateWebServer(options: WebOptions) {
     if (closing || replacing) throw new Error('The aggregate execution host changed.');
     call.abortSignal?.throwIfAborted();
     if (call.projectId !== manifest.projectId) throw new Error("The aggregate project identity changed.");
-    selectProjectEntry(manifest, call.sourceEntryId);
+    if (call.dependency && call.viaBoard && call.action === 'workflow-control') {
+      const runtime = entries.get(call.entryId);
+      if (!runtime || call.input.action !== 'call' || call.entryChain!.length >= 16) throw projectError('PROJECT_CAPABILITY_DENIED');
+      return trackCall(()=>runtime.invokeEntry({...call,entryChain:[...call.entryChain!,call.viaBoard!]}));
+    }
+    const source = selectProjectEntry(manifest, call.sourceEntryId);
+    if (call.action === 'project') {
+      if (!options.projectRoute || options.remoteViewer || options.host?.assistant || folderBot || call.readOnly || source.webApp
+        || (source.type !== 'kanban' && (!call.sourceRunId || !call.sourceConversationId))) throw projectError('PROJECT_DEPENDENCY_UNBOUND');
+      const {alias,kind,entryId,bindingId} = call.input as unknown as ProjectOperation;
+      const input = structuredClone(call.input.input) as Record<string,unknown>;
+      const request = {alias,kind,entryId,input,bindingId};
+      const required = typeof alias === 'string' && manifest.imports && Object.hasOwn(manifest.imports,alias) ? manifest.imports[alias] : undefined;
+      authorizeProjectOperation(request,required,required);
+      const boardRequestId = source.type === 'kanban' && kind === 'bot' && input.type === 'send' ? input.requestId : undefined;
+      if (source.type === 'kanban' && kind === 'bot' && !['list','mount'].includes(String(input.type))) {
+        const id = nativeBotId(input.sessionId as string,`${manifest.projectId}:${alias}:${entryId}`);
+        input.sessionId = id;
+        if (input.requestId !== undefined) input.requestId = nativeBotId(input.requestId as string,id);
+      }
+      validateOperation(request);
+      return trackCall(async()=>{
+        const result = await options.projectRoute!({...request,sourceEntryId:source.entryId,sourceRunId:call.sourceRunId,
+          sourceConversationId:call.sourceConversationId,entryChain:call.entryChain ?? []},call.abortSignal ?? new AbortController().signal);
+        if (boardRequestId === undefined || boardRequestId === input.requestId) return result;
+        // The board correlates the ack with its submitted key and reconnects with the native UUID.
+        const value = result.value as {replies:Record<string,unknown>[]};
+        return {...result,value:{...value,replies:value.replies.map(reply=>reply.type==='sent' && reply.requestId===input.requestId
+          ? {...reply,requestId:boardRequestId,nativeRequestId:input.requestId} : reply)}};
+      });
+    }
     const target = selectProjectEntry(manifest, call.entryId);
-    if (target.type !== (call.action === 'workflow' || call.action === 'workflow-control' ? 'workflow' : 'bot')) throw new Error('The entry does not support this operation.');
+    const fromExecutor = source.type === 'bot' || source.type === 'workflow';
+    if ((call.action === 'kanban' || call.action === 'runs' || call.action === 'bot') && (!fromExecutor || call.readOnly || options.remoteViewer || !call.sourceRunId || !call.sourceConversationId)) {
+      throw Object.assign(new Error('A local Bot or Workflow execution is required.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
+    }
+    if (call.action === 'kanban-bot-list' && source.type !== 'kanban') throw new Error('A Kanban source is required.');
+    if (call.action === 'bot') validateBotOperation(call.input);
+    if (call.action === 'runs') {
+      validateRunOperation(call.entryId,call.input);
+      call = {...call,action:call.input.action === 'describe' ? 'workflow-description' : 'workflow-control'};
+    }
+    const expected = call.action === 'kanban' ? 'kanban' : call.action.startsWith('workflow') ? 'workflow' : 'bot';
+    if (target.type !== expected) throw new Error('The entry does not support this operation.');
+    if (call.action === 'bot' || call.action === 'workflow-control' || call.action === 'kanban') {
+      const chain = [...(call.entryChain ?? []),source.entryId];
+      if (call.viaBoard) chain.push(call.viaBoard);
+      if (chain.includes(target.entryId) || chain.length > 16) throw Object.assign(new Error('Circular entry call or maximum call depth exceeded.'),{code:'ENTRY_CALL_CYCLE'});
+      // A board forwards with the original caller. Count both hops on the mapped execution only once.
+      if (call.action !== 'kanban') call = {...call,entryChain:chain};
+    }
     const runtime = entries.get(call.entryId);
     if (!runtime) throw new Error('The target entry is unavailable.');
     return trackCall(() => runtime.invokeEntry(call));
@@ -65,8 +124,25 @@ export async function startAggregateWebServer(options: WebOptions) {
     const pending = (async () => {
       try {
         const runtime = await startEntryWebServer({ ...options, runtimePersistence: options.runtimePersistenceForEntry?.(entryId) ?? options.runtimePersistence, host, projectDir: directory, entryId,
-          mount: { openConversationView: (source, target, emit) => {
-            if (closing || replacing || source.projectId !== manifest.projectId) throw new Error('The aggregate host changed.');
+          mount: { boards, preview: async (target, input, actor) => {
+            if (closing || replacing || options.remoteViewer || target.source !== 'local') throw projectError('PROJECT_CAPABILITY_DENIED');
+            const entry = entries.get(target.entryId!);
+            if (!entry || entry.project.id !== manifest.projectId || entry.project.projectType !== input.kind) throw projectError('PROJECT_HOST_UNAVAILABLE');
+            return entry.invokeEntry({action:'preview',entryId:target.entryId!,input,sourceEntryId:entryId,projectId:manifest.projectId,actor});
+          }, observeEntries: notify => { entryObservers.add(notify); return () => entryObservers.delete(notify); }, entryChanged: () => {
+            if (closing || replacing) return;
+            for (const notify of entryObservers) notify(entryId);
+            if (entries.get(entryId)?.project.projectType === 'workflow') for (const entry of entries.values()) entry.kanbanController?.workflowChanged(entryId);
+          }, openRunView: async (source, target) => {
+            if (closing || replacing || source.projectId !== manifest.projectId || source.entryId !== entryId ||
+              selectProjectEntry(manifest, entryId).type !== 'kanban' || selectProjectEntry(manifest, target.entryId).type !== 'workflow') {
+              throw new Error('Invalid Workflow view target.');
+            }
+            const runtime = entries.get(target.entryId);
+            if (!runtime) throw Object.assign(new Error('Workflow unavailable.'), { code: 'ENTRY_RUNTIME_UNAVAILABLE' });
+            return runtime.openRunView(source, target);
+          }, openConversationView: (source, target, emit) => {
+            if (closing || replacing || source.projectId !== manifest.projectId || source.entryId !== entryId) throw new Error('The aggregate host changed.');
             if (selectProjectEntry(manifest, source.entryId).type !== 'kanban') throw new Error('The source is not a Kanban.');
             if (selectProjectEntry(manifest, target.entryId).type !== 'bot') throw new Error('The target is not a Bot.');
             const runtime = entries.get(target.entryId);
@@ -172,8 +248,10 @@ document.querySelector('button').onclick=async event=>{event.target.disabled=tru
       app.handleUpgrade(request, socket, head, origin);
     } catch { socket.destroy(); }
   });
-  await new Promise<void>((resolve,reject) => { server.once('error',reject); server.listen(options.port ?? 0,'127.0.0.1',() => { server.off('error',reject); resolve(); }); });
-  origin = `http://127.0.0.1:${(server.address() as {port:number}).port}`;
+  if (!options.cliBackground) {
+    await new Promise<void>((resolve,reject) => { server.once('error',reject); server.listen(options.port ?? 0,'127.0.0.1',() => { server.off('error',reject); resolve(); }); });
+    origin = `http://127.0.0.1:${(server.address() as {port:number}).port}`;
+  } else origin = 'http://127.0.0.1';
   await Promise.all(manifest.entries.map(entry => launch(entry.entryId)));
   if (folderBot && !entries.has(selectedId)) {
     await new Promise<void>(resolve => server.close(() => resolve()));
@@ -189,6 +267,39 @@ document.querySelector('button').onclick=async event=>{event.target.disabled=tru
   return {
     origin, url:`${origin}/entries/${selectedId}/#session=${credentials.capability}`,
     invokeEntry,
+    get backgroundBusy() {
+      return !!(activeCalls || starting.size || resetting || [...entries.values()].some(entry=>{
+        const controller=entry.projectController;
+        return (controller ? controller.occupiedIds.some(id=>controller.isExecuting(id)) : entry.running) || entry.pendingMessages.length;
+      }));
+    },
+    // Only commands issued by the terminal itself may start the selected entry without a source entry.
+    async terminalTask(kind:'workflow'|'bot',entryId:string,input:Record<string,unknown>,scope:string,signal:AbortSignal) {
+      signal.throwIfAborted();
+      const target=selectProjectEntry(manifest,entryId), runtime=entries.get(entryId);
+      if (!options.cliBackground || closing || replacing || target.type!==kind || target.webApp) throw projectError('PROJECT_HOST_UNAVAILABLE');
+      if (!runtime) throw new Error(failures.get(entryId) ?? 'The target entry is unavailable.');
+      validateOperation({alias:'terminal',kind,entryId,input});
+      return trackCall(()=>runtime.invokeEntry({entryId,projectId:manifest.projectId,action:kind==='bot'?'bot':'workflow-control',input,
+        sourceEntryId:'terminal',sourceConversationId:scope,sourceRunId:String(input.requestId ?? input.runId ?? scope),
+        entryChain:[`${scope}:terminal`],actor:{isSystemAdmin:false},abortSignal:signal}));
+    },
+    // Private host endpoint. No HTTP route accepts a grant or a source identity.
+    async dispatchProject(request:ProjectDispatch,signal:AbortSignal) {
+      signal.throwIfAborted();
+      const {entryId,kind,input,sourceProjectId,bindingId,entryChain,sourceEntryId,sourceConversationId,sourceRunId} = request;
+      if (closing || replacing || options.remoteViewer || options.host?.assistant || folderBot || manifest.projectId !== request.projectId
+        || !PROJECT_UUID_PATTERN.test(bindingId) || !PROJECT_UUID_PATTERN.test(sourceProjectId) || !Array.isArray(entryChain)
+        || !entryChain.length || entryChain.length > 16) throw projectError('PROJECT_CAPABILITY_DENIED');
+      const access = authorizeProjectOperation(request,request.grant,manifest.exports);
+      validateOperation(request);
+      const target = selectProjectEntry(manifest,entryId), runtime = entries.get(entryId);
+      if (!runtime || target.type !== kind || target.webApp || runtime.project.id !== request.projectId) throw projectError('PROJECT_HOST_UNAVAILABLE');
+      return trackCall(()=>runtime.invokeEntry({projectId:manifest.projectId,sourceEntryId,sourceConversationId,sourceRunId,entryId,
+        action:(kind==='bot' ? input.type : input.action)==='mount' ? 'preview' : kind === 'workflow' ? 'workflow-control' : kind, input,entryChain,
+        dependency:{sourceProjectId,bindingId,targetCopy:request.targetCopy,allow:access.allow},
+        actor:{isSystemAdmin:false},abortSignal:signal}));
+    },
     hostTurn: async (entryId: string, input: Record<string, unknown>) => {
       const target = entries.get(entryId);
       if (closing || replacing || !target || selectProjectEntry(manifest,entryId).type !== 'bot') throw new Error('Conversation entry unavailable.');
@@ -220,7 +331,7 @@ document.querySelector('button').onclick=async event=>{event.target.disabled=tru
       finally {
         // Entry subscribers must detach before cancelling login emits an account change.
         sharedWebLogin(credentials).cancel();
-        await new Promise<void>(resolve => server.close(() => resolve()));
+        if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
       }
     },
   };

@@ -22,6 +22,28 @@ import {
 } from "../index";
 
 describe("kanban project contract", () => {
+  it('scopes dependency clients to the declared alias without posting to a local entry',async()=>{
+    const parent = {postMessage:vi.fn()};
+    const page = {parent,addEventListener:vi.fn()} as unknown as Window & {steamHarnessKanban:KanbanBrowserApi};
+    const script = createKanbanBridgeScript({id:'',name:'',params:{}},'nonce',undefined,{
+      tools:{entries:{assistant:{type:'bot',allow:['ask']},render:{type:'workflow',allow:['start','read']},
+        dashboard:{type:'kanban',allow:['mount']}}},
+    }).replace(/^<script[^>]*>/,'').replace(/<\/script>$/,'');
+    new Function('window','document',script)(page,{readyState:'loading'});
+    const {entries} = page.steamHarnessKanban;
+    const project = entries.project('tools');
+    expect(project.list().map(item=>item.entryId)).toEqual(['assistant','render','dashboard']);
+    expect(()=>entries.project('constructor')).toThrow(expect.objectContaining({code:'PROJECT_IMPORT_UNKNOWN'}));
+    expect(()=>project.bot('render')).toThrow(expect.objectContaining({code:'PROJECT_ENTRY_TYPE_MISMATCH'}));
+    expect(()=>project.kanban('other')).toThrow(expect.objectContaining({code:'PROJECT_ENTRY_NOT_IMPORTED'}));
+    const unbound = {code:'PROJECT_DEPENDENCY_UNBOUND'};
+    await expect(project.bot('assistant').ask('check')).rejects.toMatchObject(unbound);
+    await expect(project.workflow('render').start('generate')).rejects.toMatchObject(unbound);
+    await expect(project.kanban('dashboard').mount({} as HTMLElement)).rejects.toMatchObject(unbound);
+    await expect(project.workflow('render').mount({} as HTMLElement)).rejects.toMatchObject({code:'PROJECT_CAPABILITY_DENIED'});
+    expect(parent.postMessage).not.toHaveBeenCalled();
+  });
+
   it("settles the host ready/configuration handshake without repeated events or method catalogs", () => {
     const configuration = { id: "map", name: "Map", params: { layers: ["ground"], view: { zoom: 1 } } };
     const listeners: Array<(event: MessageEvent) => void> = [];
@@ -265,18 +287,18 @@ describe("kanban project contract", () => {
       dispatch(parent, 'nonce', { type: 'steamharness:kanban-bridge-response', requestId: posted.at(-1)!.requestId, ok: false, error: { code, message: '/private/secret', detail: '/private/secret', diagnosticId: '/private/secret' } });
       await expect(failure).rejects.toMatchObject({ code: code === '__proto__' ? 'KANBAN_BRIDGE_ERROR' : code, message: expect.not.stringContaining('/private/secret') });
     }
-    const rejection = pageWindow.steamHarnessKanban.entries.get('main').runEntrypoint('summarize');
+    const rejection = pageWindow.steamHarnessKanban.entries.workflow('main').call('summarize');
     const diagnosticId = '12345678-1234-1234-1234-123456789abc';
     dispatch(parent, 'nonce', { type: 'steamharness:kanban-bridge-response', requestId: posted.at(-1)!.requestId, ok: false,
       error: { code: 'KANBAN_SUBMISSION_REJECTED', detail: '请先恢复会话。', diagnosticId, category: 'other' } });
-    await expect(rejection).rejects.toMatchObject({ code: 'KANBAN_SUBMISSION_REJECTED', operation: 'entries.runEntrypoint', diagnosticId,
-      message: expect.stringContaining(`请先恢复会话。 [operation: entries.runEntrypoint; code: KANBAN_SUBMISSION_REJECTED; diagnostic: ${diagnosticId}]`) });
-    const malformed = pageWindow.steamHarnessKanban.entries.get('main').runEntrypoint('summarize');
+    await expect(rejection).rejects.toMatchObject({ code: 'KANBAN_SUBMISSION_REJECTED', operation: 'entries.workflow', diagnosticId,
+      message: expect.stringContaining(`请先恢复会话。 [operation: entries.workflow; code: KANBAN_SUBMISSION_REJECTED; diagnostic: ${diagnosticId}]`) });
+    const malformed = pageWindow.steamHarnessKanban.entries.workflow('main').call('summarize');
     dispatch(parent, 'nonce', { type: 'steamharness:kanban-bridge-response', requestId: posted.at(-1)!.requestId, ok: false,
       error: { code: 'KANBAN_SUBMISSION_REJECTED', detail: 'private-token\n/private/path', diagnosticId: '/private/path', category: 'private' } });
     await expect(malformed).rejects.toMatchObject({ code: 'KANBAN_SUBMISSION_REJECTED', message: expect.not.stringContaining('private') });
     const circular: Record<string, unknown> = {}; circular.self = circular;
-    await expect(pageWindow.steamHarnessKanban.entries.get('main').runEntrypoint('summarize', circular as unknown as readonly string[])).rejects.toMatchObject({ code: 'KANBAN_BRIDGE_INVALID_REQUEST' });
+    await expect(pageWindow.steamHarnessKanban.entries.workflow('main').call('summarize', circular as any)).rejects.toMatchObject({ code: 'KANBAN_BRIDGE_INVALID_REQUEST' });
     parent.postMessage.mockImplementationOnce(() => { throw new DOMException('private clone failure', 'DataCloneError'); });
     await expect(data.getLocalAnalysis()).rejects.toMatchObject({ code: 'KANBAN_BRIDGE_INVALID_REQUEST' });
   });
@@ -388,17 +410,17 @@ it('keeps slow Workflow receipts pending within a bounded deadline', async () =>
   try {
     new Function('window', 'document', createKanbanBridgeScript({ id: 'one', name: 'One', params: {} }, 'nonce').replace(/^<script[^>]*>/, '').replace(/<\/script>$/, ''))(pageWindow, { readyState: 'complete' });
     let finished = false;
-    const pending = pageWindow.steamHarnessKanban.entries.get('api').runEntrypoint('message-send', []).finally(() => { finished = true; });
+    const pending = pageWindow.steamHarnessKanban.entries.workflow('api').call('message-send', {}).finally(() => { finished = true; });
     const request = outgoing.at(-1);
     await vi.advanceTimersByTimeAsync(16_000);
     expect(finished).toBe(false);
     send({ type: 'steamharness:kanban-bridge-response', nonce: 'nonce', requestId: request.requestId, ok: true, value: { receipt: 'persisted' } });
     await expect(pending).resolves.toEqual({ receipt: 'persisted' });
-    const late = pageWindow.steamHarnessKanban.entries.get('api').runEntrypoint('state', []);
+    const late = pageWindow.steamHarnessKanban.entries.workflow('api').call('state', {});
     const rejected = expect(late).rejects.toMatchObject({ code: 'KANBAN_BRIDGE_TIMEOUT' });
     await vi.advanceTimersByTimeAsync(KANBAN_ENTRY_BRIDGE_REQUEST_TIMEOUT_MS + 1);
     await rejected;
-    expect(outgoing.filter(message => message.operation === 'entries.runEntrypoint')).toHaveLength(2);
+    expect(outgoing.filter(message => message.operation === 'entries.workflow')).toHaveLength(2);
   } finally { vi.useRealTimers(); }
 });
 
@@ -408,12 +430,13 @@ it('binds aggregate operations and streaming subscriptions to the current iframe
   const pageWindow={parent,setTimeout:()=>1,clearTimeout(){},dispatchEvent(){},addEventListener(type:string,listener:any){if(type==='message')listeners.push(listener);}} as unknown as Window & {steamHarnessKanban:KanbanBrowserApi};
   const send=(data:any,source=parent)=>listeners.forEach(listener=>listener({source,data} as unknown as MessageEvent));
   new Function('window','document',createKanbanBridgeScript({id:'one',name:'One',params:{}},'nonce').replace(/^<script[^>]*>/,'').replace(/<\/script>$/,''))(pageWindow,{readyState:'complete'});
-  const pending=pageWindow.steamHarnessKanban.entries.get('api').runEntrypoint('state',['--payload','{}']);
+  const pending=pageWindow.steamHarnessKanban.entries.workflow('api').call('state',{payload:{}});
   const request=outgoing.at(-1);
-  expect(request).toMatchObject({operation:'entries.runEntrypoint',input:{entryId:'api',entrypointId:'state',args:['--payload','{}']}});
+  expect(request).toMatchObject({operation:'entries.workflow',input:{entryId:'api',entrypointId:'state',action:'call',params:{payload:{}}}});
   send({type:'steamharness:kanban-bridge-response',nonce:'nonce',requestId:request.requestId,ok:true,value:{receipt:true}});
   await expect(pending).resolves.toEqual({receipt:true});
-  const opening=pageWindow.steamHarnessKanban.bots.get('bot').open({conversationId:'private'});
+  expect('bots' in pageWindow.steamHarnessKanban).toBe(false);
+  const opening=pageWindow.steamHarnessKanban.entries.bot('bot').open({conversationId:'private'});
   const sub=outgoing.at(-1),snapshot={entryId:'bot',conversationId:'private',revision:1,queue:[],params:{}};
   send({type:'steamharness:kanban-bridge-response',nonce:'nonce',requestId:sub.requestId,ok:true,value:{messages:[{type:'bot-state',value:snapshot}]}});
   const client=await opening,receive=vi.fn(),stop=client.subscribe(receive);
@@ -439,10 +462,15 @@ it('binds aggregate operations and streaming subscriptions to the current iframe
   await vi.waitFor(() => expect(client.snapshot().draft).toBe('fresh'));
   push('nonce', 100);
   expect(client.snapshot().draft).toBe('fresh');
-  expect(outgoing.filter(call => call.input?.message?.type === 'send')).toHaveLength(1);
+  expect(outgoing.filter(call => call.input?.message?.type === 'entry-send')).toHaveLength(1);
+  const expired = vi.fn();
+  client.subscribe(()=>{},expired);
+  send({type:'steamharness:kanban-conversation-view',nonce:'nonce',viewId:reopened.input.viewId,messages:[{type:'bot-closed'}]});
+  expect(expired).toHaveBeenCalledWith(expect.any(Error));
+  expect(()=>client.snapshot()).toThrow('closed');
   send({type:'steamharness:kanban-configuration',nonce:'nonce',configuration:{id:'two',name:'Two',params:{}}});
   push('nonce',3);
   expect(receive).toHaveBeenCalledTimes(3);stop();
   await expect(client.send('late')).rejects.toThrow();
-  expect(()=>parseKanbanBridgeCall({requestId:'bad',operation:'entries.runEntrypoint',input:{entryId:'api',entrypointId:'state',args:[],requestId:'r',actor:{userId:'spoof'}}})).toThrow();
+  expect(()=>parseKanbanBridgeCall({requestId:'bad',operation:'entries.workflow',input:{entryId:'api',entrypointId:'state',action:'call',params:{},requestId:'r',actor:{userId:'spoof'}}})).toThrow();
 });

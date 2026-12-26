@@ -1,7 +1,7 @@
 import type { WindowAppearance } from './project-window-appearance';
 import { markdownMenuActions } from './webview-context-menu-types.ts';
 export interface ProjectWindowChrome { active: boolean; projectUri?: string; height: number; left: number; right: number; revision: number; railHeight?: number; footerHeight?: number; toolsOnly?: boolean }
-interface ConversationSelection { id: string; revision: string; linked?: boolean }
+interface ConversationSelection { id: string; revision: string; linked?: boolean; entry?: boolean }
 interface ProjectFrameDetails { version: 1; revision: string; localUsage: boolean; webCredentials?: boolean }
 const projectConversationPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 export const projectConversationId = (value: unknown): value is string => typeof value === 'string' && projectConversationPattern.test(value);
@@ -138,11 +138,12 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
       ${features?.botChats ? "address.searchParams.set('studioBotChats','1');" : ''}
       ${features?.workflowWorkbench ? "address.searchParams.set('studioProjectWorkbench','1');" : ''}
       ${tracksConversation ? `
-      const previous=select?{id:selection.id,linked:selection.linked!==false}:state.conversationView?.conversation;
+      const previous=select?{id:selection.id,linked:selection.linked!==false,entry:selection.entry}:state.conversationView?.conversation;
       state.conversationView={id:viewId,conversation:validId(previous?.id)?previous:${conversationView === 'new' ? '{id:viewId,create:true}' : 'undefined'}};
       const target=state.conversationView.conversation;
       if(target){
         address.searchParams.set('conversationId',target.id);
+        if(target.entry===true)address.searchParams.set('entryConversation',target.id);
         if(target.linked===true)address.searchParams.set('studioConversation',target.id);
         else if(target.create===true)address.searchParams.set('createConversation','1');
       }
@@ -253,7 +254,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
           }
           else if(message?.type==='select-workspace-folder'&&message.version===1&&typeof message.requestId==='string')vscode.postMessage({type:'workflow-workspace-folder',version:1,requestId:message.requestId});
           else if(message?.type==='select-workspace-new-project'&&message.version===1)vscode.postMessage({type:'workflow-new-project',version:1});
-          else if(['workflow-open-entry','workflow-trace','workflow-clipboard','workflow-resource','workflow-reconnect','workflow-path-open','workflow-path-check','workflow-browser-open','workflow-user-settings','workflow-file-icons','workflow-workspace-folder',...(${nativeDownload}?['workflow-download']:[]),...(${platform}?['workflow-server-project','workflow-account']:[]),...(${projectSetup}?['workflow-project-upload']:[])].includes(message?.type)&&message.version===1)vscode.postMessage(message.type==='workflow-project-upload'?{type:message.type,version:1}:message);
+          else if(['workflow-open-entry','workflow-entry-ready','workflow-trace','workflow-clipboard','workflow-resource','workflow-reconnect','workflow-path-open','workflow-path-check','workflow-browser-open','workflow-user-settings','workflow-file-icons','workflow-workspace-folder',...(${nativeDownload}?['workflow-download']:[]),...(${platform}?['workflow-server-project','workflow-account']:[]),...(${projectSetup}?['workflow-project-upload']:[])].includes(message?.type)&&message.version===1)vscode.postMessage(message.type==='workflow-project-upload'?{type:message.type,version:1}:message);
           return;
         }
         if(event.data?.type==='studio-context-action'){

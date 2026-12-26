@@ -1,9 +1,33 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { KANBAN_PREVIEW_READY_MESSAGE } from '@steamharness/kanban-project';
+import { createBoardPorts } from '../web/ui/board-ports';
 import type { ProjectServerIssue, ProjectServerState } from '../web/project-server-state';
 
 const cleanup: (() => void)[] = [];
+it('reconciles only a failed close on reconnect and never sends project messages as native input', async () => {
+  const sent: string[] = [];
+  let offline = false;
+  const ports = createBoardPorts(async ({message}) => {
+    sent.push(message.type);
+    if (offline) throw Object.assign(new Error('offline'), {code:'KANBAN_BRIDGE_UNAVAILABLE'});
+    return {value:{nonce:'nonce',ok:true}};
+  },async () => false,vi.fn());
+  const port = {postMessage:vi.fn(),close:vi.fn()} as unknown as MessagePort;
+  await ports.connect(window,port,{viewId:'view',proof:'proof'});
+  const deliver = (data:object) => port.onmessage!(new MessageEvent('message',{data:{nonce:'nonce',...data}}));
+  deliver({type:'kanban-native',message:{type:'resume'}});
+  deliver({type:'steamharness:kanban-bridge-request',requestId:'write',operation:'entries.kanban',
+    input:{entryId:'tasks',action:'call',method:'create',params:{},requestId:'write'}});
+  offline = true;
+  deliver({type:'steamharness:board-close'});
+  await new Promise(resolve => setTimeout(resolve,0));
+  offline = false; ports.reconnect();
+  await new Promise(resolve => setTimeout(resolve,0));
+  ports.reconnect();
+  expect(sent).toEqual(['connect','kanban-bridge','steamharness:board-close','steamharness:board-close']);
+  expect(port.close).toHaveBeenCalledOnce();
+});
 afterEach(() => {
   window.dispatchEvent(new Event('pagehide'));
   for (const dispose of cleanup.splice(0)) dispose();
@@ -52,11 +76,11 @@ async function fixture(language: 'en' | 'zh-CN') {
   await import('../web/ui/kanban-main');
   await vi.waitFor(() => expect(sources).toHaveLength(1));
   const receive = (state: object) => sources.at(-1)!.onmessage!({ data: JSON.stringify(state) });
-  const sendState = (revision: number, nonce = 'first', serverDataIssue?: ProjectServerIssue, serverData?: ProjectServerState, serverInstanceId = 'kanban-process') => receive({
+  const sendState = (revision: number, nonce = 'first', serverDataIssue?: ProjectServerIssue, serverData?: ProjectServerState, serverInstanceId = 'kanban-process', authenticationRevision = 1, kanbanViewRevision?:number) => receive({
     type: 'state', project: { id: 'map', entryId: 'board', aggregateName: 'Map aggregate', name: 'Map 2D', projectType: 'kanban', folderPath: '/map', uri: 'file:///map', fields: [], entrypoints: [], entries: [{ entryId: 'board', type: 'kanban', name: 'Map 2D' }] },
     account: { status: 'authenticated', serverUrl: 'https://server.test', revision,
       user: { userId: 'user', email: 'user@example.com', displayName: 'User' } },
-    authenticationRevision: 1, stateRevision: revision, serverInstanceId,
+    authenticationRevision, kanbanViewRevision, stateRevision: revision, serverInstanceId,
     serverData,
     kanban: { revision, configuration: { id: 'profile', name: 'Default', params: {} },
       preview: { url: `/kanban/${nonce}/index.html`, nonce },
@@ -93,6 +117,18 @@ it.each(['en', 'zh-CN'] as const)('connects the real Kanban host without a sideb
   expect(status.hidden).toBe(true);
   await vi.advanceTimersByTimeAsync(10_001);
   expect(status.hidden).toBe(true); expect(status.dataset.error).toBe('false');
+});
+
+it('keeps the live board when only model access rotates, and remounts on project identity change', async () => {
+  const {sources,sendState}=await fixture('en');
+  sources[0].onopen!();
+  sendState(1,'first',undefined,undefined,'process',1,1);
+  const frame=document.querySelector<HTMLIFrameElement>('#kanban-preview')!;
+  const setSource=vi.spyOn(frame,'src','set');
+  sendState(2,'first',undefined,undefined,'process',2,1);
+  expect(setSource).not.toHaveBeenCalled();
+  sendState(3,'first',undefined,undefined,'process',3,2);
+  expect(setSource).toHaveBeenCalledTimes(1);
 });
 
 it('keeps local-only Kanban previews usable without unrelated Server guidance', async () => {
@@ -154,7 +190,7 @@ it('routes native edit commands and host clipboard requests for a hosted Web app
   await vi.waitFor(() => expect(replies).toHaveBeenCalledWith({ type: 'steamharness:web-app-clipboard-result', version: 1, nonce: 'first', requestId: 'copy-native', ok: true }, '*'));
 });
 
-it.each(['entries.runEntrypoint', 'conversations.viewMessage'])('keeps the Workflow receipt window through the Kanban page adapter (%s)', async operation => {
+it.each(['entries.workflow', 'conversations.viewMessage'])('keeps the Workflow receipt window through the Kanban page adapter (%s)', async operation => {
   const { sources, sendState, fetcher } = await fixture('en');
   sources[0]!.onopen!(); sendState(1);
   const frame = document.querySelector<HTMLIFrameElement>('#kanban-preview')!;
@@ -166,7 +202,7 @@ it.each(['entries.runEntrypoint', 'conversations.viewMessage'])('keeps the Workf
   }));
   window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow!, data: {
     type: 'steamharness:kanban-bridge-request', nonce: 'first', requestId: 'slow-receipt', operation,
-    input: operation === 'entries.runEntrypoint' ? { entryId: 'api', entrypointId: 'send', args: [], requestId: 'submit' } : { viewId: 'view', message: { type: 'send' } },
+    input: operation === 'entries.workflow' ? { entryId: 'api', action:'call', entrypointId: 'send', params: {}, requestId: 'submit' } : { viewId: 'view', message: { type: 'send' } },
   } }));
   await vi.advanceTimersByTimeAsync(30_000);
   expect(finish).toBeTypeOf('function');

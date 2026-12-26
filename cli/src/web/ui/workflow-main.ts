@@ -13,6 +13,7 @@ import { renderRequestError } from './request-error';
 import { Fields } from './workflow-fields';
 import { WorkflowOutputPager, type WorkflowOutputPage } from './workflow-output-pager';
 import { ConversationOutput } from './conversation-output';
+import { runResourceItems } from '../resource-cards';
 import { InputPrompt } from './input-prompt';
 import { ConversationTools } from './conversation-tools';
 import { updateProjectAvatar } from './avatar';
@@ -46,6 +47,7 @@ interface State { parameterRevision?: number;
   authenticationRevision: number;
 }
 const app = document.querySelector<HTMLElement>('#app')!;
+const embedded = document.documentElement.dataset.workflowLayout;
 const host = acquireProjectHost();
 const viewQuery = new URLSearchParams(window.location?.search);
 const workbench = window.parent !== window && !!viewQuery.get('projectView') && viewQuery.get('studioProjectWorkbench') === '1';
@@ -71,7 +73,7 @@ const configurationPanel = mountProjectConfigurations(host, {
   open: () => { if (state) { fields.close(); dialogs.projectInfo(state.project, 'configurations'); } },
   isOpen: () => dialogs.activeSection === 'configurations',
 });
-mountAggregateToolbar();
+const entryWindows = mountAggregateToolbar();
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const traceButton = iconButton('history', t("Trace"), () => post({ type: 'trace', runId: state?.run?.id }));
 traceButton.id = 'open-trace'; document.querySelector('.run-heading-actions')!.prepend(traceButton);
@@ -105,6 +107,7 @@ const histories = new HistoryList<State['runs'][number]>({
       case 'delete': void deleteRun(id); break;
     }
   },
+  embedded: !!embedded,
 });
 const runMenu = histories.menu;
 let connected = false, resolving = false, submitting = false, draftsLoaded = false, requestId = 0, revision = -1;
@@ -133,11 +136,20 @@ const narrow = matchMedia('(max-width: 680px)'), dialogs = new ConversationTools
     load: requestId => post({ type: 'usage', requestId }) },
 });
 const output = new ConversationOutput(element('run-output'), {
+  entryLinks: !document.body.dataset.remoteViewer,
+  project: () => state?.project,
   copy: text => host.postMessage({ type: 'copy', text }), plan: text => dialogs.plan(text), downloadPlan: host.downloadPlan, file: id => host.postMessage({ type: 'open-file', id }),
   path: target => post({ type: 'open-path', ...target }),
   checkPaths: host.checkOutputPaths,
   browser: url => post({ type: 'open-url', url }),
-  image: (src, title) => dialogs.image(src, title), resource: (card, action, requestId) => post({ type: 'resource', cardId: card.id, runId: state?.run?.id, action, requestId }),
+  image: (src, title) => dialogs.image(src, title), resource: (card, action, requestId, bridge) => {
+    if (card.entryLink) {
+      post({type:action==='inline' || action==='check' ? 'preview-entry-card' : 'open-entry-card',
+        runId:state?.run?.id,cardId:card.id,requestId:requestId ?? crypto.randomUUID(),check:action==='check',workbench:action==='project',...(bridge && {bridge})});
+      return;
+    }
+    post({ type: 'resource', cardId: card.id, runId: state?.run?.id, action, requestId });
+  },
 });
 let outputPage: WorkflowOutputPage | undefined;
 const outputFollow = new OutputFollow(element('workspace-scroll'), element('run-detail'), element<HTMLButtonElement>('follow-output'));
@@ -193,7 +205,7 @@ function scheduleResolve(trigger: Record<string, unknown>): void {
   editTimer = setTimeout(() => { editTimer = undefined; resolve(trigger); }, 200);
 }
 function resolve(trigger: Record<string, unknown> = { kind: 'init' }): void {
-  if (!state || !connected || !historyReady) { return; }
+  if (!state || !connected || !historyReady || embedded === 'run') { return; }
   // Resolving parameters writes a draft. Viewing history must not take another window's run lease.
   if (workbench && trigger.kind === 'init' && state.run) return;
   resolving = true; controls();
@@ -398,7 +410,14 @@ function renderRun(): void {
   const run = state?.run;
   element('run-detail').hidden = !run;
   syncDurationTimer(run);
-  if (!run) { outputFollow.setScope('', false); outputPager.update('', 0, 0); outputPage = undefined; if (renderedRun) { fields.close(); } renderedRun = ''; renderedLogsText = ''; renderedLiveLogsText = ''; renderedLiveLogsUrls = ''; controls(); return; }
+  if (!run) {
+    outputFollow.setScope('', false); outputPager.update('', 0, 0); outputPage = undefined;
+    if (renderedRun) {
+      fields.close();
+      output.update({id:'',role:'assistant',content:'',items:[]},state!.project.id,state!.project.entryId,'',[]);
+    }
+    renderedRun = ''; renderedLogsText = ''; renderedLiveLogsText = ''; renderedLiveLogsUrls = ''; controls(); return;
+  }
   if (renderedRun !== run.id) { outputPage = undefined; renderedRun = run.id; tab = 'result'; graphSignature = ''; prompt = undefined; promptKey = ''; renderedLogsText = ''; renderedLiveLogsText = ''; renderedLiveLogsIcon = ''; renderedLiveLogsUrls = ''; element('run-prompt').replaceChildren(); }
   element('run-title').textContent = run.title;
   renderRunMeta(run);
@@ -408,8 +427,8 @@ function renderRun(): void {
   syncOutputFollow();
   const page = outputPage?.runId === run.id ? outputPage : undefined;
   const files = page?.files ?? run.files;
-  const items = page?.items ?? [];
-  const hasStructuredOutput = (run.outputSummary?.total ?? items.length) > 0 || run.report?.result?.data !== undefined;
+  const items = runResourceItems(page?.items ?? [], run.entryCards);
+  const hasStructuredOutput = !!items.length || (run.outputSummary?.total ?? items.length) > 0 || run.report?.result?.data !== undefined;
   const cleanedLogs = stripAnsi(run.logs || '');
   const showingLiveLogs = renderLiveLogs(run, cleanedLogs, hasStructuredOutput);
   element('run-output').hidden = (!page && (run.outputSummary?.total ?? 0) > 0) || (showingLiveLogs && !hasStructuredOutput);
@@ -475,6 +494,7 @@ function applyState(next: State): void {
   // State can arrive before the current request finishes, including a save failure.
   if (state?.project.uri !== next.project.uri || state?.run?.id !== next.run?.id) { clearError(false); }
   const authChanged = revision !== next.authenticationRevision; revision = next.authenticationRevision; state = next;
+  const parametersChanged = authChanged || previous?.parameterRevision !== next.parameterRevision;
   if (authChanged) { dialogs.close(); }
   if (!draftsLoaded) {
     for (const key of Object.keys(drafts)) { delete drafts[key]; }
@@ -494,10 +514,11 @@ function applyState(next: State): void {
     : 'idle';
   const rebuilt = renderEntrypoints();
   renderRun();
+  entryWindows?.rendered({projectId:next.project.id,entryId:next.project.entryId,runId:next.run?.id});
   const returnedToForm = workbench && !next.run && !!previous?.run;
   if (workbench && !next.run && (rebuilt || returnedToForm)) revealForm();
-  if (authChanged) { ++requestId; resolving = false; paramStates = {}; }
-  if (authChanged || (rebuilt && (!workbench || !next.running)) || returnedToForm || workbench && previous?.running && !next.running) { resolve(); controls(); }
+  if (parametersChanged) { ++requestId; resolving = false; paramStates = {}; }
+  if (parametersChanged || (rebuilt && (!workbench || !next.running)) || returnedToForm || workbench && previous?.running && !next.running) { resolve(); controls(); }
 }
 element('menu-toggle').onclick = () => menu(true); element('hide-menu').onclick = () => menu(false);
 document.querySelector('main')!.addEventListener('click', narrowMenuDismiss(narrow, () => menuOpen, () => menu(false)));
@@ -538,8 +559,9 @@ bindProjectReload(host, message => renderRequestError(element('error'), message)
     params: draft().values, rawArgs: draft().rawArgs, inputMode: draft().inputMode };
 });
 element('project-info').onclick = () => { if (state) { fields.close(); dialogs.projectInfo(state.project); } };
-let pendingScheduleRun: string | undefined;
 const validRunId = (value: unknown): value is string => typeof value === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value);
+const initialRun = viewQuery.get('projectRun');
+let pendingScheduleRun = validRunId(initialRun) ? initialRun : undefined;
 let lastSelection: string | undefined, pendingFlush: string | undefined;
 function reportWorkbench(): void {
   if (!workbench || !state || !connected || !historyReady) return;
@@ -618,7 +640,7 @@ addEventListener('message', event => {
   } else if (message?.type === 'usage') { dialogs.usageResult(message.requestId, message.usage); }
   else if (message?.type === 'error') {
     if (message.requestType === 'workflow-output-page') { outputPager.fail(message.requestId, message.message); return; }
-    if (message.requestType === 'resource' && message.requestId) { return; }
+    if ((message.requestType === 'resource' || message.requestType === 'preview-entry-card') && message.requestId) { return; }
     if (message.requestType === 'usage') { dialogs.usageResult(message.requestId, undefined, message.message); return; }
     // Parameter replies have their own sequence. A preview failure must not acknowledge a pending draft or submission.
     if (message.requestType === 'resolve') {

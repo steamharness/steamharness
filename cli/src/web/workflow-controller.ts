@@ -2,6 +2,7 @@ import type { WorkflowOutputJournal } from './workflow-history';
 import { userSettingsJsonReplacer } from './user-settings';
 import { t } from './localization';
 import { HistoryUpdates } from './history-pins';
+import { entryCardItem } from './resource-cards';
 import {
   applyOutputChunk, requirePlanDecision, resolvedProjectValues, validateProjectValues, projectFormValue, projectParameters, projectParamArgs,
   type ConversationSession, type Project, type Runtime, type ResolvedInput, type TimerRecord,
@@ -11,8 +12,10 @@ import {
 } from './workflow-workspace';
 
 interface Options {
+  historyCopy?: string;
   save(workspace: WorkspaceContract): Promise<void>;
   changed(): void;
+  entrySettled?(): void;
   log(message: string): void;
   legacy?: ConversationSession[];
   journal?: WorkflowOutputJournal;
@@ -38,7 +41,7 @@ export class Controller {
     for (const record of this.workspace.runs) {
       delete record.submittingInput;
       if (!observing && (record.status === 'running' || record.status === 'waiting_for_input')) {
-        record.status = record.schedule && record.pendingInput ? 'waiting_for_input' : 'interrupted';
+        record.status = (record.schedule || record.entryRequest) && record.pendingInput ? 'waiting_for_input' : 'interrupted';
         if (record.status === 'interrupted') record.error = t("Run interrupted");
         this.clearTimers(record);
       }
@@ -153,10 +156,17 @@ export class Controller {
   async updateDraft(entrypointId: string | undefined, draft: Partial<Omit<Draft, 'scopeId'>>): Promise<void> {
     Object.assign(this.draft(entrypointId), draft); this.changed(); await this.persist();
   }
+  entryPolicies(entrypointId?: string) {
+    const saved = this.workspace.drafts[entrypointId ?? '']?.policies;
+    return Object.fromEntries((projectParameters(this.project,entrypointId).tools ?? []).map(tool => [tool.name, {
+      enabled: saved?.[tool.name]?.enabled ?? tool.enabled, autoApprove: false,
+    }]));
+  }
   private assertAvailable(): void {
     if (this.disposed) { throw new Error('Workflow workspace has closed.'); }
   }
-  async start(input: StartInput): Promise<RunRecord> {
+  async start(input: StartInput, signal?: AbortSignal): Promise<RunRecord> {
+    signal?.throwIfAborted();
     const previous = input.schedule && this.runs.find(run => run.id === input.schedule!.fireId);
     if (previous) {
       if (previous.schedule?.scheduleId !== input.schedule?.scheduleId) throw new Error('Scheduled run identity changed.');
@@ -167,11 +177,14 @@ export class Controller {
     const args = input.inputMode === 'raw' ? parseProjectArgs(input.rawArgs ?? '[]')
       : (validateProjectValues(parameters.fields, input.params, input.states), projectParamArgs(parameters.fields, input.params, input.states));
     const files = await this.inputFiles([input.params, args]);
+    signal?.throwIfAborted();
     this.assertAvailable();
-    const draft = input.schedule ? undefined : this.draft(input.entrypointId);
+    const draft = input.schedule || input.entryRequest ? undefined : this.draft(input.entrypointId);
     const id = input.schedule?.fireId ?? globalThis.crypto.randomUUID(), now = Date.now();
-    const policies = draft?.policies ?? Object.fromEntries((parameters.tools ?? []).map(tool => [tool.name, { enabled: tool.enabled, autoApprove: false }]));
+    const policies = input.entryRequest ? this.entryPolicies(input.entrypointId) : draft?.policies
+      ?? Object.fromEntries((parameters.tools ?? []).map(tool => [tool.name, { enabled: tool.enabled, autoApprove: false }]));
     const record: RunRecord = {
+      ...(this.options.historyCopy && {historyCopy:this.options.historyCopy}),
       id, scopeId: id, entrypointId: input.entrypointId, entryRequest: input.entryRequest,
       title: input.title ?? this.project.entrypoints.find(entry => entry.id === input.entrypointId)?.title ?? this.project.name,
       createdAt: now, updatedAt: now, status: 'running', args: [...args], params: { ...input.params }, policies: structuredClone(policies),
@@ -276,7 +289,10 @@ export class Controller {
       const result = await this.runtime.run({
         project: this.project, conversationId: record.scopeId, args: record.args, entrypointId: record.entrypointId,
         runId: record.id, toolPermissionPolicies: record.policies,
-        entryCall: record.entryRequest ? { entryId: record.entryRequest.sourceEntryId } : undefined,
+        entryChain: record.entryRequest?.entryChain,
+        entryCall: record.entryRequest ? { entryId: record.entryRequest.sourceEntryId,
+          ...(record.entryRequest.projectId && {projectId:record.entryRequest.projectId}),
+          conversationId:record.entryRequest.conversationId,runId:record.entryRequest.runId } : undefined,
         resolvedInputs: [...record.resolvedInputs, ...(record.submittingInput ? [record.submittingInput] : [])],
         resumeAfterRequestId: record.submittingInput?.requestId,
       }, event => {
@@ -288,6 +304,19 @@ export class Controller {
             this.changed();
             this.scheduleSave(1_000);
           }
+          return;
+        }
+        if (event.type === 'entry_presented') {
+          if (event.runId !== record.id || event.requestId !== record.id) return;
+          const card = entryCardItem(this.project,event.card,record.id);
+          if (!card) return;
+          // The journal can replace streamed output on completion or resume.
+          // Store only the bounded set of links on the originating run.
+          const cards = record.entryCards ??= [];
+          const index = cards.findIndex(item => item.id === card.id);
+          if (index >= 0) cards[index] = card;
+          else if (cards.length < 100) cards.push(card);
+          record.updatedAt = Date.now(); this.changed(); this.scheduleSave();
           return;
         }
         record.events.push(event);
@@ -369,6 +398,7 @@ export class Controller {
       }
       clearTimeout(this.eventSave); this.eventSave = undefined; this.eventSaveUrgent = false;
       record.updatedAt = Date.now(); this.changed(); await this.persist();
+      if (!this.disposed && record.entryRequest) this.options.entrySettled?.();
     }
   }
   private clearTimers(record: RunRecord): void {
@@ -512,7 +542,7 @@ export class Controller {
       this.runtime.cancel(task.record.id);
     }
     for (const record of this.occupiedRuns) {
-      if (this.tasks.has(record.id)) continue;
+      if (this.tasks.has(record.id) || (record.entryRequest && record.pendingInput)) continue;
       record.status = 'interrupted'; record.error = 'Host closed.'; record.updatedAt = Date.now();
       this.clearTimers(record); this.settleNodes(record);
     }
