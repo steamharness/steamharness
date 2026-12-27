@@ -35,6 +35,111 @@ function fixture(t, language = 'en', actions = {}) {
 }
 
 for (const language of ['en', 'zh-cn']) {
+  test(`library type, copy and status filters compose with search and match every entry (${language})`, async t => {
+    let menu;
+    const f = fixture(t, language, { contextMenu: { showContextMenu(options) { menu = options.getActions(); } } });
+    const zh = language === 'zh-cn';
+    const mixed = f.project('mixed', { projectType: 'workflow', distribution: 'source', projectId: 'mixed',
+      entries: [{ type: 'workflow', primary: true }, { type: 'bot' }, { type: 'bot' }] });
+    const app = f.project('installed', { projectType: 'bot', distribution: 'download', projectId: 'installed' });
+    const remote = f.project('remote', { remote: true, entryTypes: ['kanban', 'workflow'] });
+    const cached = f.project('preview', { previewOnly: true, entryTypes: ['kanban', 'bot'] });
+    const folder = f.project('directory'), workspace = f.project('editor', { kind: 'workspace' });
+    const bot = f.project('assistant', { kind: 'workspace', managed: true, parentUri: folder.uri, projectType: 'bot' });
+    const builtin = f.project('built-in', { builtin: true, projectType: 'kanban' });
+    const projects = [mixed, app, remote, cached, folder, workspace, bot];
+    f.library.update(projects, [], true, 'owner', { label: 'IM', projectUris: [mixed.uri, bot.uri] }, [builtin]);
+    const el = f.library.element, control = id => el.querySelector(`.lp-library-title [data-id="${id}"]`);
+    const select = id => control(id).click();
+    const cards = () => [...el.querySelectorAll('.lp-library-card')].map(card => card.title);
+    const pressed = () => [...el.querySelectorAll('.lp-library-filters [aria-pressed=true]')].map(b => b.dataset.id);
+    const search = el.querySelector('.lp-query');
+    const find = value => { search.value = value; search.dispatchEvent(new f.window.Event('input')); };
+    const { types, copies, statuses } = inventory.launchpadLibrary.filters;
+    for (const [group, ids] of [['types', ['all', ...types]], ['copies', copies], ['statuses', statuses]]) {
+      assert.deepEqual([...el.querySelectorAll(`.lp-filter-${group}[role=group] button`)].map(b => b.dataset.id), ids);
+    }
+    assert.deepEqual([...el.querySelectorAll('.lp-filter-types button')].map(b => b.textContent),
+      zh ? ['全部类型', 'Bot', '工作流', '看板', '普通文件夹'] : ['All types', 'Bot', 'Workflow', 'Kanban', 'Plain folders']);
+    assert.ok(control('bot').querySelector('.codicon-steamharness-bot'));
+    select('bot');
+    assert.deepEqual(cards(), [mixed.path, app.path, cached.path, bot.path]);
+    assert.equal(f.row(folder), null);
+    assert.ok(f.row(bot));
+    select('workflow'); assert.deepEqual(cards(), [mixed.path, remote.path]);
+    select('kanban'); assert.deepEqual(cards(), [remote.path, cached.path, builtin.path]);
+    select('installed'); assert.deepEqual(cards(), [builtin.path]);
+    select('bot'); assert.deepEqual(cards(), [app.path]);
+    select('source'); assert.deepEqual(cards(), [mixed.path]);
+    select('running'); assert.deepEqual(cards(), []);
+    f.reader(async () => [mixed.uri, app.uri, bot.uri]); await f.library.refreshActivity();
+    select('product'); assert.deepEqual(cards(), [mixed.path]);
+    assert.deepEqual(pressed(), ['bot', 'source', 'running', 'product']);
+    select('all'); assert.deepEqual(pressed(), ['all', 'source', 'running', 'product']);
+    select('source'); assert.deepEqual(cards(), [mixed.path, bot.path]);
+    find('assistant'); assert.deepEqual(cards(), [bot.path]);
+    el.querySelector('.lp-quick-filter').click();
+    assert.deepEqual(Array.from(menu).filter(item => item.checked).map(item => item.id),
+      ['studio.library.filter.all', 'studio.library.filter.running', 'studio.library.filter.product']);
+    const stale = menu.find(item => item.id === 'studio.library.filter.kanban');
+    f.library.update(projects, [], true, 'next', undefined, [builtin]);
+    await stale.run();
+    assert.deepEqual(pressed(), ['all', 'running']);
+    select('folder'); assert.deepEqual(pressed(), ['folder']);
+    assert.equal(search.value, 'assistant');
+    assert.equal(el.querySelector('.lp-refinements').hidden, true);
+    find(''); assert.deepEqual(cards(), [folder.path]);
+    const reset = el.querySelector('.lp-filter-reset');
+    find('mixed'); reset.focus(); reset.click();
+    assert.equal(f.window.document.activeElement, control('all'));
+    assert.equal(reset.hidden, true);
+    assert.deepEqual(pressed(), ['all']);
+    assert.equal(search.value, '');
+    assert.equal(cards().length, projects.length + 1);
+  });
+
+  test(`update count and batch action follow the filtered copies while the sidebar stays global (${language})`, async t => {
+    const installs = [], counts = [];
+    assert.equal(inventory.launchpadLibrary.filters.updateMatchingOnly, true);
+    const f = fixture(t, language, {
+      readStoreUpdate: async () => '2.0.0',
+      storeUpdateCountChanged: count => counts.push(count),
+      installStoreUpdate: async project => { installs.push(project.uri); },
+    });
+    const project = (path, projectType) => f.project(path, { name: 'Example', projectType, version: '1.0.0', distribution: 'release', storeImported: true });
+    const bot = project('first', 'bot'), other = project('second', 'bot'), board = project('third', 'kanban');
+    const el = f.library.element, select = id => el.querySelector(`[data-id="${id}"]`).click();
+    const count = () => el.querySelector('.lp-filter-count').textContent;
+    const search = el.querySelector('.lp-query');
+    f.library.update([bot, other, board], [], true, 'owner');
+    select('bot'); select('installed');
+    f.library.setVisible(true);
+    await t.waitFor(() => assert.equal(counts.at(-1), 3));
+    assert.equal(count(), '2');
+    select('updates');
+    const batch = () => el.querySelector('.lp-shelf-head .lp-primary');
+    const stale = batch();
+    assert.equal(stale.textContent, language === 'zh-cn' ? '更新 2 个项目' : 'Update 2 projects');
+    search.value = 'first'; search.dispatchEvent(new f.window.Event('input'));
+    assert.equal(count(), '1');
+    assert.equal(batch().textContent, language === 'zh-cn' ? '更新 1 个项目' : 'Update 1 project');
+    stale.click(); batch().click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(installs, [bot.uri]);
+    el.querySelector('.lp-variants-toggle').click();
+    assert.equal(batch(), null, 'an unfiltered group must not offer a scoped batch action');
+    f.library.back();
+    assert.equal(el.querySelectorAll('.lp-library-card').length, 1);
+    f.library.leaveUpdates();
+    assert.equal(el.querySelector('[data-id=bot]').getAttribute('aria-pressed'), 'true');
+    assert.equal(search.value, 'first');
+    f.library.showUpdates();
+    assert.equal(search.value, '');
+    assert.equal(count(), '3');
+    assert.equal(el.querySelectorAll('.lp-library-card').length, 3);
+    assert.deepEqual(counts, [3]);
+  });
+
   test(`Store updates publish a count and filter only eligible installations (${language})`, async t => {
     assert.equal(inventory.launchpadLibrary.sidebarUpdateAction, true);
     assert.equal(inventory.launchpadLibrary.updateFilter, true);
@@ -255,7 +360,7 @@ for (const language of ['en', 'zh-cn']) {
     const botDetails = find('.lp-detail-title');
     f.reader(async () => []); await f.library.refreshActivity();
     assert.equal(find('.lp-index-row'), null); assert.equal(find('.lp-detail-title'), botDetails);
-    filter('all'); assert.equal(arrow().getAttribute('aria-expanded'), 'true');
+    filter('reset'); assert.equal(arrow().getAttribute('aria-expanded'), 'true');
     assert.equal(f.row(bot).querySelector('.lp-index-dot-running'), null);
   });
 

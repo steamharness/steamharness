@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "f79a1b6c664c530d4c009ffbe5710894c8735d5a",
+  "commit": "9047e4613a20dbd9ec3e9c8da9bf973e36dae61f",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -311,6 +311,7 @@
     "0311-studio-tray-preview.patch": "6883f8fa37e20e96345aaa7e1805bc37cae2d82e2e9a1d4de3e3781802051fab",
     "0312-studio-notification-cache.patch": "22661e9a3daa6fe0813442feb5ab70587cdb8e08a72b959f3f5b85a95f57d852",
     "0313-studio-notification-delivery.patch": "e42dd74eec27cbd02d36ddb51d14e681dbdd8c4ad60cec6f7985680af63b4620",
-    "0314-studio-store-developer.patch": "2ba695f40cb25aca781dac811b9e771fdfbce16090de0d3c631e0af2287fe8e8"
+    "0314-studio-store-developer.patch": "2ba695f40cb25aca781dac811b9e771fdfbce16090de0d3c631e0af2287fe8e8",
+    "0315-studio-library-filters.patch": "d5c772e6a6f9d833bc526be200b665ff2b9a28dd15512d4f422e895ae4df8966"
   }
 }

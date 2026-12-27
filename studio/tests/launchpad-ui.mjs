@@ -692,9 +692,9 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       recent.workspaces=[...entries,...recent.workspaces.filter(row=>!paths.has((row.folderUri??row.workspace.configPath).path))]; historyChange.fire();
     },removeRecentlyOpened:async ([uri])=>{
       window.actions.push(['forget',uri.path]); recent.workspaces=recent.workspaces.filter(row=>(row.folderUri??row.workspace.configPath).path!==uri.path); historyChange.fire();
-    }},layout,commands,dialogs,{error:e=>{if(window.builtinErrors && /built-in project release|内置项目的发行文件/.test(e.message)) window.builtinErrors.push(e.message); else throw e;}},opener,{ webviews, views:webviewViews },contextKeys,trust,files,storage,{get windowControlInsets(){
-      const width=side=>root.querySelector('.titlebar-'+side+' .window-controls-container')?.getBoundingClientRect().width??0;
-      return {left:width('left'),right:width('right')};
+    }},layout,commands,dialogs,{error:e=>{if(window.builtinErrors && /built-in project release|内置项目的发行文件/.test(e.message)) window.builtinErrors.push(e.message); else throw e;}},opener,{ webviews, views:webviewViews },contextKeys,trust,files,storage,{get windowControls(){
+      const controls=side=>root.querySelector('.titlebar-'+side+' .window-controls-container');
+      return {left:controls('left'),right:controls('right')};
     }},menus,hover,{writeText:async text=>window.actions.push(['copy',text])},
     {profiles: [{ globalStorageHome: profileStorage.with({ scheme: 'vscode-userdata' }) }]}, noticeStorage, {}, undefined, quickInput, {createInstance:()=>({ready:Promise.resolve(),layout(){},dispose(){}})}, auxiliaryWindows);
     window.addSearchProject=()=>{

@@ -1,0 +1,665 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index 7ca5251c9ccf2bb8d81d4461d67028f13d4f319c..d0f28689e4ba87824ce69973702d7d836cf56401 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -191,7 +191,40 @@
+ .lp-library .lp-shelf { padding: 16px clamp(16px,2.5vw,44px) 44px; }
+ .lp-library-actions .lp-search-field { flex: 1 1 180px; min-width: min(170px,100%); }
+ .lp-library-options { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+-.lp-library-options .lp-filters { flex: 1 1 300px; min-width: 0; }
++.lp-library-options .lp-library-filters {
++	flex: 1 1 300px; min-width: 0; display: grid; grid-template-columns: minmax(0,1fr); gap: var(--vscode-spacing-size80,8px);
++}
++.lp-filter-primary,.lp-filter-types,.lp-refinements,.lp-refinements > div {
++	display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: var(--vscode-spacing-size40,4px);
++}
++.lp-filter-primary { flex-wrap: nowrap; justify-content: space-between; }
++.lp-filter-types { gap: var(--vscode-spacing-size20,2px); }
++.studio-launchpad .lp-library .lp-filter-types .lp-filter-btn {
++	position: relative; min-height: 32px; padding: var(--vscode-spacing-size40,4px) var(--vscode-spacing-size100,10px);
++	border-radius: var(--vscode-cornerRadius-medium,6px); color: var(--lp-muted); white-space: nowrap;
++}
++.studio-launchpad .lp-library .lp-filter-types .lp-filter-btn[aria-pressed=true] {
++	color: var(--lp-strong); background: transparent; font-weight: var(--vscode-fontWeight-semiBold,600);
++}
++.lp-filter-types button[aria-pressed=true]::after {
++	content: ''; position: absolute; inset: auto var(--vscode-spacing-size80,8px) 0; height: 2px;
++	border-radius: var(--vscode-cornerRadius-small,4px); background: var(--vscode-contrastActiveBorder,var(--lp-accent));
++}
++.studio-launchpad .lp-filter-types button > .codicon { color: inherit; }
++.studio-launchpad .lp-filter-reset { flex: none; color: var(--lp-muted); min-height: 28px; border-radius: var(--vscode-cornerRadius-medium,6px); }
++.lp-refinements { gap: var(--vscode-spacing-size40,4px) var(--vscode-spacing-size200,20px); }
++@container (min-width: 740px) {
++	.lp-filter-statuses::before { content: ''; width: var(--vscode-strokeThickness,1px); height: 16px; background: var(--lp-line); }
++}
++.lp-filter-label { color: var(--lp-muted); font-size: var(--vscode-fontSize-label1,12px); padding-inline: var(--vscode-spacing-size100,10px) var(--vscode-spacing-size40,4px); }
++.studio-launchpad .lp-library .lp-refinements .lp-filter-btn {
++	padding: var(--vscode-spacing-size40,4px) var(--vscode-spacing-size80,8px); border-radius: var(--vscode-cornerRadius-medium,6px);
++	max-width: 100%; overflow-wrap: anywhere; min-height: 28px; gap: var(--vscode-spacing-size40,4px);
++}
++.studio-launchpad .lp-library .lp-refinements .lp-filter-btn[aria-pressed=true] {
++	color: var(--lp-strong); background: var(--lp-active,var(--vscode-list-inactiveSelectionBackground));
++	box-shadow: inset 0 0 0 var(--vscode-strokeThickness,1px) var(--vscode-contrastActiveBorder,var(--lp-edge));
++}
+ .lp-library-views { display: flex; flex: none; padding: 2px; margin-inline-start: auto; border-radius: var(--vscode-cornerRadius-large,8px); background: var(--lp-side); border: 1px solid var(--lp-line); }
+ .studio-launchpad .lp-library-views .lp-tool { width: 32px; height: 26px; border-radius: var(--vscode-cornerRadius-medium,6px); }
+ .studio-launchpad .lp-library-views [aria-pressed=true] { background: var(--lp-active,var(--vscode-list-inactiveSelectionBackground)); outline: 1px solid var(--vscode-contrastBorder,transparent); }
+@@ -281,12 +314,32 @@
+ 	.lp-library-views { position: absolute; top: 0; inset-inline-end: 0; }
+ 	.lp-library-actions { display: grid; grid-template-columns: minmax(0,1fr) auto auto; }
+ 	.lp-library-actions .lp-search-field { min-width: 0; }
+-	.lp-library-options .lp-filters { gap: 4px; }
++	.lp-library-options .lp-library-filters { gap: var(--vscode-spacing-size40,4px); }
++}
++@container (max-width: 600px) {
++	.lp-refinements { display: grid; grid-template-columns: minmax(0,1fr); }
++	.lp-filter-label { min-width: 4.5em; }
++	.studio-launchpad .lp-filter-reset { width: 28px; padding: 0; }
++	.lp-filter-reset > span:not(.codicon) { display: none; }
++}
++@container (max-width: 500px) {
++	.studio-launchpad .lp-library .lp-filter-types .lp-filter-btn { padding-inline: var(--vscode-spacing-size60,6px); }
++	.studio-launchpad .lp-filter-types .lp-filter-btn .codicon { display: none; }
+ }
+ @container (max-width: 460px) {
+ 	.lp-library-actions { grid-template-columns: repeat(2,minmax(0,1fr)); }
+ 	.lp-library-actions .lp-search-field { grid-column: 1 / -1; }
+ 	.studio-launchpad .lp-library .lp-filter-btn { padding: 4px 8px; }
++	.lp-filter-label { min-width: 3.75em; padding-inline-start: var(--vscode-spacing-size60,6px); }
++	.studio-launchpad .lp-library .lp-refinements .lp-filter-btn { padding-inline: var(--vscode-spacing-size60,6px); }
++}
++@container (max-width: 360px) {
++	.studio-launchpad .lp-library .lp-filter-types .lp-filter-btn { padding-inline: var(--vscode-spacing-size40,4px); font-size: var(--vscode-fontSize-label1,12px); }
++	.lp-filter-types button[aria-pressed=true]::after { inset-inline: var(--vscode-spacing-size40,4px); }
++}
++@container (max-width: 320px) {
++	.lp-filter-types { flex: 1; justify-content: space-between; gap: 0; }
++	.studio-launchpad .lp-library .lp-filter-types .lp-filter-btn { padding-inline: var(--vscode-spacing-size20,2px); }
+ }
+ .lp-shelf-head { justify-content: flex-start; margin-bottom: 10px; }
+ .lp-collection { margin-top: 24px; }
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index 157c4c248042f5da624dd654663aa326a4ec0393..a8382e20e7a4547c92d9bbf9578c0c99b731f989 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -5,6 +5,7 @@
+ 
+ import { setActionLoading, StudioLoading } from './studioLoading.js';
+ import { addDisposableListener, isHTMLElement } from '../../base/browser/dom.js';
++import { status as announce } from '../../base/browser/ui/aria/aria.js';
+ import type { IDelayedHoverOptions } from '../../base/browser/ui/hover/hover.js';
+ import { HoverPosition } from '../../base/browser/ui/hover/hoverWidget.js';
+ import { IAction, Separator, toAction } from '../../base/common/actions.js';
+@@ -19,6 +20,7 @@ import { PublishedProjectLookup, type LibraryAppearance, type PublishedProjects,
+ import { listingLabel, projectPurpose, publishedBadge, projectBotAction, projectBotManagementLabel, projectDetailActionGroup, projectRuntimeDependencyView, type ProjectBotAction, type ProjectDetailsEntry } from './studioProjectDetailsView.js';
+ import { projectUsageKey, StudioProjectUsage, type ProjectUsageBridge } from './studioProjectUsage.js';
+ import { edition, isPlainFolder, LaunchpadProject, libraryArtwork, openProjectLabel, projectMark, typeLabel } from './studioLaunchpadCards.js';
++import { LibraryFilters } from './studioLaunchpadLibraryFilters.js';
+ import { compareLibraryRows, displayVersion, libraryGroups, libraryVariants, type LibraryGroup, type LibraryVariant } from './studioLaunchpadVariants.js';
+ import { button, element, icon, LaunchpadLabel } from './studioLaunchpadPicker.js';
+ 
+@@ -91,15 +93,15 @@ export class LaunchpadLibrary extends Disposable {
+ 	private readonly loading = element('div', 'lp-library-loading lp-collection');
+ 	private readonly createButton: HTMLButtonElement;
+ 	private readonly importButton: HTMLButtonElement;
+-	private readonly search = element('input', 'lp-query');
+-	private readonly filters = element('div', 'lp-filters');
+-	private readonly filterButtons = new Map<string, HTMLButtonElement>();
+-	private readonly categoryButton: HTMLButtonElement;
+-	private readonly updatesButton: HTMLButtonElement;
+-	private readonly updateCount: HTMLElement;
++	private readonly filters: LibraryFilters;
++	private readonly announceResults = this._register(new RunOnceScheduler(() => {
++		if (this.visible && this.loading.hidden && !this.detailOpen && !this.selectedGroup) {
++			const count = this.cards.size;
++			announce(this.t(count === 1 ? '1 matching project' : `${count} matching projects`, `找到 ${count} 个项目`));
++		}
++	}, 200));
+ 	private updateAllButton?: HTMLButtonElement;
+ 	private updatingAll = false;
+-	private readonly quickFilter: HTMLButtonElement;
+ 	private readonly expansion = new Map<string, boolean>();
+ 	private readonly filteredExpansion = new Map<string, boolean>();
+ 	private readonly storeUpdateRefresh = this._register(new RunOnceScheduler(() => void this.readStoreUpdates(), 100));
+@@ -115,7 +117,6 @@ export class LaunchpadLibrary extends Disposable {
+ 	private readonly statusRows = new Map<HTMLButtonElement, { projects: LaunchpadProject[]; status: HTMLElement }>();
+ 	private variants = new Map<string, LibraryVariant>();
+ 	private category?: LibraryProjectCategory;
+-	private filter = 'all';
+ 	private signature?: string;
+ 	private actionScope = '';
+ 	private workspaceOwner?: string;
+@@ -178,21 +179,10 @@ export class LaunchpadLibrary extends Disposable {
+ 		this.element.addEventListener('keydown', event => {
+ 			if (!rail.hidden && event.key === 'Escape') { event.preventDefault(); toggleIndex(false); index.focus(); }
+ 		});
+-		this.search.type = 'search'; this.search.placeholder = t('Find a project', '查找项目'); this.search.setAttribute('aria-label', this.search.placeholder);
+-		this.search.addEventListener('input', () => this.selectFilter(this.filter));
+-		this.quickFilter = button('', 'filter', () => {
+-			const revision = this.actionRevision;
+-			this.actions.contextMenu.showContextMenu({
+-				getAnchor: () => this.quickFilter,
+-				getActions: () => [...this.filterButtons].filter(([, item]) => !item.hidden).map(([id, item]) => {
+-					const label = id === 'all' ? t('All projects', '全部项目') : id === 'source' ? t('Development source', '开发源码') : item.textContent!;
+-					return toAction({ id: 'studio.library.filter.' + id, label, checked: this.filter === id, enabled: !item.disabled,
+-						run: () => { if (revision === this.actionRevision && !item.hidden && !item.disabled) { this.selectFilter(id); } } });
+-				}),
+-			});
+-		}, 'lp-quick-filter');
+-		this.quickFilter.setAttribute('aria-haspopup', 'menu');
+-		const field = element('div', 'lp-search-field'); field.append(icon('search'), this.search, this.quickFilter);
++		this.filters = new LibraryFilters(t, actions.contextMenu, () => this.actionRevision, () => {
++			this.applyFilters();
++			this.announceResults.schedule();
++		});
+ 		const railHeading = element('div', 'lp-rail-heading');
+ 		const hover: IDelayedHoverOptions = {
+ 			id: 'studio.library.statusGuide', content: this.statusGuide(),
+@@ -204,27 +194,10 @@ export class LaunchpadLibrary extends Disposable {
+ 		this._register(actions.hoverService.setupDelayedHover(help, hover));
+ 		railHeading.append(element('h2', '', t('Library', '仓库')), help);
+ 		rail.append(railHeading, this.index);
+-		const addFilter = (id: string, label: string) => {
+-			const b = button(label, '', () => this.selectFilter(id), 'lp-filter-btn');
+-			b.dataset.id = id; b.dataset.label = label; this.filterButtons.set(id, b); this.filters.append(b);
+-			return b;
+-		};
+-		addFilter('all', t('All', '全部'));
+-		this.updatesButton = addFilter('updates', t('Updates', '有更新'));
+-		this.updateCount = element('span', 'lp-filter-count');
+-		this.updateCount.hidden = true;
+-		this.updateCount.setAttribute('aria-hidden', 'true');
+-		this.updatesButton.append(this.updateCount);
+-		this.updatesButton.hidden = true;
+-		for (const [id, label] of [['source', t('Source', '源码')], ['installed', t('Installed', '已安装')],
+-			['instances', t('Bot instances', 'Bot 分身')], ['folder', t('Folders', '文件夹')], ['running', t('Running', '正在运行')]]) {
+-			addFilter(id, label);
+-		}
+-		this.categoryButton = addFilter('product', ''); this.categoryButton.hidden = true;
+ 		const heading = element('div', 'lp-library-heading'), manage = element('div', 'lp-library-actions');
+ 		this.createButton = button(t('New project', '新建项目'), 'add', actions.create, 'lp-primary'); this.createButton.disabled = true;
+ 		this.importButton = button(t('Import project', '导入项目'), 'folder-opened', actions.importProjects, 'lp-outline');
+-		manage.append(field, this.importButton, this.createButton);
++		manage.append(this.filters.field, this.importButton, this.createButton);
+ 		const title = this.headingTitle;
+ 		title.append(index, element('h1', '', t('Project library', '项目仓库')));
+ 		heading.append(title, manage);
+@@ -247,7 +220,7 @@ export class LaunchpadLibrary extends Disposable {
+ 		const cards = view(t('Card view', '卡片视图'), 'editor-layout', false);
+ 		const rows = view(t('List view with full paths', '列表视图，显示完整路径'), 'list-unordered', true);
+ 		views.append(cards, rows);
+-		options.append(this.filters, views);
++		options.append(this.filters.element, views);
+ 		setLayout(!!actions.listView);
+ 		const status = element('p', 'lp-library-loading-status', t('Loading projects…', '正在加载项目…'));
+ 		status.setAttribute('role', 'status');
+@@ -293,25 +266,23 @@ export class LaunchpadLibrary extends Disposable {
+ 			if (project && version !== this.storeUpdates.get(uri)) { this.actions.storeUpdateAvailable?.(project, version); }
+ 		}
+ 		this.storeUpdates = updates;
+-		this.updatesButton.hidden = !updates.size && this.filter !== 'updates';
+-		this.updateCount.textContent = updates.size > 99 ? '99+' : String(updates.size);
+-		this.updateCount.hidden = !updates.size;
+-		const label = this.t(updates.size === 1 ? 'Updates, 1 project' : `Updates, ${updates.size} projects`, updates.size === 1 ? '有更新，1 个项目' : `有更新，${updates.size} 个项目`);
+-		this.updatesButton.setAttribute('aria-label', label);
+-		this.updatesButton.title = label;
++		this.refreshUpdateCount();
+ 		this.actions.storeUpdateCountChanged?.(updates.size);
+ 		if (this.selected) { this.selectedStoreUpdate.value?.update(updates.get(this.selected)); }
+ 		for (const [uri, label] of this.updateLabels) { this.updateVersionLabel(label, uri); }
+ 	}
+ 
+-	private async updateAll(): Promise<void> {
++	private async updateAll(matches: LaunchpadProject[]): Promise<void> {
+ 		const install = this.actions.installStoreUpdate;
+ 		if (!install || this.updatingAll) { return; }
+-		const projects = Array.from(this.storeUpdateTargets).filter(([uri]) => this.storeUpdates.has(uri));
++		const projects = matches.flatMap(({ uri }) => {
++			const target = this.storeUpdateTargets.get(uri);
++			return target && this.storeUpdates.has(uri) ? [target] : [];
++		});
+ 		if (!projects.length) { return; }
+ 		this.updatingAll = true;
+ 		if (this.updateAllButton) { this.updateAllButton.disabled = true; setActionLoading(this.updateAllButton, true); }
+-		try { await Promise.all(projects.map(([, project]) => install(project, false).catch(() => undefined))); }
++		try { await Promise.all(projects.map(project => install(project, false).catch(() => undefined))); }
+ 		finally {
+ 			this.updatingAll = false;
+ 			if (this.updateAllButton) { this.updateAllButton.disabled = false; setActionLoading(this.updateAllButton, false); }
+@@ -343,7 +314,7 @@ export class LaunchpadLibrary extends Disposable {
+ 		for (const [uri, version] of results) { if (version) { updates.set(uri, version); } }
+ 		const membershipChanged = this.storeUpdates.size !== updates.size || Array.from(updates.keys()).some(uri => !this.storeUpdates.has(uri));
+ 		this.publishStoreUpdates(updates);
+-		if (membershipChanged && this.filter === 'updates' && !this.detailOpen && !this.selectedGroup) { this.render(); }
++		if (membershipChanged && this.filters.has('updates')) { this.render(true); }
+ 		this.storeUpdateRefresh.schedule(60_000);
+ 	}
+ 
+@@ -371,7 +342,7 @@ export class LaunchpadLibrary extends Disposable {
+ 		if (wasLoading !== loading) {
+ 			this.loading.hidden = !loading;
+ 			if (loading) {
+-				this.categoryButton.hidden = true;
++				this.filters.setCategory(undefined, false);
+ 				this.projectUsage();
+ 				this.projects = new Map();
+ 				this.statusRows.clear();
+@@ -393,13 +364,7 @@ export class LaunchpadLibrary extends Disposable {
+ 		this.signature = signature; this.history = new Set(recent.map(p => p.uri));
+ 		this.category = category;
+ 		this.linkedProjects = new Set(category?.projectUris);
+-		this.categoryButton.textContent = category?.label ?? appearance?.categoryLabel ?? '';
+-		if (!category && this.filter === 'product') {
+-			this.filter = 'all';
+-			if (this.element.ownerDocument.activeElement === this.categoryButton) { this.filterButtons.get('all')?.focus(); }
+-		}
+-		this.categoryButton.hidden = !this.categoryButton.textContent;
+-		this.categoryButton.disabled = !category;
++		this.filters.setCategory(category?.label ?? appearance?.categoryLabel, !!category);
+ 		const previously = this.projects;
+ 		this.projects = new Map(recent.map(p => [p.uri, p]));
+ 		for (const p of windows) { if (!this.projects.has(p.uri)) { this.projects.set(p.uri, p); } }
+@@ -454,31 +419,30 @@ export class LaunchpadLibrary extends Disposable {
+ 		this.variants = libraryVariants([...this.projects.values()].filter(p => !p.builtin), this.t);
+ 	}
+ 
+-	private selectFilter(id: string): void {
+-		this.filter = id;
++	private applyFilters(): void {
+ 		this.filteredExpansion.clear();
+ 		this.pendingSelection = this.selected = this.selectedGroup = undefined;
+-		this.shelf.scrollTop = this.index.scrollTop = 0;
++		this.homeScroll = this.shelf.scrollTop = this.index.scrollTop = 0;
+ 		this.render();
+ 	}
+ 
+ 	showUpdates(): void {
+-		this.search.value = '';
+-		this.selectFilter('updates');
++		// The sidebar count covers the whole library, regardless of the last search.
++		this.filters.reset('updates');
++		this.applyFilters();
+ 	}
+ 
+ 	leaveUpdates(): void {
+-		if (this.filter === 'updates') { this.resetFilters(); }
++		if (this.filters.leaveUpdates()) { this.applyFilters(); }
+ 	}
+ 
+ 	private get indexExpansion(): Map<string, boolean> {
+-		return this.search.value.trim() || this.filter !== 'all' ? this.filteredExpansion : this.expansion;
++		return this.filters.active ? this.filteredExpansion : this.expansion;
+ 	}
+ 
+ 	resetFilters(): void {
+ 		this.homeScroll = this.shelf.scrollTop = 0;
+-		this.filteredExpansion.clear();
+-		if (this.search.value || this.filter !== 'all') { this.search.value = ''; this.filter = 'all'; this.render(); }
++		if (this.filters.active) { this.filters.reset(); this.applyFilters(); }
+ 	}
+ 
+ 	setIndexHost(host?: HTMLElement): void {
+@@ -600,7 +564,7 @@ export class LaunchpadLibrary extends Disposable {
+ 			const next = new Set(active.filter(uri => projects.has(uri)));
+ 			if (next.size === this.activeProjects.size && [...next].every(uri => this.activeProjects.has(uri))) { return; }
+ 			this.activeProjects = next;
+-			if (this.filter === 'running') { this.render(true); }
++			if (this.filters.has('running')) { this.render(true); }
+ 			else { this.updateIndexStatuses(); }
+ 		} catch { /* Retain the previous snapshot if the extension host is temporarily unavailable. */ }
+ 		finally { this.readingActivity = false; }
+@@ -955,7 +919,7 @@ export class LaunchpadLibrary extends Disposable {
+ 			const pinned = rows.filter(p => p.pinnedAt).sort((a, b) => b.pinnedAt! - a.pinnedAt! || a.uri.localeCompare(b.uri));
+ 			if (pinned.length) { sections.push(this.indexSection('pinned', t('Pinned', '已固定'), pinned.map(p => this.indexLine(p, 'shortcut', locations.get(p.uri))))); }
+ 		}
+-		if (this.filter === 'instances') {
++		if (this.filters.instances) {
+ 			if (rows.length) { sections.push(this.indexSection('projects', t('Bot instances', 'Bot 分身'), rows.map(p => this.indexLine(p, 'instance')))); }
+ 		} else if (entries.length) { sections.push(this.indexSection('projects', t('My projects', '我的项目'), entries)); }
+ 		if (builtins.length) { sections.push(this.indexSection('builtin', t('Built-in projects', '内置项目'), builtins.map(p => this.indexLine(p, 'root')))); }
+@@ -998,54 +962,50 @@ export class LaunchpadLibrary extends Disposable {
+ 		return this.indexControls.get(key) ?? this.contentControls.get(key);
+ 	}
+ 
++	private matchesProject(p: LaunchpadProject, query: string): boolean {
++		if (!this.filters.matches(p)) { return false; }
++		if (this.filters.has('running') && (p.missing || !this.activeProjects.has(p.uri))) { return false; }
++		if (this.filters.has('product') && (p.missing || !this.linkedProjects.has(p.uri))) { return false; }
++		if (!query) { return true; }
++		const t = this.t, variant = this.variants.get(p.uri);
++		return [p.name, this.parentProject(p)?.name, p.path, projectPurpose(p, t), edition(p, t), p.published && t('Listed in Store', '商店已上架'),
++			variant?.version ?? displayVersion(p.version), variant?.location].filter(Boolean).join(' ').toLocaleLowerCase().includes(query);
++	}
++
++	private refreshUpdateCount(): void {
++		const query = this.filters.query;
++		let count = 0;
++		for (const uri of this.storeUpdates.keys()) {
++			const project = this.projects.get(uri);
++			if (project && this.matchesProject(project, query)) { count++; }
++		}
++		this.filters.setUpdateCount(count);
++	}
++
+ 	private render(activityOnly = false): void {
+ 		if (!this.pendingSelection) { this.openingDeadline.cancel(); }
+-		const t = this.t, query = this.search.value.trim().toLocaleLowerCase();
+-		this.updatesButton.hidden = !this.storeUpdates.size && this.filter !== 'updates';
+-		for (const b of this.filterButtons.values()) {
+-			b.setAttribute('aria-pressed', String(b.dataset.id === this.filter));
+-			if (b.dataset.id === this.filter) {
+-				this.quickFilter.title = `${t('Filter projects', '筛选项目')}: ${b.dataset.label ?? b.textContent}`;
+-				this.quickFilter.setAttribute('aria-label', this.quickFilter.title);
+-			}
+-		}
+-		this.quickFilter.classList.toggle('lp-filter-active', this.filter !== 'all');
++		const t = this.t, query = this.filters.query;
++		this.filters.render();
++		this.refreshUpdateCount();
+ 		const selected = this.selected && this.projects.get(this.selected);
+ 		if (!activityOnly || !selected && !this.selectedGroup) { this.selectedStoreUpdate.clear(); }
+ 		if (this.botModal.value && (!selected || selected.missing || this.botModal.value.key !== this.botProjectKey(selected))) { this.closeBotModal(); }
+ 		if (!this.loading.hidden) {
+-			this.filters.hidden = false;
++			this.filters.element.hidden = false;
+ 			this.toolbar.hidden = this.detailOpen;
+ 			this.navigationChanged?.();
+ 			return;
+ 		}
+ 		const library = [...this.projects.values()].filter(p => !p.builtin);
+-		const groups = this.filter === 'instances' ? [] : libraryGroups(library);
++		const groups = this.filters.instances ? [] : libraryGroups(library);
+ 		const group = this.selectedGroup && groups.find(g => g.projects.length > 1 && g.roots.some(p => p.uri === this.selectedGroup?.uri) && (!selected || g.projects.includes(selected)));
+ 		if (!group) { this.selectedGroup = undefined; }
+-		this.filters.hidden = !!group;
+-		const filter = this.filter;
+-		const category = filter === 'product' ? this.category : undefined;
+-		const members = category && new Set(category.projectUris);
+-		const inFilter = (p: LaunchpadProject) => {
+-			switch (filter) {
+-				case 'updates': return this.storeUpdates.has(p.uri);
+-				case 'installed': return p.distribution === 'release' || p.distribution === 'download';
+-				case 'source': return p.distribution === 'source';
+-				case 'instances': return !!p.managed;
+-				case 'running': return !p.missing && this.activeProjects.has(p.uri);
+-				case 'folder': return isPlainFolder(p);
+-				case 'product': return !p.missing && members?.has(p.uri) === true;
+-				default: return true;
+-			}
+-		};
+-		const matching = (p: LaunchpadProject) => {
+-			if (!query) { return true; }
+-			const variant = this.variants.get(p.uri);
+-			return [p.name, this.parentProject(p)?.name, p.path, projectPurpose(p, t), edition(p, t), p.published && t('Listed in Store', '商店已上架'), variant?.version ?? displayVersion(p.version), variant?.location].filter(Boolean).join(' ').toLocaleLowerCase().includes(query);
+-		};
+-		const builtins = [...this.projects.values()].filter(p => p.builtin && (filter === 'installed' || inFilter(p)) && matching(p));
+-		const rows = library.filter(p => inFilter(p) && matching(p));
++		this.filters.element.hidden = !!group;
++		const updates = this.filters.has('updates');
++		const category = this.filters.has('product') ? this.category : undefined;
++		const matching = (p: LaunchpadProject) => (!updates || this.storeUpdates.has(p.uri)) && this.matchesProject(p, query);
++		const builtins = [...this.projects.values()].filter(p => p.builtin && matching(p));
++		const rows = library.filter(matching);
+ 		const active = this.element.ownerDocument.activeElement;
+ 		const focus = isHTMLElement(active) && this.element.contains(active) ? active.dataset.key : undefined;
+ 		const heading = (title: string, count?: number, action?: HTMLElement) => {
+@@ -1064,6 +1024,7 @@ export class LaunchpadLibrary extends Disposable {
+ 		};
+ 		this.updateIndexStatuses();
+ 		if (activityOnly && (selected || group)) { restoreFocus(); return; }
++		this.updateAllButton = undefined;
+ 		this.updateLabels.clear();
+ 		this.cards.clear();
+ 		this.contentControls.clear();
+@@ -1222,8 +1183,9 @@ export class LaunchpadLibrary extends Disposable {
+ 		this.content.replaceChildren();
+ 		const showBuiltins = builtins.length > 0;
+ 		if (!group && !rows.length && !showBuiltins) {
+-			const message = !query && filter === 'updates' ? t('No project updates available.', '暂无需要更新的项目。')
+-				: (!query && category?.emptyLabel) || (query || this.filter !== 'all' ? t('No matching projects.', '没有匹配的项目。') : t('No projects in your library yet.', '仓库里还没有项目。'));
++			const message = this.filters.only('updates') ? t('No project updates available.', '暂无需要更新的项目。')
++				: !query && category?.emptyLabel && (!this.linkedProjects.size || this.filters.only('product')) ? category.emptyLabel
++					: this.filters.active ? t('No matching projects.', '没有匹配的项目。') : t('No projects in your library yet.', '仓库里还没有项目。');
+ 			const empty = element('p', 'lp-empty'); empty.append(icon('library'), message); this.content.append(empty); return;
+ 		}
+ 		const gallery = (title: string, group: string, projects: LaunchpadProject[], filters?: HTMLElement) => {
+@@ -1239,9 +1201,18 @@ export class LaunchpadLibrary extends Disposable {
+ 				this.bindMenu(b, p);
+ 				item.append(b, more); grid.append(item);
+ 			}
+-			const updateAll = this.filter === 'updates' && projects.length
+-				? (this.updateAllButton ??= button(this.t('Update all', '全部更新'), 'cloud-download', () => void this.updateAll(), 'lp-primary')) : undefined;
+-			if (updateAll) { updateAll.hidden = false; updateAll.setAttribute('aria-label', this.t('Update all projects', '全部更新项目')); }
++			let updateAll: HTMLButtonElement | undefined;
++			if (updates && group !== 'group' && projects.length && this.actions.installStoreUpdate) {
++				const scoped = !this.filters.only('updates');
++				const label = scoped ? t(projects.length === 1 ? 'Update 1 project' : `Update ${projects.length} projects`, `更新 ${projects.length} 个项目`)
++					: t('Update all', '全部更新');
++				const control = button(label, 'cloud-download', () => {
++					if (this.updateAllButton === control) { void this.updateAll(projects); }
++				}, 'lp-primary');
++				if (!scoped) { control.setAttribute('aria-label', t('Update all projects', '全部更新项目')); }
++				if (this.updatingAll) { control.disabled = true; setActionLoading(control, true); }
++				this.updateAllButton = updateAll = control;
++			}
+ 			section.append(heading(title, projects.length, updateAll));
+ 			if (filters) { section.append(filters); }
+ 			section.append(grid); this.content.append(section);
+@@ -1250,14 +1221,14 @@ export class LaunchpadLibrary extends Disposable {
+ 			const { controls, projects } = this.groupFilters(group, this.selectedGroup);
+ 			gallery(group.title, 'group', projects, controls); restoreFocus(); return;
+ 		}
+-		const joined = new Set(this.filter === 'all' && !query && !this.preview
++		const joined = new Set(!this.filters.active && !this.preview
+ 			? [...rows, ...builtins].filter(project => this.actions.inWorkbench?.(project)) : []);
+ 		if (joined.size) { gallery(t('Workbench projects', '工作台项目'), 'recent', [...joined]); }
+ 		const remaining = rows.filter(p => !joined.has(p));
+ 		const builtin = builtins.filter(p => !joined.has(p));
+ 		if (remaining.length) {
+-			const title = filter === 'updates' ? t('Projects with updates', '待更新项目')
+-				: joined.size ? t('Other projects', '其他项目') : t('All projects', '所有项目');
++			const title = updates ? t('Projects with updates', '待更新项目')
++				: this.filters.active ? t('Matching projects', '匹配的项目') : joined.size ? t('Other projects', '其他项目') : t('All projects', '所有项目');
+ 			gallery(category?.label ?? title, category ? 'product' : 'all', remaining);
+ 		}
+ 		if (builtin.length) { gallery(t('Built-in projects', '内置项目'), 'builtins', builtin); }
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibraryFilters.ts b/src/vs/workbench/browser/studioLaunchpadLibraryFilters.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5e51078441cac6f9e0047347f969d26c27266958
+--- /dev/null
++++ b/src/vs/workbench/browser/studioLaunchpadLibraryFilters.ts
+@@ -0,0 +1,194 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import { Separator, toAction } from '../../base/common/actions.js';
++import type { IContextMenuService } from '../../platform/contextview/browser/contextView.js';
++import { studioProjectIcon } from '../common/studioProjectIcons.js';
++import { isPlainFolder, type LaunchpadProject, typeLabel } from './studioLaunchpadCards.js';
++import { button, element, icon, type LaunchpadLabel } from './studioLaunchpadPicker.js';
++import type { EntryKind } from './studioLaunchpadWorkbenchCatalogue.js';
++import { projectEntryTypes } from './studioProjectDetailsView.js';
++
++type ProjectType = 'all' | EntryKind;
++type Copy = 'source' | 'installed' | 'instances';
++type Status = 'updates' | 'running' | 'product';
++type Filter = ProjectType | Copy | Status;
++
++/** The toolbar and the search menu operate on the same selection, including during account changes. */
++export class LibraryFilters {
++	readonly element = element('div', 'lp-filters lp-library-filters');
++	readonly field = element('div', 'lp-search-field');
++	private readonly search = element('input', 'lp-query');
++	private readonly quick: HTMLButtonElement;
++	private readonly clear: HTMLButtonElement;
++	private readonly buttons = new Map<Filter, HTMLButtonElement>();
++	private readonly refinements = element('div', 'lp-refinements');
++	private readonly category: HTMLButtonElement;
++	private readonly updates: HTMLButtonElement;
++	private readonly count = element('span', 'lp-filter-count');
++	private type: ProjectType = 'all';
++	private copy?: Copy;
++	private readonly statuses = new Set<Status>();
++
++	constructor(private readonly t: LaunchpadLabel, menu: IContextMenuService, revision: () => number, changed: () => void) {
++		const group = (name: string, label: string, showLabel = true) => {
++			const row = element('div', name);
++			row.setAttribute('role', 'group');
++			row.setAttribute('aria-label', label);
++			if (showLabel) {
++				const caption = element('span', 'lp-filter-label', label);
++				caption.setAttribute('aria-hidden', 'true');
++				row.append(caption);
++			}
++			return row;
++		};
++		const types = group('lp-filter-types', t('Project type', '项目类型'), false);
++		const copies = group('lp-filter-copies', t('Copy', '副本'));
++		const statuses = group('lp-filter-statuses', t('Status', '状态'));
++		const add = (row: HTMLElement, id: Filter, label: string, glyph = '') => {
++			const control = button(label, glyph, () => { this.select(id); changed(); }, 'lp-filter-btn');
++			control.dataset.id = id;
++			this.buttons.set(id, control);
++			row.append(control);
++			return control;
++		};
++		add(types, 'all', t('All types', '全部类型'));
++		for (const type of ['bot', 'workflow', 'kanban'] as const) {
++			add(types, type, typeLabel(type, t), studioProjectIcon(type));
++		}
++		add(types, 'folder', t('Plain folders', '普通文件夹'), 'folder');
++		add(copies, 'source', t('Source', '源码')).title = t('Development source', '开发源码');
++		add(copies, 'installed', t('Installed', '已安装'));
++		add(copies, 'instances', t('Bot instances', 'Bot 分身'));
++		this.updates = add(statuses, 'updates', t('Updates', '有更新'));
++		this.count.setAttribute('aria-hidden', 'true');
++		this.updates.append(this.count);
++		this.updates.hidden = true;
++		add(statuses, 'running', t('Running', '正在运行'));
++		this.category = add(statuses, 'product', '');
++		this.category.hidden = true;
++		this.clear = button('', 'clear-all', () => {
++			this.reset();
++			changed();
++		}, 'lp-filter-reset');
++		this.clear.title = this.clear.ariaLabel = t('Reset filters and search', '重置筛选和搜索');
++		this.clear.append(element('span', '', t('Reset', '重置')));
++		const primary = element('div', 'lp-filter-primary');
++		primary.append(types, this.clear);
++		this.refinements.append(copies, statuses);
++		this.element.append(primary, this.refinements);
++
++		this.search.type = 'search';
++		this.search.placeholder = t('Find a project', '查找项目');
++		this.search.setAttribute('aria-label', this.search.placeholder);
++		this.search.addEventListener('input', changed);
++		this.quick = button('', 'filter', () => {
++			const scope = revision();
++			const actions = (row: HTMLElement) => [...this.buttons].flatMap(([id, item]) => {
++				if (item.parentElement !== row || item.hidden || this.refinements.hidden && row !== types) { return []; }
++				const label = item.title || item.textContent!;
++				return [toAction({ id: 'studio.library.filter.' + id, label, checked: this.selected(id), enabled: !item.disabled,
++					run: () => { if (scope === revision() && !item.hidden) { item.click(); } } })];
++			});
++			menu.showContextMenu({
++				getAnchor: () => this.quick,
++				getActions: () => Separator.join(actions(types), actions(copies), actions(statuses), this.active ? [
++					toAction({ id: 'studio.library.filter.reset', label: this.clear.title, run: () => { if (scope === revision()) { this.clear.click(); } } })
++				] : []),
++			});
++		}, 'lp-quick-filter');
++		this.quick.setAttribute('aria-haspopup', 'menu');
++		this.field.append(icon('search'), this.search, this.quick);
++		this.render();
++	}
++
++	get query(): string { return this.search.value.trim().toLocaleLowerCase(); }
++	get instances(): boolean { return this.copy === 'instances'; }
++	get active(): boolean { return this.type !== 'all' || !!this.copy || this.statuses.size > 0 || !!this.search.value.trim(); }
++	has(status: Status): boolean { return this.statuses.has(status); }
++	only(status: Status): boolean { return this.has(status) && this.statuses.size === 1 && this.type === 'all' && !this.copy && !this.query; }
++
++	private selected(id: Filter): boolean {
++		return this.type === id || this.copy === id || ((id === 'running' || id === 'updates' || id === 'product') && this.has(id));
++	}
++
++	private select(id: Filter): void {
++		switch (id) {
++			case 'source': case 'installed': case 'instances':
++				this.copy = this.copy === id ? undefined : id;
++				break;
++			case 'updates': case 'running': case 'product':
++				if (!this.statuses.delete(id)) { this.statuses.add(id); }
++				break;
++			default:
++				this.type = id;
++				// Plain directories have no project copy, task or chat membership of their own.
++				if (id === 'folder') { this.copy = undefined; this.statuses.clear(); }
++				if (this.instances && id !== 'all' && id !== 'bot') { this.copy = undefined; }
++		}
++	}
++
++	reset(status?: Status): void {
++		this.search.value = '';
++		this.type = 'all';
++		this.copy = undefined;
++		this.statuses.clear();
++		if (status) { this.statuses.add(status); }
++	}
++
++	leaveUpdates(): boolean { return this.statuses.delete('updates'); }
++
++	setCategory(label: string | undefined, available: boolean): void {
++		if (!available) {
++			this.statuses.delete('product');
++			this.retainFocus(this.category);
++		}
++		this.category.textContent = label ?? '';
++		this.category.hidden = !label;
++		this.category.disabled = !available;
++	}
++
++	private retainFocus(control: HTMLButtonElement): void {
++		if (control.ownerDocument.activeElement === control) { this.buttons.get(this.type)?.focus({ preventScroll: true }); }
++	}
++
++	setUpdateCount(count: number): void {
++		const hidden = !count && !this.has('updates');
++		if (hidden) { this.retainFocus(this.updates); }
++		this.updates.hidden = hidden;
++		this.count.textContent = count > 99 ? '99+' : String(count);
++		this.count.hidden = !count;
++		const label = this.t(count === 1 ? 'Updates, 1 project' : `Updates, ${count} projects`, `有更新，${count} 个项目`);
++		this.updates.setAttribute('aria-label', label);
++		this.updates.title = label;
++	}
++
++	render(): void {
++		this.refinements.hidden = this.type === 'folder';
++		this.buttons.get('instances')!.hidden = this.type !== 'all' && this.type !== 'bot';
++		if (!this.active) { this.retainFocus(this.clear); }
++		this.clear.hidden = !this.active;
++		const labels: string[] = [];
++		for (const [id, control] of this.buttons) {
++			const pressed = this.selected(id);
++			control.setAttribute('aria-pressed', String(pressed));
++			if (pressed && id !== 'all') { labels.push(id === 'updates' ? this.t('Updates', '有更新') : control.textContent!); }
++		}
++		this.quick.title = [this.t('Filter projects', '筛选项目'), ...labels].join(' · ');
++		this.quick.setAttribute('aria-label', this.quick.title);
++		this.quick.classList.toggle('lp-filter-active', labels.length > 0);
++	}
++
++	/** Use the same entry metadata as card captions, including cached and remote multi-entry cards. */
++	matches(project: LaunchpadProject): boolean {
++		if (this.copy === 'instances' && !project.managed) { return false; }
++		if (this.copy === 'source' && project.distribution !== 'source') { return false; }
++		if (this.copy === 'installed' && !project.builtin && project.distribution !== 'release' && project.distribution !== 'download') { return false; }
++		if (this.type === 'all') { return true; }
++		if (this.type === 'folder') { return isPlainFolder(project) && !project.entryTypes?.length; }
++		const types = projectEntryTypes(project);
++		return types.length ? types.includes(this.type) : (project.managed ? 'bot' : project.projectType) === this.type;
++	}
++}

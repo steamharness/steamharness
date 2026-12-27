@@ -105,7 +105,7 @@ async function checkPublishedIdentity(page) {
   assert.equal(await page.locator('.lp-group .lp-library-card').count(), 2);
   await page.keyboard.press('Escape');
   const filters = page.getByRole('group', { name: 'Filter this group' });
-  assert.equal(await page.getByRole('button', { name: 'Folders', exact: true }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Plain folders', exact: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Back to library' }).count(), 0);
   const imported = filters.getByRole('button', { name: 'Store import · source' });
   await imported.focus(); await imported.press('Enter');

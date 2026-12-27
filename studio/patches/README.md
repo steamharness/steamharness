@@ -139,3 +139,5 @@
 `0313-studio-notification-delivery.patch` 让重要通知和待确认事项各自保留桌面提醒。打开本地汇总时，仅将详情中显示的版本标为已读。
 
 `0314-studio-store-developer.patch` 在项目概览和启动台仓库中显示商店返回的开发者名称。项目下架后，仓库卡片和详情会移除署名。
+
+`0315-studio-library-filters.patch` 将项目类型与副本、状态分开筛选。多入口项目按各自的入口类型匹配，批量更新只处理筛选结果中的项目。

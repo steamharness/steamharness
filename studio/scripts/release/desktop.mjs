@@ -110,23 +110,24 @@ export async function verifyDesktopWorkbench(app) {
   return { im: {version:im.version,protocol:im.protocol,sha256:im.sha256}, capabilities: digest(JSON.stringify(inventory)) };
 }
 
-// Check the actual packaged resources: the notification center runs in both renderers,
-// while only the native shell and its sandboxed preload handle tray actions.
-export async function verifyNotificationPayload(app) {
+// Both renderers ship the library and notification center. Only the native shell handles tray actions.
+export async function verifyLaunchpadPayload(app) {
   const tray = 'out/vs/platform/windows/electron-browser';
   const channels = ['vscode:studioTray:preview', 'vscode:studioTray:open', 'vscode:studioTray:center', 'vscode:studioTray:readAll'];
-  const center = ['lp-tab-notifications', 'studio.internalNotifications'];
+  const renderer = ['lp-tab-notifications', 'studio.internalNotifications',
+    'lp-filter-types', 'lp-filter-copies', 'lp-filter-statuses', 'studio.library.filter.reset'];
   for (const [name, required] of [
     [`${tray}/studioTrayPreview.html`, ['Content-Security-Policy', "default-src 'none'", '#open-center']],
     [`${tray}/preload-studioTrayPreview.js`, channels],
     ['out/mainImpl.js', [...channels, 'studioTrayPreview.html']],
-    ['out/vs/workbench/workbench.desktop.main.js', center],
-    ['vendor/studio-web/out/vs/code/browser/workbench/workbench.js', center],
+    ['out/vs/workbench/workbench.desktop.main.js', renderer],
+    ['vendor/studio-web/out/vs/code/browser/workbench/workbench.js', renderer],
   ]) {
     const file = path.join(app, name);
-    if (!(await lstat(file)).isFile()) throw new Error(`Invalid Studio notification resource: ${name}`);
+    if (!(await lstat(file)).isFile()) throw new Error(`Invalid Studio launchpad resource: ${name}`);
     const text = await readFile(file, 'utf8');
-    if (!required.every(marker => text.includes(marker))) throw new Error(`Incomplete Studio notification resource: ${name}`);
+    const missing = required.find(marker => !text.includes(marker));
+    if (missing) throw new Error(`Incomplete Studio launchpad resource: ${name} (missing ${missing})`);
   }
 }
 
@@ -144,7 +145,7 @@ export async function stageWebRuntime(app, platform) {
   await verifyDesktopWorkbench(web);
   await bundleWebLauncher(app);
   await verifyWebRuntime(app);
-  await verifyNotificationPayload(app);
+  await verifyLaunchpadPayload(app);
 }
 
 export async function bundleWebLauncher(app) {

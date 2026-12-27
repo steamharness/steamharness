@@ -5,7 +5,7 @@ import { buildProjectTemplateBundle } from '../scripts/project-template-bundle.m
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { finalizeDesktopWorkbench, verifyNotificationPayload } from '../scripts/release/desktop.mjs';
+import { finalizeDesktopWorkbench, verifyLaunchpadPayload } from '../scripts/release/desktop.mjs';
 import { stageWindowsSqliteRuntime, stageWindowsWorkbench, verifyWindowsProduct, verifyWindowsWorkbench, windowsReleasePackageManagers } from '../scripts/release/windows.mjs';
 import capabilities from '../config/capabilities.json' with { type: 'json' };
 
@@ -123,10 +123,11 @@ test('the Windows release package managers preserve archive paths with spaces an
   }
 });
 
-test('desktop packages must include both inboxes and a matching, sandboxed tray preview', async t => {
+test('desktop packages must include library filters and inboxes in both renderers and a sandboxed tray preview', async t => {
   const root = await fixture(t);
   const tray = 'out/vs/platform/windows/electron-browser';
   const center = 'lp-tab-notifications studio.internalNotifications';
+  const library = 'lp-filter-types lp-filter-copies lp-filter-statuses studio.library.filter.reset';
   const ipc = 'vscode:studioTray:preview vscode:studioTray:open vscode:studioTray:center vscode:studioTray:readAll';
   assert.equal(capabilities.notifications.trayLinks, true);
   assert.equal(capabilities.notifications.trayCenter, true);
@@ -135,9 +136,14 @@ test('desktop packages must include both inboxes and a matching, sandboxed tray 
   await write(root, `${tray}/studioTrayPreview.html`, "Content-Security-Policy default-src 'none' #open-center");
   await write(root, `${tray}/preload-studioTrayPreview.js`, ipc);
   await write(root, 'out/mainImpl.js', ipc + ' studioTrayPreview.html');
-  await write(root, 'out/vs/workbench/workbench.desktop.main.js', center);
-  await write(root, 'vendor/studio-web/out/vs/code/browser/workbench/workbench.js', center);
-  await verifyNotificationPayload(root);
+  const renderers = ['out/vs/workbench/workbench.desktop.main.js', 'vendor/studio-web/out/vs/code/browser/workbench/workbench.js'];
+  for (const renderer of renderers) await write(root, renderer, center + ' ' + library);
+  await verifyLaunchpadPayload(root);
+  for (const renderer of renderers) {
+    await write(root, renderer, center);
+    await assert.rejects(verifyLaunchpadPayload(root), /missing lp-filter-types/);
+    await write(root, renderer, center + ' ' + library);
+  }
   await write(root, `${tray}/preload-studioTrayPreview.js`, 'vscode:studioTray:readAll');
-  await assert.rejects(verifyNotificationPayload(root), /Incomplete Studio notification resource: .*preload/);
+  await assert.rejects(verifyLaunchpadPayload(root), /Incomplete Studio launchpad resource: .*preload/);
 });
