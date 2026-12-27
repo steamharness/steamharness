@@ -45,7 +45,7 @@ async function checkPublishedIdentity(page) {
     const avatar = window.cards.projectAvatarDataUrl({ icon: 'database', iconBackgroundColor: '#336699' }, 'bot');
     const row = { uri:'file:///demo', path:'/demo', kind:'folder', name:'Scanned bot', projectId:'demo', projectType:'bot', lastOpened:1 };
     const library = new window.cards.LaunchpadLibrary(en => en, {inWorkbench:p=>p.projectId==='demo' && !p.builtin,hoverService:{setupDelayedHover:()=>({dispose(){}})},
-      readPublished: async ids => Object.fromEntries(ids.filter(id => id === 'demo').map(id => [id,{ name:'Published bot',avatarUrl:avatar,accentColor:'#336699',backgroundColor:'#f1e7dd' }])) });
+      readPublished: async ids => Object.fromEntries(ids.filter(id => id === 'demo').map(id => [id,{ name:'Published bot',developerName:'river_dev',avatarUrl:avatar,accentColor:'#336699',backgroundColor:'#f1e7dd' }])) });
     window.backToGroup = () => library.back();
     main.querySelector('.lp-panels').append(library.element);
     library.update([
@@ -56,6 +56,8 @@ async function checkPublishedIdentity(page) {
   });
   await page.waitForFunction(() => document.querySelector('.lp-recent .lp-library-card .lp-project-name')?.textContent === 'Published bot');
   const card = page.locator('.lp-recent .lp-library-card').first();
+  assert.equal(await card.locator('.lp-card-developer').innerText(), 'Developer river_dev');
+  assert.equal(await page.locator('.lp-builtins .lp-card-developer').count(), 0);
   const badge = card.getByRole('img', { name: 'Listed in Store' });
   assert.equal(await badge.innerText(), '');
   assert.equal(await badge.getAttribute('title'), 'Listed in Store');
@@ -118,6 +120,7 @@ async function checkPublishedIdentity(page) {
   assert.equal(await page.locator('.lp-detail-title').evaluate(el => getComputedStyle(el).fontWeight), '400');
   assert.equal(await page.locator('.lp-detail-head .lp-published-badge').count(), 0);
   assert.equal(await page.locator('.lp-detail-listing').innerText(), 'Listed in Store');
+  assert.equal(await page.locator('.lp-detail-facts dt').filter({ hasText: /^Developer$/ }).locator('..').locator('dd').innerText(), 'river_dev');
   await page.evaluate(() => window.backToGroup());
   assert.equal(await imported.getAttribute('aria-pressed'), 'true');
   await filters.getByRole('button', { name: 'All', exact: true }).click();

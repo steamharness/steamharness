@@ -637,7 +637,7 @@ test('a search-matched Bot branch retains its pinned instance in the full overvi
 });
 
 test('listing artwork and origin belong to the specific cards and details as the lookup changes', async t => {
-  let result = { shared: { name: 'Bot demo', avatarUrl: 'data:image/png;base64,YQ==', accentColor: '#0075ff' } };
+  let result = { shared: { name: 'Bot demo', developerName: '河流工作室', avatarUrl: 'data:image/png;base64,YQ==', accentColor: '#0075ff' } };
   const f = fixture(t, 'zh-cn', { readPublished: async () => result });
   const base = { name: 'Bot demo', projectId: 'shared', projectType: 'bot', version: '0.1.3' };
   const dev = f.project('dev', { ...base, distribution: 'source' });
@@ -655,6 +655,7 @@ test('listing artwork and origin belong to the specific cards and details as the
     assert.equal(card(p).querySelector('.lp-edition').textContent, label);
     assert.equal(f.row(p).querySelector('.lp-edition').textContent, label);
     assert.equal(f.row(p).querySelector('.lp-published-badge'), null);
+    assert.equal(card(p).querySelector('.lp-card-developer').textContent, '开发者 河流工作室');
     const badge = card(p).querySelector('.lp-published-badge');
     assert.equal(badge.textContent, '');
     assert.equal(badge.getAttribute('aria-label'), '商店已上架');
@@ -662,7 +663,13 @@ test('listing artwork and origin belong to the specific cards and details as the
   f.row(installed).click();
   const fact = kind => f.library.element.querySelector('.lp-detail-' + kind)?.textContent;
   assert.equal(fact('listing'), '商店已上架'); assert.equal(fact('copy'), '商店导入 · 源码');
+  const developer = () => [...f.library.element.querySelectorAll('.lp-detail-facts dt')].find(dt => dt.textContent === '开发者')?.nextElementSibling.textContent;
+  assert.equal(developer(), '河流工作室');
+  result = { shared: { ...result.shared, developerName: 'river_dev' } };
+  await update('renamed'); f.row(installed).click();
+  assert.equal(developer(), 'river_dev');
   result = {}; await update('delisted'); f.row(installed).click(); assert.equal(fact('listing'), '未上架');
+  assert.equal(developer(), undefined);
   result = undefined; await update('offline'); f.row(installed).click(); assert.equal(fact('listing'), '暂未确认'); assert.equal(fact('copy'), '商店导入 · 源码');
   const different = f.project('other', { ...base, projectId: 'other', distribution: 'source', entries: [{type:'bot'},{type:'workflow'}] });
   result = { shared: { name: base.name, avatarUrl: '', accentColor: '#0075ff' } }; await update('online', [dev, different]);

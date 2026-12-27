@@ -108,7 +108,7 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   const entryId = '10000000-2000-4000-8000-0123456789ab';
   const consoleUrl = `https://store.example/publish?projectId=${entryId}`;
   const listingUrl = `https://store.example/projects/${entryId}`;
-  const verified = { uri, entryId, review: { profile: 'unsubmitted', code: 'unsubmitted' }, consoleUrl, canSubmitVersion: true, canPrefillProfile: true };
+  const verified = { uri, entryId, developerName: 'river_dev', review: { profile: 'unsubmitted', code: 'unsubmitted' }, consoleUrl, canSubmitVersion: true, canPrefillProfile: true };
   const profileEdit = () => store().querySelector('[data-action="studio.editStoreProjectProfile"]');
   const profilePrefill = () => store().querySelector('[data-action="studio.prefillStoreProjectProfile"]');
   const viewCodeReview = () => store().querySelector('button[data-action="vscode.open"]');
@@ -122,11 +122,11 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   assert.equal(element.querySelector('[data-action="studio.publishProjectToStore"]'), null);
   const storeLabels = () => [...store().querySelectorAll('dt')].map(item => item.textContent);
   const unsubmitted = zh ? '未提交' : 'Not submitted';
-  assert.deepEqual(storeLabels(), zh ? ['资料审核状态', '代码审核状态', 'Store ID', '跳转链接']
-    : ['Profile review status', 'Code review status', 'Store ID', 'Links']);
+  assert.deepEqual(storeLabels(), zh ? ['资料审核状态', '代码审核状态', '开发者', 'Store ID', '跳转链接']
+    : ['Profile review status', 'Code review status', 'Developer', 'Store ID', 'Links']);
   const editLabel = zh ? '编辑商店资料' : 'Edit Store Profile';
   const prefillLabel = zh ? '发送本地信息并编辑' : 'Send Local Info and Edit';
-  assert.deepEqual(storeFacts(), [`${unsubmitted}${editLabel}${prefillLabel}`, unsubmitted, entryId, zh ? '打开发布控制台' : 'Open Publishing Console']);
+  assert.deepEqual(storeFacts(), [`${unsubmitted}${editLabel}${prefillLabel}`, unsubmitted, 'river_dev', entryId, zh ? '打开发布控制台' : 'Open Publishing Console']);
   for (const button of [profileEdit(), profilePrefill()]) {
     assert.equal(button.closest('dd'), store().querySelector('dd'));
     assert.equal(button.tagName, 'BUTTON');
@@ -145,8 +145,8 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   assert.deepEqual(calls.at(-1), ['studio.openStorePublishingConsole', { uri }]);
   const codeReviewUrl = 'https://server.example/store/submissions/10000000-2000-4000-8000-0123456789ac';
   updateStoreDetails([{ ...verified, review: { profile: 'approved', code: 'pending' }, canEditProfile: true, canSubmitVersion: false, codeReviewUrl, listingUrl }]);
-  assert.deepEqual(storeFacts().slice(0, 3), [
-    `${zh ? '审核通过' : 'Approved'}${editLabel}${prefillLabel}`, zh ? '审核中查看审核' : 'In reviewView Review', entryId,
+  assert.deepEqual(storeFacts().slice(0, 4), [
+    `${zh ? '审核通过' : 'Approved'}${editLabel}${prefillLabel}`, zh ? '审核中查看审核' : 'In reviewView Review', 'river_dev', entryId,
   ]);
   assert.equal(submitVersion(), null);
   assert.equal(viewCodeReview().closest('dd'), store().querySelectorAll('dd')[1]);
@@ -176,6 +176,9 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   assert.equal(element.querySelector('[data-action="studio.openProjectSource"], [data-action="studio.publishProjectToStore"]'), null);
   assert.equal(submitVersion(), null);
   assert.equal(storeFacts()[0], zh ? '已上架' : 'Listed');
+  assert.equal(storeFacts()[1], zh ? '未提供' : 'Not provided');
+  updateStoreDetails([{ uri, entryId, status: 'listed', developerName: 'Other developer', listingUrl }]);
+  assert.equal(storeFacts()[1], 'Other developer');
   assert.deepEqual([...store().querySelectorAll('a')].map(link => link.href), [listingUrl]);
   state.workspaceFolders.push(folder);
   state.recent = [{ uri: folder.uri, label: 'Recent folder label', lastOpened }, { uri: 'file:///old', label: 'Unrelated history' }];
@@ -285,7 +288,7 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   view.dispose();
 });
 
-for (const patchName of ['0236-studio-view-pending-code-review.patch', '0235-studio-separate-store-profile-actions.patch', '0234-studio-remove-project-details-source-action.patch', '0233-studio-edit-store-profile.patch', '0232-studio-split-store-review-status.patch', '0230-studio-project-store-details.patch', '0203-studio-folder-overview.patch', '0201-studio-inline-project-setup-log.patch', '0088-studio-project-overview.patch', '0070-studio-start-partial-status.patch', '0069-studio-editor-group-close.patch',
+for (const patchName of ['0314-studio-store-developer.patch', '0236-studio-view-pending-code-review.patch', '0235-studio-separate-store-profile-actions.patch', '0234-studio-remove-project-details-source-action.patch', '0233-studio-edit-store-profile.patch', '0232-studio-split-store-review-status.patch', '0230-studio-project-store-details.patch', '0203-studio-folder-overview.patch', '0201-studio-inline-project-setup-log.patch', '0088-studio-project-overview.patch', '0070-studio-start-partial-status.patch', '0069-studio-editor-group-close.patch',
   '0061-studio-project-setup-stages.patch', '0065-studio-start-entry-targets.patch', '0067-studio-start-recent-projects.patch']) {
 test(`${patchName} replays against its original files and preserves the index`, async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'studio-setup-patch-')); t.after(() => rm(directory, { recursive: true, force: true }));

@@ -1,0 +1,148 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index 697182f5218c11b27a7fcd597c45b177af395f39..7ca5251c9ccf2bb8d81d4461d67028f13d4f319c 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -321,7 +321,7 @@
+ .lp-card-identity { padding-inline-end: 28px; }
+ .lp-card-identity .lp-project-name { flex: 0 1 auto; color: var(--lp-strong); font-weight: var(--vscode-fontWeight-semiBold,600); font-size: 1.08em; }
+ .lp-card-version { font-variant-numeric: tabular-nums; }
+-.lp-card-identity .lp-card-version,.lp-card-tags .lp-edition,.lp-card-location small { font-size: var(--vscode-fontSize-label1,12px); }
++.lp-card-identity .lp-card-version,.lp-card-tags .lp-edition,.lp-card-tags .lp-card-developer,.lp-card-location small { font-size: var(--vscode-fontSize-label1,12px); }
+ .lp-card-tags .lp-purpose { padding: 2px 6px; border-radius: var(--vscode-cornerRadius-small,4px); background: var(--lp-hover); color: var(--lp-strong); font-size: var(--vscode-fontSize-label1,12px); }
+ .lp-edition,.lp-variant-location { color: var(--lp-muted); font-size: 11px; }
+ .lp-card-identity .lp-state,.lp-card-identity .lp-card-update { color: var(--lp-accent); }
+diff --git a/src/vs/workbench/browser/parts/editor/studioStart.ts b/src/vs/workbench/browser/parts/editor/studioStart.ts
+index 54697b52f622624caa2d389e4f55c38f81514b3f..912225cfcda1bdc4cd0b16547094835faeacf4e0 100644
+--- a/src/vs/workbench/browser/parts/editor/studioStart.ts
++++ b/src/vs/workbench/browser/parts/editor/studioStart.ts
+@@ -32,6 +32,7 @@ type StoreReviewStatus = 'unsubmitted' | 'draft' | 'pending' | 'approved' | 'rej
+ 
+ interface StoreProjectDetails {
+ 	uri: string;
++	developerName?: string;
+ 	entryId?: string;
+ 	status?: 'notApplied' | 'checking' | 'unverified' | 'listed';
+ 	review?: { profile: StoreReviewStatus; code: StoreReviewStatus };
+@@ -44,6 +45,7 @@ interface StoreProjectDetails {
+ }
+ 
+ interface StudioOverviewProject {
++	developerName?: string;
+ 	storeUpdate?: string;
+ 	storeImported?: boolean;
+ 	listingStatus?: StudioProjectDetails['listingStatus'];
+@@ -71,7 +73,7 @@ export interface StudioStartState {
+ 	labels: Record<string, string>;
+ 	hasWorkspace: boolean;
+ 	workspaceFolders?: StudioOverviewFolder[];
+-	recommendations?: { title: string; openLabel: string; browseLabel: string; message?: string; items: { id: string; name: string; description?: string; projectType?: string; version?: string; avatarUrl?: string }[] };
++	recommendations?: { title: string; openLabel: string; browseLabel: string; message?: string; items: { id: string; name: string; developerName?: string; description?: string; projectType?: string; version?: string; avatarUrl?: string }[] };
+ 	projects: StudioOverviewProject[];
+ 	recent: { uri: string; label: string; kind: string; lastOpened: number; pinnedAt?: number; managed?: true; current?: boolean; projectId?: string; projectType?: string; version?: string; avatarUrl?: string;
+ 		projectName?: string; description?: string; storeImported?: boolean;
+@@ -120,7 +122,7 @@ class StudioStartService extends Disposable implements IStudioStartService {
+ 			}
+ 			const present = () => ({...state, projects: state.projects.map(p => {
+ 				const info = this.published.get(p.projectId);
+-				return info ? {...p, name:info.name, avatarUrl:info.avatarUrl, published:true} : state.platform && p.projectId ? { ...p, listingStatus: this.published.status(p.projectId) } : p;
++				return info ? { ...p, name: info.name, developerName: info.developerName, avatarUrl: info.avatarUrl, published: true } : state.platform && p.projectId ? { ...p, listingStatus: this.published.status(p.projectId) } : p;
+ 			})});
+ 			this.published.update(state.platform ? state.projects.flatMap(p => p.projectId ? [p.projectId] : []) : [], state.workspaceOwner ?? '',
+ 				state.platform ? ids => this.commands.executeCommand<PublishedProjects>('studio.internalReadPublishedProjects', ids) : undefined,
+@@ -447,6 +449,9 @@ export class StudioStartView extends Disposable {
+ 		} else {
+ 			fact(t('Store status', '商店状态'), statuses[store?.status ?? 'checking']);
+ 		}
++		if (store?.review || store?.status === 'listed') {
++			fact(t('Developer', '开发者'), $('bdi', undefined, store.developerName ?? t('Not provided', '未提供')));
++		}
+ 		fact('Store ID', store?.entryId ? $('code', undefined, store.entryId) : '—');
+ 		const link = (label: string, href: string, command: string, arg: URI | { uri: string }) => {
+ 			const element = $('a.studio-start-store-link', { href, title: href, 'data-key': `${command}:${uri}` },
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index 561089ba5260b010f0c9784a3cf03641b2bf4e49..157c4c248042f5da624dd654663aa326a4ec0393 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -433,7 +433,7 @@ export class LaunchpadLibrary extends Disposable {
+ 				// Keep focus, decoded images and scroll position when verification confirms the same cards.
+ 				for (const [uri, p] of this.projects) {
+ 					const old = previous.get(uri);
+-					if (!old || old.name !== p.name || old.avatarUrl !== p.avatarUrl || old.published !== p.published ||
++					if (!old || old.name !== p.name || old.avatarUrl !== p.avatarUrl || old.published !== p.published || old.developerName !== p.developerName ||
+ 						old.publishedCoverKey !== p.publishedCoverKey || old.artwork?.accentColor !== p.artwork?.accentColor ||
+ 						old.artwork?.backgroundColor !== p.artwork?.backgroundColor || uri === this.selected && old.listingStatus !== p.listingStatus) {
+ 						this.render(); break;
+@@ -448,7 +448,7 @@ export class LaunchpadLibrary extends Disposable {
+ 			const cached = id && this.appearance && Object.hasOwn(this.appearance.listings, id) ? this.appearance.listings[id] : undefined;
+ 			const info = id && this.published.status(id) === 'unknown' ? cached : this.published.get(id);
+ 			if (!info) { return [uri, p.projectId && !p.builtin && !p.managed && !this.preview && this.actions.readPublished && this.actions.storeAvailable?.() !== false ? { ...p, listingStatus: this.published.status(p.projectId) } : p]; }
+-			return [uri, { ...p, name: info.name, avatarUrl: info.avatarUrl || p.avatarUrl, published: true, publishedCoverKey: info.coverKey,
++			return [uri, { ...p, name: info.name, developerName: info.developerName, avatarUrl: info.avatarUrl || p.avatarUrl, published: true, publishedCoverKey: info.coverKey,
+ 				artwork: { entries: [info.avatarUrl], accentColor: info.accentColor, backgroundColor: info.backgroundColor } }];
+ 		}));
+ 		this.variants = libraryVariants([...this.projects.values()].filter(p => !p.builtin), this.t);
+@@ -776,6 +776,11 @@ export class LaunchpadLibrary extends Disposable {
+ 		const tags = element('span', 'lp-card-tags');
+ 		tags.append(element('small', 'lp-purpose', purpose));
+ 		if (copy) { tags.append(element('span', 'lp-edition', copy)); }
++		if (project.published) {
++			const developer = element('small', 'lp-card-developer', this.t('Developer', '开发者'));
++			developer.append(' ', element('bdi', '', project.developerName ?? this.t('Not provided', '未提供')));
++			tags.append(developer);
++		}
+ 
+ 		const location = element('span', 'lp-card-location');
+ 		const path = element('small', 'lp-variant-location');
+diff --git a/src/vs/workbench/browser/studioProjectDetails.ts b/src/vs/workbench/browser/studioProjectDetails.ts
+index 19e9f5af601ae33313041ca4fbfc2c933d9415fa..8df675edd00cf7e804773f1a466cffa7dd64460c 100644
+--- a/src/vs/workbench/browser/studioProjectDetails.ts
++++ b/src/vs/workbench/browser/studioProjectDetails.ts
+@@ -20,6 +20,7 @@ export interface StudioProjectEntry extends ProjectDetailsEntry {
+ 
+ export interface StudioProjectDetails extends ProjectDetailsData {
+ 	path: string;
++	developerName?: string;
+ 	entries?: readonly StudioProjectEntry[];
+ }
+ 
+@@ -159,8 +160,12 @@ interface ProjectDetailsOptions {
+ 
+ /** Native surfaces add window state and their own actions to the shared details view. */
+ export function projectDetails(p: StudioProjectDetails, t: StudioLabel, options: ProjectDetailsOptions) {
++	const extraFacts = options.extraFacts?.slice() ?? [];
++	if (p.published) {
++		extraFacts.unshift([t('Developer', '开发者'), p.developerName ?? t('Not provided', '未提供')]);
++	}
+ 	return renderProjectDetails(document, { ...p, avatarUrl: projectAvatarSource(p.avatarUrl, p.projectType) },
+-		t, { ...options, fallbackIcon: glyph(p), showWindowStatus: true });
++		t, { ...options, extraFacts, fallbackIcon: glyph(p), showWindowStatus: true });
+ }
+ 
+ export function projectEntryList(entries: readonly ProjectDetailsEntry[], t: StudioLabel): HTMLElement {
+diff --git a/src/vs/workbench/browser/studioPublishedProjects.ts b/src/vs/workbench/browser/studioPublishedProjects.ts
+index 0a72e2947a9989e1f92252c3cc3eaa3d05e00bc5..9b6593b0457b7063db7a5c94944d240b2b375854 100644
+--- a/src/vs/workbench/browser/studioPublishedProjects.ts
++++ b/src/vs/workbench/browser/studioPublishedProjects.ts
+@@ -5,6 +5,7 @@
+ 
+ export interface PublishedProject {
+ 	name: string;
++	developerName?: string;
+ 	avatarUrl: string;
+ 	accentColor: string;
+ 	backgroundColor?: string;
+diff --git a/src/vs/workbench/electron-browser/studioLibrarySnapshot.ts b/src/vs/workbench/electron-browser/studioLibrarySnapshot.ts
+index 2099a57bf79af9d245f3ba8d1af9a83395e26b47..57fdff8677f7a9f2dc5b20a4ddda8ccc41ca288a 100644
+--- a/src/vs/workbench/electron-browser/studioLibrarySnapshot.ts
++++ b/src/vs/workbench/electron-browser/studioLibrarySnapshot.ts
+@@ -145,7 +145,9 @@ function displayListings(rows: PublishedProjects, reserved = 0): PublishedProjec
+ 	let remaining = limit - 2048 - reserved;
+ 	for (const [id, row] of Object.entries(rows ?? {}).slice(0, 200)) {
+ 		if (!projectId.test(id) || !row || typeof row.name !== 'string' || !row.name.trim()) { continue; }
+-		const item = { name: row.name.slice(0, 512), avatarUrl: '', accentColor: color.test(row.accentColor) ? row.accentColor : '',
++		const item = { name: row.name.slice(0, 512),
++			...(typeof row.developerName === 'string' && row.developerName.length <= 240 ? { developerName: row.developerName } : {}),
++			avatarUrl: '', accentColor: color.test(row.accentColor) ? row.accentColor : '',
+ 			backgroundColor: row.backgroundColor && color.test(row.backgroundColor) ? row.backgroundColor : undefined };
+ 		// Keep room for the identity of other cards even when a listing uses a full-size image.
+ 		if (inlineIcon(row.avatarUrl, Math.min(128_000, remaining / 2))) { item.avatarUrl = row.avatarUrl; }

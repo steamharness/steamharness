@@ -137,3 +137,5 @@
 `0312-studio-notification-cache.patch` 让启动台按账号预取通知首页。返回相同列表时直接显示缓存，新消息、已读和账号切换会使旧内容失效。
 
 `0313-studio-notification-delivery.patch` 让重要通知和待确认事项各自保留桌面提醒。打开本地汇总时，仅将详情中显示的版本标为已读。
+
+`0314-studio-store-developer.patch` 在项目概览和启动台仓库中显示商店返回的开发者名称。项目下架后，仓库卡片和详情会移除署名。

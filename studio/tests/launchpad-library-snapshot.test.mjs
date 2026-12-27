@@ -92,10 +92,11 @@ test('Store appearance is bounded, scoped and display-only; a verified delisting
   const local = {uri:'file:///works/a',kind:'folder',name:'Local manifest',projectId:id};
   cache.write(a,[local],[]);
   const appearance = cache.readAppearance(a,'zh-cn'); appearance.categoryLabel='筛选';
-  const listing = {name:'Listed name',avatarUrl:'data:image/png;base64,'+'A'.repeat(24_000),accentColor:'#112233',backgroundColor:'#abcdef',coverKey:'private key',accessToken:'secret'};
+  const listing = {name:'Listed name',developerName:'river_dev',avatarUrl:'data:image/png;base64,'+'A'.repeat(24_000),accentColor:'#112233',backgroundColor:'#abcdef',coverKey:'private key',accessToken:'secret'};
   cache.updateListings(a,'zh-cn',appearance,{[id]:listing},[id]);
   assert.equal(cache.read(a).recent[0].name,'Local manifest');
-  assert.deepEqual(cache.readAppearance(a,'zh-cn').listings[id], {name:listing.name,avatarUrl:listing.avatarUrl,accentColor:listing.accentColor,backgroundColor:listing.backgroundColor});
+  assert.deepEqual(cache.readAppearance(a,'zh-cn').listings[id], {name:listing.name,developerName:'river_dev',avatarUrl:listing.avatarUrl,accentColor:listing.accentColor,backgroundColor:listing.backgroundColor});
+  assert.equal(cache.read(a).recent[0].developerName, undefined);
   assert.equal(cache.readAppearance(a,'en').categoryLabel,undefined);
   assert.equal(cache.readAppearance(a,'zh-cn').categoryLabel,'筛选');
   assert.deepEqual(cache.readAppearance(b,'zh-cn').listings,{});
