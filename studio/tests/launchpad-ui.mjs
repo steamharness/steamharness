@@ -86,12 +86,12 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     focus:()=>root.querySelector('.studio-launchpad')?.focus() };
   const resize = () => layoutChange.fire();
   window.addEventListener('resize', resize);
-  window.placeWindowControls = side => {
+  window.placeWindowControls = (side, width) => {
     const controls=root.querySelector('.window-controls-container'); root.querySelector('.titlebar-'+side).append(controls);
     const windows = side==='right';
     root.classList.toggle('windows',windows);
     root.classList.toggle('mac',!windows);
-    controls.style.width=windows?'138px':'76px';
+    controls.style.width=width ?? (windows?'138px':'76px');
     controls.replaceChildren(...(windows ? ['minimize','restore','close'] : ['close','minimize','zoom']).map(action=>{
       const mark=document.createElement('span');
       if(windows) mark.className='codicon codicon-chrome-'+action;
@@ -859,6 +859,32 @@ async function checkLaunchpadChrome(page, language) {
   assert.equal(await home.locator('.lp-titlebar').getByText(language==='zh-cn'?'打开项目…':'Open project…',{exact:true}).count(),0);
 }
 
+async function checkWindowControlLayout(page) {
+  const bar = page.locator('.lp-titlebar');
+  const controls = page.locator('.window-controls-container');
+  const frame = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  assert.equal((await controls.boundingBox()).width, page.viewportSize().width);
+  assert.ok(await bar.evaluate(el => el.querySelector('.lp-brand').getBoundingClientRect().right <=
+    el.querySelector('.lp-current-page').getBoundingClientRect().left), 'unstyled controls must not collapse the brand and page into each other');
+  // Neither loading the stylesheet nor changing the overlay width dispatches a workbench layout event.
+  for (const width of [138, 115]) {
+    await controls.evaluate((el, width) => { el.style.width = width + 'px'; }, width);
+    await frame();
+    const native = await controls.boundingBox(), title = await bar.boundingBox();
+    assert.equal(title.x + title.width, native.x, 'controls must reserve their actual width without a window resize');
+  }
+  await bar.locator('.lp-command-center').click({ trial:true });
+  await bar.locator('#lp-tab-notifications').click({ trial:true });
+  const nativeBar = page.locator('.part.titlebar');
+  await nativeBar.evaluate(el => { el.style.display = 'none'; });
+  await frame();
+  assert.equal((await bar.boundingBox()).width, page.viewportSize().width, 'a hidden native titlebar must clear the inset');
+  await nativeBar.evaluate(el => { el.style.display = ''; });
+  await frame();
+  assert.equal((await bar.boundingBox()).width, (await controls.boundingBox()).x);
+  await page.evaluate(() => window.placeWindowControls('left'));
+}
+
 async function checkProjectDrop(page, language, hasAccountService) {
   const home=page.locator('.studio-launchpad'), title=home.locator('.lp-library-heading h1'), hint=page.locator('.lp-project-drop');
   const warning=page.locator('.lp-dialog');
@@ -1379,6 +1405,8 @@ try {
     for (const [x,y] of sashPoints) { await page.mouse.move(x,y); await page.mouse.down(); await page.mouse.move(x+10,y+10); await page.mouse.up(); }
     assert.equal(await page.evaluate(()=>new Set(window.sashDrags).size),2,'both resize directions still work in a project window');
     await page.mouse.move(0,0);
+    // The native controls are a full-width block until the titlebar stylesheet arrives.
+    await page.evaluate(() => window.placeWindowControls('right', '100vw'));
     const workbench = Promise.withResolvers();
     let startupMark, startupProgress;
     try {
@@ -1402,6 +1430,7 @@ try {
     await page.locator('.studio-launchpad').waitFor({timeout:5000}).catch(error=>{throw new Error(errors.join('\n') || error.message);});
     assert.equal(await page.locator('#studio-launchpad-splash').count(), 0, 'the splash leaves as soon as the launchpad renders');
     assert.equal(await page.evaluate(() => typeof window.resumeHistory), 'function', 'history has not returned at handoff');
+    await checkWindowControlLayout(page);
     if (accountUsageOnly) {
       page.setDefaultTimeout(4500);
       await page.evaluate(() => { window.activateProjects(); window.resumeHistory(); });
@@ -1932,7 +1961,7 @@ try {
       assert.equal(await page.locator('.lp-chat-rail :is(.lp-search-field,.lp-quick-filter,input)').count(),0);
       assert.equal(await page.locator('.lp-titlebar .lp-command-center').count(),1);
       await page.locator('.lp-workbench-home .lp-outline').click();
-      await page.locator('.quick-input-widget input').fill('/projects/Project 2');
+      await page.locator('.quick-input-widget input').fill(await page.evaluate(() => window.nativeProjectPath('/projects/Project 2')));
       await page.getByRole('option', {name:/Project 2/}).click();
       const project = page.locator('.lp-chat-rail .lp-index-row').filter({hasText:'Project 2'}).first();
       for (const sheet of ['roundedCorners', 'frostedGlass']) {
