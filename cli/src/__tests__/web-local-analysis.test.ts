@@ -297,3 +297,17 @@ describe('local Studio analysis', () => {
     await expect(query).rejects.toMatchObject({ name: 'AbortError' });
   }, 20_000);
 });
+
+it('reports only new, typed Studio transitions without leaking message text, including close',async()=>{
+  const f=await fixture();
+  const changes:unknown[]=[];
+  const runs:LocalRunSummary[]=[{id:'old',status:'failed',title:'never replay'}];
+  const writer=createLocalActivityWriter(f.directory,{id:f.reference.id,entryId:'main',projectType:'workflow'},()=>({runs,queued:0}),()=>{},row=>changes.push(row));
+  await writer.publish();
+  runs.push({id:'run',status:'running',title:'never include'});
+  await writer.publish();await writer.publish();
+  runs[1].status='waiting_for_input';await writer.publish();
+  runs[1].status='success';writer.changed();await writer.close();
+  expect(changes).toEqual(['running','waiting_for_input','success'].map(status=>({projectId:f.reference.id,entryId:'main',id:'run',status})));
+  expect(JSON.stringify(changes)).not.toContain('never');
+});

@@ -315,6 +315,8 @@ importers:
 
   shared/model-icons: {}
 
+  shared/notifications: {}
+
   shared/openai-responses: {}
 
   shared/project-access: {}

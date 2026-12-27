@@ -42,6 +42,7 @@ export function summarizeLocalRuns(runs?: RunRecord[], sessions?: ConversationSe
     : [{ ...summary({ ...message, createdAt: message.createdAt ?? session.createdAt }, `legacy-${session.id}-${index}`), id: message.runId ?? message.id ?? `legacy-${session.id}-${index}`, title: session.title, sessionId: session.id }]));
 }
 
+export type StudioRunChange = Pick<LocalRunSummary,'id'|'status'|'sessionId'> & {entryId:string;projectId:string};
 interface ActivityState {
   runs: LocalRunSummary[];
   queued: number;
@@ -52,7 +53,7 @@ interface ActivityState {
 
 // A separate lease per service keeps another Studio window's live status intact.
 export function createLocalActivityWriter(directory: string, project: Pick<Project, 'id' | 'entryId' | 'projectType'> & { projectDirectory?: string },
-  state: () => ActivityState, log: (message: string) => void) {
+  state: () => ActivityState, log: (message: string) => void, onChange?: (change:StudioRunChange)=>void) {
   const filename = path.join(directory, 'activity', `${randomUUID()}.json`);
   // Shared history may contain a run started by another copy of this project.
   const observed = (current: ActivityState, run: LocalRunSummary): boolean => run.status !== 'running' || (current.isExecuting?.(run) ?? true);
@@ -60,11 +61,26 @@ export function createLocalActivityWriter(directory: string, project: Pick<Proje
   const initial = state();
   const runVersions = new Map(initial.runs.map(run => [run.id, runVersion(initial, run)]));
   const changedRuns = new Map<string, number>();
+  // Suppress history on startup, never include conversation or run text in the host protocol.
+  const started = Date.now();
+  const statuses = new Map(initial.runs.map(run=>[run.id,run.status]));
+  const report = (current:ActivityState) => {
+    if (!onChange) return;
+    for (const run of current.runs) {
+      const previous=statuses.get(run.id);
+      if (previous===run.status) continue;
+      statuses.set(run.id,run.status);
+      if (!previous && run.createdAt!==undefined && run.createdAt<started && !current.isExecuting?.(run)) continue;
+      if (!runStatuses.has(run.status) || run.status==='unknown' || !observed(current,run)) continue;
+      onChange({entryId:project.entryId,projectId:project.id,id:run.id,sessionId:run.sessionId,status:run.status});
+    }
+  };
   let closed = false, metadataPublished = false, pending = Promise.resolve();
   let changeTimer: ReturnType<typeof setTimeout> | undefined;
   const publish = (): Promise<void> => {
     if (closed) { return pending; }
     const current = state();
+    report(current);
     for (const run of current.runs) {
       const version = runVersion(current, run);
       if (runVersions.get(run.id) !== version) { changedRuns.set(run.id, performance.timeOrigin + performance.now()); runVersions.set(run.id, version); }
@@ -92,7 +108,7 @@ export function createLocalActivityWriter(directory: string, project: Pick<Proje
     changeTimer = setTimeout(() => { changeTimer = undefined; void publish().catch(error => log(`Local activity: ${String(error)}`)); }, 150);
   };
   const timer = setInterval(changed, 5_000); timer.unref();
-  return { publish, changed, close: async () => { closed = true; clearInterval(timer); clearTimeout(changeTimer); await pending.catch(() => undefined); await rm(filename, { force: true }); } };
+  return { publish, changed, close: async () => { if (!closed && changeTimer && onChange) report(state()); closed = true; clearInterval(timer); clearTimeout(changeTimer); await pending.catch(() => undefined); await rm(filename, { force: true }); } };
 }
 
 async function readJson(filename: string): Promise<any | undefined> {

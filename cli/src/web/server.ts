@@ -86,6 +86,7 @@ export interface WebOptions { entryId?: string; accountKey?: string; workdir?: s
   /** Local terminal daemon: use native controllers without serving a browser. */
   cliBackground?: boolean;
   sharedCliHistory?: boolean;
+  onStudioRunChange?(change: import('./local-analysis').StudioRunChange): void;
   onWebAppConfigurationChanged?(entryId: string, configuration: { id: string; name: string; params: Record<string, unknown> }): void;
   onWebAppLogin?(entryId: string, configuration: { id: string; name: string; params: Record<string, unknown> }): void;
 }
@@ -1870,7 +1871,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       queued: sessions.reduce((total, session) => total + (session.queuedInputs?.length ?? 0), 0),
       queuedInputIds: sessions.flatMap(session => (session.queuedInputs ?? []).map(input => input.id)),
     };
-  }, message => process.stderr.write(`${message}\n`));
+  }, message => process.stderr.write(`${message}\n`),options.onStudioRunChange);
   await activity.publish().catch(error => process.stderr.write(`Local activity: ${String(error)}\n`));
   conversationController?.recover();
   let refreshingHistory = false;

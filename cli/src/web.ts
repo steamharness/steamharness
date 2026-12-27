@@ -81,7 +81,9 @@ export async function main(argv: string[]): Promise<number> {
       (request,signal):Promise<unknown>=>app.dispatchProject(request,signal)) : undefined;
   const standalone = !input && !options.online.length && accountKey==='local';
   const route = standalone ? (await (await import('./host/client')).terminalClients(options.projectDir)).route : channel?.request;
-  const app = await startWebServer({ ...options, accountKey, initialPlatform, host, projectRoute:route, sharedCliHistory:standalone, botCredentialHost: credentials?.open, onWebAppConfigurationChanged: publishWebAppConfigurations ? (entryId, configuration) => {
+  const onStudioRunChange = input && host && process.env.STEAMHARNESS_WEB_HOST==='studio'
+    ? (change:import('./web/local-analysis').StudioRunChange)=>console.log(JSON.stringify({type:'studio-run-state',...change})) : undefined;
+  const app = await startWebServer({ ...options, onStudioRunChange, accountKey, initialPlatform, host, projectRoute:route, sharedCliHistory:standalone, botCredentialHost: credentials?.open, onWebAppConfigurationChanged: publishWebAppConfigurations ? (entryId, configuration) => {
     console.log(JSON.stringify({ type: 'web-app-configuration', entryId, configuration }));
   } : undefined, onWebAppLogin: publishWebAppConfigurations ? (entryId, configuration) => {
     console.log(JSON.stringify({ type: 'web-app-login', entryId, configuration }));
@@ -93,6 +95,7 @@ export async function main(argv: string[]): Promise<number> {
   const studioDetachProtocolVersion = input && process.env.STEAMHARNESS_WEB_HOST === 'studio' ? 1 : undefined;
   const studioRuntimeRefresh = studioDetachProtocolVersion && process.env.STEAMHARNESS_STUDIO_RUNTIME === '1';
   console.log(options.json ? JSON.stringify({ type: 'ready', protocolVersion: 1, hostProtocolVersion: 1, studioPreviewProtocolVersion: host ? 1 : undefined,
+    studioNotificationProtocolVersion: onStudioRunChange ? 1 : undefined,
     projectAuthorizationProtocolVersion: host ? 1 : undefined,
     projectCallProtocolVersion: channel ? PROJECT_CALL_PROTOCOL : undefined,
     studioRuntimeRefreshVersion: studioRuntimeRefresh ? 1 : undefined,
