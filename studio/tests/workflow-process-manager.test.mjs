@@ -22,6 +22,67 @@ const { startStudioControlBridge } = await import('../extensions/studio-workstat
 const { ProjectGrants } = await import('../extensions/studio-workstation/src/project-grants.ts');
 const { projectAccess } = await import('../extensions/studio-workstation/src/project-access-node.ts');
 
+test('a staged Windows update retires only detached projects with fresh idle reports', { skip: process.platform !== 'win32', timeout: 30_000 }, async t => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'studio-update-idle-')));
+  const service = path.join(root, 'manager.cjs'), activity = path.join(root, 'activity');
+  const manager = new ProjectProcessManager(root, service);
+  const endpoint = path.join(root, '.studio-processes', 'endpoint.json');
+  const signal = AbortSignal.timeout(18_000);
+  const closed = async lifetime => {
+    while (await stat(endpoint).then(() => true, error => {
+      if (error.code !== 'ENOENT') throw error;
+      return false;
+    })) await delay(50, undefined, { signal: lifetime });
+  };
+  let client;
+  t.after(async () => {
+    client?.kill();
+    await manager.stop(AbortSignal.timeout(5000)).catch(() => undefined);
+    await closed(AbortSignal.timeout(8000));
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+  });
+  await mkdir(activity);
+  await build({ entryPoints: [path.join(source, 'workflow-process-service.ts')], bundle: true, platform: 'node', format: 'cjs', outfile: service,
+    define: { 'process.versions.electron': '"fixture"', 'process.execPath': JSON.stringify(path.join(root, 'Studio.exe')) },
+    banner: { js: 'const setInterval = (fn, ms) => globalThis.setInterval(fn, ms === 5000 ? 100 : ms);' } });
+  const projectId = '00000000-0000-4000-8000-000000000001';
+  const ready = { type: 'ready', project: { id: projectId, entries: [{ entryId: 'main' }] },
+    url: 'http://127.0.0.1:1234/entries/main/#session=' + 'a'.repeat(64) };
+  const cli = `require('node:readline').createInterface({ input: process.stdin }).on('line', text => {
+    if (JSON.parse(text).type === 'configure') console.log(JSON.stringify(${JSON.stringify(ready)}));
+    else if (JSON.parse(text).type === 'close') process.exit(0);
+  });`;
+  client = await manager.launch({ key: 'a'.repeat(64), command: process.execPath, args: ['-e', cli], env: {},
+    directory: root, entryId: 'main', projectId, activityRoots: [activity], sources: [root] }, signal);
+  const attached = once(client.stdout, 'data', { signal });
+  client.stdin.write(JSON.stringify({ type: 'configure' }) + '\n');
+  await attached;
+  const [original] = await manager.activityOrigins(signal);
+  const report = (value = {}) => writeFile(path.join(activity, 'main.json'), JSON.stringify({
+    version: 1, pid: original.pid, projectId, entryId: 'main', updatedAt: Date.now(), runs: [], ...value,
+  }));
+  const alive = async () => {
+    await delay(350, undefined, { signal });
+    assert.deepEqual(await manager.activityOrigins(signal), [original]);
+  };
+  await report();
+  await writeFile(path.join(root, 'updating_version'), 'staged');
+  await alive(); // An attached window keeps its lease.
+  const detached = once(client, 'close', { signal });
+  client.kill();
+  await detached;
+  await alive(); // The previous report predates detachment.
+  for (const value of [{ queued: 1 }, { runs: [{ status: 'running' }] }, { runs: [{ status: 'waiting_for_input' }] }]) {
+    await report(value);
+    await alive();
+  }
+  await rm(path.join(root, 'updating_version'));
+  await report();
+  await alive(); // Without setup, retain the ordinary reconnection window.
+  await writeFile(path.join(root, 'updating_version'), 'staged');
+  await closed(signal);
+});
+
 test('a detached project survives a host exit, shares compatible leases, and refreshes user models on reattach', { timeout: 30_000 }, async t => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'studio-process-manager-')));
   const service = path.join(root, 'service.cjs'), client = path.join(root, 'client.cjs');

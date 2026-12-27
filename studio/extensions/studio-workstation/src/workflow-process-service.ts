@@ -18,6 +18,15 @@ import { startStudioControlBridge, type StudioControlBridge } from './studio-con
 import { renameWithRetry, removeWithRetry } from './filesystem-node';
 
 const idleMs = 2 * 60_000, startupMs = 44_000;
+
+// A detached Electron host keeps icudtl.dat mapped. Inno writes this marker
+// after staging the installation and removes it when replacement completes.
+function windowsUpdatePending(): boolean {
+  if (process.platform !== 'win32' || !process.versions.electron) return false;
+  try { return lstatSync(path.join(path.dirname(process.execPath), 'updating_version'), { throwIfNoEntry: false })?.isFile() === true; }
+  catch { return false; }
+}
+
 type Frame = Record<string, any>;
 const line = (value: Frame) => JSON.stringify(value) + '\n';
 const nonce = () => randomBytes(32).toString('hex');
@@ -364,9 +373,9 @@ class WindowControl {
 
 /** Only the CLI's own current leases can prove it is idle. History-only or
  * unknown/older runtimes must not be interrupted by a time-to-live. */
-async function idle(host: ProjectProcess): Promise<boolean> {
+async function idle(host: ProjectProcess, detachedSince = 0): Promise<boolean> {
   if (!host.ready || !host.child.pid || !host.launch.projectId || host.requests.size || host.projectCalls.size) return false;
-  const since = Date.now() - 20_000;
+  const since = Math.max(detachedSince, Date.now() - 20_000);
   const activity = await Promise.all(host.launch.activityRoots.map(async root => {
     const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
     return (await Promise.all(entries.filter(item => item.isFile() && item.name.endsWith('.json')).map(async item => {
@@ -634,11 +643,17 @@ class ProjectProcess {
         break;
     }
   }
-  async sweep() {
-    const detached = !this.clients.size && Date.now() - this.detachedAt >= idleMs;
+  async sweep(updating: boolean) {
+    const detachedAt = this.detachedAt;
+    const detached = !this.clients.size && (updating || Date.now() - detachedAt >= idleMs);
     const pending = this.pendingAuth;
-    if ((!detached && !pending) || this.stopping || !await idle(this) || this.stopping) return;
-    if (!this.clients.size && Date.now() - this.detachedAt >= idleMs) { await this.stop(false); return; }
+    // During an update require a fresh activity report from every entry after
+    // the last window detached. A stale idle report cannot retire a live run.
+    if ((!detached && !pending) || this.stopping || !await idle(this, updating && detached ? detachedAt : 0) || this.stopping) return;
+    if (detached && !this.clients.size && this.detachedAt === detachedAt && !this.requests.size && !this.projectCalls.size) {
+      await this.stop(false);
+      return;
+    }
     if (pending && this.pendingAuth === pending && this.authOwner === pending.socket) {
       this.auth = pending.message; this.pendingAuth = undefined; this.write(pending.message);
     }
@@ -792,8 +807,9 @@ async function serve(directory: string) {
     }
   };
   const sweep = setInterval(() => {
-    if (!hosts.size && !sockets.size && Date.now() - emptySince >= 5000) void close();
-    else for (const host of hosts.values()) void host.sweep().catch(() => undefined);
+    const updating = !sockets.size && windowsUpdatePending();
+    if (!hosts.size && !starting.size && !sockets.size && (updating || Date.now() - emptySince >= 5000)) void close();
+    else for (const host of hosts.values()) void host.sweep(updating).catch(() => undefined);
   }, 5000);
   try {
     await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
