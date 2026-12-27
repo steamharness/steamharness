@@ -1,8 +1,10 @@
 import type { InternalLayerHost } from "./vscode-types.ts";
 import { selectedStoreServer } from "./store.ts";
+import { storeDeveloperName } from "../store-developer.mts";
 
 interface PublicListing {
   title: string;
+  developerName?: string;
   projectCard: unknown;
   avatarUrl?: string;
   backgroundUrl?: string;
@@ -102,6 +104,7 @@ export function registerStorePresentation({
                   : undefined;
                 result[id] = {
                   title: listing.title,
+                  developerName: storeDeveloperName(listing.developerName),
                   projectCard: listing.projectCard,
                   avatarUrl,
                   backgroundColor: listing.backgroundColor,

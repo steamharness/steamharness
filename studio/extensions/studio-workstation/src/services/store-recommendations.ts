@@ -2,6 +2,7 @@ import type { StartRecommendationsProvider, StartRecommendation } from "../start
 import { normalizeServiceChannel } from "../../../../../shared/service-urls/index.ts";
 import { serviceLinks } from "./service-links.ts";
 import { storeUrl } from "./store.ts";
+import { storeDeveloperName } from "../store-developer.mts";
 
 const UUID = /^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i;
 export function createStoreRecommendationsProvider(options: {
@@ -48,6 +49,7 @@ export function createStoreRecommendationsProvider(options: {
         const entry = item.entries.find((entry: { entryId?: unknown }) => entry?.entryId === item.defaultEntry);
         if (!entry || !["workflow", "bot", "kanban"].includes(entry.type)) continue;
         items.push({ id: item.id, name: item.title.slice(0, 120),
+          developerName: storeDeveloperName(item.developerName),
           description: typeof item.description === "string" ? item.description.slice(0, 280) : "",
           version: typeof item.version === "string" ? item.version.slice(0, 64) : undefined,
           avatarUrl: await options.readAvatar?.(typeof item.avatarUrl === "string" ? item.avatarUrl : undefined),

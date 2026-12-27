@@ -626,7 +626,7 @@ test('a Server share stays in the library transfer until preparation succeeds an
 
 const approvedProfile = { status: 'approved' };
 const binding = { origin: 'https://steamharness.test', entryId: otherId };
-const publication = { projectId: otherId, canPublish: true, latestVersion: '1.0.0', listed: false, storeVersion: null, latestRevision: null, latestCode: null };
+const publication = { projectId: otherId, developerName: 'river_dev', canPublish: true, latestVersion: '1.0.0', listed: false, storeVersion: null, latestRevision: null, latestCode: null };
 for (const [name, changes, guidance, storeAction] of [
   ['first listing', {}, /Fill in the Store listing/, 'Fill in Store listing'],
   ['draft', { latestRevision: { status: 'draft' } }, /listing is saved/, 'Review Store listing'],
@@ -652,6 +652,7 @@ for (const [name, changes, guidance, storeAction] of [
   await until(() => !!f.uploadState.guidance);
   assert.equal(f.uploadState.state, 'completed');
   assert.match(f.uploadState.guidance.message, guidance);
+  assert.match(f.uploadState.guidance.message, /Developer · river_dev/);
   assert.equal(f.uploadState.guidance.storeAction, storeAction);
   const paths = f.requests.filter(request => request.url.includes('/api/store/'));
   assert.deepEqual(paths.map(request => [new URL(request.url).pathname, request.init.method]), [[`/api/store/projects/${otherId}`, 'GET']]);

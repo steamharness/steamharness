@@ -6,6 +6,8 @@ import { dirname, join } from 'node:path';
 import { storeProjectConsolePath, publicationUrl, storeProfileDescriptionLimit, storeProfileTitleLimit, storeProjectEditorPath } from '../../../../../shared/service-urls/store-publication.ts';
 
 import { selectedStoreServer, storeUrl } from './store.ts';
+import { t } from '../localization.ts';
+import { storeDeveloperName } from '../store-developer.mts';
 import { readStoreArchive } from './store-install.ts';
 import { accountRequest, responseData, StudioHttpError } from './studio-platform.ts';
 import type { InternalLayerHost, ProjectConnection, StudioProjectDeclaration, VscodeUri } from './vscode-types.ts';
@@ -33,6 +35,7 @@ type StoreReviewRevision = { id: string; status: RevisionStatus; reason?: string
 type StoreEditorMode = 'edit' | 'prefill';
 interface StoreProjectDetails {
   uri: string;
+  developerName?: string;
   entryId?: string;
   status?: 'notApplied' | 'checking' | 'unverified' | 'listed';
   review?: { profile: ReviewStatus; code: ReviewStatus };
@@ -45,6 +48,7 @@ interface StoreProjectDetails {
 }
 interface OwnedStoreProject {
   entryId: string;
+  developerName?: string | null;
   readyToList?: boolean;
   codeReviewValid?: boolean;
   canPublish: boolean;
@@ -162,6 +166,7 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
       const reviewId = pendingCode?.id;
       return {
         uri: details.uri, entryId: binding.entryId,
+        developerName: storeDeveloperName(owned.developerName),
         review: { profile: reviewStatus(owned.latestRevision), code: reviewStatus(owned.latestCode) },
         canEditProfile: editable && !!owned.latestRevision,
         canPrefillProfile: editable && !!projects?.readProjectDeclaration,
@@ -179,8 +184,9 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
         credentials: 'omit', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
       });
       if (!result.ok) { await result.body?.cancel(); return unavailable; }
-      const entry = await responseData<{ id: string }>(result);
-      if (entry.id === binding.entryId) return { ...details, status: 'listed', listingUrl: pageUrl(origin, false, binding) };
+      const entry = await responseData<{ id: string; developerName?: string | null }>(result);
+      if (entry.id === binding.entryId) return { ...details, status: 'listed', developerName: storeDeveloperName(entry.developerName),
+        listingUrl: pageUrl(origin, false, binding) };
     } catch { /* An unavailable public listing discloses no private status. */ }
     return unavailable;
   };
@@ -398,7 +404,8 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
         if (mode === 'status' || mode === 'apply') {
           const review = (revision: StoreReviewRevision) => ({ status: reviewStatus(revision), revisionId: revision?.id,
             reason: revision?.reason, reviewUrl: revision && UUID_PATTERN.test(revision.id) ? reviewUrl(revision.id) : undefined });
-          return { ...base, entryId: binding.entryId, status: 'bound', listed: owned.listed, canPublish: owned.canPublish,
+          return { ...base, entryId: binding.entryId, status: 'bound', developerName: storeDeveloperName(owned.developerName),
+            listed: owned.listed, canPublish: owned.canPublish,
             readyToList: owned.readyToList === true,
             nextAction: !owned.canPublish ? undefined : owned.readyToList ? 'confirmListingInConsole'
               : owned.latestCode?.status === 'approved' && owned.codeReviewValid === false ? 'resubmitCode' : undefined,
@@ -435,11 +442,29 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
       // Studio Control has already passed the conversation's tool approval gate.
       const confirm = mode === 'apply' ? localized('申请发布项目', 'Request Store Publication') : localized('提交版本审核', 'Submit Version for Review');
       if (!control) {
+        const preview = async () => {
+          const request = accountRequest(account, connection);
+          const response = await request.fetch('/api/store/publisher/developer', {
+            signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+          });
+          return (await responseData<{ developerName?: string | null }>(response)).developerName;
+        };
+        // Older servers have no preview endpoint. Keep the confirmation and the existing upload checks.
+        const developer = mode === 'apply'
+          ? await (vscode.window.withProgress
+            ? vscode.window.withProgress({ location: 15, title: t('Checking the public developer name…') }, preview)
+            : preview()).then(value => value, () => undefined)
+          : owned?.developerName;
+        await assertCurrent();
+        const name = storeDeveloperName(developer);
+        const attribution = name || developer === null
+          ? t('Public developer name · {0}', name ?? t('Not provided'))
+          : t('The Store will show the publishing account’s username or display name as the developer.');
         const description = mode === 'apply'
           ? localized('Store 将登记项目名称、头像和入口信息，并把条目 ID 写入项目清单。', 'Store will register the name, avatar and entry declaration and write its entry ID to the manifest.')
           : localized('Studio 将打包当前源码项目，并把此版本提交给 Store 审核。', 'Studio will pack this source project and submit the selected version to Store for review.');
         const prompt = mode === 'submitCode' ? `${confirm} ${manifest.version}` : confirm;
-        const detail = `${manifest.name}\n${directory}\n${origin}\n\n${description}`;
+        const detail = `${manifest.name}\n${directory}\n${origin}\n${attribution}\n\n${description}`;
         if (await vscode.window.showWarningMessage(prompt, { modal: true, detail }, confirm) !== confirm) return { status: 'cancelled' };
       }
       const subscription = account?.onDidChange?.(() => {
@@ -458,7 +483,7 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
               headers: { Authorization: `Bearer ${connection.accessToken}`, 'Content-Type': contentType, Accept: 'application/json' },
             });
             const result = await response.json().catch(() => undefined) as { errCode?: number; data?: {
-              code?: string; entryId?: string; requestId?: string; id?: string; status?: string; submit?: boolean;
+              code?: string; entryId?: string; requestId?: string; id?: string; status?: string; submit?: boolean; developerName?: string | null;
             } } | undefined;
             await assertCurrent();
             if (!response.ok || result?.errCode !== 0) {
@@ -494,7 +519,7 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
               await rename(temporary, filename);
               refreshStoreDetails();
               await context.globalState?.update(attemptKey, undefined);
-              return { status: 'bound', entryId: data.entryId, projectDir: directory };
+              return { status: 'bound', entryId: data.entryId, projectDir: directory, developerName: storeDeveloperName(data.developerName) };
             } finally { await rm(temporary, { force: true }); }
           } else if (mode === 'saveProfile' || mode === 'submitProfile') {
             const { entryId } = binding!;
@@ -506,7 +531,7 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
               const data = await request(`/${entryId}/revisions/${revisionId}/submit`, 'application/json', '{}');
               if (data?.submit !== true) throw invalidResponse();
               refreshStoreDetails(false);
-              return { status: 'pending', kind: 'profile', entryId, revisionId, reviewUrl: reviewUrl(revisionId) };
+              return { status: 'pending', kind: 'profile', entryId, revisionId, developerName: storeDeveloperName(current.developerName), reviewUrl: reviewUrl(revisionId) };
             }
             const editing = latest?.status === 'draft';
             const data = await request(`/${entryId}/draft${editing ? '' : '?newDraft=1'}`, 'application/json', JSON.stringify({
@@ -518,7 +543,7 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
             if (!data?.id || !UUID_PATTERN.test(data.id) || data.entryId !== entryId || (editing && data.id !== latest.id)
               || (data.status !== 'draft' && data.status !== 'approved')) throw invalidResponse();
             refreshStoreDetails(false);
-            return { status: data.status, kind: 'profile', entryId, revisionId: data.id };
+            return { status: data.status, kind: 'profile', entryId, revisionId: data.id, developerName: storeDeveloperName(data.developerName) };
           } else {
             const temporary = await mkdtemp(join(tmpdir(), 'steamharness-store-'));
             try {
@@ -539,16 +564,17 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
               const data = await request(`/${binding!.entryId}/code?version=${encodeURIComponent(manifest.version)}`, 'application/gzip', new Uint8Array(bytes));
               if (!data?.id || !UUID_PATTERN.test(data.id)) throw invalidResponse();
               refreshStoreDetails(false);
-              return { status: 'pending', kind: 'code', entryId: binding!.entryId, version: manifest.version, revisionId: data.id, reviewUrl: reviewUrl(data.id) };
+              return { status: 'pending', kind: 'code', entryId: binding!.entryId, version: manifest.version, revisionId: data.id,
+                developerName: storeDeveloperName(data.developerName ?? owned?.developerName), reviewUrl: reviewUrl(data.id) };
             } finally { await rm(temporary, { recursive: true, force: true }); }
           }
         };
         if (control) return await work();
-        if (vscode.window.withProgress) await vscode.window.withProgress({ location: 15, title: confirm }, work);
-        else await work();
+        const result = await (vscode.window.withProgress ? vscode.window.withProgress({ location: 15, title: confirm }, work) : work());
         const consoleLabel = localized('打开发布控制台', 'Open Publishing Console');
         const message = mode === 'apply' ? localized('已将 Store 凭证写入项目清单。', 'Saved the Store binding to the project manifest.') : localized('版本已提交 Store 审核。', 'Submitted the version for Store review.');
-        if (await vscode.window.showInformationMessage(message, consoleLabel) === consoleLabel) await openStorePage(projectTarget);
+        const summary = result?.developerName ? `${message} ${t('Developer · {0}', result.developerName)}` : message;
+        if (await vscode.window.showInformationMessage(summary, consoleLabel) === consoleLabel) await openStorePage(projectTarget);
       } finally { subscription?.dispose(); }
     } catch (error) {
       if (control) throw error;

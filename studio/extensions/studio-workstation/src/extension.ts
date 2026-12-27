@@ -249,13 +249,13 @@ export async function activate(
     const installs = readProjectHistory(context).imported.filter(project => ids.includes(project.id) && project.storeRelease);
     if (!installs.length) return {};
     const entries = [...new Set(installs.map(project => project.storeRelease!.entryId))];
-    const records = await vscode.commands.executeCommand<Record<string, ProjectListingPresentation & {coverKey?: string}>>('studio.internalReadListingAppearance', entries).then(value => value, () => undefined);
+    const records = await vscode.commands.executeCommand<Record<string, ProjectListingPresentation & {coverKey?: string; developerName?: string}>>('studio.internalReadListingAppearance', entries).then(value => value, () => undefined);
     if (!records) return undefined;
     return Object.fromEntries(installs.flatMap(project => {
       const listing = records[project.storeRelease!.entryId];
       if (!listing) return [];
       const display = projectPresentation('', listing.projectCard, 'workflow', listing);
-      return [[project.id, {name:display.name, avatarUrl:display.avatarUrl, accentColor:display.projectCard.iconBackgroundColor,
+      return [[project.id, {name:display.name, developerName:listing.developerName, avatarUrl:display.avatarUrl, accentColor:display.projectCard.iconBackgroundColor,
         backgroundColor:display.backgroundColor, coverKey:listing.coverKey}]];
     }));
   });

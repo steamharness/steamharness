@@ -26,7 +26,7 @@ button.secondary:hover{background:var(--vscode-button-secondaryHoverBackground)}
 :focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:2px}
 textarea:focus{outline:none}
 progress{width:min(180px,100%);height:6px;accent-color:var(--vscode-progressBar-background)}
-#message{white-space:pre-wrap}#message[data-state="failed"]{color:var(--vscode-errorForeground)}#message[data-state="unconfirmed"]{color:var(--vscode-editorWarning-foreground)}
+#message,#guidance{white-space:pre-wrap}#message[data-state="failed"]{color:var(--vscode-errorForeground)}#message[data-state="unconfirmed"]{color:var(--vscode-editorWarning-foreground)}
 #next{display:grid;gap:10px;padding-top:16px;border-top:1px solid var(--vscode-panel-border)}
 #next header,.version-link{display:flex;align-items:baseline;gap:8px 16px;flex-wrap:wrap}#next header{justify-content:space-between}
 h2{margin:0;font-size:1.05em}#next a{width:fit-content;max-width:100%;color:var(--vscode-textLink-foreground);overflow-wrap:anywhere}#next a:hover{color:var(--vscode-textLink-activeForeground)}

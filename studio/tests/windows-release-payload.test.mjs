@@ -60,7 +60,7 @@ test('Windows packaging requires the complete command inventory in addition to e
   }
   await write(extension, 'package.json', await readFile(new URL('../extensions/studio-workstation/package.json', import.meta.url)));
   const names = [...capabilities.commands, ...capabilities.settings, ...capabilities.services];
-  for (const missing of ['/api/ai/preferences', 'studio.internalGetAccountBilling']) {
+  for (const missing of ['/api/ai/preferences', 'studio.internalGetAccountBilling', '/api/store/publisher/developer', 'studio.internalReadListingAppearance']) {
     assert.ok(names.includes(missing));
     await write(extension, 'dist/extension.js', names.filter(name => name !== missing).join('\n'));
     await assert.rejects(verifyWindowsWorkbench(app), error => error.message === `Missing Studio capability: ${missing}`);

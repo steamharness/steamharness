@@ -12,9 +12,11 @@ test('a published project keeps its listing artwork across copies while entries 
   const card = { icon: 'bot', iconBackgroundColor: '#4a1650' };
   const project = { id: 'sample', entryId: 'main', entries: [{ entryId: 'main', type: 'bot' }], defaultEntry: 'main',
     projectType: 'bot', aggregateName: 'Original', aggregateProjectCard: card, distribution: 'source' };
-  const listing = { name: 'Published name', avatarUrl: 'data:image/png;base64,YQ==' };
+  const listing = { name: 'Published name', developerName: 'river_dev', avatarUrl: 'data:image/png;base64,YQ==' };
   const local = { projectId: project.id, avatarUrl: 'local-avatar', distribution: 'download' };
   const display = projectWindowAppearance(project, local, listing);
+  assert.equal(display.developerName, listing.developerName);
+  assert.equal(projectWindowAppearance(project, local).developerName, undefined);
   assert.equal(display.avatarUrl, listing.avatarUrl); assert.equal(display.name, listing.name); assert.equal(display.distribution, 'download');
   assert.equal(entryAvatar(project, display), listing.avatarUrl);
   assert.match(decodeURIComponent(entryAvatar({ ...project, projectCard: card }, display)), /#4a1650/);

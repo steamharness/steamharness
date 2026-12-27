@@ -103,6 +103,8 @@
     "system-ai",
     "store",
     "store-publish",
+    "/api/store/publisher/developer",
+    "studio.internalReadListingAppearance",
     "/api/notifications",
     "studio.internalNotifications",
     "/api/store/ai-plans",

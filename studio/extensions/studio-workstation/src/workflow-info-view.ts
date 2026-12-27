@@ -16,7 +16,7 @@ export class InfoView implements vscode.WebviewViewProvider, vscode.Disposable {
   private loading = Promise.resolve();
   private generation = 0;
   private loadedUri?: string;
-  private display?: { name: string; avatarUrl: string };
+  private display?: ReturnType<typeof projectWindowAppearance>;
 
   constructor(private readonly context: vscode.ExtensionContext, register = true,
     subscriptions: vscode.Disposable[] = context.subscriptions, private readonly appearance = projectWindowAppearance) {
@@ -39,7 +39,7 @@ export class InfoView implements vscode.WebviewViewProvider, vscode.Disposable {
     void vscode.commands.executeCommand('setContext', 'studio.projectInfoMultipleProjects', this.projects.length > 1);
     if (selected !== this.selected) { this.selected = selected; return this.reload(); }
     const display = selected && this.appearance(selected);
-    if (display?.name !== this.display?.name || display?.avatarUrl !== this.display?.avatarUrl) this.publish();
+    if (display?.name !== this.display?.name || display?.avatarUrl !== this.display?.avatarUrl || display?.developerName !== this.display?.developerName) this.publish();
     return this.loading;
   }
 
@@ -75,12 +75,20 @@ export class InfoView implements vscode.WebviewViewProvider, vscode.Disposable {
     if (selected && selected !== this.selected) { this.selected = selected; await this.reload(); }
   }
 
+  private displayItems(): InfoItem[] {
+    const developer = this.display?.developerName;
+    if (!developer) return this.items;
+    return this.items.map(item => item.id === 'basic' && item.children
+      ? { ...item, children: [...item.children, { id: 'storeDeveloper', label: t('Developer'), value: developer }] }
+      : item);
+  }
+
   private publish(): void {
     if (!this.view) { return; }
     this.view.description = this.selected && projectDisplayName(this.selected);
     this.display = this.selected && this.appearance(this.selected);
     const state: InfoState = { type: 'info-state', generation: this.generation,
-      project: this.selected && this.display && { uri: projectWindowKey(this.selected), name: this.display.name, avatarUrl: this.display.avatarUrl }, items: this.items };
+      project: this.selected && this.display && { uri: projectWindowKey(this.selected), name: this.display.name, avatarUrl: this.display.avatarUrl }, items: this.displayItems() };
     void this.view.webview.postMessage(state);
   }
 
@@ -124,7 +132,7 @@ export class InfoView implements vscode.WebviewViewProvider, vscode.Disposable {
         if (child) { return child; }
       }
     };
-    const item = find(this.items);
+    const item = find(this.displayItems());
     if (typeof item?.value !== 'string') { return false; }
     try { await vscode.env.clipboard.writeText(item.value); return true; }
     catch (error) { await vscode.window.showErrorMessage(t("Unable to copy value: {0}", error instanceof Error ? error.message : String(error))); return false; }

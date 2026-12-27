@@ -4,6 +4,7 @@ import { createTempDirectory, defaultProjectParentDirectory, userHomeDirectory }
 import path from 'node:path';
 import { MAX_ARCHIVE_BYTES, readProjectArchive } from '@steamharness/project-manifest/archive-node';
 import { accountRequest, responseData, StudioHttpError } from './service-request.mts';
+import { storeDeveloperName } from './store-developer.mts';
 
 export const storeId = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 interface StoreRelease { id: string; version: string; size: number; sha256: string }
@@ -201,13 +202,15 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
     const workspaceOwner = account?.workspace?.()?.owner;
     const root = `/api/store/entries/${entryId}`;
     const [item, technical] = await Promise.all([
-      auth.fetch(root).then(responseData<{ id: string; title: string; version: string; downloadsEnabled?: boolean }>),
+      auth.fetch(root).then(responseData<{ id: string; title: string; developerName?: string; version: string; downloadsEnabled?: boolean }>),
       auth.fetch(root + '/technical').then(responseData<{ releases: StoreRelease[] }>),
     ]);
     auth.check();
     if (item.downloadsEnabled === false) throw new StoreDownloadError('downloadsPaused');
     const release = technical.releases.find(r => 'releaseId' in target ? r.id === target.releaseId : r.version === (target.version ?? item.version));
     if (item.id !== entryId || !release || !storeId.test(release.id) || !versionPattern.test(release.version)) throw new StudioHttpError(404);
+    const developerName = storeDeveloperName(item.developerName);
+    const developer = developerName ? `${zh ? '开发者' : 'Developer'} · ${developerName}\n` : '';
     assistant?.check();
     const key = JSON.stringify([scope, auth.origin, action, entryId, release.id, upgradeDirectory, assistant?.parentDir]);
     const existing = active.get(key);
@@ -238,14 +241,14 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
           }
         } else if (assistant) {
           const confirm = zh ? '下载并导入' : 'Download and Import';
-          const detail = `${item.title} ${release.version}\n${auth.origin}\n${destination.fsPath}\n\n${zh ? '将新建项目并准备运行环境。' : 'Create a new project and prepare its runtime.'}`;
+          const detail = `${item.title} ${release.version}\n${developer}${auth.origin}\n${destination.fsPath}\n\n${zh ? '将新建项目并准备运行环境。' : 'Create a new project and prepare its runtime.'}`;
           if (await vscode.window.showWarningMessage(confirm, { modal: true, detail }, confirm) !== confirm) return false;
         } else if (existing.length) {
           const replace = zh ? '替换已安装项目' : 'Replace Installation';
           const create = zh ? '新建一个实例' : 'Create Another Instance';
           const selected = await vscode.window.showWarningMessage(
             zh ? `已安装「${item.title}」` : `${item.title} is already installed`,
-            { modal: true, detail: zh ? '替换会保留所选实例的项目 ID 和执行记录。' : 'Replacing keeps the selected installation’s project ID and run history.' }, replace, create,
+            { modal: true, detail: developer + (zh ? '替换会保留所选实例的项目 ID 和执行记录。' : 'Replacing keeps the selected installation’s project ID and run history.') }, replace, create,
           );
           if (selected === replace) {
             replacement = existing.length === 1 ? existing[0] : (await vscode.window.showQuickPick?.(
@@ -348,7 +351,7 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
               const install = zh ? '关闭并安装' : 'Close and Install';
               const selection = await vscode.window.showWarningMessage(
                   zh ? `「${item.title}」${release.version} 已下载` : `${item.title} ${release.version} is ready to install`,
-                  { modal: true, detail: `${original}\n\n${zh ? '现在关闭项目并安装更新？' : 'Close the project and install the update now?'}` }, install,
+                  { modal: true, detail: `${developer}${original}\n\n${zh ? '现在关闭项目并安装更新？' : 'Close the project and install the update now?'}` }, install,
               );
               if (selection !== install) controller.abort();
               check();

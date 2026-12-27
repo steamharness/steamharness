@@ -46,7 +46,7 @@ test('entry windows are displayed for all types', () => {
 });
 
 const compiled = await build({ entryPoints: ['extensions/studio-workstation/src/workflow-info-view.ts'], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
-function fixture(t, read) {
+function fixture(t, read, appearance) {
   const commands = new Map(), contexts = new Map(), opened = [], copied = [], messages = [];
   const disposable = { dispose() {} };
   let pick, receive;
@@ -67,9 +67,7 @@ function fixture(t, read) {
   };
   const module = { exports: {} };
   runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name), TextDecoder, crypto });
-  const provider = new module.exports.InfoView({ subscriptions: [], extensionUri: uri('/extension') }, {
-    getVersionStatus: () => ({ status: 'unpublished', canDownload: false }), onDidChangeVersions: () => disposable,
-  });
+  const provider = new module.exports.InfoView({ subscriptions: [], extensionUri: uri('/extension') }, true, [], appearance);
   provider.resolveWebviewView(view);
   t.after(() => provider.dispose());
   return { provider, contexts, view, commands, copied, opened, messages, send: message => receive(message),
@@ -115,6 +113,20 @@ test('project selection persists until the active project changes and source ope
   assert.equal(contexts.get('studio.projectInfoMultipleProjects'), true);
   await provider.update([first, second], second); await provider.update([first, second], first);
   assert.equal(values(state().items).name, 'First');
+});
+
+test('only the Store presentation supplies the developer, and delisting removes the row', async t => {
+  const selected = project();
+  let developerName = 'river_dev';
+  const { provider, state } = fixture(t, () => ({ developerName: 'Local author' }), () => ({ name: 'Example', developerName }));
+  await provider.update([selected], selected);
+  assert.equal(values(state().items).storeDeveloper, 'river_dev');
+  developerName = 'New name';
+  await provider.update([selected], selected);
+  assert.equal(values(state().items).storeDeveloper, 'New name');
+  developerName = undefined;
+  await provider.update([selected], selected);
+  assert.equal(values(state().items).storeDeveloper, undefined);
 });
 
 test('manifest changes refresh the information and read failures remain visible', async t => {

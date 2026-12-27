@@ -27,16 +27,20 @@ const source = (await buildStudioNode({ stdin: { contents: `
   export { createStudioControlHandler } from './extensions/studio-workstation/src/studio-control.ts';
   export { createStoreCatalog } from './extensions/studio-workstation/src/services/store-control.ts';
   export { registerStorePublisher } from './extensions/studio-workstation/src/services/store-publish.ts';
+  export { registerStorePresentation } from './extensions/studio-workstation/src/services/store-presentation.ts';
+  export { createStoreRecommendationsProvider } from './extensions/studio-workstation/src/services/store-recommendations.ts';
+  export { normalizeStartRecommendations } from './extensions/studio-workstation/src/start-page-recommendations.ts';
+  export { configureLocalization } from './extensions/studio-workstation/src/localization.ts';
   export { createStoreInstaller } from './extensions/studio-workstation/src/store-install.mts';
 `, resolveDir: process.cwd(), loader: 'ts' }, bundle: true, format: 'cjs', write: false, external: ['vscode'] })).outputFiles[0].text;
 const origin = 'https://example.test';
 const entryId = randomUUID();
 const data = value => Response.json({ errCode: 0, data: value });
 const file = fsPath => ({ scheme: 'file', fsPath, toString: () => pathToFileURL(fsPath).href });
-const listing = { id: entryId, title: 'Notes', description: 'Write notes', version: '1.0.0', defaultEntry: 'notes',
+const listing = { id: entryId, title: 'Notes', developerName: 'river_dev', description: 'Write notes', version: '1.0.0', defaultEntry: 'notes',
   entries: [{ entryId: 'notes', name: 'Notes', type: 'bot' }], usesSystemAI: false };
 
-async function fixture(t, policy = 'workspace') {
+async function fixture(t, policy = 'workspace', language = 'en') {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'assistant-store-')));
   const workdir = path.join(root, 'workspace');
   const projectDir = path.join(workdir, 'source');
@@ -53,7 +57,7 @@ async function fixture(t, policy = 'workspace') {
   });
   const f = { root, workdir, projectDir, filename, manifest, controller, connection: { serverUrl: origin, accessToken: 'fixture-only' },
     registered: [], workbench: [], confirmations: [], commands: new Map(), packs: 0, confirm: async button => button };
-  const vscode = { env: { language: 'en' }, Uri: { file }, workspace: { isTrusted: true, workspaceFolders: [{ uri: file(workdir) }] },
+  const vscode = { env: { language }, Uri: { file }, workspace: { isTrusted: true, workspaceFolders: [{ uri: file(workdir) }] },
     commands: { registerCommand(id, handler) { f.commands.set(id, handler); return { dispose() {} }; }, async executeCommand(id, ...args) {
       if (id === 'studio.internalHoldProjectReplacement') { assert.equal(args[2], true); return { dispose() {} }; }
       if (id === 'studio.internalAddToWorkbench') { f.workbench.push(args); return true; }
@@ -78,13 +82,39 @@ async function fixture(t, policy = 'workspace') {
   const require = createRequire(import.meta.url);
   new Function('require', 'module', 'exports', source)(id => id === 'vscode' ? vscode : require(id), module, module.exports);
   const { createStudioControlHandler, createStoreCatalog, registerStorePublisher, createStoreInstaller } = module.exports;
+  if (language === 'zh-cn') module.exports.configureLocalization(JSON.parse(await readFile(new URL('../extensions/studio-workstation/l10n/bundle.l10n.zh-cn.json', import.meta.url))), language);
   const installer = createStoreInstaller(host, bytes => [{ type: 'file', path: 'steamharness.json', data: bytes }]);
   subscriptions.push(installer);
   const store = { catalog: createStoreCatalog(host, installer), publish: registerStorePublisher(host) };
   const execute = createStudioControlHandler({ workdir, roots: [{ uri: file(workdir).toString(), folderPath: workdir }] }, controller.signal, {}, { store });
   const call = (op, input, policy, signal) => execute(`studio.store.${op}`, input, policy, signal);
-  return Object.assign(f, { call, host, publish: (action, fields) => call('publish', { projectDir, action, ...fields }, policy) });
+  return Object.assign(f, { call, host, services: module.exports, publish: (action, fields) => call('publish', { projectDir, action, ...fields }, policy) });
 }
+
+test('library and recommendations use only the Store name and keep untrusted account fields out of display data', async t => {
+  const f = await fixture(t);
+  const { registerStorePresentation, createStoreRecommendationsProvider, normalizeStartRecommendations } = f.services;
+  registerStorePresentation(f.host);
+  const entry = { ...listing, email: 'private@example.test', ownerId: 'internal-id' };
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.headers, undefined);
+    if (url === origin + '/api/store/recommendations?limit=6') return data({ items: [entry] });
+    assert.equal(url, origin + '/api/store/presentations?ids=' + entryId);
+    return data({ [entryId]: entry });
+  });
+  const provider = createStoreRecommendationsProvider({ language: 'en', serverUrl: () => origin, open() {} });
+  const read = async () => (await f.commands.get('studio.internalReadListingAppearance')([entryId]))[entryId];
+  const featured = async () => normalizeStartRecommendations((await provider.load(f.controller.signal, { force: true })).items)[0];
+  for (const result of [await read(), await featured()]) {
+    assert.equal(result.developerName, 'river_dev');
+    assert.doesNotMatch(JSON.stringify(result), /private@example|internal-id/);
+  }
+  for (const name of [null, 42, 'private@example.test', 'fake\nname', 'x'.repeat(121)]) {
+    entry.developerName = name;
+    assert.equal((await read()).developerName, undefined);
+    assert.equal((await featured()).developerName, undefined);
+  }
+});
 
 for (const policy of ['auto', 'workspace']) test(`Assistant Store publication uses no native UI after tool approval (${policy})`, async t => {
   const f = await fixture(t, policy);
@@ -92,7 +122,7 @@ for (const policy of ['auto', 'workspace']) test(`Assistant Store publication us
     f.host.vscode.window[method] = () => assert.fail(`Unexpected Store UI: ${method}`);
   }
   const revisionId = randomUUID(), codeId = randomUUID(), avatarMediaId = randomUUID();
-  const project = { entryId, listed: false, canPublish: true, latestRevision: null, latestCode: null };
+  const project = { entryId, developerName: 'river_dev', listed: false, canPublish: true, latestRevision: null, latestCode: null };
   const posts = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(options.headers.Authorization, 'Bearer fixture-only');
@@ -102,7 +132,10 @@ for (const policy of ['auto', 'workspace']) test(`Assistant Store publication us
       return data(project);
     }
     posts.push(url);
-    if (url.endsWith('/apply')) return data({ entryId, requestId: JSON.parse(options.body).requestId });
+    if (url.endsWith('/apply')) {
+      assert.equal('developerName' in JSON.parse(options.body), false);
+      return data({ entryId, developerName: 'river_dev', requestId: JSON.parse(options.body).requestId });
+    }
     if (url.endsWith('/draft?newDraft=1') || url.endsWith('/draft')) {
       const content = JSON.parse(options.body);
       if (project.latestRevision) {
@@ -124,7 +157,10 @@ for (const policy of ['auto', 'workspace']) test(`Assistant Store publication us
   });
   const status = () => f.call('status', { projectDir: 'source' }, 'read-only');
   assert.equal((await status()).status, 'notApplied');
-  assert.equal((await f.publish('apply')).entryId, entryId);
+  const applied = await f.publish('apply');
+  assert.equal(applied.entryId, entryId);
+  assert.equal(applied.developerName, 'river_dev');
+  assert.equal((await status()).developerName, 'river_dev');
   assert.deepEqual(JSON.parse(await readFile(f.filename)), { ...f.manifest, store: { origin, entryId } });
   assert.equal((await f.publish('apply')).profile.status, 'unsubmitted');
   assert.equal(posts.length, 1);
@@ -177,12 +213,65 @@ test('manual Store commands still require confirmation and cannot opt into silen
   const uri = file(f.projectDir);
   f.host.vscode.workspace.workspaceFolders = [{ uri }];
   f.confirm = () => undefined;
-  const requests = t.mock.method(globalThis, 'fetch', () => assert.fail('no request after cancellation'));
+  const requests = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, origin + '/api/store/publisher/developer');
+    assert.equal(init.method ?? 'GET', 'GET');
+    assert.equal(init.headers.Authorization, 'Bearer fixture-only');
+    return data({ developerName: 'river_dev', email: 'private@example.test' });
+  });
   const result = await f.commands.get('studio.publishProjectToStore')({ uri: uri.toString(), silent: true });
   assert.equal(result.status, 'cancelled');
   assert.equal(f.confirmations.length, 1);
   assert.equal(f.confirmations[0][0], 'Request Store Publication');
-  assert.equal(requests.mock.callCount(), 0);
+  assert.match(f.confirmations[0][1], /Public developer name · river_dev/);
+  assert.doesNotMatch(f.confirmations[0][1], /private@example|fixture-only/);
+  assert.equal(requests.mock.callCount(), 1);
+  assert.deepEqual(JSON.parse(await readFile(f.filename)), f.manifest);
+});
+
+test('manual code review shows the verified developer even if local metadata claims another author', async t => {
+  const f = await fixture(t, 'workspace', 'zh-cn');
+  const uri = file(f.projectDir);
+  f.host.vscode.workspace.workspaceFolders = [{ uri }];
+  await writeFile(f.filename, JSON.stringify({ ...f.manifest, developerName: 'Fake', store: { origin, entryId } }));
+  f.confirm = () => undefined;
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url, origin + '/api/store/projects/' + entryId + '?pageSize=1');
+    return data({ entryId, developerName: 'river_dev', listed: false, canPublish: true, latestRevision: null, latestCode: null });
+  });
+  await f.commands.get('studio.submitStoreProjectVersion')({ uri: uri.toString() });
+  assert.match(f.confirmations[0][1], /公开显示的开发者 · river_dev/);
+  assert.doesNotMatch(f.confirmations[0][1], /Fake/);
+  assert.equal(f.packs, 0);
+});
+
+test('switching accounts during the developer preview cancels the confirmation', async t => {
+  const f = await fixture(t);
+  const uri = file(f.projectDir);
+  f.host.vscode.workspace.workspaceFolders = [{ uri }];
+  const messages = [];
+  f.host.vscode.window.showWarningMessage = (...args) => { messages.push(args); };
+  const requests = t.mock.method(globalThis, 'fetch', async () => {
+    f.connection = { ...f.connection, accessToken: 'different-session' };
+    return data({ developerName: 'previous-account' });
+  });
+  await f.commands.get('studio.publishProjectToStore')({ uri: uri.toString() });
+  assert.equal(requests.mock.callCount(), 1);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0][0], /account changed/);
+  assert.doesNotMatch(JSON.stringify(messages), /previous-account/);
+  assert.deepEqual(JSON.parse(await readFile(f.filename)), f.manifest);
+});
+
+test('an older Store can still request confirmation without guessing a developer', async t => {
+  const f = await fixture(t);
+  const uri = file(f.projectDir);
+  f.host.vscode.workspace.workspaceFolders = [{ uri }];
+  f.confirm = () => undefined;
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
+  const result = await f.commands.get('studio.publishProjectToStore')({ uri: uri.toString() });
+  assert.equal(result.status, 'cancelled');
+  assert.match(f.confirmations[0][1], /username or display name/);
 });
 
 test('Store control rejects credential injection, escaped paths, read-only writes and stale sessions', async t => {
@@ -252,14 +341,17 @@ test('Store catalog supports signed-out browsing, then imports and updates only 
   f.connection = undefined;
   const search = await f.call('search', { query: 'notes & plans', type: 'bot' }, 'read-only');
   assert.equal(search.items[0].entryId, entryId);
+  assert.equal(search.items[0].developerName, listing.developerName);
   const details = () => f.call('get', { entryId }, 'read-only');
   assert.equal((await details()).signedIn, false);
+  assert.equal((await details()).developerName, listing.developerName);
   assert.equal(technical, 0);
   await assert.rejects(f.call('download', { entryId }), /Sign in/);
   f.connection = connection;
   assert.equal((await details()).releases.length, 2);
   f.confirm = () => undefined;
   assert.equal((await f.call('download', { entryId })).status, 'cancelled');
+  assert.match(f.confirmations.at(-1)[1], /Developer · river_dev/);
   assert.equal(downloads, 0);
   assert.deepEqual(f.workbench, []);
   f.confirm = button => button;

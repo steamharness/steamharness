@@ -736,7 +736,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       listeners.push(appearanceChanges.event(() => {
         const next = readAppearance();
         if (!next || previousAppearance && next.name === previousAppearance.name && next.avatarUrl === previousAppearance.avatarUrl
-          && next.published === previousAppearance.published && next.distribution === previousAppearance.distribution
+          && next.published === previousAppearance.published && next.developerName === previousAppearance.developerName && next.distribution === previousAppearance.distribution
           && next.listingStatus === previousAppearance.listingStatus && next.storeImported === previousAppearance.storeImported
           && JSON.stringify(next.catalog) === JSON.stringify(previousAppearance.catalog)) return;
         previousAppearance = next;

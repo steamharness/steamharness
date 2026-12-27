@@ -1,4 +1,5 @@
 import { t } from './localization';
+import { storeDeveloperName } from './store-developer.mts';
 import { AuthError, normalizeProjectServerUrl } from './workflow-auth-client';
 import type { ProjectServerClient } from './steamharness-server-projects';
 import { storeProjectConsolePath } from '../../../../shared/service-urls/store-publication';
@@ -6,6 +7,7 @@ import { storeProjectConsolePath } from '../../../../shared/service-urls/store-p
 type ReviewStatus = 'draft' | 'pending' | 'approved' | 'rejected' | 'withdrawn';
 interface PublicationState {
   projectId: string;
+  developerName?: string | null;
   canPublish: boolean;
   codeReviewValid?: boolean;
   listed: boolean;
@@ -43,6 +45,12 @@ export async function readUploadGuidance(client: ProjectServerClient, projectId:
   if (state?.projectId !== projectId || typeof state.canPublish !== 'boolean' || state.latestRevision === undefined) {
     throw new Error(t('The server returned an invalid response.'));
   }
+  const guidance = publicationGuidance(state, version);
+  const developer = storeDeveloperName(state.developerName);
+  return developer ? { ...guidance, message: `${t('Developer · {0}', developer)}\n${guidance.message}` } : guidance;
+}
+
+function publicationGuidance(state: PublicationState, version: string): UploadGuidance {
   if (state.readyToList && state.canPublish && state.latestCode?.status === 'approved' && state.latestCode.content.version === version && state.latestRevision?.status === 'approved') {
     return { message: t('Both reviews passed for version {0}. Confirm listing in the Console.', state.latestCode.content.version), storeAction: t('Open Store project') };
   }

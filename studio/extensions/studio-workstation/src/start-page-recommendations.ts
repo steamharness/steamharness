@@ -27,6 +27,7 @@ export function normalizeStartRecommendations(items: StartRecommendation[]): Sta
   return items.filter(item => item && typeof item.id === 'string' && item.id.length > 0 && item.id.length <= 200
     && typeof item.name === 'string' && item.name.trim().length > 0 && !seen.has(item.id) && !!seen.add(item.id)).slice(0, 6).map(item => ({
       id: item.id, name: item.name.slice(0, 160),
+      ...(typeof item.developerName === 'string' ? { developerName: item.developerName } : {}),
       ...(typeof item.description === 'string' ? { description: item.description.slice(0, 500) } : {}),
       ...(typeof item.version === 'string' ? { version: item.version.slice(0, 64) } : {}),
       ...(typeof item.projectType === 'string' ? { projectType: item.projectType.slice(0, 32) } : {}),

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { t } from '../localization.ts';
 import { isNewerStoreVersion, StoreDownloadError, storeId } from '../store-install.mts';
 import { accountRequest, responseData, StudioHttpError } from './studio-platform.ts';
+import { storeDeveloperName } from '../store-developer.mts';
 import { selectedStoreServer, storeUrl } from './store.ts';
 import type { InternalLayerHost } from './vscode-types.ts';
 import type { createStoreInstaller } from './store-install.ts';
@@ -31,6 +32,7 @@ export interface StoreScope {
 }
 
 interface Listing {
+  developerName?: string;
   id: string; title: string; description: string; version: string; usesSystemAI: boolean;
   defaultEntry: string; entries: { entryId: string; name: string; type: string }[];
   downloadsEnabled?: boolean;
@@ -79,7 +81,8 @@ export function createStoreCatalog({ account, projects, vscode }: Pick<InternalL
     };
     const summarize = (item: Listing, detail = false) => {
       if (!storeId.test(item.id) || !validVersion(item.version) || typeof item.title !== 'string' || typeof item.description !== 'string') throw unavailable();
-      return { entryId: item.id, title: item.title, version: item.version, description: item.description.slice(0, detail ? 30_000 : 300),
+      return { entryId: item.id, title: item.title, developerName: storeDeveloperName(item.developerName),
+        version: item.version, description: item.description.slice(0, detail ? 30_000 : 300),
         usesSystemAI: item.usesSystemAI, defaultEntry: item.defaultEntry,
         entries: item.entries.map(({ entryId, name, type }) => ({ entryId, name, type })),
         listingUrl: storeUrl({ serverUrl: origin, configuredUrl: process.env.STEAMHARNESS_STUDIO_INTERNAL_STORE_URL, project: { id: item.id } }) };
@@ -106,7 +109,7 @@ export function createStoreCatalog({ account, projects, vscode }: Pick<InternalL
         const { id, version, storeInstall } = await localManifest(directory);
         if (!storeId.test(id) || !validVersion(version) || storeInstall?.origin !== origin || storeInstall.entryId !== entryId
           || !storeId.test(storeInstall.releaseId)) throw invalid();
-        return { projectDir: directory, projectId: id, version, entryId, latestVersion: item.version, downloadsEnabled,
+        return { projectDir: directory, projectId: id, version, entryId, developerName: storeDeveloperName(item.developerName), latestVersion: item.version, downloadsEnabled,
           updateAvailable: downloadsEnabled && isNewerStoreVersion(item.version, version) };
       };
       if (action === 'get') {
