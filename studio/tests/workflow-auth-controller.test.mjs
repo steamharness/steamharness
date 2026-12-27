@@ -648,21 +648,20 @@ test('desktop sign-out survives a lost directory event without reading the OS ke
   } finally { await rm(localStoragePath,{recursive:true,force:true}); }
 });
 
-test('desktop AI-only sign-in persists independently and protected model keys load only on demand', async t => {
-  const localStoragePath = await mkdtemp(path.join(tmpdir(), 'studio-ai-account-'));
-  try {
-    const f = await fixture(t, { launchpad: true, localStoragePath });
-    assert.equal((await f.controller.connectAi())?.accessToken, 'test-token');
-    assert.equal(f.controller.getConnection(), undefined);
-    const reopened = await fixture(t, { launchpad: true, localStoragePath });
-    assert.equal((await reopened.controller.connectAi())?.accessToken, 'test-token');
-    assert.deepEqual(reopened.opened, []);
-    assert.deepEqual(reopened.secretReads, []);
-    await reopened.controller.disconnectAi();
-    assert.deepEqual(await readdir(path.join(localStoragePath, 'account-sessions')), []);
-    await reopened.controller.loadUserModels();
-    assert.deepEqual(reopened.secretReads, ['studio.agent.models']);
-  } finally { await rm(localStoragePath, { recursive: true, force: true }); }
+test('signed out model access opens normal login and reads no independent AI credential', async t => {
+  const f = await fixture(t, { signedIn: false, connect: false });
+  const key = 'studio.system-ai.dev.' + encodeURIComponent('http://127.0.0.1:7126');
+  f.saved.set(key, JSON.stringify({ serverUrl: 'http://127.0.0.1:7126', accessToken: 'discarded-token' }));
+  assert.equal(await f.controller.connectAi(), undefined);
+  assert.equal(f.panel.title, 'Sign In');
+  assert.equal(f.controller.getAiConnection(), undefined);
+  assert.equal(f.saved.get(key), undefined);
+  assert.ok(!f.secretReads.includes(key));
+  assert.equal(f.requests, 0);
+  await f.panel.message({ type: 'login' });
+  assert.deepEqual(f.controller.getAiConnection(), f.controller.getConnection());
+  assert.ok(f.controller.getAiConnection());
+  assert.equal(f.commands.has('studio.disconnectSystemAi'), false);
 });
 
 const customModel = {
@@ -1185,7 +1184,7 @@ for (const serverUrl of ['http://localhost:7126', 'https://launch.example.test/s
   });
 }
 
-test('System AI reuses the signed-in account unless an explicit AI session is configured', async t => {
+test('System AI reuses the verified Studio identity', async t => {
   const f = await fixture(t);
   assert.equal(f.controller.getAiConnection().accessToken, 'test-token');
   assert.equal((await f.controller.connectAi()).accessToken, 'test-token');
@@ -1229,7 +1228,7 @@ test('account hover reads only the verified billing provider, without opening se
   release();
   for (const result of await Promise.all([first, second, read(scope)])) {
     assert.equal(result.balance, snapshot.balance);
-    assert.equal(result.separateAccount, false);
+    assert.equal('separateAccount' in result, false);
   }
   assert.equal((await read(scope)).balance, snapshot.balance);
   assert.equal(calls, 1);
@@ -1347,60 +1346,27 @@ test('opening System AI while signed out does not start a login in the browser',
   f.controller.open({ section: 'provider:system-ai' });
   await f.message({ type: 'ready' });
   const latest = () => f.messages.filter(message => message.type === 'account').at(-1)?.state;
-  await until(() => f.secretReads.some(key => key.startsWith('studio.project.account')) && latest()?.status === 'signed-out' && !latest().aiRestoring);
+  await until(() => f.secretReads.some(key => key.startsWith('studio.project.account')) && latest()?.status === 'signed-out');
   assert.equal(latest().aiConfigured, false);
   assert.equal(f.requests, 0);
   assert.equal(f.opened.length, 0);
 });
 
-test('System AI silently uses a saved AI-only session and clears it on sign-out', async t => {
-  const f = await fixture(t, { signedIn: false });
-  const serverUrl = 'http://127.0.0.1:7126';
-  const key = 'studio.system-ai.dev.' + encodeURIComponent(serverUrl);
-  f.saved.set(key, JSON.stringify({ serverUrl, accessToken: 'separate-ai-token' }));
-  f.fetch = async (url, options) => {
-    assert.equal(url, `${serverUrl}/api/auth/me`);
-    assert.equal(options.headers.Authorization, 'Bearer separate-ai-token');
-  };
-  f.controller.registerSectionProvider({ id: 'system-ai', title: 'System AI', load: async connection => {
-    assert.equal(connection.accessToken, 'separate-ai-token');
-    return [{ id: 'usage', title: 'Usage' }];
-  } });
-  f.controller.open({ section: 'provider:system-ai' });
-  await f.message({ type: 'ready' });
-  const latest = type => f.messages.filter(message => message.type === type).at(-1);
-  await until(() => latest('account-sections')?.states[0]?.sections.length === 1);
-  assert.equal(latest('account').state.status, 'signed-out');
-  assert.equal(latest('account').state.aiConfigured, true);
-  assert.equal(f.opened.length, 0);
+test('a different remembered AI login never takes over model, billing or grant identity', async t => {
+  const f = await fixture(t, { connect: false });
+  const key = 'studio.system-ai.dev.' + encodeURIComponent('http://127.0.0.1:7126');
+  f.saved.set(key, JSON.stringify({ serverUrl: 'http://127.0.0.1:7126', accessToken: 'other-token' }));
+  await f.controller.connectAi();
+  assert.equal(f.controller.getAiConnection().accessToken, 'test-token');
+  const owner = f.controller.grantOwner();
+  assert.deepEqual(JSON.parse(owner).slice(-2), [null, null]);
+  f.secretChanged(key);
+  assert.equal(f.controller.grantOwner(), owner);
+  assert.equal(f.controller.getState().billingAccount, undefined);
   await f.commands.get('studio.logout')();
-  assert.equal(f.saved.get(key), undefined);
-  assert.equal(latest('account').state.aiConfigured, false);
-  assert.equal(latest('account-sections').states.length, 0);
-  assert.doesNotMatch(JSON.stringify(f.messages), /separate-ai-token/);
+  assert.equal(f.controller.getAiConnection(), undefined);
+  assert.doesNotMatch(JSON.stringify(f.messages), /other-token/);
 });
-
-for (const duringRestore of [false, true]) {
-  test(`System AI clears another window's removed session ${duringRestore ? 'while restoring' : 'after verification'}`, async t => {
-    const f = await fixture(t, { signedIn: false });
-    const serverUrl = 'http://127.0.0.1:7126';
-    const key = 'studio.system-ai.dev.' + encodeURIComponent(serverUrl);
-    f.saved.set(key, JSON.stringify({ serverUrl, accessToken: 'stale-ai-token' }));
-    let finish, loads = 0;
-    if (duringRestore) f.fetch = () => new Promise(resolve => { finish = resolve; });
-    f.controller.registerSectionProvider({ id: 'system-ai', title: 'System AI', load: async () => { ++loads; return [{ id: 'usage', title: 'Usage' }]; } });
-    f.controller.open({ section: 'provider:system-ai' }); await f.message({ type: 'ready' });
-    const latest = type => f.messages.filter(message => message.type === type).at(-1);
-    await until(() => duringRestore ? finish : latest('account-sections')?.states[0]?.sections.length);
-    f.saved.delete(key); f.secretChanged(key);
-    finish?.();
-    await until(() => latest('account') && !latest('account').state.aiConfigured && !latest('account').state.aiRestoring);
-    assert.equal(f.controller.getAiConnection(), undefined);
-    assert.equal(latest('account-sections').states.length, 0);
-    assert.equal(loads, duringRestore ? 0 : 1);
-    assert.equal(f.opened.length, 0);
-  });
-}
 
 test('retry after a temporary account verification failure does not open browser sign-in', async t => {
   const f = await fixture(t, { connect: false });
@@ -1409,7 +1375,7 @@ test('retry after a temporary account verification failure does not open browser
   f.controller.open({ section: 'provider:system-ai' });
   await f.message({ type: 'ready' });
   const latest = type => f.messages.filter(message => message.type === type).at(-1);
-  await until(() => latest('account')?.state.status === 'error' && !latest('account').state.aiRestoring);
+  await until(() => latest('account')?.state.status === 'error');
   assert.equal(latest('account').state.aiConfigured, false);
   f.fetch = undefined;
   await f.message({ type: 'retry-system-ai' });
@@ -1452,23 +1418,6 @@ test('a saved Launchpad account reconnects on focus without opening browser sign
   await f.commands.get('studio.refreshAccount')();
   assert.deepEqual([read().status, read().hasAccount, read().email, read().avatarUrl], ['expired', false, undefined, undefined]);
   assert.equal(f.controller.getConnection(), undefined);
-});
-
-test('an explicit cached System AI session is validated before it replaces the account connection', async t => {
-  const f = await fixture(t, { signedIn: false });
-  const requests = [];
-  f.fetch = async (url, options) => {
-    requests.push(url);
-    assert.equal(options.headers.Authorization, 'Bearer explicit-ai-token');
-    return Response.json({ errCode: 0, data: { profile: f.profile, principal: { apiKeyId: 'explicit-ai-key' } } });
-  };
-  const key = 'studio.system-ai.dev.' + encodeURIComponent('http://127.0.0.1:7126');
-  f.saved.set(key, JSON.stringify({ serverUrl: 'http://127.0.0.1:7126', accessToken: 'explicit-ai-token' }));
-  assert.equal((await f.controller.connectAi()).accessToken, 'explicit-ai-token');
-  assert.equal(f.controller.getState().billingAccount, f.profile.email);
-  assert.doesNotMatch(JSON.stringify(f.controller.getState()), /explicit-ai-token/);
-  assert.equal(f.opened.length, 0);
-  assert.ok(requests.every(url => url.endsWith('/api/auth/me')));
 });
 
 test('the avatar menu exposes only public profile data and refreshes both the menu and authentication avatar', async t => {

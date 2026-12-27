@@ -24,7 +24,7 @@ import type { AccountWorkspace } from './account-workspace-data';
 import { publicServiceUrls, serviceChannelFromServerUrl } from '../../../../shared/service-urls/index';
 import {
   Account, AuthError, ServerClient, normalizeProjectServerUrl,
-  type AccountState, type Connection, type LoginSession,
+  type AccountState, type Connection,
 } from './workflow-auth-client';
 
 const SECRET_KEY = `studio.project.account.${studioAuthChannel}`;
@@ -41,7 +41,8 @@ export class AccountController implements vscode.Disposable {
   private grantSubject = '';
   private grantOwner() {
     const state = this.account.getState();
-    return JSON.stringify([studioAuthChannel,state.serverUrl,state.user?.userId ?? null,this.aiSession?.serverUrl,this.aiSession?.user.userId]);
+    // Preserve the grant identity of single-account installations. Never inherit a grant issued to a different payer.
+    return JSON.stringify([studioAuthChannel, state.serverUrl, state.user?.userId ?? null, null, null]);
   }
   private readonly modelChanges = new vscode.EventEmitter<void>();
   readonly onDidChangeUserModels = this.modelChanges.event;
@@ -84,13 +85,6 @@ export class AccountController implements vscode.Disposable {
   private lastFocusReconnectAt = 0;
   private initialWorkspaceAccount?: Promise<void>;
   private activeWorkspace?: AccountWorkspace;
-  private aiSession?: LoginSession;
-  private aiLogin?: Promise<Connection | undefined>;
-  private aiLoginAbort?: AbortController;
-  private aiRestore?: Promise<Connection | undefined>;
-  private aiRestoreAbort?: AbortController;
-  private aiRestoreFailed = false;
-  private aiSecretRevision = 0;
   private pendingLogout?: Promise<void>;
   private readonly lifetime = new AbortController();
 
@@ -199,14 +193,13 @@ export class AccountController implements vscode.Disposable {
       vscode.commands.registerCommand('studio.refreshAccount', () => this.connect()),
       vscode.commands.registerCommand('studio.validateLogin', () => this.connect()),
       vscode.commands.registerCommand('studio.logout', async () => { await this.connect(); await this.logout(); }),
-      vscode.commands.registerCommand('studio.disconnectSystemAi', () => this.disconnectAi()),
       ] : []),
       vscode.commands.registerCommand('studio.internalGetAccountMenuState', () => this.menuState()),
       vscode.commands.registerCommand('studio.internalGetAccountBilling', async (scope: string, refresh?: boolean) => {
         if (!scope || this.billingScope() !== scope) return;
         try {
           const preview = await this.sections.billingPreview(scope, refresh === true);
-          if (preview && this.billingScope() === scope) return { ...preview, separateAccount: !!this.getState().billingAccount };
+          if (preview && this.billingScope() === scope) return preview;
         } catch {
           // Never forward credentials, response bodies or provider error text to the renderer.
           if (this.billingScope() === scope) return { unavailable: true };
@@ -241,10 +234,6 @@ export class AccountController implements vscode.Disposable {
       }),
       this.sessions.onDidChange((event) => {
         if (this.onlineOpened && event.key === SECRET_KEY) { void this.account.restore().catch(() => undefined); }
-        if (this.platform && event.key === this.aiKey(this.account.getState().serverUrl)) {
-          const revision = ++this.aiSecretRevision;
-          if (this.aiSession) void this.reconcileAiSession(event.key, this.aiSession, revision);
-        }
       }),
       modelStorage.onDidChange((event) => {
         if (event.key === USER_MODELS_SECRET && this.userModelsLoad) { void this.userModels.reload(); }
@@ -353,6 +342,11 @@ export class AccountController implements vscode.Disposable {
   }
   async connect(onLocalRead?: () => void): Promise<Connection | undefined> {
     if (!this.platform) return undefined;
+    if (!this.onlineOpened) {
+      // Only remove the obsolete, server-specific credential. Never read or promote it.
+      const key = 'studio.system-ai.' + studioAuthChannel + '.' + encodeURIComponent(normalizeProjectServerUrl(this.configuredServer()));
+      void Promise.resolve(this.sessions.delete(key)).catch(() => undefined);
+    }
     const loaded = this.onlineOpened;
     this.onlineOpened = true;
     this.pendingRestore ??= (loaded && this.account.getSession() ? this.account.verify() : this.account.restore(onLocalRead))
@@ -389,12 +383,7 @@ export class AccountController implements vscode.Disposable {
     });
   }
   getState(): AccountState {
-    const state = this.account.getState();
-    const connection = this.getAiConnection();
-    const owner = this.aiSession && connection?.accessToken === this.aiSession.accessToken ? this.aiSession.user : undefined;
-    return { ...state, aiServerUrl: this.aiSession?.serverUrl, aiConfigured: !!connection,
-      ...(owner && owner.userId !== state.user?.userId && { billingAccount: owner.email || owner.displayName }),
-      aiRestoring: !!(this.aiRestore || this.aiLogin), aiRestoreFailed: this.aiRestoreFailed };
+    return { ...this.account.getState(), aiConfigured: !!this.getAiConnection() };
   }
   getAccountScopeKey(): string | undefined {
     const state = this.account.getState();
@@ -411,157 +400,24 @@ export class AccountController implements vscode.Disposable {
   }
   getConnection(): Connection | undefined { return this.account.getConnection(); }
   getAiConnection(): Connection | undefined {
-    // Account.getSession() only returns a verified session. A background check
-    // must not drop that connection or discard its visible catalogue and usage.
-    const session = [this.aiSession, this.account.getSession()].find(candidate =>
-      candidate && (!candidate.expiresAt || Date.parse(candidate.expiresAt) > Date.now()));
-    return session ? { serverUrl: session.serverUrl, accessToken: session.accessToken } : undefined;
+    const session = this.account.getSession();
+    if (!this.platform || this.pendingLogout || !session || (session.expiresAt && Date.parse(session.expiresAt) <= Date.now())) return;
+    return this.account.getConnection();
   }
-  connectAi(): Promise<Connection | undefined> {
-    if (!this.platform || this.pendingLogout) return Promise.resolve(undefined);
-    const current = this.getAiConnection();
-    if (current) return Promise.resolve(current);
-    if (!this.aiLogin) {
-      const abort = this.aiLoginAbort = new AbortController();
-      const signal = AbortSignal.any([abort.signal, this.lifetime.signal]);
-      this.aiLogin = this.restoreAiConnection().then(connection => {
-        if (signal.aborted) return undefined;
-        if (connection) return connection;
-        if (this.aiRestoreFailed || this.account.getState().status === 'error') throw new Error(t('Account verification failed.'));
-        return this.openAiLogin(signal);
-      }).finally(() => {
-        this.aiLogin = this.aiLoginAbort = undefined;
-        if (!this.lifetime.signal.aborted) void this.panel?.webview.postMessage({ type: 'account', state: this.getState() });
-      });
-    }
-    return this.aiLogin;
-  }
-  private aiKey(serverUrl: string): string { return `studio.system-ai.${studioAuthChannel}.${encodeURIComponent(serverUrl)}`; }
-  private parseCachedAiSession(encoded: string | undefined, serverUrl: string): Connection | undefined {
-    try {
-      const saved = encoded ? JSON.parse(encoded) as Partial<Connection> | null : undefined;
-      if (saved?.serverUrl === serverUrl && typeof saved.accessToken === 'string' && saved.accessToken) return { serverUrl, accessToken: saved.accessToken };
-    } catch { /* Ignore malformed credentials. */ }
-  }
-  private async reconcileAiSession(key: string, session: LoginSession, revision: number): Promise<void> {
-    let saved: Connection | undefined;
-    try { saved = this.parseCachedAiSession(await this.sessions.get(key), session.serverUrl); } catch { /* Treat an unreadable changed credential as unavailable. */ }
-    if (this.lifetime.signal.aborted || this.aiSession !== session || this.aiSecretRevision !== revision) return;
-    if (saved?.accessToken !== session.accessToken) this.publishAiSession(undefined);
-  }
-  private async readCachedAiSession(client: ServerClient, signal: AbortSignal): Promise<LoginSession | undefined> {
-    const key = this.aiKey(client.serverUrl);
-    const encoded = await this.sessions.get(key);
-    signal.throwIfAborted();
-    const saved = this.parseCachedAiSession(encoded, client.serverUrl);
-    if (!saved) return;
-    try {
-      const verified = await client.verify(saved, signal);
-      if (await this.sessions.get(key) === encoded) return verified;
-    }
-    catch (error) {
-      signal.throwIfAborted();
-      if (!(error instanceof AuthError) || error.status !== 401) throw error;
-      if (await this.sessions.get(key) === encoded) {
-        signal.throwIfAborted();
-        await this.sessions.delete(key);
-      }
-    }
-  }
-  private restoreAiConnection(): Promise<Connection | undefined> {
-    if (!this.platform || this.pendingLogout) return Promise.resolve(undefined);
-    const current = this.getAiConnection();
-    if (current) return Promise.resolve(current);
-    if (this.aiRestore) return this.aiRestore;
-    const controller = this.aiRestoreAbort = new AbortController();
-    const signal = AbortSignal.any([controller.signal, this.lifetime.signal]);
-    this.aiRestoreFailed = false;
-    const pending = Promise.resolve().then(async () => {
-      signal.throwIfAborted();
-      await this.connect();
-      signal.throwIfAborted();
-      if (!this.getAiConnection() && this.account.getState().status !== 'error') {
-        const revision = this.aiSecretRevision;
-        const session = await this.readCachedAiSession(new ServerClient(this.configuredServer()), signal);
-        signal.throwIfAborted();
-        if (session && revision === this.aiSecretRevision && !this.getAiConnection()) this.publishAiSession(session);
-      }
-      return this.getAiConnection();
-    }).catch(() => {
-      if (!signal.aborted) this.aiRestoreFailed = true;
-      return undefined;
-    }).finally(() => {
-      if (this.aiRestoreAbort !== controller) return;
-      this.aiRestore = this.aiRestoreAbort = undefined;
-      if (!signal.aborted) void this.panel?.webview.postMessage({ type: 'account', state: this.getState() });
-    });
-    this.aiRestore = pending;
-    void this.panel?.webview.postMessage({ type: 'account', state: this.getState() });
-    return pending;
-  }
-  private async openAiLogin(lifetime: AbortSignal): Promise<Connection | undefined> {
-    const title = t('Connect to System AI');
-    if (lifetime.aborted) return undefined;
-    const client = new ServerAuthClient(this.configuredServer(), fetch, locale());
-    const key = this.aiKey(client.serverUrl);
-    return vscode.window.withProgress({ title, location: vscode.ProgressLocation.Notification, cancellable: true }, async (_progress, token) => {
-      const abort = new AbortController();
-      const cancellation = token.onCancellationRequested(() => abort.abort());
-      const signal = AbortSignal.any([abort.signal, lifetime]);
-      if (token.isCancellationRequested) abort.abort();
-      let started: DeviceStart | undefined;
-      try {
-        signal.throwIfAborted();
-        const existing = this.getAiConnection();
-        if (existing) return existing;
-        started = await client.start({ clientName: 'SteamHarness Studio (System AI)', source: 'desktop',device:await this.loginDevice(client.serverUrl) }, signal);
-        if (!await vscode.env.openExternal(vscode.Uri.parse(started.verificationUriComplete))) throw new Error(t('Sign-in cancelled.'));
-        const receipt = await client.poll(started, signal);
-        const session = await new ServerClient(client.serverUrl).verify({ serverUrl: client.serverUrl, accessToken: receipt.accessToken }, signal);
-        signal.throwIfAborted();
-        await this.sessions.store(key, JSON.stringify({ serverUrl: session.serverUrl, accessToken: session.accessToken }));
-        signal.throwIfAborted();
-        this.publishAiSession(session);
-        return this.getAiConnection();
-      } catch (error) {
-        if (started) await client.cancel(started.deviceCode).catch(() => undefined);
-        if (signal.aborted) return undefined;
-        throw error instanceof Error && error.message === 'expired_token' ? new Error(t('Sign-in request expired. Start again.'))
-          : error instanceof Error && error.message === 'access_denied' ? new Error(t('Sign-in request was denied.')) : error;
-      } finally { cancellation.dispose(); }
-    });
-  }
-  async disconnectAi(): Promise<void> {
-    this.cancelAiRestore();
-    this.aiLoginAbort?.abort();
-    await this.aiLogin?.catch(() => undefined);
-    this.publishAiSession(undefined);
-    await this.sessions.delete(this.aiKey(this.account.getState().serverUrl));
-  }
-  private cancelAiRestore(): void {
-    this.aiRestoreAbort?.abort();
-    this.aiRestore = this.aiRestoreAbort = undefined;
-    this.aiRestoreFailed = false;
+  async connectAi(): Promise<Connection | undefined> {
+    if (!this.platform || this.pendingLogout) return;
+    if (!this.getAiConnection()) await this.connect();
+    if (this.getAiConnection()) return this.getAiConnection();
+    if (this.account.getState().status === 'error') throw new Error(t('Account verification failed.'));
+    this.openLogin();
+    return undefined;
   }
   private logout(): Promise<void> {
     if (this.pendingLogout) return this.pendingLogout;
     this.cancelLogin();
-    // A pending device flow may be finishing a session write when sign-out starts.
-    this.aiLoginAbort?.abort();
-    const login = this.aiLogin;
-    this.aiSession = undefined;
     this.expirePlatformConnection();
-    const key = this.aiKey(normalizeProjectServerUrl(this.configuredServer()));
-    this.pendingLogout = Promise.all([this.account.logout(), Promise.resolve(login).catch(() => undefined).then(() => this.sessions.delete(key))])
-      .then(() => undefined).finally(() => { this.pendingLogout = undefined; });
+    this.pendingLogout = this.account.logout().finally(() => { this.pendingLogout = undefined; });
     return this.pendingLogout;
-  }
-  private publishAiSession(session?: LoginSession): void {
-    this.aiSession = session;
-    this.syncPlatformConnection();
-    void vscode.commands.executeCommand('studio.internalUpdateAccountMenuState', this.menuState()).then(undefined, () => undefined);
-    this.change.fire(this.getState());
-    void this.panel?.webview.postMessage({ type: 'account', state: this.getState() });
   }
   private syncPlatformConnection(): void {
     if (this.grants && this.grantSubject !== this.grantOwner()) {
@@ -580,7 +436,6 @@ export class AccountController implements vscode.Disposable {
     if (connection && provider) void this.sections.refresh('auto', provider);
   }
   private expirePlatformConnection(): void {
-    this.cancelAiRestore();
     this.modelBilling.setConnection(undefined);
     this.userModels.setConnection(undefined);
     this.sections.setConnection(undefined);
@@ -667,7 +522,7 @@ export class AccountController implements vscode.Disposable {
         const result = force ? this.userModels.refreshCatalog(true) : this.userModels.catalog(this.lifetime.signal);
         void result.catch(() => undefined); // UserModels publishes the localized error.
       }
-    } else if (!this.aiLogin) void this.restoreAiConnection();
+    } else if (!this.onlineOpened) void this.connect().catch(() => undefined);
   }
 
   private openLogin(): void {
@@ -1031,14 +886,11 @@ export class AccountController implements vscode.Disposable {
         this.open({ section: 'account', target: 'user' });
         return;
       }
-      if (this.platform && message.type === 'connect-system-ai' && this.visibleSettingsProvider()) {
-        try {
-          if (await this.connectAi()) this.loadSettingsAi();
-        }
-        catch (error) { void vscode.window.showErrorMessage(error instanceof Error ? error.message : t('Sign-in failed.')); }
+      if (message.type === 'retry-system-ai' && this.visibleSettingsProvider()) {
+        await this.connect();
+        this.loadSettingsAi('manual');
         return;
       }
-      if (message.type === 'retry-system-ai' && this.visibleSettingsProvider()) { this.loadSettingsAi('manual'); return; }
       if (message.type === 'retry-model-plans' && this.platform && panel.visible && this.viewState.section === 'models') {
         this.publishModels(true); return;
       }
@@ -1084,7 +936,7 @@ export class AccountController implements vscode.Disposable {
           if (!this.platform || !panel.visible || this.viewState.section !== 'models') return;
           let result;
           try {
-            await this.restoreAiConnection();
+            if (!this.getAiConnection()) await this.connect();
             result = { attributes: await this.userModels.importAttributes(message.modelId, signal) };
           } catch (error) {
             result = { message: error instanceof Error ? error.message : t('Unable to import system AI settings.') };
@@ -1097,7 +949,7 @@ export class AccountController implements vscode.Disposable {
         try {
           await this.loadUserModels();
           if (message.action === 'catalog') {
-            if (this.platform) await this.restoreAiConnection();
+            if (this.platform && !this.getAiConnection()) await this.connect();
             if (this.platform && this.viewState.section === 'models') void this.modelBilling.refresh('manual');
             const catalog = await this.userModels.refreshCatalog(true);
             if (this.panel === panel && generation === pageGeneration && !signal.aborted) await panel.webview.postMessage({ type: 'settings-model-catalog', requestId: message.requestId, catalog });

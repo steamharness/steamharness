@@ -49,7 +49,6 @@ export class SettingsModelBilling {
   private readonly cancel = button(t('Cancel'), 'secondary', () => this.closeEditor(true));
   private readonly error = element('p', 'settings-model-form-error');
   private state: ModelBillingState = {};
-  private billingAccount?: string;
   private notice = '';
   private pending?: { id: string; model: string; dialog: boolean };
   private readonly controls = new Map<string, { row: HTMLElement; toggle: HTMLButtonElement; settings: HTMLButtonElement }>();
@@ -124,11 +123,6 @@ export class SettingsModelBilling {
     this.defaultModel.title = name || '';
   }
 
-  setBillingAccount(name?: string): void {
-    this.billingAccount = name;
-    this.paint();
-  }
-
   clearRows(): void { this.controls.clear(); }
 
   addRow(model: string, name: string): HTMLElement {
@@ -197,8 +191,7 @@ export class SettingsModelBilling {
     renderBalanceAmount(this.amount, snapshot ? dollars.format(snapshot.balance) : '—');
     const cents = snapshot?.balanceCreditCnyCents;
     const conversion = cents ? t('$1 in credits = {0}', new Intl.NumberFormat(locale(), { style: 'currency', currency: 'CNY' }).format(cents / 100)) : '';
-    const owner = this.billingAccount && t('Billing account: {0}', this.billingAccount);
-    setText(this.detail, [owner, conversion].filter(Boolean).join(' · '));
+    setText(this.detail, conversion);
     this.detail.hidden = !this.detail.textContent;
     this.topUp.hidden = !snapshot?.canRecharge;
     this.retry.hidden = !failed;

@@ -200,34 +200,15 @@ test('a rejected password or missing profile never becomes a saved login', async
   assert.equal(f.account.getState().status, 'error');
 });
 
-test('unchanged AI connection checks do not publish account revisions', async () => {
+test('only the verified account can supply the model identity, including after a switch', async () => {
   const f = fixture();
   await f.account.login(serverUrl, f.authorize);
-  const connection = { serverUrl: 'https://ai.workflow.test', accessToken: 'ai-session' };
-  f.account.setAiConnection(connection);
-  const state = f.account.getState(), count = f.events.length;
-  f.account.setAiConnection({ ...connection, serverUrl: `${connection.serverUrl}/` });
-  f.account.setAiConnection({ ...connection });
-  assert.deepEqual(f.account.getState(), state);
-  assert.equal(f.events.length, count);
-  f.account.setAiConnection({ ...connection, accessToken: 'renewed-ai-session' });
-  assert.equal(f.events.length, count + 1, 'Actual credential changes still notify consumers');
-  f.account.setAiConnection(undefined);
-  f.account.setAiConnection(undefined);
-  assert.equal(f.events.length, count + 2);
-});
-
-test('AI connection is cleared when the project account changes or signs out', async () => {
-  const f = fixture();
-  await f.account.login(serverUrl, f.authorize);
-  f.account.setAiConnection({ serverUrl: 'https://ai.workflow.test', accessToken: 'ai-session' });
-  assert.equal(f.account.getConnection().aiAccessToken, 'ai-session');
-  const otherProfile = { ...user, userId: 'other-user', email: 'other@example.test' };
-  f.profile = otherProfile;
+  assert.equal(f.account.setAiConnection, undefined);
+  assert.deepEqual(f.account.getConnection(), { serverUrl, accessToken: token });
+  f.profile = { ...user, userId: 'other-user', email: 'other@example.test' };
   f.token = 'other-studio-session';
   await f.account.login(serverUrl, f.authorize);
-  assert.equal(f.account.getConnection().aiAccessToken, undefined);
-  f.account.setAiConnection({ serverUrl: 'https://ai.workflow.test', accessToken: 'ai-session' });
+  assert.deepEqual(f.account.getConnection(), { serverUrl, accessToken: 'other-studio-session' });
   await f.account.logout(false);
   assert.equal(f.account.getConnection(), undefined);
 });
@@ -435,7 +416,7 @@ test('system AI usage and file resource cards use the active account and dev API
     calls.push({ url, options });
     const path = new URL(url).pathname;
     if (path === '/api/ai/usage') {
-      assert.equal(options.headers.Authorization, 'Bearer ai-token');
+      assert.equal(options.headers.Authorization, 'Bearer ' + token);
       return new Response(JSON.stringify({ errCode: 0, data: { balance: 12, groups: [] } }), { headers: { 'Content-Type': 'application/json' } });
     }
     return new Response(JSON.stringify({ errCode: 0, data: String(url).includes('/files?') ? { files: [{ path: 'notes.md', content: 'Notes' }] } : {} }), { headers: { 'Content-Type': 'application/json' } });
@@ -447,9 +428,9 @@ test('system AI usage and file resource cards use the active account and dev API
   const file = await client.resource(connection, 'file', { projectId: 'project', filePath: 'notes.md' });
   assert.equal(file.content, 'Notes');
   assert.deepEqual(calls.map((call) => call.url), [
-    `${aiServerUrl}/api/ai/usage`, `${serverUrl}/api/projects/project/files?target=latest&includeBinary=true`,
+    `${serverUrl}/api/ai/usage`, `${serverUrl}/api/projects/project/files?target=latest&includeBinary=true`,
   ]);
-  assert.equal(calls[0].options.headers.Authorization, 'Bearer ai-token');
+  assert.equal(calls[0].options.headers.Authorization, 'Bearer ' + token);
   assert.ok(calls.slice(1).every((call) => call.options.headers.Authorization === `Bearer ${token}` && call.options.redirect === 'error'));
   await assert.rejects(client.resource({ serverUrl: 'https://wrong.test', accessToken: token }, 'file', { projectId: 'project' }), /Invalid resource server/);
 });
@@ -478,8 +459,8 @@ test('worker and CLI environments isolate Studio credentials from inherited and 
   assert.equal(loggedIn.STEAMHARNESS_AI_SERVER_URL, '');
   assert.equal(loggedIn.STEAMHARNESS_AI_API_KEY, '');
   const withAi = projectAuthEnvironment(inherited, { serverUrl, accessToken: token, aiServerUrl: 'https://ai.workflow.test', aiAccessToken: 'ai-token' }, '/studio/auth');
-  assert.equal(withAi.STEAMHARNESS_AI_SERVER_URL, 'https://ai.workflow.test');
-  assert.equal(withAi.STEAMHARNESS_AI_API_KEY, 'ai-token');
+  assert.equal(withAi.STEAMHARNESS_AI_SERVER_URL, '');
+  assert.equal(withAi.STEAMHARNESS_AI_API_KEY, '');
   assert.equal(withAi.STEAMHARNESS_LLM_SERVER_URL, undefined);
   assert.equal(withAi.STEAMHARNESS_LLM_SERVER_TOKEN, undefined);
 });

@@ -164,7 +164,6 @@ export class SettingsModels {
   }
   closeDropdowns(): void { for (const { dropdown } of this.selects.values()) dropdown.close(); }
   closeEditor(): void { this.dismiss(false); this.billing.closeEditor(); }
-  setBillingAccount(name?: string): void { this.billing.setBillingAccount(name); }
   get awaitingContent(): boolean {
     return !this.listSignature || !!this.state.catalogLoading || !!(this.state.plans?.loading && !this.state.plans.catalog);
   }

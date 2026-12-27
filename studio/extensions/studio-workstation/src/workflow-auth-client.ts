@@ -11,9 +11,6 @@ export interface User {
 export interface Connection {
   serverUrl: string;
   accessToken: string;
-  /** Optional private system-AI service connection kept separate from project auth. */
-  aiServerUrl?: string;
-  aiAccessToken?: string;
 }
 export interface LoginSession extends Connection {
   user: User;
@@ -25,11 +22,7 @@ export interface LoginSession extends Connection {
 export interface AccountState {
   status: 'signed-out' | 'checking' | 'authenticated' | 'expired' | 'error';
   serverUrl: string;
-  aiServerUrl?: string;
   aiConfigured?: boolean;
-  billingAccount?: string;
-  aiRestoring?: boolean;
-  aiRestoreFailed?: boolean;
   user?: User;
   expiresAt?: string;
   error?: string;
@@ -165,9 +158,8 @@ export class ServerClient {
   }
 
   systemAiUsage(connection: Connection): Promise<SystemAiUsage> {
-    if (!connection.aiServerUrl || !connection.aiAccessToken) { throw new AuthError(t('System AI is unavailable.')); }
-    const aiClient = new ServerClient(connection.aiServerUrl, this.fetcher);
-    return aiClient.request('/api/ai/usage', { accessToken: connection.aiAccessToken });
+    if (normalizeProjectServerUrl(connection.serverUrl) !== this.serverUrl) throw new AuthError(t('System AI is unavailable.'));
+    return this.request('/api/ai/usage', { accessToken: connection.accessToken });
   }
 
   readModelBilling(connection: Connection, signal: AbortSignal, legacy = false): Promise<unknown> {
@@ -214,7 +206,6 @@ export class Account {
   private writes = Promise.resolve();
   private verification?: { epoch: number; promise: Promise<void> };
   private state: AccountState;
-  private aiConnection?: { serverUrl: string; accessToken: string };
 
   constructor(
     serverUrl: string, private readonly secrets: SecretStore,
@@ -235,26 +226,11 @@ export class Account {
   }
   getConnection(): Connection | undefined {
     const session = this.getSession();
-    return session ? { serverUrl: session.serverUrl, accessToken: session.accessToken,
-      ...(this.aiConnection ? { aiServerUrl: this.aiConnection.serverUrl, aiAccessToken: this.aiConnection.accessToken } : {}) } : undefined;
-  }
-
-  setAiConnection(connection: { serverUrl: string; accessToken: string } | undefined): void {
-    if (connection && (typeof connection.accessToken !== 'string' || !connection.accessToken || connection.accessToken.length > 16_384)) {
-      throw new AuthError(t('Invalid AI login.'));
-    }
-    const next = connection
-      ? { serverUrl: normalizeProjectServerUrl(connection.serverUrl), accessToken: connection.accessToken }
-      : undefined;
-    if (next?.serverUrl === this.aiConnection?.serverUrl && next?.accessToken === this.aiConnection?.accessToken) { return; }
-    this.aiConnection = next;
-    this.state = { ...this.state, aiServerUrl: this.aiConnection?.serverUrl, aiConfigured: this.aiConnection !== undefined, revision: this.state.revision + 1 };
-    this.onChange(this.getState());
+    return session ? { serverUrl: session.serverUrl, accessToken: session.accessToken } : undefined;
   }
 
   private update(status: AccountState['status'], error?: string): void {
-    this.state = { status, serverUrl: this.state.serverUrl, aiServerUrl: this.aiConnection?.serverUrl,
-      aiConfigured: this.aiConnection !== undefined, user: this.session?.user, expiresAt: this.session?.expiresAt, error, revision: this.state.revision + 1 };
+    this.state = { status, serverUrl: this.state.serverUrl, user: this.session?.user, expiresAt: this.session?.expiresAt, error, revision: this.state.revision + 1 };
     this.onChange(this.getState());
   }
 
@@ -304,24 +280,20 @@ export class Account {
     const previous = this.getSession();
     this.session = undefined;
     this.verified = false;
-    if (!encoded) { this.aiConnection = undefined; this.update('signed-out'); return; }
+    if (!encoded) { this.update('signed-out'); return; }
     try {
       const saved = JSON.parse(encoded) as LoginSession;
       if (normalizeProjectServerUrl(saved.serverUrl) !== this.state.serverUrl) {
         // Treat another server's session as absent, including on local sign-out.
         this.stored = undefined;
-        this.aiConnection = undefined;
         this.update('signed-out'); return;
       }
       if (typeof saved.accessToken !== 'string' || !saved.accessToken) {
-        this.aiConnection = undefined;
         await this.save(undefined, epoch); this.update('signed-out'); return;
       }
       if (saved.expiresAt !== undefined && !(typeof saved.expiresAt === 'string' && Date.parse(saved.expiresAt) > Date.now())) {
-        this.aiConnection = undefined;
         await this.save(undefined, epoch); this.update('expired', t("Sign-in expired. Sign in again.")); return;
       }
-      if (previous && !sameProjectAccount(previous, saved)) this.aiConnection = undefined;
       this.session = saved;
       this.verified = previous?.serverUrl === saved.serverUrl && previous.accessToken === saved.accessToken;
       // Shared-secret notifications must not start a write/restore loop across windows.
@@ -330,7 +302,6 @@ export class Account {
       if (epoch !== this.epoch) { return; }
       this.session = undefined;
       this.verified = false;
-      this.aiConnection = undefined;
       await this.save(undefined, epoch);
       this.update('signed-out');
     }
@@ -354,7 +325,6 @@ export class Account {
       this.session = session;
       this.verified = true;
       this.state.serverUrl = url;
-      if (!previous || !sameProjectAccount(previous, session)) this.aiConnection = undefined;
       this.update('authenticated');
       if (previous && previous.accessToken !== session.accessToken) { await this.client(previous.serverUrl).revoke(previous).catch(() => undefined); }
     } catch (error) {
@@ -392,7 +362,6 @@ export class Account {
         if (error instanceof AuthError && error.status === 401) {
           this.session = undefined;
           this.verified = false;
-          this.aiConnection = undefined;
           await this.save(undefined, epoch);
           if (epoch === this.epoch) { this.update('expired', error.message); }
         } else if (!background) { this.update('error', error instanceof Error ? error.message : t("Account verification failed.")); }
@@ -408,7 +377,6 @@ export class Account {
     const epoch = ++this.epoch;
     this.session = undefined;
     this.verified = false;
-    this.aiConnection = undefined;
     await this.save(undefined, epoch);
     if (epoch === this.epoch) { this.update('expired', t("Sign-in expired. Sign in again.")); }
   }
@@ -418,7 +386,6 @@ export class Account {
     const epoch = ++this.epoch;
     this.session = undefined;
     this.verified = false;
-    this.aiConnection = undefined;
     await this.save(undefined, epoch);
     if (epoch === this.epoch) { this.update('signed-out'); }
     if (session && revoke) {
@@ -436,10 +403,6 @@ export class Account {
   }
 }
 
-function sameProjectAccount(left: LoginSession, right: LoginSession): boolean {
-  return left.serverUrl === right.serverUrl && left.user.userId === right.user.userId;
-}
-
 export function projectAuthEnvironment(
   base: Record<string, string | undefined>, connection: Connection | undefined, authDirectory: string,
 ): Record<string, string | undefined> {
@@ -449,6 +412,6 @@ export function projectAuthEnvironment(
   return {
     ...cleanBase, STEAMHARNESS_CLI_AUTH_DIR: authDirectory,
     STEAMHARNESS_SERVER_URL: connection?.serverUrl ?? '', STEAMHARNESS_SERVER_ADMIN_KEY: connection?.accessToken ?? '', STEAMHARNESS_SERVER_TOKEN: '',
-    STEAMHARNESS_AI_SERVER_URL: connection?.aiServerUrl ?? '', STEAMHARNESS_AI_API_KEY: connection?.aiAccessToken ?? '',
+    STEAMHARNESS_AI_SERVER_URL: '', STEAMHARNESS_AI_API_KEY: '',
   };
 }

@@ -578,13 +578,6 @@
         "enablement": "studio.platformAvailable"
       },
       {
-        "command": "studio.disconnectSystemAi",
-        "title": "%command.disconnectSystemAi%",
-        "category": "SteamHarness",
-        "icon": "$(sign-out)",
-        "enablement": "studio.platformAvailable"
-      },
-      {
         "command": "studio.openHostedWebApp",
         "title": "%command.openHostedWebApp%",
         "category": "SteamHarness",

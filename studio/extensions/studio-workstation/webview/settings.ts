@@ -78,7 +78,6 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
         <section id="settings-account" class="settings-panel" aria-label="${t('Account')}" hidden>
           <div id="settings-account-body"></div>
           <div id="settings-account-billing" hidden>
-            <p class="muted" id="billing-account" hidden></p>
             <div id="billing-status" class="settings-card settings-empty" hidden>
               <p role="status"></p><button type="button" class="secondary" id="billing-connect"></button>
             </div>
@@ -461,7 +460,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     if (account?.aiConfigured) for (const { id, title } of snapshot?.providers ?? []) {
       const current = providers.find(provider => provider.id === id);
       if (current) states.push(current);
-      else if (!account.aiRestoreFailed && account.status !== 'error') states.push({ id, title, loading: true, failed: false, sections: [] });
+      else if (account.status !== 'error') states.push({ id, title, loading: true, failed: false, sections: [] });
     }
     const post = (message: unknown) => vscode.postMessage(message);
     renderAccountSections(sections, states.filter(provider => provider.id !== 'system-ai'), post);
@@ -545,21 +544,18 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     }
     const connected = !!account?.aiConfigured;
     const hasProvider = connected && [...sections.children].some(node => !(node as HTMLElement).hidden && (node as HTMLElement).dataset.provider);
-    const verifying = !account || account.aiRestoring || account.status === 'checking';
-    const failed = !!(account?.aiRestoreFailed || account?.status === 'error');
+    const verifying = !account || account.status === 'checking';
+    const failed = !!(account?.status === 'error');
     find('settings-sign-in').hidden = hasProvider || !snapshot?.providers.length;
     find('settings-sign-in').querySelector('p')!.textContent = verifying ? t('Verifying account...')
       : failed ? t('Account verification failed.') : connected ? ''
       : account?.status === 'expired' ? t('Sign-in expired. Sign in again.') : t('Sign in to view this information.');
     const providerAction = find<HTMLButtonElement>('settings-provider-sign-in');
     providerAction.hidden = !!verifying || connected && !failed;
-    providerAction.textContent = failed ? t('Retry') : t('Sign in to connect System AI');
+    providerAction.textContent = failed ? t('Retry') : t('Sign In');
     sections.hidden = !hasProvider;
     const billingEnabled = platform && snapshot?.providers.some(provider => provider.id === 'system-ai');
     find('settings-account-billing').hidden = !billingEnabled || !(connected || account?.user || failed || verifying);
-    const billingAccount = find('billing-account');
-    billingAccount.textContent = connected && account?.billingAccount ? t('Billing account: {0}', account.billingAccount) : '';
-    billingAccount.hidden = !billingAccount.textContent;
     billing.hidden = !connected || !billing.childElementCount;
     const status = find('billing-status');
     // The account header already reports verification. Only mount a prompt
@@ -623,7 +619,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
   find('settings-identity').hidden = !platform;
   find('settings-identity').addEventListener('click', openAccount);
   for (const button of [billingConnect, find('settings-provider-sign-in')]) {
-    button.addEventListener('click', () => vscode.postMessage({ type: account?.aiRestoreFailed || account?.status === 'error' ? 'retry-system-ai' : 'connect-system-ai' }));
+    button.addEventListener('click', () => vscode.postMessage({ type: account?.status === 'error' ? 'retry-system-ai' : 'open-login' }));
   }
   window.addEventListener('message', event => {
     const message = event.data;
@@ -715,7 +711,6 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
         archive.setActive(!!snapshot?.archiveAvailable && !find('settings-archive').hidden, true);
       }
       account = state;
-      models.setBillingAccount(state.billingAccount);
       const name = find('settings-account-name'), label = find('settings-account-label');
       name.textContent = state.user?.displayName || state.user?.email || 'SteamHarness'; name.title = name.textContent;
       label.textContent = state.user ? state.user.email : t('Signed Out'); label.title = label.textContent;

@@ -290,10 +290,10 @@ try {
       await refresh.click();
       await card.locator('.studio-usage-warning').waitFor();
       assert.doesNotMatch(await card.innerText(), /7\.55|26\.75/);
-      await page.evaluate(() => { window.usage = { balance: '$0.00', plans: [], separateAccount: true, empty: 'Empty' }; });
+      await page.evaluate(() => { window.usage = { balance: '$0.00', plans: [], empty: 'Empty' }; });
       await refresh.click();
       await card.getByText('$0.00').waitFor();
-      await card.getByText(zh ? '独立 AI 账户余额' : 'Separate AI account balance').waitFor();
+      await card.getByText(zh ? '账户余额' : 'Account balance').waitFor();
       assert.equal(await card.getByRole('progressbar').count(), 0);
     }
     await avatar.click();
