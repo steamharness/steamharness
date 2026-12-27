@@ -82,27 +82,6 @@ html[data-workflow-layout=run] #app { grid-template: 'main' minmax(0,1fr) / minm
 .workflow-app main > .error { padding: 8px 16px 0; }
 .workflow-file { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--border); border-radius: 4px; background: transparent; padding: 8px 10px; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
 #logs-view { margin: 0; padding: 12px 14px; border-radius: 8px; background: var(--subtle); white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.7 var(--vscode-editor-font-family); }
-.graph-toolbar { display: flex; align-items: center; gap: 6px; color: var(--muted); margin-bottom: 8px; }
-#graph-scale { width: 44px; text-align: center; font-size: 11px; }
-#graph-viewport { height: clamp(220px, min(58dvh, 100dvh - 260px), 580px); overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--subtle); }
-#graph-surface { position: relative; transform-origin: top left; }
-#graph-size { margin-inline: auto; }
-#graph-surface svg { position: absolute; inset: 0; overflow: visible; }
-.graph-edge { fill: none; stroke: var(--muted); stroke-width: 1.2; opacity: .65; }
-#workflow-arrow path { fill: var(--muted); }
-#graph-surface svg text { fill: var(--muted); font-size: 11px; }
-.graph-node { position: absolute; display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 3px 6px; align-content: center; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--vscode-editor-background); text-align: left; }
-.graph-node > span:not(.codicon) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.graph-node > small { grid-column: 2; color: var(--muted); font-size: 10px; }
-.graph-node[data-status=success] { border-left: 3px solid var(--vscode-testing-iconPassed); }
-.graph-node[data-status=running] { border-left: 3px solid var(--focus); }
-.graph-node[data-status=waiting_for_input] { border-left: 3px solid var(--vscode-editorWarning-foreground, var(--focus)); }
-.graph-node[data-status=aborted], .graph-node[data-status=interrupted] { border-left: 3px solid var(--muted); }
-.graph-node:hover { box-shadow: 0 0 0 1px var(--muted); }
-.graph-node[data-status=failed], .graph-node[data-status=timed_out] { border-left: 3px solid var(--vscode-errorForeground); }
-.graph-node[data-status=running] > .codicon { animation: spin 1s linear infinite; }
-.graph-branch, .graph-loop { background: var(--vscode-sideBar-background); border-style: dashed; }
-#graph-diagnostics { padding-top: 12px; color: var(--muted); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 #history-dialog .history-search { flex: 1; margin: 0; border: 0; padding: 0; }
 #history-dialog .dialog-body { padding: 8px; }
 .workflow-app .web-account { margin-top: auto; }

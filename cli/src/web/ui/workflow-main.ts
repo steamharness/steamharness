@@ -28,7 +28,7 @@ import { bindProjectReload, bindStoreUpdate, narrowMenuDismiss, projectToolbarBu
 import { projectParameters, projectParamValue, type Project, type ParamState, type ParamValues, type Attachment } from '../workflow-types';
 import type { Draft, RunRecord } from '../workflow-workspace';
 import type { AccountState } from '../workflow-auth-client';
-import { layoutProjectGraph } from '../workflow-graph';
+import { WorkflowGraphView, workflowGraphDialogs, workflowGraphHtml } from './workflow-graph-view';
 import { StateRevisions } from './state-revisions';
 import { extractLocalUrls, formatRunDuration, stripAnsi } from './process-log';
 
@@ -71,7 +71,7 @@ app.innerHTML = `
       </details>
       <nav class="workflow-tabs" role="tablist"><button id="tab-result" role="tab" aria-controls="result-view" aria-selected="true">${t("Result")}</button><button id="tab-flow" role="tab" aria-controls="flow-view" aria-selected="false">${t("Graph")}</button><button id="tab-logs" role="tab" aria-controls="logs-view" aria-selected="false">${t("Logs")}</button></nav><div id="run-error" class="error" hidden></div>
       <div id="result-view" role="tabpanel" aria-labelledby="tab-result"><nav id="output-pagination" hidden></nav><div id="run-output" class="message-content"></div><section id="run-live-logs" class="process-log-card workflow-live-logs" hidden><header class="process-log-header"><span class="process-log-caption"><span id="live-logs-icon" class="process-log-icon"></span><span id="live-logs-title" class="process-log-title">${t("Live logs")}</span></span><span id="live-logs-status" class="process-log-status"></span><button id="copy-live-logs" class="icon-button" title="${t("Copy logs")}" aria-label="${t("Copy logs")}">${iconHtml('copy')}</button></header><div id="live-logs-urls" class="process-log-urls" hidden></div><pre id="live-logs-output" class="process-log-output"></pre></section><div id="run-files" class="attachments"></div><div id="run-prompt"></div></div>
-      <div id="flow-view" role="tabpanel" aria-labelledby="tab-flow" hidden><div class="graph-toolbar"><button id="zoom-out" class="icon-button" title="${t("Zoom out")}" aria-label="${t("Zoom out")}">${iconHtml('zoom-out')}</button><span id="graph-scale">100%</span><button id="zoom-in" class="icon-button" title="${t("Zoom in")}" aria-label="${t("Zoom in")}">${iconHtml('zoom-in')}</button><button id="fit-graph" class="icon-button" title="${t("Fit graph")}" aria-label="${t("Fit graph")}">${iconHtml('screen-full')}</button></div><div id="graph-viewport"><div id="graph-size"><div id="graph-surface"></div></div></div><div id="graph-diagnostics"></div></div>
+      <div id="flow-view" role="tabpanel" aria-labelledby="tab-flow" hidden>${workflowGraphHtml()}</div>
       <pre id="logs-view" role="tabpanel" aria-labelledby="tab-logs" hidden></pre></section>
     </div>
     <button id="follow-output" class="workflow-latest-output" hidden>${t("Scroll to latest")}</button><section id="workflow-form" class="workflow-form" aria-label="${t("Entrypoint parameters")}"><div class="workflow-form-top"><div id="input-mode" class="input-mode" role="group" aria-label="${t("Parameter mode")}"><button data-mode="form" aria-pressed="true">${t("Form")}</button><button data-mode="raw" aria-pressed="false">JSON</button></div><button id="refresh-params" class="icon-button" title="${t("Refresh parameters")}" aria-label="${t("Refresh parameters")}">${iconHtml('refresh')}</button></div><div id="main-fields" class="workflow-main-fields"></div><textarea id="raw-args" aria-label="${t("JSON argument array")}" spellcheck="false" rows="4" hidden></textarea><div id="parameter-error" class="error" role="alert" hidden></div><div class="workflow-form-bottom"><div id="parameter-actions" class="parameter-actions"></div><span id="parameter-status" class="parameter-status" hidden>${iconHtml('loading')}</span><button id="run" class="workflow-run-button">${iconHtml('play')}<span>${t("Run")}</span></button></div></section>
@@ -79,7 +79,7 @@ app.innerHTML = `
   <div id="run-menu" class="session-menu" popover="manual" role="menu" aria-label="${t('Run actions')}">
     ${historyMenuItems({ export: t('Export record'), delete: t('Delete record') })}
   </div>
-  <dialog id="node-dialog" class="conversation-dialog"><header><h2 id="node-title"></h2><button id="close-node" class="icon-button" title="${t("Close")}" aria-label="${t("Close")}">${iconHtml('close')}</button></header><pre id="node-detail" class="dialog-body web-preview"></pre></dialog>`;
+  ${workflowGraphDialogs()}`;
 const configurationPanel = mountProjectConfigurations(host, {
   open: () => { if (state) { fields.close(); dialogs.projectInfo(state.project, 'configurations'); } },
   isOpen: () => dialogs.activeSection === 'configurations',
@@ -130,7 +130,8 @@ const stateRevisions = new StateRevisions();
 let paramStates: Record<string, ParamState> = {};
 const drafts: Record<string, Draft> = {};
 const saved = (host.getState() ?? {}) as { menuOpen?: boolean; entrypointId?: string; tab?: string };
-let menuOpen = !workbench && (saved.menuOpen ?? true), tab = 'result', scale = 1, graphWidth = 400, graphHeight = 160, graphSignature = '';
+let menuOpen = !workbench && (saved.menuOpen ?? true), tab = 'result';
+let flowGraph: WorkflowGraphView | undefined;
 if (workbench) document.querySelector('.toolbar-actions')!.prepend(element('new'));
 let editTimer: ReturnType<typeof setTimeout> | undefined, searchTimer: ReturnType<typeof setTimeout> | undefined, durationTimer: ReturnType<typeof setInterval> | undefined;
 let prompt: InputPrompt | undefined, promptKey = '';
@@ -319,56 +320,19 @@ function renderHistory(reveal: boolean): void {
 function applyTabVisibility(): void {
   syncOutputFollow();
   for (const name of ['result', 'flow', 'logs']) { element(`${name}-view`).hidden = tab !== name; element(`tab-${name}`).setAttribute('aria-selected', String(tab === name)); }
-  if (tab === 'flow') { renderGraph(); }
+  if (tab === 'flow' && state?.run) (flowGraph ??= new WorkflowGraphView()).update(state.project, state.run);
 }
 function changeTab(value: string): void {
   tab = value;
   applyTabVisibility();
   persist();
 }
-function renderGraph(): void {
-  if (!state?.run || tab !== 'flow') { return; }
-  const signature = JSON.stringify([state.run.id, state.run.status, state.run.nodes, state.run.entrypointId]);
-  if (signature === graphSignature) { return; }
-  const first = !graphSignature; graphSignature = signature;
-  const graph = layoutProjectGraph(state.project, state.run.entrypointId, state.run); graphWidth = graph.width; graphHeight = graph.height;
-  const surface = element('graph-surface'); surface.replaceChildren(); surface.style.width = `${graph.width}px`; surface.style.height = `${graph.height}px`;
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('width', String(graph.width)); svg.setAttribute('height', String(graph.height)); svg.setAttribute('aria-hidden', 'true');
-  svg.innerHTML = '<defs><marker id="workflow-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" /></marker></defs>';
-  for (const edge of graph.edges) {
-    const path = document.createElementNS(svg.namespaceURI, 'path'); path.setAttribute('d', edge.points.map((point, i) => `${i ? 'L' : 'M'}${point.x},${point.y}`).join(' ')); path.setAttribute('class', 'graph-edge'); path.setAttribute('marker-end', 'url(#workflow-arrow)'); svg.append(path);
-    if (edge.label && edge.points[1]) { const text = document.createElementNS(svg.namespaceURI, 'text'); text.setAttribute('x', String(edge.points[1].x + 6)); text.setAttribute('y', String(edge.points[1].y)); text.textContent = edge.label; svg.append(text); }
-  }
-  surface.append(svg);
-  for (const node of graph.nodes) {
-    const button = document.createElement('button'); button.className = `graph-node graph-${node.kind}`; button.dataset.status = node.status ?? 'idle'; button.dataset.executionId = node.executionId ?? '';
-    button.style.left = `${node.x - node.width / 2}px`; button.style.top = `${node.y - node.height / 2}px`; button.style.width = `${node.width}px`; button.style.height = `${node.height}px`;
-    const nodeIcon = node.kind === 'branch' ? 'git-compare'
-      : node.kind === 'loop' ? 'sync'
-      : node.status === 'success' ? 'pass'
-      : node.status === 'running' ? 'loading'
-      : node.status === 'failed' || node.status === 'timed_out' ? 'error'
-      : node.status === 'aborted' || node.status === 'interrupted' ? 'debug-stop'
-      : node.status === 'waiting_for_input' ? 'question'
-      : 'symbol-method';
-    button.innerHTML = `${iconHtml(nodeIcon)}<span>${escapeHtml(node.label)}</span><small>${escapeHtml(statusLabels[node.status ?? ''] ?? '')}</small>`;
-    button.title = node.label; button.onclick = () => {
-      element('node-title').textContent = node.label; element('node-detail').textContent = JSON.stringify(node.detail ?? {}, null, 2); element<HTMLDialogElement>('node-dialog').showModal();
-    }; surface.append(button);
-  }
-  element('graph-diagnostics').textContent = graph.diagnostics.join('\n'); if (first) { zoom(Math.max(0.6, Math.min(1, (element('graph-viewport').clientWidth - 16) / graphWidth))); } else { zoom(scale); }
-}
-function zoom(value: number): void {
-  scale = Math.min(2, Math.max(0.2, value)); element('graph-surface').style.transform = `scale(${scale})`;
-  element('graph-size').style.width = `${graphWidth * scale}px`; element('graph-size').style.height = `${graphHeight * scale}px`; element('graph-scale').textContent = `${Math.round(scale * 100)}%`;
-}
-function fitGraph(): void { zoom(Math.min(1, (element('graph-viewport').clientWidth - 16) / graphWidth, (element('graph-viewport').clientHeight - 16) / graphHeight)); }
 function renderRunMeta(run: RunRecord): void {
   const usage = run.tokenUsage?.display ? run.tokenUsage.run : undefined;
   const tokens = usage && (usage.totalTokens ?? (Number(usage.inputTokens ?? 0) + Number(usage.outputTokens ?? 0)));
   const duration = run.status === 'running'
     ? formatRunDuration(Date.now() - run.createdAt, true)
-    : run.durationMs === undefined ? '' : formatRunDuration(run.durationMs);
+    : run.durationMs === undefined ? '' : run.durationMs < 1000 ? `${Math.round(run.durationMs)} ms` : formatRunDuration(run.durationMs);
   element('run-meta').textContent = [statusLabels[run.status] ?? run.status, new Date(run.createdAt).toLocaleString(locale()),
     duration, tokens === undefined ? '' : `${tokens} tokens`].filter(Boolean).join(' \u00b7 ');
 }
@@ -376,7 +340,10 @@ function syncDurationTimer(run?: RunRecord): void {
   if (run?.status === 'running') {
     if (!durationTimer) {
       durationTimer = setInterval(() => {
-        if (state?.run?.status === 'running') renderRunMeta(state.run);
+        if (state?.run?.status === 'running') {
+          renderRunMeta(state.run);
+          if (tab === 'flow') flowGraph?.tick();
+        }
         else syncDurationTimer(undefined);
       }, 1_000);
     }
@@ -429,13 +396,14 @@ function renderRun(): void {
   if (!run) {
     outputFollow.setScope('', false); outputPager.update('', 0, 0); outputPage = undefined;
     if (renderedRun) {
+      flowGraph?.clear();
       fields.close();
       output.update({id:'',role:'assistant',content:'',items:[]},state!.project.id,state!.project.entryId,'',[]);
     }
     renderedRun = ''; renderedLogsText = ''; renderedLiveLogsText = ''; renderedLiveLogsUrls = ''; controls(); return;
   }
   if (renderedRun !== run.id) {
-    outputPage = undefined; renderedRun = run.id; tab = 'result'; graphSignature = ''; prompt = undefined; promptKey = '';
+    outputPage = undefined; renderedRun = run.id; tab = 'result'; flowGraph?.clear(); prompt = undefined; promptKey = '';
     renderedLogsText = ''; renderedLiveLogsText = ''; renderedLiveLogsIcon = ''; renderedLiveLogsUrls = '';
     element('run-prompt').replaceChildren();
     element('workspace-scroll').scrollTop = 0;
@@ -533,7 +501,10 @@ function applyState(next: State): void {
   renderActiveRuns(next);
   // Draft writes can broadcast state before the submitted run even exists.
   const hasNewRun = next.runs.some(run => !previous?.runs.some(prev => prev.id === run.id));
-  if (previous?.run?.id !== next.run?.id || hasNewRun || (!workbench && !previous?.running && next.running)) submitting = false;
+  // Resuming keeps the same run ID and the same occupied slot, even across a host restart.
+  const resumed = previous?.run?.pendingInput && (next.run?.submittingInput?.requestId === previous.run.pendingInput.requestId
+    || next.run?.pendingInput?.requestId !== previous.run.pendingInput.requestId);
+  if (previous?.run?.id !== next.run?.id || hasNewRun || resumed || (!workbench && !previous?.running && next.running)) submitting = false;
   app.dataset.runState = next.running
     ? active.some(run => !!run.pendingInput) && !active.some(run => run.status === 'running') ? 'waiting' : 'running'
     : 'idle';
@@ -575,8 +546,6 @@ element('rerun').onclick = () => { submitting = true; controls(); post({ type: '
 element('export-run').onclick = () => post({ type: 'workflow-export', id: state?.run?.id });
 element('delete-run').onclick = () => { if (state?.run) void deleteRun(state.run.id); };
 for (const name of ['result', 'flow', 'logs']) { element(`tab-${name}`).onclick = () => changeTab(name); }
-element('zoom-in').onclick = () => zoom(scale + 0.1); element('zoom-out').onclick = () => zoom(scale - 0.1); element('fit-graph').onclick = fitGraph;
-element('close-node').onclick = () => element<HTMLDialogElement>('node-dialog').close();
 bindStoreUpdate();
 bindProjectReload(host, message => renderRequestError(element('error'), message), () => {
   if (!state || !editTimer) return;

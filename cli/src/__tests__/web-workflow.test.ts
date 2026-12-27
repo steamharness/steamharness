@@ -11,7 +11,7 @@ import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Controller } from '../web/workflow-controller';
 import { migrateProjectHistory, projectStorageReferences, type RunRecord, type WorkspaceContract } from '../web/workflow-workspace';
-import { layoutProjectGraph } from '../web/workflow-graph';
+import { executionSteps, layoutExecutionGraph, layoutProjectGraph } from '../web/workflow-graph';
 import { t } from '../web/localization';
 import { createWebRuntime } from '../web/runtime';
 import { startEntryWebServer as startWebServer } from './web-test-storage';
@@ -553,6 +553,9 @@ describe('SteamHarness Web routing and history', () => {
 });
 
 describe('Workflow graph layout', () => {
+  const execution = (descriptor: Project, run: Pick<RunRecord, 'nodes'> & Partial<RunRecord>) =>
+    layoutExecutionGraph(executionSteps(descriptor, { id: 'run', scopeId: 'scope', title: 'Test', status: 'running',
+      args: [], params: {}, createdAt: 1, updatedAt: 2, items: [], events: [], logs: '', files: [], resolvedInputs: [], policies: {}, ...run }), 900);
   it('matches configured titles without assigning every standard input node to the first definition', () => {
     const descriptor: Project = { ...project, entrypoints: [], definitions: { nodes: {
       prepare: { configuredName: 'Prepare', standardName: 'input' }, iteration: { configuredName: 'Iteration', standardName: 'input' },
@@ -560,7 +563,7 @@ describe('Workflow graph layout', () => {
       { kind: 'node', nodeId: 'prepare', callId: 'prepare-call', standardName: 'input' },
       { kind: 'loop', loopId: 'loop', children: [{ kind: 'node', nodeId: 'iteration', callId: 'iteration-call', standardName: 'input' }] },
     ] } };
-    const graph = layoutProjectGraph(descriptor, undefined, { nodes: [
+    const graph = execution(descriptor, { nodes: [
       { name: 'input', metadata: { title: 'Prepare' }, executionId: 'prepare', status: 'success' },
       { name: 'input', metadata: { title: 'Iteration' }, executionId: 'iteration-1', status: 'success' },
       { name: 'input', metadata: { title: 'Iteration' }, executionId: 'iteration-2', status: 'running' },
@@ -575,13 +578,17 @@ describe('Workflow graph layout', () => {
       { kind: 'branch', branchId: 'b', branches: [{ kind: 'if', label: 'Yes', children: [{ kind: 'node', nodeId: 'repeated', callId: 'step-call' }] }, { kind: 'else', label: 'No', children: [] }] },
       { kind: 'loop', loopId: 'l', label: 'Loop', children: [{ kind: 'node', nodeId: 'other', callId: 'other-call' }] },
     ] } };
-    const graph = layoutProjectGraph(descriptor, undefined, { nodes: [{ executionId: 'one', name: 'step', status: 'success' }, { executionId: 'two', name: 'step', status: 'running' }] });
-    expect(graph.nodes.filter(node => node.executionId).map(node => node.executionId)).toEqual(['one', 'two']);
+    const graph = layoutProjectGraph(descriptor);
+    expect(graph.nodes.filter(node => node.label === 'step')).toHaveLength(1);
+    const path = execution(descriptor, { nodes: [{ executionId: 'one', name: 'step', status: 'success' }, { executionId: 'two', name: 'step', status: 'running' }] });
+    expect(path.nodes.filter(node => node.executionId).map(node => node.executionId)).toEqual(['one', 'two']);
+    expect(path.nodes.some(node => node.label === 'No')).toBe(false);
     expect(graph.nodes.some(node => node.kind === 'branch')).toBe(true); expect(graph.edges.some(edge => edge.label === t('Loop'))).toBe(true);
     expect(graph.nodes.every(node => Number.isFinite(node.x) && Number.isFinite(node.y))).toBe(true);
-    const fallback = layoutProjectGraph(project, 'main', { nodes: [{ executionId: 'existing', name: 'Existing', status: 'success' }] });
-    expect(fallback.nodes[0].executionId).toBe('existing'); expect(fallback.diagnostics.length).toBeGreaterThan(0);
-    const settled = layoutProjectGraph(descriptor, undefined, { status: 'aborted', nodes: [{ executionId: 'one', name: 'step', status: 'running' }] });
+    const fallback = execution(project, { entrypointId: 'main', nodes: [{ executionId: 'existing', name: 'Existing', status: 'success' }] });
+    expect(fallback.nodes.map(step => step.kind)).toEqual(['input', 'node', 'result']);
+    expect(fallback.nodes[1].executionId).toBe('existing');
+    const settled = execution(descriptor, { status: 'aborted', nodes: [{ executionId: 'one', name: 'step', status: 'running' }] });
     const settledNode = settled.nodes.find(node => node.executionId === 'one');
     expect(settledNode?.status).toBe('aborted');
     expect((settledNode?.detail as Record<string, unknown>)?.status).toBe('aborted');
