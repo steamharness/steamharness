@@ -18,8 +18,6 @@ import { webConfig } from '../scripts/web/config.mjs';
 import { listen } from '../scripts/web/gateway.mjs';
 import { runManagedWeb, webBuiltins } from '../scripts/web/launcher.mjs';
 
-const { ProjectProcessManager } = await import('../extensions/studio-workstation/src/workflow-process-client.ts');
-
 const temp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'studio-account-workspace-ui-')));
 const home = path.join(temp, 'home'), state = path.join(temp, 'web'), project = path.join(temp, 'workflow');
 const root = path.dirname(ROOT), studioExtension = path.join(ROOT, 'extensions/studio-workstation');
@@ -33,7 +31,7 @@ const until = async (read, message) => {
 };
 const popup = async (page, click) => (await Promise.all([page.waitForEvent('popup'), click()]))[0];
 let origin, browser, desktop, runner, startupError, selectedUser = 'A';
-let managedRuns;
+let processManager;
 const logins = new Map(), credentials = new Map();
 const billingReads = [];
 const profile = userId => ({ userId, displayName: `Fixture ${userId}`, email: null });
@@ -74,15 +72,26 @@ const issuer = http.createServer((request, response) => {
 try {
   serverOrigin = `http://127.0.0.1:${await listen(issuer, '127.0.0.1')}`;
   const { directory: kernel } = await assertUpstream();
-  const storeFile = path.join(temp, 'store.mjs');
+  const storeFile = path.join(temp, 'store.cjs');
   Object.assign(process.env, { HOME: home, USERPROFILE: home, APPDATA: path.join(home, 'AppData/Roaming'),
     XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DATA_HOME: path.join(home, '.local/share'), XDG_CACHE_HOME: path.join(home, '.cache'),
     STEAMHARNESS_STUDIO_INTERNAL_SERVER_URL: serverOrigin });
   await mkdir(home);
-  await build({ stdin: { contents: "export * from './account-workspace-data-node'; export * from './notification-store';", loader:'ts', resolveDir:path.join(studioExtension,'src') }, bundle: true, platform: 'node', format: 'esm', outfile: storeFile });
-  const { NodeAccountWorkspace, LocalNotifications } = await import(pathToFileURL(storeFile).href);
+  await build({
+    stdin: {
+      contents: `
+        export { NodeAccountWorkspace } from './account-workspace-data-node';
+        export { LocalNotifications } from './notification-store';
+        export { ProjectProcessManager } from './workflow-process-client';
+      `,
+      loader: 'ts',
+      resolveDir: path.join(studioExtension, 'src'),
+    },
+    bundle: true, platform: 'node', format: 'cjs', outfile: storeFile,
+  });
+  const { NodeAccountWorkspace, LocalNotifications, ProjectProcessManager } = (await import(pathToFileURL(storeFile).href)).default;
   const store = new NodeAccountWorkspace(createHash('sha256').update(JSON.stringify([serverOrigin, 'A'])).digest('hex'));
-  managedRuns = store.runs;
+  processManager = new ProjectProcessManager(store.runs, '');
   await cp(path.join(ROOT, 'examples/workflow'), project, { recursive: true, filter: file => !['node_modules', '.data', 'dist'].includes(path.basename(file)) });
   const manifestFile = path.join(project, 'steamharness.json'), manifest = JSON.parse(await readFile(manifestFile, 'utf8'));
   Object.assign(manifest, { id: randomUUID(), name: 'Shared Workflow', projectInfo: { ...manifest.projectInfo, localizedNames: { en: 'Shared Workflow', 'zh-CN': '共享工作流' } } });
@@ -168,9 +177,13 @@ try {
   await preview.waitFor({ state: 'detached', timeout: 2500 });
   assert.deepEqual(billingReads, ['A']);
   await launchpad(page).locator('#lp-tab-notifications').click();
-  const row=launchpad(page).locator('.lp-notice-main').filter({hasText:'Desktop run receipt'});
+  const row = launchpad(page).locator('.lp-notice-main').filter({ hasText: 'Desktop run receipt' });
+  await row.getByRole('img', { name: 'Unread' }).waitFor();
+  assert.equal(await launchpad(page).locator('#lp-page-notifications').getByRole('checkbox').count(), 0);
   await row.click();
   await until(()=>inbox.get(noticeId)?.read,'Web did not persist the desktop notice acknowledgement.');
+  await row.getByRole('img', { name: 'Unread' }).waitFor({ state: 'detached' });
+  await launchpad(page).locator('.lp-notice-detail').getByText('Desktop run receipt').waitFor();
   inbox.change({action:'archive',ids:[noticeId]});
   await row.waitFor({ state: 'detached', timeout: 20_000 });
   console.log('[OK] The Web inbox reads, acknowledges and observes archival of a desktop notice.');
@@ -256,7 +269,7 @@ try {
   }
   if (origin) await fetch(`${origin}/_studio/web/manage`, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'stop' }) }).catch(() => undefined);
   await runner;
-  if (managedRuns) await new ProjectProcessManager(managedRuns, '').stop(AbortSignal.timeout(12_000));
+  if (processManager) await processManager.stop(AbortSignal.timeout(12_000));
   await close(issuer);
   await rm(temp, { recursive: true, force: true });
 }

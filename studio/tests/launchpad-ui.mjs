@@ -129,8 +129,9 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     {id:'chat-team',origin:'chat',category:'collaboration',title:'Team',detail:'Review the plan',count:2,target:{type:'chat',id:'group-team'}},
     {id:'review',origin:'online',category:'store',title:'Review approved',detail:'Board',target:{type:'store-project',id:'board'}},
     {id:'invite',origin:'online',category:'collaboration',title:'Erin',detail:'Hello',task:'open',target:{type:'friend',id:'second'}}
-  ].map((row,i)=>({...row,level:'info',time:Date.now()-i,read:false,archived:false,owner:'a'.repeat(64)}));
+  ].map((row,i)=>({...row,version:1,level:'info',time:Date.now()-i,read:false,archived:false,owner:'a'.repeat(64)}));
   window.translateInboxExample=()=>{
+    if(zh)window.updateAccount({name:'我的账号'});
     if(zh)for(const row of feed){
       if(row.title==='Local error'){row.title='运行失败';row.detail='周报汇总 · 生成报告';}
       if(row.title==='Team'){row.title='产品讨论组';row.detail='请看一下新版本的发布计划';}
@@ -149,7 +150,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.notify=(title,latest=false)=>{
     const time=latest?Date.now()+1000:Date.now()-600000;
     feed.unshift({id:'local-'+crypto.randomUUID(),origin:'local',owner:account.scopeKey||'local',category:'library',title,detail:'Workflow',
-      time,level:'important',read:false,archived:false});
+      time,version:heads.local,level:'important',read:false,archived:false});
     heads.local++;window.refreshSocial();
   };
   const favorites = [{id:'saved',title:'Saved message',conversation:'group-team'}];
@@ -270,20 +271,28 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       }
       if(op.kind==='summary') {
         const previews=rows.filter(r=>!r.read&&!r.archived),counts={};
-        for(const n of previews)counts[n.category]=(counts[n.category]??0)+(n.count??1);
-        return structuredClone({heads,counts,chatUnread:previews.filter(r=>r.origin==='chat').reduce((n,r)=>n+(r.count??1),0),unread:previews.reduce((n,r)=>n+(r.count??1),0),latest:rows.find(r=>!r.archived),previews,offline:false});
+        const byOrigin={local:{},online:{}};
+        for(const n of previews){
+          counts[n.category]=(counts[n.category]??0)+(n.count??1);
+          if(n.origin!=='chat'){
+            const bucket=byOrigin[n.origin];
+            bucket[n.category]=(bucket[n.category]??0)+1;
+          }
+        }
+        return structuredClone({heads,counts,byOrigin,chatUnread:previews.filter(r=>r.origin==='chat').reduce((n,r)=>n+(r.count??1),0),unread:previews.reduce((n,r)=>n+(r.count??1),0),latest:rows.find(r=>!r.archived),previews,offline:false});
       }
       if(op.kind==='page'){
         const q=op.query;
         const items=rows.filter(r=>(!q.category||r.category===q.category)&&(!q.origin||r.origin===q.origin)&&r.archived===(q.filter==='archived')&&
           (q.filter!=='unread'||!r.read)&&(q.filter!=='pending'||r.task==='open')&&r.title.toLowerCase().includes(q.q.toLowerCase()));
-        return structuredClone({heads,items});
+        const start=Number(q.before??0), end=start+(window.noticePageSize??40);
+        return structuredClone({heads,items:items.slice(start,end),next:end<items.length?String(end):undefined});
       }
       if(op.kind==='open')return structuredClone(rows.find(n=>n.id===op.id));
       if(op.kind==='change'){
         if(window.markAllFails)throw new Error('Try again');
-        for(const row of rows)if(row.origin!=='chat'&&(!op.ids||op.ids.includes(row.id))&&(!op.query?.category||op.query.category===row.category)){
-          if(op.action==='read')row.read=true;
+        for(const row of rows)if(row.origin!=='chat'&&(!op.ids||op.ids.includes(row.id))&&(!op.query?.category||op.query.category===row.category)&&(!op.query?.origin||op.query.origin===row.origin)){
+          if(op.action==='read'){row.read=true;row.version++;}
           else if(row.task!=='open'&&row.read)row.archived=op.action==='archive';
         }
         heads.online++;return true;
@@ -2105,6 +2114,13 @@ try {
       const rows=center.locator('.lp-notice-row');
       await rows.filter({hasText:'Local error'}).waitFor();
       assert.equal(await rows.filter({hasText:'Transient editor error'}).count(),0);
+      assert.equal(await center.getByRole('checkbox').count(),0);
+      assert.equal(await center.getByRole('button',{name:t('Mark as read','标为已读'),exact:true}).count(),0);
+      const localRow=rows.filter({hasText:'Local error'});
+      const unreadDot=row=>row.getByRole('img',{name:t('Unread','未读'),exact:true});
+      const allRead=center.getByRole('button',{name:t('Mark all as read','全部已读'),exact:true});
+      await unreadDot(localRow).waitFor();
+      assert.equal(await localRow.locator('.lp-notice-title').evaluate(el=>getComputedStyle(el).fontWeight),'600');
       assert.equal(await page.locator('#lp-tab-library').locator('..').locator('.lp-notice-count').textContent(),'1');
       if(hasAccountService){
         assert.equal(await page.locator('#lp-tab-store').locator('..').locator('.lp-notice-count').textContent(),'1');
@@ -2116,16 +2132,31 @@ try {
       }
       await center.getByRole('searchbox').fill('Local');
       await page.waitForFunction(()=>document.querySelectorAll('.lp-notice-row').length===1);
+      assert.ok(await allRead.isDisabled());
       await center.getByRole('searchbox').fill('');
-      await center.getByRole('button',{name:t('Mark all as read','全部已读')}).waitFor();
+      await center.locator('.lp-notice-head .lp-notice-actions button:enabled').waitFor();
       await page.locator('#lp-tab-notifications').focus();
       await page.screenshot({path:fileURLToPath(new URL(stem+'-inbox.png',proof))});
       if(process.argv.includes('--document-inbox') && hasAccountService) {
         await page.evaluate(()=>window.translateInboxExample());
         await rows.filter({hasText:t('Run failed','运行失败')}).waitFor();
+        const example=rows.filter({hasText:t('Project package approved','项目代码审核通过')});
+        await example.locator('.lp-notice-main').click();
+        await example.getByRole('button',{name:t('Archive','归档')}).waitFor();
+        await center.locator('.lp-notice-detail').getByRole('button',{name:t('Close','关闭')}).click();
         await page.mouse.move(4,4);
         await page.screenshot({path:fileURLToPath(new URL(stem+'-inbox-doc.png',proof))});
         await page.evaluate(()=>window.cleanup());assert.deepEqual(errors,[]);await page.close();continue;
+      }
+      if(hasAccountService){
+        const review=rows.filter({hasText:'Review approved'});
+        await unreadDot(review).click();
+        await center.locator('.lp-notice-detail').getByText('Review approved').waitFor();
+        await unreadDot(review).waitFor({state:'detached'});
+        await page.locator('#lp-tab-store').locator('..').locator('.lp-notice-count:visible').waitFor({state:'detached'});
+        await page.keyboard.press('Escape');
+        assert.ok(await review.locator('.lp-notice-main').evaluate(el=>el.ownerDocument.activeElement===el));
+        assert.equal(await page.locator('#lp-tab-profile').locator('..').locator('.lp-notice-count').textContent(),'3');
       }
       await page.waitForFunction(()=>window.trayState?.items.some(item=>item.title==='Local error'));
       await page.evaluate(async()=>{
@@ -2143,11 +2174,50 @@ try {
       await rows.filter({hasText:'Local error'}).getByRole('button',{name:t('Restore','恢复')}).click();
       await rows.filter({hasText:'Local error'}).waitFor({state:'detached'});
       await center.getByRole('button',{name:t('All','全部'),exact:true}).click();
-      const allRead=center.getByRole('button',{name:t('Mark all as read','全部已读')});
+      await page.evaluate(()=>window.notify('Read by opening'));
+      const fresh=rows.filter({hasText:'Read by opening'});
+      await unreadDot(fresh).waitFor();
+      await center.getByRole('button',{name:t('Unread','未读'),exact:true}).click();
+      await page.evaluate(()=>{window.markAllFails=true;});
+      await page.setViewportSize({width:660,height:660});
+      await fresh.locator('.lp-notice-main').press('Enter');
+      const details=center.locator('.lp-notice-detail');
+      await details.getByText('Read by opening').waitFor();
+      await details.getByRole('status').waitFor();
+      assert.ok(await details.evaluate(el=>el.clientWidth>=el.scrollWidth));
+      assert.equal(await unreadDot(fresh).count(),1);
+      await page.evaluate(()=>{window.markAllFails=false;});
+      await details.getByRole('button',{name:t('Retry','重试')}).click();
+      await fresh.waitFor({state:'detached'});
+      assert.equal(await details.getByText('Read by opening').count(),1);
+      await details.getByRole('button',{name:t('Close','关闭')}).click();
+      await page.setViewportSize({width:1120,height:680});
+      await center.getByRole('button',{name:t('All','全部'),exact:true}).click();
+      await fresh.waitFor();
+      assert.equal(await unreadDot(fresh).count(),0);
+      await page.evaluate(()=>{window.notify('Local first');window.notify('Local second');});
+      await rows.filter({hasText:'Local second'}).waitFor();
+      // The first page has already been read. The local count includes later pages.
+      await page.evaluate(()=>{window.noticePageSize=1;});
+      const origin=center.getByRole('combobox',{name:t('Online and local','线上和本地')});
+      await origin.selectOption('local');
+      await center.getByRole('button',{name:t('Next','下一页')}).waitFor();
+      assert.equal(await rows.count(),1);
+      assert.equal(await unreadDot(rows).count(),0);
+      assert.ok(await allRead.isEnabled());
+      await allRead.click();
+      await page.waitForFunction(()=>window.localNotices().every(n=>n.read));
+      await center.locator('.lp-notice-head .lp-notice-actions button:disabled').waitFor();
+      assert.equal(await center.locator('.lp-notice-row.unread').count(),0);
+      await page.evaluate(()=>{window.noticePageSize=undefined;});
+      await origin.selectOption('');
+      await fresh.waitFor();
       if(!hasAccountService)assert.ok(await allRead.isDisabled());
       if(hasAccountService) {
+        await unreadDot(rows.filter({hasText:'Erin'})).waitFor();
         await allRead.click();
         await page.waitForFunction(()=>window.trayState?.count===2&&!window.trayState.canMarkRead);
+        await unreadDot(rows.filter({hasText:'Team'})).waitFor();
         await page.waitForFunction(()=>document.querySelector('.lp-notice-head .lp-notice-actions button')?.disabled);
         await center.getByRole('button',{name:t('Pending','待处理'),exact:true}).click();
         await rows.filter({hasText:'Erin'}).locator('.lp-notice-main').click();
