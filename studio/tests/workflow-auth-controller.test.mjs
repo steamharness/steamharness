@@ -766,6 +766,36 @@ test('windows migrating the same project permission converge on one revocable gr
   assert.equal((await reopened.controller.grants.list()).length, 0);
 });
 
+test('missed directory events cannot leave a stale model or a revoked grant in another window', async t => {
+  const localStoragePath = await mkdtemp(path.join(tmpdir(), 'studio-settings-reconcile-'));
+  const fs = require('node:fs'), watch = fs.watch;
+  t.mock.method(fs, 'watch', (file, ...args) => ['user-models','project-access'].includes(path.basename(file))
+    ? { on() {}, close() {} } : watch(file, ...args));
+  const first = await fixture(t, { localStoragePath, signedIn: false });
+  const other = await fixture(t, { localStoragePath, signedIn: false });
+  t.after(async () => { first.close(); other.close(); await rm(localStoragePath, { recursive: true, force: true }); });
+  first.controller.open({ section: 'models' });
+  await first.message({ type: 'ready' });
+  await Promise.all([first.controller.loadUserModels(), other.controller.loadUserModels()]);
+  const target = { id: 'project', name: 'Example', directory: path.join(localStoragePath, 'example'), source: 'source' };
+  const signal = new AbortController().signal;
+  first.vscode.window.showWarningMessage = async () => 'Always allow';
+  assert.ok(await first.controller.grants.allows(target, 'system', true, signal));
+  assert.ok(await other.controller.grants.allows(target, 'system', false, signal));
+  const [grant] = await first.controller.grants.list();
+  const { promise: revoked, resolve } = Promise.withResolvers();
+  const stop = other.controller.grants.watch(resolve, target);
+  try {
+    await first.message({ type: 'settings-models', requestId: 'save-model', revision: 0, action: 'save', model: customModel });
+    await first.controller.grants.revoke(grant.id);
+    await Promise.race([revoked, delay(5000, undefined, {ref: false}).then(() => assert.fail('Missed grant revocation'))]);
+    const deadline = Date.now() + 5000;
+    while (!other.controller.getUserAgentModels().length && Date.now() < deadline) await delay(25);
+    assert.equal(other.controller.getUserAgentModels()[0]?.name, 'Custom');
+    assert.equal(await other.controller.grants.allows(target, 'system', false, signal), false);
+  } finally { stop(); }
+});
+
 test('launchpad and project settings share durable models even when their keychains are unavailable', async t => {
   const localStoragePath = await mkdtemp(path.join(tmpdir(), 'studio-desktop-models-'));
   const options = { localStoragePath, signedIn: false };

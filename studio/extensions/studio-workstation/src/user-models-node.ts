@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { watch, type FSWatcher, type Stats } from 'node:fs';
+import { watch, type BigIntStats, type FSWatcher, type Stats } from 'node:fs';
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -21,6 +21,8 @@ class LocalSettingsFile implements vscode.Disposable {
   readonly onDidChange = this.changes.event;
   private watcher?: FSWatcher;
   private changeTimer?: ReturnType<typeof setTimeout>;
+  private checkTimer?: ReturnType<typeof setTimeout>;
+  private stamp?: string;
   private disposed = false;
 
   constructor(private readonly directory: string, private readonly filename: string,
@@ -28,26 +30,61 @@ class LocalSettingsFile implements vscode.Disposable {
     this.file = path.join(directory, filename);
   }
 
+  private async reconcile(): Promise<void> {
+    const previous = this.stamp;
+    const current = await this.snapshot().catch(() => 'unavailable');
+    if (this.disposed || this.stamp !== previous || current === previous) return;
+    this.stamp = current;
+    this.changes.fire({ key: this.key });
+  }
+
+  private async snapshot(): Promise<string> {
+    let info: BigIntStats;
+    try { info = await lstat(this.file, { bigint: true }); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing';
+      throw error;
+    }
+    return `${info.dev}:${info.ino}:${info.mtimeNs}:${info.size}:${info.mode}`;
+  }
+
+  // Atomic replacements can be coalesced or missed, even by a live directory watcher.
+  // Reconcile each window's observed version without periodically reading keys or grants.
+  private scheduleCheck(): void {
+    if (this.disposed || this.checkTimer) return;
+    this.checkTimer = setTimeout(async () => {
+      await this.reconcile();
+      this.checkTimer = undefined;
+      this.scheduleCheck();
+    }, 1000);
+    this.checkTimer.unref();
+  }
+
   private async prepare(): Promise<void> {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     const info = await lstat(this.directory);
     if (!info.isDirectory() || !isUserPrivate(info)) throw new Error(this.readError());
+    if (this.stamp === undefined) {
+      const initial = await this.snapshot();
+      this.stamp ??= initial;
+      this.scheduleCheck();
+    }
     if (this.watcher || this.disposed) return;
     try {
       // Watch the directory so other windows see atomic replacements of the file.
       const watcher = this.watcher = watch(this.directory, { persistent: false }, (_event, name) => {
-        if (this.changeTimer || (name !== null && name !== this.filename)) return;
+        if (this.disposed || this.changeTimer || (name !== null && name !== this.filename)) return;
         this.changeTimer = setTimeout(() => {
           this.changeTimer = undefined;
-          this.changes.fire({ key: this.key });
+          void this.reconcile();
         }, 25);
       });
       watcher.on('error', () => {
         watcher.close();
-        this.watcher = undefined;
+        if (this.watcher === watcher) this.watcher = undefined;
       });
     } catch {
-      // Disk storage remains usable when file watching is unavailable.
+      // The periodic check stays active even if the directory cannot be watched.
     }
   }
 
@@ -78,6 +115,7 @@ class LocalSettingsFile implements vscode.Disposable {
     this.disposed = true;
     this.watcher?.close();
     clearTimeout(this.changeTimer);
+    clearTimeout(this.checkTimer);
     this.changes.dispose();
   }
 }
