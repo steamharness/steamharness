@@ -153,3 +153,33 @@ test('inbox alerts target the exact record in the resident launchpad without cha
   assert.deepEqual(f.actions.map(([id])=>id),['studio.internalIsLaunchpad']);
   assert.equal(f.focused.length,0);
 });
+
+test('independent inbox alerts keep their own native and workbench actions even under the same category', async () => {
+  const f = fixture();
+  f.notice.source.id = 'studio.inbox.billing';
+  f.notice.independent = true;
+  await f.post();
+  f.notice.id = 'notice-2';
+  await f.post();
+  assert.equal(f.center[0].closed, undefined);
+  assert.notEqual(f.native[0].dedupeKey, f.native[1].dedupeKey);
+  assert.deepEqual(f.cleared, []);
+  await f.center[0].actions.primary[0].run();
+  assert.deepEqual(f.launchpad, ['notice-1']);
+  assert.equal(f.center[1].closed, undefined);
+  f.dismiss();
+  assert.deepEqual(f.cleared, ['notice-1', 'notice-2']);
+  assert.equal(f.listeners.size, 0);
+});
+
+test('ordinary desktop summaries still replace older alerts for the same source', async () => {
+  const f = fixture();
+  f.notice.source.id = 'studio.inbox.library';
+  await f.post();
+  f.notice.id = 'notice-2';
+  await f.post();
+  assert.equal(f.center[0].closed, true);
+  assert.equal(f.center[1].closed, undefined);
+  assert.equal(f.native[0].dedupeKey, f.native[1].dedupeKey);
+  f.dismiss();
+});

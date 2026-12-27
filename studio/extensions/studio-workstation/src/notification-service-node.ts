@@ -17,6 +17,7 @@ import { LocalNotifications, type LocalKind } from './notification-store';
 import {
   conversations,
   DesktopAlertGate,
+  independentAlert,
   mergePage,
   refreshOnline,
   snapshot,
@@ -71,6 +72,10 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
     dirty++;
     void vscode.commands.executeCommand(signalCommand, scope, version).then(undefined, () => undefined);
   };
+  function dismiss(id: string) {
+    live.delete(id);
+    void vscode.commands.executeCommand('studio.internalDismissDesktopNotification', id).then(undefined, () => undefined);
+  }
   function reset() {
     lifetime.abort();
     lifetime = new AbortController();
@@ -81,11 +86,7 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
     reading = undefined;
     offline = false;
     streaming = false;
-    for (const id of live)
-      void vscode.commands
-        .executeCommand('studio.internalDismissDesktopNotification', id)
-        .then(undefined, () => undefined);
-    live.clear();
+    for (const id of live) dismiss(id);
     alertGate.reset();
   }
   function select() {
@@ -171,7 +172,8 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
     return conversations(Array.isArray(rows) ? rows : []);
   };
   async function alert(rows: Notice[], signal: AbortSignal) {
-    if (browser || !rows.length || signal.aborted) return;
+    const delivered: string[] = [];
+    if (browser || !rows.length || signal.aborted) return delivered;
     const visible = rows.filter(
       (n) => n.level !== 'info' && (!preferences || allowsAlert(n, preferences, 'desktop', Date.now())),
     );
@@ -179,9 +181,11 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
       visible.filter((n) => !live.has(n.id)),
       Date.now(),
     )) {
-      if (signal.aborted) return;
-      await post(group, signal);
+      if (signal.aborted) break;
+      if (await post(group, signal)) delivered.push(...group.map((row) => row.id));
+      else if (!signal.aborted && !independentAlert(group[0])) alertGate.retry(group[0].category);
     }
+    return delivered;
   }
   async function post(visible: Notice[], signal: AbortSignal) {
     const first = visible[0];
@@ -197,6 +201,7 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
     const shown = await vscode.commands
       .executeCommand<boolean>('studio.internalPostDesktopNotification', {
         id,
+        independent: independentAlert(first),
         source: { id: 'studio.inbox.' + first.category, label: 'SteamHarness' },
         title: first.title.replace(/[\r\n]+/g, ' ').slice(0, 120),
         message: message.replace(/[\r\n]+/g, ' ').slice(0, 300),
@@ -204,7 +209,8 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
       })
       .then(Boolean, () => false);
     if (!shown || signal.aborted) live.delete(id);
-    if (live.size > 128) live.delete(live.values().next().value!);
+    if (live.size > 128) dismiss(live.values().next().value!);
+    return shown && !signal.aborted;
   }
   async function sync(signal: AbortSignal) {
     if (!account.getAccountScopeKey()) return;
@@ -229,13 +235,16 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
           const active = vscode.window.state.focused;
           const background = !browser && vscode.workspace.getConfiguration('studio').get('notifications.desktop', true);
           const alerts = unread.filter((n) => n.level !== 'info' && allowsAlert(n, prefs, 'desktop', Date.now()));
-          const claim = async (selected: string[]) => {
-            const result = await api<{ claimed: string[] }>('/receipt', { ids: selected, active: true });
-            if (!signal.aborted)
-              await alert(
-                alerts.filter((n) => result.claimed.includes(n.id)),
-                signal,
-              );
+          const claim = async (selected: string[], reserve = false) => {
+            const result = await api<{ claimed: string[]; reservation?: string }>('/receipt', {
+              ids: selected, active: true, ...(reserve && { reserve: true }),
+            });
+            if (signal.aborted) return;
+            const delivered = await alert(alerts.filter((n) => result.claimed.includes(n.id)), signal);
+            // A resident host can lose ownership or shut down during posting. Only a
+            // confirmed post should suppress Web Push when there is no focused window.
+            if (result.reservation && delivered.length && !signal.aborted)
+              await api('/receipt', { ids: delivered, active: true, reservation: result.reservation });
           };
           if (active) await claim(ids);
           else {
@@ -262,18 +271,12 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
                       return;
                   }
                   signal.throwIfAborted();
-                  await claim(alerts.map((n) => n.id));
+                  await claim(alerts.map((n) => n.id), !vscode.window.state.focused);
                 })
                 .catch(() => undefined);
           }
         }
-        for (const id of live)
-          if (!id.startsWith('local-') && !ids.includes(id)) {
-            live.delete(id);
-            void vscode.commands
-              .executeCommand('studio.internalDismissDesktopNotification', id)
-              .then(undefined, () => undefined);
-          }
+        for (const id of live) if (!id.startsWith('local-') && !ids.includes(id)) dismiss(id);
       } catch {
         if (!signal.aborted) offline = true;
       } finally {
@@ -320,7 +323,14 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
           const [chats] = await Promise.all([chatRows(), sync(signal)]);
           signal.throwIfAborted();
           const saved = local?.summary() ?? empty();
-          if (local && !browser) await alert(local.claim(), signal);
+          if (local && !browser) {
+            const ids = [...live].filter((id) => id.startsWith('local-'));
+            if (ids.length) {
+              const active = local.unreadIds(ids);
+              for (const id of ids) if (!active.has(id)) dismiss(id);
+            }
+            await alert(local.claim(), signal);
+          }
           signal.throwIfAborted();
           return snapshot(
             server,
@@ -362,7 +372,7 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
           const hostedIds = ids?.filter((i) => !i.startsWith('local-'));
           const filter = { action, category: query.category };
           if (local && (!query.origin || query.origin === 'local') && (!ids || localIds?.length))
-            local.change({ ...filter, ids: localIds, through: ids ? undefined : heads?.local });
+            local.change({ ...filter, ids: localIds, through: ids && action !== 'read' ? undefined : heads?.local });
           try {
             if (api && (!query.origin || query.origin === 'online') && (!ids || hostedIds?.length))
               await api('/' + action, {

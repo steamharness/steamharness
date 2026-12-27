@@ -160,6 +160,17 @@ export async function refreshOnline(
   return (await api<Page>('?filter=unread&limit=' + size)).items;
 }
 
+export function independentAlert(row: Notice): boolean {
+  return (
+    row.level === 'urgent' ||
+    row.category === 'billing' ||
+    row.category === 'security' ||
+    row.kind === 'announcement' ||
+    row.kind === 'permission' ||
+    row.kind === 'waiting_for_input'
+  );
+}
+
 /** Limit interruptions across successive syncs, independently of inbox rows and unread counts. */
 export class DesktopAlertGate {
   private readonly last = new Map<Notice['category'], number>();
@@ -168,18 +179,15 @@ export class DesktopAlertGate {
     this.last.clear();
   }
 
+  retry(category: Notice['category']) {
+    this.last.delete(category);
+  }
+
   groups(rows: Notice[], now: number): Notice[][] {
     const groups: Notice[][] = [];
     const ordinary = new Map<Notice['category'], Notice[]>();
     for (const row of rows) {
-      if (
-        row.level === 'urgent' ||
-        row.category === 'billing' ||
-        row.category === 'security' ||
-        row.kind === 'announcement' ||
-        row.kind === 'permission' ||
-        row.kind === 'waiting_for_input'
-      ) {
+      if (independentAlert(row)) {
         groups.push([row]);
         continue;
       }

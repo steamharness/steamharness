@@ -1,0 +1,80 @@
+diff --git a/src/vs/workbench/browser/studioLaunchpadNotifications.ts b/src/vs/workbench/browser/studioLaunchpadNotifications.ts
+index b088c38c00631ebd275f2dca4874111599d2d383..6fa13825ff48ca9b69583ffcd19c568b1220cd8b 100644
+--- a/src/vs/workbench/browser/studioLaunchpadNotifications.ts
++++ b/src/vs/workbench/browser/studioLaunchpadNotifications.ts
+@@ -302,10 +302,13 @@ export class LaunchpadNotifications extends Disposable {
+ 		if (next) { this.pages.append(button(t('Next', '下一页'), 'chevron-right', () => { this.previous.push(next); this.reset(false); })); }
+ 	}
+ 
+-	private async markRead(id: string): Promise<void> {
++	private async markRead(item: StudioNotice): Promise<void> {
++		const { id } = item;
+ 		const owner = this.scope;
+ 		try {
+-			await this.inbox.change('read', [id]);
++			// A local summary may have acquired another result since this detail was rendered.
++			const heads = item.origin === 'local' ? { local: item.version, online: 0, chat: 0 } : undefined;
++			await this.inbox.change('read', [id], undefined, heads);
+ 			if (this.active && owner === this.scope) { void this.load(); }
+ 		} catch {
+ 			if (this._store.isDisposed || !this.active || owner !== this.scope || this.current?.id !== id || this.current.read) { return; }
+@@ -358,7 +361,7 @@ export class LaunchpadNotifications extends Disposable {
+ 				element('h2', '', item.title), element('p', '', item.detail), actions);
+ 			if (mark) {
+ 				close.focus({ preventScroll: true });
+-				if (!item.read) { await this.markRead(id); }
++				if (!item.read) { await this.markRead(item); }
+ 			}
+ 		} catch {
+ 			if (seq === this.selection) {
+diff --git a/src/vs/workbench/electron-browser/studioDesktopNotifications.ts b/src/vs/workbench/electron-browser/studioDesktopNotifications.ts
+index 30b6c98778a5194b0d912dc3218978aa02e0625c..0abbe5ec76b017fca116b0a1e6ba9f5213a43ac0 100644
+--- a/src/vs/workbench/electron-browser/studioDesktopNotifications.ts
++++ b/src/vs/workbench/electron-browser/studioDesktopNotifications.ts
+@@ -19,6 +19,7 @@ interface DesktopNotice {
+ 	title: string;
+ 	message: string;
+ 	actionLabel: string;
++	independent?: boolean;
+ }
+ 
+ const live = new Map<string, { id: string; close(): void }>();
+@@ -53,7 +54,10 @@ CommandsRegistry.registerCommand('studio.internalPostDesktopNotification', async
+ 	if (cancelled.delete(id) || !owner) {
+ 		return false;
+ 	}
+-	live.get(source.id)?.close();
++	// Keep the source stable for workbench filters, but let separate decisions and receipts
++	// coexist in the workbench and the native notification center.
++	const dedupeKey = inbox && notice.independent === true ? source.id + '.' + id : source.id;
++	live.get(dedupeKey)?.close();
+ 	let native = configuration.getValue<boolean>(desktopKey) !== false;
+ 	const workbench = configuration.getValue<boolean>(workbenchKey) !== false;
+ 	// Acknowledge the event even if both channels are disabled, so toggling them on does not replay it.
+@@ -70,7 +74,7 @@ CommandsRegistry.registerCommand('studio.internalPostDesktopNotification', async
+ 	const close = () => {
+ 		if (closed) { return; }
+ 		closed = true;
+-		if (live.get(source.id)?.id === id) { live.delete(source.id); }
++		if (live.get(dedupeKey)?.id === id) { live.delete(dedupeKey); }
+ 		lifetime.dispose();
+ 		handle?.close();
+ 		clearNative();
+@@ -103,7 +107,7 @@ CommandsRegistry.registerCommand('studio.internalPostDesktopNotification', async
+ 			closeIfIdle();
+ 		}
+ 	};
+-	live.set(source.id, { id, close });
++	live.set(dedupeKey, { id, close });
+ 	if (workbench) {
+ 		// The normal workbench notification model handles its own Do Not Disturb and source filters.
+ 		handle = notifications.notify({
+@@ -120,7 +124,7 @@ CommandsRegistry.registerCommand('studio.internalPostDesktopNotification', async
+ 	}));
+ 	if (native) {
+ 		// OS notifications are independent of workbench focus and its Do Not Disturb setting.
+-		void nativeHost.showToast({ id, dedupeKey: source.id, replaceExisting: true, title, body: message, actions: [actionLabel] }).then(async result => {
++		void nativeHost.showToast({ id, dedupeKey, replaceExisting: true, title, body: message, actions: [actionLabel] }).then(async result => {
+ 			const actionable = native;
+ 			native = false;
+ 			if (result.clicked && actionable) { await activate(true); }

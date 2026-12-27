@@ -292,7 +292,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       if(op.kind==='change'){
         if(window.markAllFails)throw new Error('Try again');
         for(const row of rows)if(row.origin!=='chat'&&(!op.ids||op.ids.includes(row.id))&&(!op.query?.category||op.query.category===row.category)&&(!op.query?.origin||op.query.origin===row.origin)){
-          if(op.action==='read'){row.read=true;row.version++;}
+          if(op.action==='read'){
+            if (row.origin==='local' && op.ids && op.heads?.local!==row.version) throw new Error('Only read the displayed local revision');
+            row.read=true;row.version++;
+          }
           else if(row.task!=='open'&&row.read)row.archived=op.action==='archive';
         }
         heads.online++;return true;

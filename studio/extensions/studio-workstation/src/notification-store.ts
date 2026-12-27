@@ -268,6 +268,14 @@ export class LocalNotifications {
       return Number(changed);
     });
   }
+  unreadIds(ids: string[]): Set<string> {
+    return this.use(false, (db) => {
+      const rows = db.prepare(
+        'SELECT id FROM inbox WHERE id IN (SELECT value FROM json_each(?)) AND seen=0 AND archived=0',
+      ).all(JSON.stringify(ids));
+      return new Set(rows.map((row) => String(row.id)));
+    });
+  }
   claim(now = Date.now()) {
     return this.use(true, (db) => {
       const rows = db
