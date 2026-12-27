@@ -2113,6 +2113,19 @@ try {
       await center.getByRole('heading',{name:t('Notifications','通知中心'),exact:true}).waitFor();
       const rows=center.locator('.lp-notice-row');
       await rows.filter({hasText:'Local error'}).waitFor();
+      await page.locator('#lp-tab-library').click();
+      const warm = await page.evaluate(() => {
+        const count = () => window.actions.filter(([id,,op]) => id === 'studio.internalNotifications' && op.kind === 'page').length;
+        const first = count();
+        const row = document.querySelector('.lp-notice-row');
+        const start = performance.now();
+        document.querySelector('#lp-tab-notifications').click();
+        const visible = !!document.querySelector('.lp-notice-row')?.getClientRects().length;
+        return { calls: count()-first, visible, stable: row === document.querySelector('.lp-notice-row'),
+          loading: !!document.querySelector('.lp-notice-status .studio-loading-inline'), ms: performance.now()-start };
+      });
+      assert.ok(warm.visible && warm.stable && !warm.loading && !warm.calls, JSON.stringify(warm));
+      console.log(stem+' cached inbox visible in the same click, no request, '+warm.ms.toFixed(1)+' ms');
       assert.equal(await rows.filter({hasText:'Transient editor error'}).count(),0);
       assert.equal(await center.getByRole('checkbox').count(),0);
       assert.equal(await center.getByRole('button',{name:t('Mark as read','标为已读'),exact:true}).count(),0);
@@ -2150,9 +2163,13 @@ try {
       }
       if(hasAccountService){
         const review=rows.filter({hasText:'Review approved'});
+        const openCalls = () => page.evaluate(() => window.actions.filter(([id,,op]) =>
+          id === 'studio.internalNotifications' && op.kind === 'open' && op.id === 'review').length);
+        const beforeOpen = await openCalls();
         await unreadDot(review).click();
         await center.locator('.lp-notice-detail').getByText('Review approved').waitFor();
         await unreadDot(review).waitFor({state:'detached'});
+        assert.equal(await openCalls(), beforeOpen, 'Fresh page data also supplies the notification detail');
         await page.locator('#lp-tab-store').locator('..').locator('.lp-notice-count:visible').waitFor({state:'detached'});
         await page.keyboard.press('Escape');
         assert.ok(await review.locator('.lp-notice-main').evaluate(el=>el.ownerDocument.activeElement===el));

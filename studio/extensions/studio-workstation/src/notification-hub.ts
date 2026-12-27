@@ -99,15 +99,23 @@ export function combine(pages: SourcePages, query: NotificationQuery, positions:
 }
 export async function mergePage(
   query: NotificationQuery,
-  chats: Notice[],
+  loadChats: () => Promise<Notice[]>,
   local: (q: NotificationQuery) => Page | undefined,
   online: (q: NotificationQuery) => Promise<Page | undefined>,
 ) {
   const positions: Positions = query.before ? JSON.parse(query.before) : {};
   const pages: SourcePages = {};
-  if (!query.origin || query.origin === 'local')
+  if ((!query.origin || query.origin === 'local') && (!query.category || query.category === 'library'))
     pages.local = local({ ...query, before: positions.local }) ?? { items: [], version: 0 };
-  if (query.origin !== 'local') {
+
+  const includeChat = query.origin !== 'local' && (!query.category || query.category === 'collaboration')
+    && query.filter !== 'pending' && query.filter !== 'archived';
+  const includeOnline = !query.origin || query.origin === 'online';
+  const [chats, hosted] = await Promise.all([
+    includeChat ? loadChats() : undefined,
+    includeOnline ? online({ ...query, before: positions.online }) : undefined,
+  ]);
+  if (chats) {
     const p = positions.chat,
       i = p?.indexOf('_') ?? -1;
     const before = p && i > 0 ? { time: Date.parse(p.slice(0, i)), id: p.slice(i + 1) } : undefined;
@@ -118,8 +126,7 @@ export async function mergePage(
     );
     pages.chat = { items, version: 0 };
   }
-  if (!query.origin || query.origin === 'online')
-    pages.online = (await online({ ...query, before: positions.online })) ?? { items: [], version: 0 };
+  if (includeOnline) pages.online = hosted ?? { items: [], version: 0 };
   return combine(pages, query, positions);
 }
 

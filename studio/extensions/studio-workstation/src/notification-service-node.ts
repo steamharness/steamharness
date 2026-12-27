@@ -66,10 +66,10 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
   if (context.globalStorageUri?.fsPath) {
     void rm(join(context.globalStorageUri.fsPath, 'im-notifications.sqlite'), { force: true }).catch(() => undefined);
   }
-  const invalidate = () => {
+  const invalidate = (version?: number) => {
     lastRead = 0;
     dirty++;
-    void vscode.commands.executeCommand(signalCommand).then(undefined, () => undefined);
+    void vscode.commands.executeCommand(signalCommand, scope, version).then(undefined, () => undefined);
   };
   function reset() {
     lifetime.abort();
@@ -143,8 +143,11 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
             if (buffer.length > 8192) break;
             const lines = buffer.split('\n');
             buffer = lines.pop()!;
-            for (const line of lines)
-              if (line.startsWith('data:') && Number(line.slice(5)) > server.version) invalidate();
+            for (const line of lines) {
+              if (!line.startsWith('data:')) continue;
+              const version = Number(line.slice(5));
+              if (Number.isSafeInteger(version) && version > server.version) invalidate(version);
+            }
           }
         } finally {
           await reader.cancel().catch(() => undefined);
@@ -328,12 +331,11 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
           );
         }
         case 'page': {
-          const chats = await chatRows();
           signal.throwIfAborted();
           let unavailable = false;
           const result = await mergePage(
             { ...query, limit: 40 },
-            chats,
+            chatRows,
             (q) => local?.page(q),
             async (q) => {
               if (!api) return;

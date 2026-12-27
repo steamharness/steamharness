@@ -93,7 +93,7 @@ test('merged cursors preserve interleaved and same-time records across online, l
   const seen = new Set();
   let before;
   for (let n = 0; n < 10; n++) {
-    const page = await mergePage({ limit: 4, before }, chats, (q) => local.page(q), online);
+    const page = await mergePage({ limit: 4, before }, async () => chats, (q) => local.page(q), online);
     for (const row of page.items) {
       assert.ok(!seen.has(row.id));
       seen.add(row.id);
@@ -111,7 +111,7 @@ test('merged cursors preserve interleaved and same-time records across online, l
   assert.equal(state.counts.collaboration, 9);
   assert.equal(state.latest.title, 'Room');
   assert.equal(
-    (await mergePage({ origin: 'local', filter: 'pending' }, chats, (q) => local.page(q), online)).items.length,
+    (await mergePage({ origin: 'local', filter: 'pending' }, async () => chats, (q) => local.page(q), online)).items.length,
     0,
   );
 });
@@ -248,4 +248,32 @@ test('a pre-grouping local inbox retains its history and archived states after u
   assert.equal(result.latest.target.type, 'download');
   assert.equal(result.latest.target.id, undefined);
   assert.equal(after.get(old).read, true);
+});
+
+
+test('the inbox overlaps chat and online reads and skips sources excluded by filters', async () => {
+  const delay = Promise.withResolvers();
+  const requests = [];
+  const read = (query) => mergePage(query,
+    () => { requests.push('chat'); return delay.promise; },
+    () => { requests.push('local'); return { items: [], version: 5 }; },
+    async () => { requests.push('online'); return { items: [], version: 12 }; });
+  const pending = read({filter:'all'});
+  assert.deepEqual(requests, ['local', 'chat', 'online']);
+  delay.resolve([]);
+  const {heads} = await pending;
+  assert.equal(heads.local, 5);
+  assert.equal(heads.online, 12);
+  for (const [query, expected] of [
+    [{origin:'local'}, ['local']],
+    [{category:'store'}, ['online']],
+    [{origin:'online',filter:'archived'}, ['online']],
+    [{filter:'pending'}, ['local','online']],
+    [{category:'collaboration'}, ['chat', 'online']],
+    [{origin:'local', category:'store'}, []],
+  ]) {
+    requests.length = 0;
+    await read(query);
+    assert.deepEqual(requests, expected);
+  }
 });

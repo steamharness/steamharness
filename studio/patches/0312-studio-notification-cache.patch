@@ -1,0 +1,464 @@
+diff --git a/src/vs/workbench/browser/studioLaunchpadNotifications.ts b/src/vs/workbench/browser/studioLaunchpadNotifications.ts
+index 5c238603848eef13d7497bc41da9cd6e9212c94c..b088c38c00631ebd275f2dca4874111599d2d383 100644
+--- a/src/vs/workbench/browser/studioLaunchpadNotifications.ts
++++ b/src/vs/workbench/browser/studioLaunchpadNotifications.ts
+@@ -3,11 +3,12 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ import { RunOnceScheduler } from '../../base/common/async.js';
++import { safeIntl } from '../../base/common/date.js';
+ import { Disposable } from '../../base/common/lifecycle.js';
+ import { equals } from '../../base/common/objects.js';
+ import { button, element, icon, type LaunchpadLabel } from './studioLaunchpadPicker.js';
+ import { loadingStatus, setActionLoading } from './studioLoading.js';
+-import type { NotificationPage, NotificationQuery, NoticeCategory, StudioNotice, StudioNotificationInbox } from './studioNotificationInbox.js';
++import type { NotificationPage, NotificationQuery, NotificationSummary, NoticeCategory, StudioNotice, StudioNotificationInbox } from './studioNotificationInbox.js';
+ 
+ export class LaunchpadNotifications extends Disposable {
+ 	readonly element = element('section', 'lp-notifications');
+@@ -25,9 +26,11 @@ export class LaunchpadNotifications extends Disposable {
+ 	private readonly previous: string[] = [];
+ 	private readonly debounce = this._register(new RunOnceScheduler(() => this.reset(), 220));
+ 	private readonly names: Record<NoticeCategory, string>;
++	private readonly day = safeIntl.DateTimeFormat();
++	private readonly time = safeIntl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+ 	private scope?: string;
+ 	private active = false;
+-	private token = '';
++	private summary?: NotificationSummary;
+ 	private filter: NotificationQuery['filter'] = 'all';
+ 	private page?: NotificationPage;
+ 	private current?: StudioNotice;
+@@ -90,6 +93,7 @@ export class LaunchpadNotifications extends Disposable {
+ 	update(active: boolean): void {
+ 		if (this.scope !== this.inbox.scope) {
+ 			this.scope = this.inbox.scope;
++			this.summary = undefined;
+ 			this.active = false;
+ 			this.saving = false;
+ 			this.configure();
+@@ -102,11 +106,9 @@ export class LaunchpadNotifications extends Disposable {
+ 			if (!this.current && !this.detail.hidden) { this.hideDetail(); }
+ 			return;
+ 		}
+-		const token = JSON.stringify(this.inbox.summary);
+-		if (enter || this.token !== token) {
+-			this.token = token;
++		if (enter || this.summary !== this.inbox.summary) {
++			this.summary = this.inbox.summary;
+ 			void this.load();
+-			if (this.current && this.current.origin !== 'chat') { void this.show(this.current.id, false); }
+ 		}
+ 	}
+ 
+@@ -133,11 +135,13 @@ export class LaunchpadNotifications extends Disposable {
+ 		++this.generation;
+ 		this.hideDetail();
+ 		if (clearHistory) { this.previous.length = 0; }
+-		this.page = undefined;
+-		this.rows.clear();
+-		this.list.replaceChildren();
+-		this.readAll.disabled = true;
+-		this.pages.replaceChildren();
++		if (!this.page || this.page !== this.inbox.cachedPage(this.query())) {
++			this.page = undefined;
++			this.rows.clear();
++			this.list.replaceChildren();
++			this.readAll.disabled = true;
++			this.pages.replaceChildren();
++		}
+ 		this.status.replaceChildren();
+ 		if (this.active) { void this.load(); }
+ 	}
+@@ -146,41 +150,56 @@ export class LaunchpadNotifications extends Disposable {
+ 		this.status.replaceChildren(element('span', '', this.t('Could not update notifications.', '未能更新通知。')), button(this.t('Retry', '重试'), 'refresh', retry));
+ 	}
+ 
+-	private async load(): Promise<void> {
+-		const generation = ++this.generation;
++	private present(page: NotificationPage): void {
+ 		const t = this.t;
++		this.status.replaceChildren();
++		if (page.offline) {
++			this.status.append(element('span', '', t('Online notifications unavailable.', '线上通知暂不可用。')), button(t('Retry', '重试'), 'refresh', () => void this.load(true)));
++		}
++		if (this.page === page || equals(this.page, page)) {
++			this.readAll.disabled = !this.canReadAll(page);
++		} else {
++			this.render(page);
++		}
++		this.page = page;
++	}
++
++	private async load(force = false): Promise<void> {
++		const generation = ++this.generation;
++		const current = this.current;
++		if (this.scope !== this.inbox.scope) { return; }
+ 		for (const [key, tab] of this.tabs) { tab.setAttribute('aria-pressed', String(key === this.filter)); }
+-		this.list.setAttribute('aria-busy', 'true');
+-		if (!this.page) { this.status.replaceChildren(loadingStatus(t('Loading notifications…', '正在加载通知…'))); }
+ 		try {
+-			const page = await this.inbox.request<NotificationPage>({ kind: 'page', query: this.query() });
+-			if (generation !== this.generation || this._store.isDisposed) { return; }
+-			if (!page || !Array.isArray(page.items)) { throw new Error(); }
+-			if (page.offline && this.page && this.page.items.some(item => item.origin === 'online')) {
+-				this.fail(() => void this.load());
+-				return;
+-			}
+-			if (!page.items.length && this.previous.length && !page.offline) {
+-				// Opening the final unread item on a page must not dismiss its detail.
+-				this.previous.pop();
+-				void this.load();
+-				return;
+-			}
+-			this.page = page;
+-			this.status.replaceChildren();
+-			if (page.offline) {
+-				this.status.append(element('span', '', t('Online notifications unavailable.', '线上通知暂不可用。')), button(t('Retry', '重试'), 'refresh', () => void this.load()));
++			const { cached, pending } = this.inbox.page(this.query(), force);
++			if (cached) { this.present(cached); }
++			if (pending) {
++				this.list.setAttribute('aria-busy', 'true');
++				if (!this.page) { this.status.replaceChildren(loadingStatus(this.t('Loading notifications…', '正在加载通知…'))); }
++				const page = await pending;
++				if (generation !== this.generation || this._store.isDisposed) { return; }
++				if (page.offline && this.page?.items.some(item => item.origin === 'online')) {
++					this.fail(() => void this.load(true));
++					return;
++				}
++				if (!page.items.length && this.previous.length && !page.offline) {
++					// Opening the final unread item on a page must not dismiss its detail.
++					this.previous.pop();
++					void this.load();
++					return;
++				}
++				this.present(page);
+ 			}
+-			this.render(page);
++			// The list response normally already contains the detail and its updated read state.
++			if (current && current === this.current) { void this.show(current.id, false); }
+ 		} catch {
+-			if (generation === this.generation) { this.fail(() => void this.load()); }
++			if (generation === this.generation && !this._store.isDisposed) { this.fail(() => void this.load(true)); }
+ 		} finally {
+ 			if (generation === this.generation) { this.list.setAttribute('aria-busy', 'false'); }
+ 		}
+ 	}
+ 
+ 	private async execute(control: HTMLButtonElement, work: () => Promise<unknown>): Promise<void> {
+-		if (this.saving) { return; }
++		if (this.saving || this.scope !== this.inbox.scope) { return; }
+ 		const owner = this.scope;
+ 		this.saving = true;
+ 		setActionLoading(control, true);
+@@ -242,7 +261,7 @@ export class LaunchpadNotifications extends Disposable {
+ 		let day = '';
+ 		for (const item of page.items) {
+ 			const date = new Date(item.time);
+-			const label = date.toLocaleDateString();
++			const label = this.day.value.format(date);
+ 			if (label !== day) { day = label; fragment.append(element('h2', '', label)); }
+ 			const row = element('div', 'lp-notice-row');
+ 			row.dataset.key = item.id;
+@@ -262,7 +281,7 @@ export class LaunchpadNotifications extends Disposable {
+ 			if (item.count) { meta.append(element('strong', '', t(`${item.count} unread`, `${item.count} 条未读`))); }
+ 			if (item.task) { meta.append(element('span', '', item.task === 'open' ? t('Pending', '待处理') : t('Resolved', '已处理'))); }
+ 			if (item.level !== 'info') { meta.append(element('span', '', item.level === 'urgent' ? t('Urgent', '紧急') : t('Important', '重要'))); }
+-			meta.append(element('time', '', date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })));
++			meta.append(element('time', '', this.time.value.format(date)));
+ 			main.append(meta, element('span', 'lp-notice-title', item.title));
+ 			if (item.detail) { main.append(element('span', 'lp-notice-description', item.detail)); }
+ 			row.append(main);
+@@ -285,8 +304,10 @@ export class LaunchpadNotifications extends Disposable {
+ 
+ 	private async markRead(id: string): Promise<void> {
+ 		const owner = this.scope;
+-		try { await this.inbox.change('read', [id]); }
+-		catch {
++		try {
++			await this.inbox.change('read', [id]);
++			if (this.active && owner === this.scope) { void this.load(); }
++		} catch {
+ 			if (this._store.isDisposed || !this.active || owner !== this.scope || this.current?.id !== id || this.current.read) { return; }
+ 			const retry = button(this.t('Retry', '重试'), 'refresh', () => void this.show(id), 'lp-outline');
+ 			this.readError.replaceChildren(element('span', '', this.t('Could not mark this notification as read.', '未能将这条通知标为已读。')), retry);
+@@ -295,16 +316,18 @@ export class LaunchpadNotifications extends Disposable {
+ 	}
+ 
+ 	async show(id: string, mark = true): Promise<void> {
++		if (this.scope !== this.inbox.scope) { return; }
+ 		const seq = ++this.selection;
+ 		const t = this.t;
++		const cached = this.inbox.cachedNotice(id);
+ 		if (mark) {
+ 			if (this.current) { this.rows.get(this.current.id)?.removeAttribute('aria-current'); }
+ 			this.current = undefined;
+ 			this.detail.hidden = false;
+-			this.detail.replaceChildren(loadingStatus(t('Loading…', '加载中…')));
++			if (!cached) { this.detail.replaceChildren(loadingStatus(t('Loading…', '加载中…'))); }
+ 		}
+ 		try {
+-			const item = await this.inbox.request<StudioNotice>({ kind: 'open', id });
++			const item = cached ?? await this.inbox.request<StudioNotice>({ kind: 'open', id });
+ 			if (seq !== this.selection || this._store.isDisposed) { return; }
+ 			if (!item || item.id !== id) { throw new Error(); }
+ 			// A read receipt refreshes the summary. Keep focus and scroll in an unchanged detail panel.
+@@ -320,7 +343,7 @@ export class LaunchpadNotifications extends Disposable {
+ 			if (item.task === 'open' && (item.target?.type === 'friend' || item.target?.type === 'join')) {
+ 				for (const accept of [true, false]) {
+ 					const b = button(accept ? t('Accept', '同意') : t('Decline', '拒绝'), accept ? 'check' : 'close', () => void this.execute(b, async () => {
+-						const ok = await this.inbox.request<boolean>({ kind: 'respond', id, accept });
++						const ok = await this.inbox.respond(id, accept);
+ 						if (ok) { this.hideDetail(); }
+ 						return ok;
+ 					}), accept ? 'lp-primary' : 'lp-outline');
+diff --git a/src/vs/workbench/browser/studioNotificationInbox.ts b/src/vs/workbench/browser/studioNotificationInbox.ts
+index d74b07480293e8dc2c10dd92ac24f96c6af59562..b55dc5135900a424d2e689ed09f3abe3953a5936 100644
+--- a/src/vs/workbench/browser/studioNotificationInbox.ts
++++ b/src/vs/workbench/browser/studioNotificationInbox.ts
+@@ -5,6 +5,8 @@
+ 
+ import { Emitter } from '../../base/common/event.js';
+ import { Disposable } from '../../base/common/lifecycle.js';
++import { LRUCache } from '../../base/common/map.js';
++import { equals } from '../../base/common/objects.js';
+ import { RunOnceScheduler } from '../../base/common/async.js';
+ import { CommandsRegistry, ICommandService } from '../../platform/commands/common/commands.js';
+ import { IStorageService, StorageScope, StorageTarget } from '../../platform/storage/common/storage.js';
+@@ -39,13 +41,41 @@ export interface NotificationQuery {
+ 	q?: string; before?: string;
+ }
+ 
++interface CachedPage {
++	readonly query: NotificationQuery;
++	readonly value: NotificationPage;
++	readonly fetched: number;
++}
++
++const firstPage: NotificationQuery = { filter: 'all', q: '' };
++const freshMs = 15_000;
++const retainMs = 90_000;
++
++function pageKey(query: NotificationQuery): string {
++	return JSON.stringify([query.filter, query.origin, query.category, query.q?.trim() || '', query.before]);
++}
++
++function withChat(query: NotificationQuery): boolean {
++	return query.origin !== 'local' && (!query.category || query.category === 'collaboration') && query.filter !== 'archived' && query.filter !== 'pending';
++}
++
+ /** The workbench only presents the host-owned inbox. Transient editor messages never become account data. */
+ export class StudioNotificationInbox extends Disposable {
+ 	private owner?: string;
+ 	private previewOwner?: string;
+ 	private snapshot?: NotificationSummary;
+ 	private revision = 0;
+-	private reading = false;
++	private session = 0;
++	private chatRevision = 0;
++	private readonly heads = { local: 0, online: 0 };
++	private reading?: Promise<void>;
++	private readonly pages = new LRUCache<string, CachedPage>(12);
++	private loads = new Map<string, Promise<NotificationPage>>();
++	private readonly prefetch = this._register(new RunOnceScheduler(() => {
++		if (this.scope && !this.summary?.offline) {
++			void this.page(firstPage).pending?.catch(() => undefined);
++		}
++	}, 250));
+ 	private again = false;
+ 	private readonly changed = this._register(new Emitter<void>());
+ 	private readonly wake = this._register(new RunOnceScheduler(() => this.refresh(), 100));
+@@ -54,8 +84,9 @@ export class StudioNotificationInbox extends Disposable {
+ 	get scope(): string | undefined { return this.previewOwner && this.previewOwner !== this.owner ? undefined : this.owner; }
+ 	setPreviewOwner(owner: string | undefined): void {
+ 		if (owner === this.previewOwner) { return; }
++		const old = this.scope;
+ 		this.previewOwner = owner;
+-		if (!this.scope) { this.snapshot = undefined; }
++		if (old !== this.scope) { this.resetSession(); }
+ 		this.changed.fire();
+ 		this.refresh();
+ 	}
+@@ -72,12 +103,20 @@ export class StudioNotificationInbox extends Disposable {
+ 			const owner = state?.workspaceOwner ?? state?.scopeKey ?? (state?.localProfile || state?.status === 'signed-out' ? 'local' : undefined);
+ 			if (owner !== this.owner) {
+ 				this.owner = owner;
+-				this.snapshot = undefined;
++				this.resetSession();
+ 				this.changed.fire();
+ 			}
+ 			this.refresh();
+ 		};
+-		this._register(CommandsRegistry.registerCommand('studio.internalNotificationChanged', () => this.wake.schedule()));
++		this._register(CommandsRegistry.registerCommand('studio.internalNotificationChanged', (_accessor, owner?: string, version?: number) => {
++			if (owner && owner !== this.scope) { return; }
++			// Evict withdrawn or changed online content immediately, even on a slow summary connection.
++			if (owner && typeof version === 'number' && Number.isSafeInteger(version) && version > this.heads.online) {
++				this.advance({ online: version, local: 0, chat: 0 });
++				this.prefetch.schedule();
++			}
++			this.wake.schedule();
++		}));
+ 		this._register(commands.onDidExecuteCommand(({ commandId, args }) => {
+ 			if (commandId === 'studio.internalUpdateAccountMenuState') { ++this.revision; update(args[0]); }
+ 		}));
+@@ -87,32 +126,148 @@ export class StudioNotificationInbox extends Disposable {
+ 		}, () => undefined);
+ 	}
+ 
++	private clearPages(): void {
++		this.prefetch.cancel();
++		this.pages.clear();
++		this.loads = new Map();
++	}
++
++	private resetSession(warm = true): void {
++		++this.session;
++		this.clearPages();
++		this.snapshot = undefined;
++		this.reading = undefined;
++		this.again = false;
++		this.wake.cancel();
++		this.heads.local = this.heads.online = 0;
++		if (warm && this.scope) { this.prefetch.schedule(); }
++	}
++
++	override dispose(): void {
++		this.resetSession(false);
++		super.dispose();
++	}
++
+ 	async request<T>(request: object): Promise<T> {
+-		const owner = this.scope;
++		const owner = this.scope, session = this.session;
+ 		if (!owner || this._store.isDisposed) { throw new Error('Notification account unavailable'); }
+ 		const result = await this.commands.executeCommand<T>('studio.internalNotifications', owner, request);
+-		if (result === undefined || owner !== this.scope || this._store.isDisposed) { throw new Error('Notification account changed'); }
++		if (result === undefined || owner !== this.scope || session !== this.session || this._store.isDisposed) { throw new Error('Notification account changed'); }
+ 		return result;
+ 	}
+ 
++	private updateSummary(summary: NotificationSummary): void {
++		const previous = this.snapshot;
++		if (equals(previous, summary)) { return; }
++		this.snapshot = summary;
++		const chatsChanged = !!previous && (previous.chatUnread !== summary.chatUnread || previous.heads.chat !== summary.heads.chat ||
++			!equals(previous.previews.filter(item => item.origin === 'chat'), summary.previews.filter(item => item.origin === 'chat')));
++		if (chatsChanged) { ++this.chatRevision; }
++		this.advance(summary.heads, chatsChanged);
++		// Coalesce bursts and avoid a speculative read per poll.
++		const first = pageKey(firstPage);
++		if (previous && !this.pages.has(first) && !this.loads.has(first) && !summary.offline) { this.prefetch.schedule(); }
++		this.changed.fire();
++	}
++
++	/** A filtered list may receive a newer version before the summary or the event stream. */
++	private advance(heads: NotificationHeads, chatsChanged = false): void {
++		if (heads.local <= this.heads.local && heads.online <= this.heads.online && !chatsChanged) { return; }
++		this.heads.local = Math.max(this.heads.local, heads.local);
++		this.heads.online = Math.max(this.heads.online, heads.online);
++		for (const [key, { query, value }] of [...this.pages]) {
++			if (this.outdated(value, query) || (chatsChanged && withChat(query))) { this.pages.delete(key); }
++		}
++	}
++
++	private outdated(page: NotificationPage, query: NotificationQuery): boolean {
++		return ((!query.origin || query.origin === 'local') && (!query.category || query.category === 'library') && page.heads.local < this.heads.local)
++			|| ((!query.origin || query.origin === 'online') && !page.offline && page.heads.online < this.heads.online);
++	}
++
++	private lookup(key: string): CachedPage | undefined {
++		const entry = this.pages.get(key);
++		if (!entry) { return undefined; }
++		const age = Date.now() - entry.fetched;
++		if (age >= retainMs || age < 0) { this.pages.delete(key); return undefined; }
++		return entry;
++	}
++
++	cachedPage(query: NotificationQuery): NotificationPage | undefined {
++		return this.lookup(pageKey(query))?.value;
++	}
++
++	/** Return a usable page synchronously. A shared refresh never depends on a particular view remaining visible. */
++	page(query: NotificationQuery, force = false): { cached?: NotificationPage; pending?: Promise<NotificationPage> } {
++		const key = pageKey(query);
++		const entry = this.lookup(key);
++		const cached = entry?.value;
++		const running = this.loads.get(key);
++		if (running) { return { cached, pending: running }; }
++		if (entry && !force && Date.now() - entry.fetched < freshMs) { return { cached }; }
++
++		const pending = this.fetchPage(query, key).finally(() => {
++			if (this.loads.get(key) === pending) { this.loads.delete(key); }
++		});
++		this.loads.set(key, pending);
++		return { cached, pending };
++	}
++
++	private async fetchPage(query: NotificationQuery, key: string): Promise<NotificationPage> {
++		const loads = this.loads;
++		// A push can overtake a slow list. Retry once if the page missed a newer snapshot.
++		for (let attempt = 0; attempt < 2; attempt++) {
++			const revision = this.chatRevision;
++			const value = await this.request<NotificationPage>({ kind: 'page', query });
++			if (loads !== this.loads || !Array.isArray(value.items) || !value.heads) { break; }
++			if (this.outdated(value, query) || (withChat(query) && revision !== this.chatRevision)) { continue; }
++			this.advance(value.heads);
++			if (!value.offline) { this.pages.set(key, { value, query, fetched: Date.now() }); }
++			return value;
++		}
++		throw new Error('Obsolete notification page');
++	}
++
++	/** List and detail responses carry the same notice. Never execute an action from an expired page. */
++	cachedNotice(id: string): StudioNotice | undefined {
++		const now = Date.now();
++		let newest: StudioNotice | undefined;
++		let latest = -1;
++		for (const { fetched, value } of this.pages.values()) {
++			if (now < fetched || now - fetched >= freshMs || fetched < latest) { continue; }
++			const item = value.items.find(row => row.id === id && row.origin !== 'chat');
++			if (item) { newest = item; latest = fetched; }
++		}
++		return newest;
++	}
++
+ 	refresh(): void {
+ 		if (!this.scope || this._store.isDisposed) { return; }
+ 		if (this.reading) { this.again = true; return; }
+-		this.reading = true;
+-		void this.request<NotificationSummary>({ kind: 'summary' }).then(summary => {
+-			if (summary && JSON.stringify(summary) !== JSON.stringify(this.snapshot)) {
+-				this.snapshot = summary;
+-				this.changed.fire();
+-			}
++		const pending = this.request<NotificationSummary>({ kind: 'summary' }).then(summary => {
++			if (summary?.heads && this.reading === pending) { this.updateSummary(summary); }
+ 		}, () => undefined).finally(() => {
+-			this.reading = false;
++			if (this.reading !== pending) { return; }
++			this.reading = undefined;
+ 			if (this.again) { this.again = false; this.wake.schedule(); }
+ 		});
++		this.reading = pending;
+ 	}
+ 
+ 	async change(action: 'read' | 'archive' | 'restore', ids?: string[], query?: NotificationQuery, heads = this.snapshot?.heads): Promise<void> {
+-		await this.request({ kind: 'change', action, ids, heads, query });
+-		this.refresh();
++		const session = this.session;
++		try {
++			await this.request({ kind: 'change', action, ids, heads, query });
++		} finally {
++			// A partially failed mark-all may already have committed on this device.
++			if (session === this.session) { this.clearPages(); this.refresh(); }
++		}
++	}
++
++	async respond(id: string, accept: boolean): Promise<boolean> {
++		const ok = await this.request<boolean>({ kind: 'respond', id, accept });
++		if (ok) { this.clearPages(); this.refresh(); }
++		return ok;
+ 	}
+ 	unreadForOwner(owner: string): boolean | undefined { return this.scope === owner && this.snapshot ? this.snapshot.unread > 0 : undefined; }
+ 	hasUnread(): boolean { return !!this.summary?.unread; }

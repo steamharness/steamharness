@@ -133,3 +133,5 @@
 `0310-studio-notification-reading.patch` 用圆点和加粗标题标出未读通知。打开详情后自动标为已读。全部已读按来源和线上、本地筛选生效，保留聊天未读数。
 
 `0311-studio-tray-preview.patch` 在 macOS 菜单栏和 Windows 系统托盘显示未读数字。预览列出通知图标、时间和会话未读数，可用方向键浏览，也可直接打开通知中心。
+
+`0312-studio-notification-cache.patch` 让启动台按账号预取通知首页。返回相同列表时直接显示缓存，新消息、已读和账号切换会使旧内容失效。
