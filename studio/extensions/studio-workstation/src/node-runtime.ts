@@ -1,11 +1,10 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { access, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, open, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { t } from './localization';
-import { isWindowsFileInUse, removeWithRetry, renameWithRetry } from './filesystem-node';
+import { isWindowsFileInUse, removeWithRetry, renameWithRetry, retryFileOperation } from './filesystem-node';
 
 export interface NodeRuntime {
   nodePath: string;
@@ -65,17 +64,17 @@ async function writeCommand(file: string, content: string): Promise<void> {
 
 async function readManifest(file: string): Promise<{ root: string; manifest: RuntimeManifest; identity: string }> {
   try {
-    const contents = await readFile(file, 'utf8');
+    const contents = await retryFileOperation(() => readFile(file, 'utf8'));
     const manifest = JSON.parse(contents) as RuntimeManifest;
     const root = path.dirname(file);
-    const realRoot = await realpath(root);
+    const realRoot = await retryFileOperation(() => realpath(root));
     const inside = (parent: string, child: string): boolean => {
       const relative = path.relative(parent, child);
       return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
     };
     const resolvePath = async (value: string): Promise<string> => {
       if (typeof value !== 'string' || path.isAbsolute(value) || !inside(root, path.resolve(root, value))) throw new Error('Invalid runtime path');
-      const resolved = await realpath(path.resolve(root, value));
+      const resolved = await retryFileOperation(() => realpath(path.resolve(root, value)));
       if (!inside(realRoot, resolved)) throw new Error('Runtime link escapes its installation');
       return resolved;
     };
@@ -88,15 +87,31 @@ async function readManifest(file: string): Promise<{ root: string; manifest: Run
       // The manifest can cover the complete manager payload. Checking just its
       // entrypoints misses missing or damaged modules loaded by npm and pnpm.
       const hashes = Object.entries(manifest.hashes);
-      const parallelReads = 8;
-      for (let offset = 0; offset < hashes.length; offset += parallelReads) {
-        await Promise.all(hashes.slice(offset, offset + parallelReads).map(async ([relative, expected]) => {
+      // Keep the small package files moving while a worker reads the much
+      // larger Node executable. Bound both open handles and buffered data.
+      let next = 0;
+      const verify = async () => {
+        const buffer = Buffer.allocUnsafe(256 * 1024);
+        while (next < hashes.length) {
+          const [relative, expected] = hashes[next++];
           if (!/^[a-f0-9]{64}$/.test(expected)) throw new Error('Invalid checksum');
           const hash = createHash('sha256');
-          for await (const chunk of createReadStream(await resolvePath(relative))) hash.update(chunk);
+          const filename = await resolvePath(relative);
+          const handle = await retryFileOperation(() => open(filename, 'r'));
+          try {
+            for (;;) {
+              const { bytesRead } = await handle.read(buffer);
+              if (!bytesRead) break;
+              hash.update(buffer.subarray(0, bytesRead));
+            }
+          } finally {
+            await handle.close();
+          }
           if (hash.digest('hex') !== expected) throw new Error('Corrupt runtime');
-        }));
-      }
+        }
+      };
+      const results = await Promise.allSettled(Array.from({ length: Math.min(8, hashes.length) }, verify));
+      for (const result of results) if (result.status === 'rejected') throw result.reason;
     }
     return { root, manifest, identity: createHash('sha256').update(contents).digest('hex') };
   } catch {

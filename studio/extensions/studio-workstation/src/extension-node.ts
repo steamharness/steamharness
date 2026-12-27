@@ -32,10 +32,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   if (grantStorage) context.subscriptions.push(grantStorage);
   if (desktopSessions) context.subscriptions.push(desktopSessions);
   if (modelStorage) context.subscriptions.push(modelStorage);
-  if (vscode.env.uiKind === vscode.UIKind.Desktop && !vscode.env.remoteName && await vscode.commands.executeCommand('studio.internalIsLaunchpad').then(v => v === true, () => false)) {
+  const launchpad = vscode.env.uiKind === vscode.UIKind.Desktop && !vscode.env.remoteName &&
+    await vscode.commands.executeCommand('studio.internalIsLaunchpad').then(v => v === true, () => false);
+  if (launchpad) {
     registerDesktopLibraryPreview(context, studioAuthChannel, true, serverUrl, desktopSessions);
   }
-  await activateNodeRuntime(context);
+  await activateNodeRuntime(context, { launchpad });
   const account = await activateProjectAccount(context, run => withUserModelWriteLock(modelsDirectory ?? context.globalStorageUri.fsPath, run), true,
     serverUrl, value => createHash('sha256').update(value).digest('hex'), remoteAccessHandler(), desktopSessions,
     !vscode.env.remoteName && vscode.env.uiKind === vscode.UIKind.Desktop || usingStudioWeb() ? owner => new NodeAccountWorkspace(owner) : undefined,

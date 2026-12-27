@@ -4,7 +4,7 @@ import { configuredNodeRuntime, resetNodeRuntime } from './node-runtime-configur
 import { nodeRuntimeEnvironment, nodeRuntimePackageEnvironment } from './node-runtime';
 import { t } from './localization';
 
-export async function activateNodeRuntime(context: vscode.ExtensionContext): Promise<void> {
+export async function activateNodeRuntime(context: vscode.ExtensionContext, { launchpad = false } = {}): Promise<void> {
   let epoch = 0;
   context.environmentVariableCollection.persistent = false;
   context.subscriptions.push(vscode.commands.registerCommand('studio.internalResolveNodeTask', async (command = 'node') => {
@@ -55,5 +55,9 @@ export async function activateNodeRuntime(context: vscode.ExtensionContext): Pro
       return { ...config, runtimeExecutable: runtime.nodePath, env: nodeRuntimeEnvironment(runtime, { ...process.env, ...config.env }) };
     },
   }));
-  await apply();
+  // Launchpad has no restored terminal. Its library and account commands can
+  // register while the runtime is checked. Runtime consumers await the shared
+  // check in configuredNodeRuntime before starting any process.
+  if (launchpad) void apply();
+  else await apply();
 }

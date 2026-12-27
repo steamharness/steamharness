@@ -7,16 +7,19 @@ export function isWindowsFileInUse(error: unknown): boolean {
   return process.platform === 'win32' && (code === 'EPERM' || code === 'EBUSY' || code === 'EACCES');
 }
 
-async function retryFileOperation(
-  operation: () => Promise<void>,
-  { signal, acceptExisting }: { signal?: AbortSignal; acceptExisting?: () => Promise<boolean> } = {},
+type FileOperationOptions = { signal?: AbortSignal; acceptExisting?: () => Promise<boolean> };
+
+export function retryFileOperation<T>(operation: () => Promise<T>): Promise<T>;
+export function retryFileOperation(operation: () => Promise<void>, options: FileOperationOptions | undefined, shouldRetry?: (error: unknown) => boolean): Promise<void>;
+export async function retryFileOperation<T>(
+  operation: () => Promise<T>,
+  { signal, acceptExisting }: FileOperationOptions = {},
   shouldRetry = isWindowsFileInUse,
-): Promise<void> {
+): Promise<T | void> {
   for (let attempt = 0; ; attempt++) {
     signal?.throwIfAborted();
     try {
-      await operation();
-      return;
+      return await operation();
     } catch (error) {
       if (await acceptExisting?.()) return;
       if (attempt === 6 || !shouldRetry(error)) throw error;
@@ -29,7 +32,7 @@ async function retryFileOperation(
 export function renameWithRetry(
   source: string,
   destination: string,
-  options?: { signal?: AbortSignal; acceptExisting?: () => Promise<boolean> },
+  options?: FileOperationOptions,
 ): Promise<void> {
   return retryFileOperation(() => rename(path.toNamespacedPath(source), path.toNamespacedPath(destination)), options);
 }

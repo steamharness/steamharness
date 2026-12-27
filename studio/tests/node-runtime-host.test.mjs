@@ -13,7 +13,7 @@ const require = createRequire(import.meta.url), execute = promisify(execFile);
 const compiled = await build({ entryPoints: ['extensions/studio-workstation/src/node-runtime-host.ts'],
   bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 
-async function host(t, env = {}, bundled = false) {
+async function host(t, env = {}, bundled = false, launchpadCheck) {
   const directory = await realpath(await mkdtemp(path.join(tmpdir(), 'studio-node-host-')));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const local = path.join(directory, process.platform === 'win32' ? 'node.exe' : 'node');
@@ -40,14 +40,53 @@ async function host(t, env = {}, bundled = false) {
     window: { showErrorMessage: async message => { errors.push(message); }, showInformationMessage: message => { notices.push(message); } },
   };
   const module = { exports: {} };
-  runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name),
-    process: { ...process, env }, setTimeout, clearTimeout });
+  const load = name => {
+    if (name === 'vscode') return vscode;
+    if (name !== 'node:fs/promises' || !launchpadCheck) return require(name);
+    const fs = require(name);
+    return { ...fs, async readFile(file, ...args) {
+      if (file === env.STEAMHARNESS_STUDIO_NODE_RUNTIME) await launchpadCheck();
+      return fs.readFile(file, ...args);
+    } };
+  };
+  runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: load,
+    process: { ...process, env }, setTimeout, clearTimeout, Buffer });
   const context = { subscriptions: [], globalStorageUri: { fsPath: directory }, environmentVariableCollection: collection };
-  await module.exports.activateNodeRuntime(context);
-  t.after(() => { for (const subscription of context.subscriptions) subscription.dispose(); });
+  await module.exports.activateNodeRuntime(context, { launchpad: !!launchpadCheck });
+  const dispose = () => { for (const subscription of context.subscriptions.splice(0)) subscription.dispose(); };
+  t.after(dispose);
   const change = () => listeners.forEach(listener => listener({ affectsConfiguration: key => key === 'studio.project.nodePath' }));
-  return { directory, local, configuration, commands, providers, collection, errors, notices, change };
+  return { directory, local, configuration, commands, providers, collection, errors, notices, change, dispose };
 }
+
+test('launchpad registration does not wait for a disk check, but tasks still share and await it', { timeout: 10_000 }, async t => {
+  const gate = Promise.withResolvers();
+  let checks = 0;
+  const h = await host(t, {}, true, () => { checks++; return gate.promise; });
+  const task = h.commands.get('studio.internalResolveNodeTask')('npm');
+  let finished = false;
+  void task.then(() => { finished = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(checks, 1);
+  assert.equal(finished, false);
+  assert.deepEqual(h.collection.mutations, []);
+  gate.resolve();
+  assert.equal((await task).nodePath, h.local);
+  assert.equal(h.collection.mutations[0][0], 'PATH');
+  assert.equal(checks, 1);
+});
+
+test('a disposed launchpad cannot publish a late failed runtime check', async t => {
+  const gate = Promise.withResolvers();
+  const h = await host(t, {}, true, () => gate.promise);
+  const result = h.commands.get('studio.internalGetNodeRuntime')();
+  h.dispose();
+  gate.reject(new Error('runtime is unreadable'));
+  assert.match((await result).error, /missing or damaged/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.errors.length, 0);
+  assert.deepEqual(h.collection.mutations, []);
+});
 
 test('public runtime does not override terminal, task or debug defaults', async t => {
   const h = await host(t);

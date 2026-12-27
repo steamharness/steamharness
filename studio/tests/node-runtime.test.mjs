@@ -176,3 +176,28 @@ test('bundled integrity checks cover package manager dependencies as well as ent
   await rm(dependency);
   await assert.rejects(resolveNodeRuntime({ manifestPath: f.file }), /missing or damaged/);
 });
+
+test('a transient Windows file lock is retried without accepting a corrupt or partial runtime', { skip: process.platform !== 'win32' }, async t => {
+  const f = await fixture(t);
+  const manifest = JSON.parse(await readFile(f.file, 'utf8'));
+  const dependency = path.join(f.directory, 'large-dependency.cjs');
+  const bytes = Buffer.alloc(512 * 1024 + 7, 42);
+  await writeFile(dependency, bytes);
+  manifest.hashes = Object.fromEntries(await Promise.all([manifest.node, manifest.npm, manifest.pnpm, path.basename(dependency)].map(async name =>
+    [name, createHash('sha256').update(await readFile(path.join(f.directory, name))).digest('hex')])));
+  await writeFile(f.file, JSON.stringify(manifest));
+  let opens = 0;
+  const open = fs.open;
+  t.mock.method(fs, 'open', (file, ...args) => {
+    if (file === dependency && ++opens === 1) throw Object.assign(new Error('Busy'), { code: 'EBUSY' });
+    return open(file, ...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  assert.equal((await resolveNodeRuntime({ manifestPath: f.file })).source, 'bundled');
+  assert.equal(opens, 2);
+  bytes[bytes.length - 1]++;
+  await writeFile(dependency, bytes);
+  await assert.rejects(resolveNodeRuntime({ manifestPath: f.file }), /missing or damaged/);
+  assert.equal(opens, 3, 'a checksum mismatch is final');
+});
