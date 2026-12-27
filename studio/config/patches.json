@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "8aec6d083d6a575b5e87dfc37a580ad4f58ef7a8",
+  "commit": "f5922b8b61bf2adcafd2a5751caed0ce8068c4e7",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -303,6 +303,7 @@
     "0303-studio-entry-navigation-lifetime.patch": "b180b861ee45f4f5ef22ed472571c8264c5e66fc624dc757eab5217f857ada88",
     "0304-studio-embedded-entry-trace-dock.patch": "e9da04ff5a2eead5a4e9641ca92db8970ea92971d3ae909e074bb3152516dbc8",
     "0305-studio-project-account-rail.patch": "dad481821fceef634c795cedd49244de8ffafd4704bc435a36ffd80f50d270f8",
-    "0306-studio-steam-rail-layout.patch": "69f5a27e1a7870042382976e648a42cc8a01aeda1e1cbd73c8c34e17d32941be"
+    "0306-studio-steam-rail-layout.patch": "69f5a27e1a7870042382976e648a42cc8a01aeda1e1cbd73c8c34e17d32941be",
+    "0307-studio-notification-center.patch": "75e64d1562d4676a172659e2688d39dd6e18ed886c07eb2511aae8f898ec0a24"
   }
 }

@@ -123,3 +123,5 @@
 `0226-studio-library-startup-appearance.patch` 让桌面启动台在后台核对账号和项目时保留上次的卡片名称、头像和多入口图标。
 
 `0227-studio-launchpad-toolbar-preview.patch` 让桌面启动台从本地会话显示账号头像，并在后台核对通知期间保留上次的未读圆点。
+
+`0307-studio-notification-center.patch` 在桌面和 Web 启动台提供通知中心、分区未读气泡和最近一条通知预览。托盘操作只管理通知，聊天继续使用会话自己的阅读状态。

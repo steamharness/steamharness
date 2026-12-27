@@ -23,6 +23,7 @@ const labels = () => ({account:t('Project account'), system:t('System AI'), cust
 
 /** Only the host supplies identities. No grant is read from the project or an embedded page. */
 export class ProjectGrants {
+  onRequest?: (target:GrantTarget, capability:Capability)=>(()=>void)|undefined;
   private readonly once = new Map<string, Map<Session, Stored>>();
   private readonly pending = new WeakMap<AbortSignal, Map<string, Promise<GrantDecision>>>();
   private readonly listeners = new Set<(id?: string, session?: Session) => void>();
@@ -168,7 +169,8 @@ export class ProjectGrants {
         const cost=capability==='account' ? t('This project can read your profile and access its own online configuration.')
           : t('Model requests can consume your plan or incur provider charges.');
         const detail = `${target.directory}\n${labels()[capability]}\n${cost}`;
-        const action=await this.window.showWarningMessage(t('Allow {0} to use {1}?',target.name,labels()[capability]),{modal:true,detail},once,always,t('Deny'));
+        const settle=this.onRequest?.(target,capability);
+        const action=await Promise.resolve(this.window.showWarningMessage(t('Allow {0} to use {1}?',target.name,labels()[capability]),{modal:true,detail},once,always,t('Deny'))).finally(settle);
         if (!valid()) return 'unavailable';
         if (action === undefined) return 'cancelled';
         if (action!==once && action!==always) return 'denied';

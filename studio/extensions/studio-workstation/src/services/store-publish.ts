@@ -3,8 +3,8 @@ import { constants } from 'node:fs';
 import { lstat, mkdtemp, open, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { publicationUrl, storeProfileDescriptionLimit, storeProfileTitleLimit, storeProjectEditorPath } from '../../../../../shared/service-urls/store-publication.ts';
-import { registerListingReminders, storeConsoleUrl } from './store-listing-reminders.ts';
+import { storeProjectConsolePath, publicationUrl, storeProfileDescriptionLimit, storeProfileTitleLimit, storeProjectEditorPath } from '../../../../../shared/service-urls/store-publication.ts';
+
 import { selectedStoreServer, storeUrl } from './store.ts';
 import { readStoreArchive } from './store-install.ts';
 import { accountRequest, responseData, StudioHttpError } from './studio-platform.ts';
@@ -12,6 +12,11 @@ import type { InternalLayerHost, ProjectConnection, StudioProjectDeclaration, Vs
 import type { StoreScope } from './store-control.ts';
 
 type Host = Pick<InternalLayerHost, 'account' | 'context' | 'projects' | 'vscode'>;
+function storeConsoleUrl(origin:string,entryId:string){
+  const url=new URL(storeProjectConsolePath(entryId),origin);
+  if(url.hostname==='127.0.0.1' && url.port==='7126')url.hostname='localhost';
+  return url.href;
+}
 interface Binding { origin: string; entryId: string }
 const UUID_PATTERN = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const STORE_PROJECT_DETAILS_CONTEXT = 'studio.storeProjectDetails';
@@ -568,6 +573,5 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
     vscode.commands.registerCommand('studio.prefillStoreProjectProfile', target => openProfile(target, 'prefill')),
   );
   refreshStoreDetails();
-  registerListingReminders({ account, context, vscode }, () => refreshStoreDetails(false));
   return (directory: string, operation: Publication, scope: StoreScope) => run(operation, undefined, { directory, scope });
 }

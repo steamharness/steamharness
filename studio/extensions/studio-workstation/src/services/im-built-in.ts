@@ -9,7 +9,6 @@ import { ImBotHost } from './im-bot-host.ts';
 import type { FolderBots } from './folder-bots.ts';
 import { createLocalImSocial, type LocalImSocial } from './im-local-social.ts';
 import { matchesStudioAccountScope } from './studio-platform.ts';
-import { publishUnread, readHostedImNotice } from './studio-social.ts';
 import { IM_PROJECT_ID, imRecord, openStudioImSession, type StudioImSession } from './im-web-app.ts';
 import type { InternalLayerHost, ProjectConnection } from './vscode-types.ts';
 
@@ -44,12 +43,12 @@ type ChatPreview = { owner: string; key: string; saved: number; items: RecentPag
 type Chats = RecentPage & { cached?: boolean };
 type Directory = Awaited<ReturnType<typeof readImDirectory>>;
 type Cached<T> = { result: Promise<T>; expires: number };
-type ImNotice = { id: string; count: number; sample: UnreadSample; hosted?: Promise<string>; reading?: Promise<boolean> };
+type ImNotice = { id:string };
 type Scope = { connection: ProjectConnection; abort: AbortController; ready?: Promise<void>; session?: StudioImSession; refresh?: () => void; bots?: ImBotHost; resident?: boolean;
   recent?: Cached<Chats>; preview?: ChatPreview; receivedPage?: boolean; directory?: Cached<Directory>; latestUnreadNotice?: UnreadSample['latestNotice']; unreadChangedAt?: number;
-  trayUnread?: Pick<UnreadSample, 'total' | 'previews'>; clearingUnread?: boolean;
+  chats?: UnreadSample['chats'];
   searches?: Map<ImSearchSection, AbortController>;
-  localSocial?: LocalImSocial; pendingNotice?: ImNotice };
+  localSocial?: LocalImSocial };
 const sameConnection = (a?: ProjectConnection, b?: ProjectConnection) => a?.serverUrl === b?.serverUrl && a?.accessToken === b?.accessToken;
 const validConversation = (id: unknown): id is string => typeof id === 'string' && id.length > 0 && id.length <= 256 && !/^(user|action):/.test(id);
 const settings = { pin: 'pinned', star: 'is_star', mute: 'mute', read: 'unread_count', hide: 'hidden' } as const;
@@ -213,23 +212,16 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
     if (old?.session) void old.session.dispose();
   }
 
-  function publishNotice(candidate: Scope, notice: ImNotice): Promise<string> {
-    // A click can arrive before the monitor has created this row. Share the publication
-    // so the read can't race ahead of the insert or create a second notification.
-    return notice.hosted ??= publishUnread(account!, candidate.connection, notice.count, notice.sample, candidate.abort.signal).catch(error => {
-      notice.hosted = undefined;
-      throw error;
-    });
-  }
-
   async function handleUnread(candidate: Scope, key: string, sample: UnreadSample) {
     if (browser) return;
-    const active = () => current(candidate) && !candidate.clearingUnread && sample.at > (candidate.unreadChangedAt ?? 0);
+    const active = () => current(candidate) && sample.at > (candidate.unreadChangedAt ?? 0);
     if (!active()) return;
     if (!Object.keys(sample.unread).length) dismiss();
     if (!storage) return;
     try {
       if (!await boundedNotification(() => commands.executeCommand<boolean>(ownerCommand), candidate.abort.signal) || !active()) return;
+      const allow=await Promise.resolve(commands.executeCommand<boolean>('studio.internalAllowChatAlert',account?.getAccountScopeKey?.())).catch(()=>true);
+      if(!active())return;
       await reconcileImNotifications({ directory: storage, key, sample, current: active, async deliver(count, changed) {
         if (!active()) return false;
         if (!count) {
@@ -237,8 +229,9 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
           return true;
         }
         dismiss();
+        if(allow===false)return true;
         const id = randomUUID();
-        const notice = activeNotice = candidate.pendingNotice = { id, count, sample };
+        const notice = activeNotice = {id};
         const shown = await boundedNotification(() => commands.executeCommand<boolean>(postCommand, {
           id, source, title: 'SteamHarness IM',
           message: local([`你有 ${count} 条未读 IM 消息。`, `You have ${count} unread IM ${count === 1 ? 'message' : 'messages'}.`]),
@@ -248,12 +241,6 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
         if (activeNotice === notice) dismiss();
         return false;
       } });
-      const pending = candidate.pendingNotice;
-      if (pending && active()) {
-        await publishNotice(candidate, pending);
-        if (candidate.pendingNotice === pending) candidate.pendingNotice = undefined;
-        notifySocial(candidate);
-      }
     } catch {
       if (!loggedStorageFailure && current(candidate)) {
         loggedStorageFailure = true;
@@ -290,7 +277,7 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
       const key = inboxKey(connection.serverUrl, session.binding.apiBaseUrl, session.userId);
       if (candidate.preview?.key === key) seedChatView(session, candidate.preview.conversations);
       else candidate.preview = undefined;
-      candidate.localSocial = createLocalImSocial(session, candidate.abort.signal, () => notifySocial(candidate));
+      candidate.localSocial = createLocalImSocial(session, candidate.abort.signal);
       const resident = !browser && await launchpadWindow;
       if (!current(candidate)) return;
       candidate.resident = resident;
@@ -305,16 +292,15 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
       let firstSample = true;
       candidate.refresh = monitorImInbox({
         session, signal: candidate.abort.signal, onUnread: sample => {
-          if (!current(candidate) || candidate.clearingUnread || sample.at <= (candidate.unreadChangedAt ?? 0)) return Promise.resolve();
+          if (!current(candidate) || sample.at <= (candidate.unreadChangedAt ?? 0)) return Promise.resolve();
           if (!firstSample) { candidate.recent = undefined; candidate.directory = undefined; }
           candidate.latestUnreadNotice = sample.latestNotice;
-          if (resident) candidate.trayUnread = { total: sample.total, previews: sample.previews };
+          candidate.chats=sample.chats;
           firstSample = false; notifyLaunchpad(false);
           return handleUnread(candidate, key, sample);
         },
-        onNotices: rows => {
+        onNotices: () => {
           if (!current(candidate)) return;
-          candidate.localSocial?.sync(rows);
           notifySocial(candidate);
         },
         onBotProfileChanged: () => {
@@ -453,35 +439,18 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
       },
       onDidChange(listener) { listeners.add(listener); return { dispose: () => listeners.delete(listener) }; },
     }),
-    commands.registerCommand('studio.getTrayImNotices', expected => {
-      if (!matchesStudioAccountScope(account, expected)) return;
-      const candidate = scope;
-      const unread = candidate && current(candidate) ? candidate.trayUnread : undefined;
-      return unread && { count: unread.total, items: (unread.previews ?? []).map(({ title, detail }) => ({
-        title: title || 'IM', detail: detail || local(['有新消息', 'New message']),
-      })) };
+    commands.registerCommand('studio.internalChatNotifications',expected=>{
+      if(!matchesStudioAccountScope(account,expected) || !scope || !current(scope)) return [];
+      return scope.chats ?? [];
     }),
-    commands.registerCommand('studio.markAllImMessagesRead', async expected => {
-      if (!matchesStudioAccountScope(account, expected)) return false;
-      const candidate = scope;
-      if (!candidate?.resident || !candidate.session || !current(candidate) || candidate.clearingUnread) return false;
-      candidate.clearingUnread = true;
-      try {
-        const { updated } = await postIm(candidate.session, '/im/conversations/clearUnread', {}, AbortSignal.any([candidate.abort.signal, AbortSignal.timeout(25_000)]));
-        if (!current(candidate) || typeof updated !== 'number' || !Number.isSafeInteger(updated) || updated < 0) return false;
-        candidate.unreadChangedAt = Date.now();
-        candidate.trayUnread = { total: 0 };
-        candidate.latestUnreadNotice = undefined;
-        const publishing = candidate.pendingNotice?.hosted;
-        candidate.pendingNotice = undefined;
-        dismiss();
-        // Don't let a summary already being published outlive the workbench's hosted read-all.
-        await publishing?.catch(() => undefined);
-        return current(candidate);
-      } finally {
-        candidate.clearingUnread = false;
-        if (current(candidate)) refreshInbox(candidate);
-      }
+    commands.registerCommand('studio.internalGroupDecision',async(expected,id,accept)=>{
+      const candidate=scope;
+      if(!candidate?.session || !matchesStudioAccountScope(account,expected) || !current(candidate) ||
+        typeof id!=='string' || !/^[a-f0-9]{24}$/.test(id) || typeof accept!=='boolean') return false;
+      const reply=await postIm(candidate.session,'/im/groups/respondJoin',{request_id:id,accept},candidate.abort.signal);
+      if (!current(candidate)) return false;
+      notifySocial(candidate);
+      return reply.updated===1;
     }),
     commands.registerCommand('studio.getLaunchpadInbox', async () => {
       const candidate = scope;
@@ -599,21 +568,7 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
       const candidate = scope;
       return !disposed && candidate?.session && current(candidate) && activeNotice && id === activeNotice.id ? 'launchpadInbox' : false;
     }),
-    commands.registerCommand(acknowledgeCommand, id => {
-      const candidate = scope, notice = activeNotice;
-      if (!candidate?.session || !notice || id !== notice.id || !current(candidate)) return false;
-      return notice.reading ??= (async () => {
-        const hostedId = await publishNotice(candidate, notice);
-        if (!current(candidate)) return false;
-        await readHostedImNotice(account!, candidate.connection, hostedId, candidate.abort.signal);
-        notifySocial(candidate);
-        return current(candidate);
-      })().catch(() => {
-        notice.reading = undefined;
-        if (current(candidate)) output.appendLine('[IM] could not mark the notification as read');
-        return false;
-      });
-    }),
+    commands.registerCommand(acknowledgeCommand, id => !!scope && current(scope) && activeNotice?.id===id),
   );
   if (vscode.window.onDidChangeWindowState) {
     context.subscriptions.push(vscode.window.onDidChangeWindowState(state => { if (state.focused) scope?.refresh?.(); }));

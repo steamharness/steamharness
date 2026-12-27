@@ -1,3 +1,4 @@
+import { recordRun,ActiveRuns } from './notification-store';
 import { openWebApp, type WebAppSession } from "./web-app-providers";
 import { PROJECT_CALL_PROTOCOL, projectChannel, projectError, type ProjectInvocation, type ProjectRoute } from '@steamharness/project-manifest';
 import { webAppFailureReason, type WebAppFailureReason } from "./web-app-errors";
@@ -125,6 +126,7 @@ export async function inspectProjectCli(projectDir: string, nodePath: string, si
 
 export async function startProjectCli(options: {
   followRuntimeChanges?: boolean;
+  background?: boolean;
   projectDir: string; dataDir: string; nodePath: string; theme: 'dark' | 'light'; locale?: string; port?: number;
   surface: 'editor' | 'assistant'; platform?: boolean; assistant?: Project['assistant']; signal?: AbortSignal;
   authRoot?: string;
@@ -173,6 +175,7 @@ export async function startProjectCli(options: {
   let retire!: () => void;
   const retired = transport ? new Promise<void>(resolve => { retire = resolve; }) : undefined;
   transport?.once('retired', retire);
+  const activeRuns=!transport && !options.workflowScheduleKey ? new ActiveRuns(options.dataDir,options.expectedProjectId,options.projectDir) : undefined;
   let closing = false, finished = false, buffer = '', stderr = '';
   const credentialRequests = new Map<string, AbortController>();
   const cancelCredentials = () => { for (const request of credentialRequests.values()) request.abort(); credentialRequests.clear(); };
@@ -240,6 +243,7 @@ export async function startProjectCli(options: {
     stderr = (stderr + chunk).slice(-8_000 - overlap);
   });
   child.once('close', (code, signal) => {
+    if(!closing && !options.signal?.aborted) activeRuns?.interrupted();
     finished = true; clearWebApps(); cancelCredentials(); clearTimeout(force); exit = { code, signal, stderr: diagnostics() };
     events.emit('exit', exit); finishClose();
   });
@@ -313,13 +317,21 @@ export async function startProjectCli(options: {
         child.stdin.write(JSON.stringify(frame)+'\n');
       },options.projectRoute ?? (async()=>{ throw projectError('PROJECT_DEPENDENCY_UNBOUND'); })) : undefined;
     if (projectCalls) void closed.then(()=>projectCalls.close());
-    if (projectCalls || ready.hostConversationProtocolVersion === 1 || ready.traceModelRequestProtocolVersion === 1 || ready.webAppConfigurationProtocolVersion === 1 || ready.webAppLoginProtocolVersion === 1 || ready.botCredentialProtocolVersion === 1) {
+    if (ready.studioNotificationProtocolVersion===1 || projectCalls || ready.hostConversationProtocolVersion === 1 || ready.traceModelRequestProtocolVersion === 1 || ready.webAppConfigurationProtocolVersion === 1 || ready.webAppLoginProtocolVersion === 1 || ready.botCredentialProtocolVersion === 1) {
       const lines = createInterface({ input: child.stdout!, crlfDelay: Infinity });
       lines.on('line', line => {
         if (!line.startsWith('{')) return;
         try {
           const reply = JSON.parse(line);
           if (projectCalls?.handle(reply)) return;
+          if (reply.type==='studio-run-state' && ready.studioNotificationProtocolVersion===1) {
+            if (!options.workflowScheduleKey && !finished && !options.signal?.aborted) {
+              activeRuns?.observe(reply);
+              recordRun(options.dataDir,options.expectedProjectId ?? ready.project.id,options.projectDir,reply,
+                options.background===true || options.folderBot?.background===true || options.windowFocus?.focused()===false);
+            }
+            return;
+          }
           if (ready.botCredentialProtocolVersion === 1 && options.botCredentials && (reply.type === 'bot-credential-request' || reply.type === 'bot-credential-cancel')) {
             if (closing || finished || typeof reply.id !== 'string' || !/^[a-f0-9-]{36}$/.test(reply.id)) return;
             if (reply.type === 'bot-credential-cancel') { credentialRequests.get(reply.id)?.abort(); return; }

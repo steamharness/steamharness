@@ -81,7 +81,8 @@ async function checkLocalProfile(home, zh = false) {
   await home.getByRole('tab', { name: zh ? '协作' : 'Collaboration', exact: true }).click();
   const profile = home.locator('#lp-page-profile');
   assert.equal(await profile.locator('.lp-profile-header').count(), 0);
-  await profile.getByRole('tab', { name: zh ? '通知' : 'Notifications', exact: true }).waitFor();
+  await home.locator('#lp-tab-notifications').click();
+  await home.locator('#lp-page-notifications').waitFor();
   assert.equal(await profile.getByRole('button', { name: zh ? '登录' : 'Sign in', exact: true }).count(), 0);
   await home.getByRole('tab', { name: zh ? '仓库' : 'Library', exact: true }).click();
 }
@@ -157,9 +158,9 @@ async function registerPlatformProfile(vscode, context, account) {
     { id: 'bot-chat', name: 'Fixture bot', badge: 'Bot', unread: 0, preview: 'Hi' }];
   const friend = { id: 'friend', name: 'Fixture friend', relation: 'friend' };
   registerCommand('studio.getLaunchpadInbox', () => ({ connection: 'connected', items: chats }));
-  registerCommand('studio.getSocialSnapshot', () => ({ people: [friend], favorites: [{ id: 'favorite', title: 'Fixture favorite' }], notices: [] }));
+  registerCommand('studio.getSocialSnapshot', () => ({ people: [friend], favorites: [{ id: 'favorite', title: 'Fixture favorite' }], requests: [] }));
   registerCommand('studio.getLaunchpadDirectory', () => ({ groups: [], conversations: [] }));
-  registerCommand('studio.hasUnreadNotices', () => false);
+  registerCommand('studio.internalNotifications',(_owner,request)=>request.kind==='summary'?{unread:0,counts:{},heads:{local:0,online:0,chat:0},previews:[]}:{items:[],heads:{local:0,online:0,chat:0}});
   let owner;
   context.subscriptions.push(account.onDidChange(state => {
     if (owner && state.status !== 'checking' && account.getAccountScopeKey() !== owner) {

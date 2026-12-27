@@ -1,3 +1,4 @@
+import { registerNotifications } from './notification-service-node';
 import './localization-host';
 import { createHash } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
@@ -40,6 +41,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     !vscode.env.remoteName && vscode.env.uiKind === vscode.UIKind.Desktop || usingStudioWeb() ? owner => new NodeAccountWorkspace(owner) : undefined,
     desktopSessions ? server=>nodeDeviceIdentity(join(localDataHome(),'studio','device-identities'),server,'studio',studioAuthChannel) : undefined,
     modelStorage, grantStorage);
+  registerNotifications(context,account);
   registerStoreExtensions(context, () => account.getState().serverUrl || serverUrl);
   const store: StoreControlServices = {};
   const runtime = createProjectRuntime(context, account, store);

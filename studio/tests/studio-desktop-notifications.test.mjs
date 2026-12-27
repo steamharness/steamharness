@@ -22,7 +22,7 @@ function fixture() {
     host: { get hasFocus() { return focusedWindow; },
       focus: async (window, options) => focused.push({ window, options }) },
     native: { isStudioNotificationWindow: async () => ownership ? ownership.promise : owner,
-      openStudioLaunchpadInbox: async () => { launchpad.push('inbox'); return true; }, showToast: options => { native.push(options); return nativeResult.promise; },
+      openStudioLaunchpadInbox: async id => { launchpad.push(id ?? 'inbox'); return true; }, showToast: options => { native.push(options); return nativeResult.promise; },
       clearToast: async id => { cleared.push(id); },
       getStudioDesktopNotificationStatus: async () => ({ platform: 'macos', appName: 'SteamHarness Dev', permission: 'unknown' }),
       openStudioNotificationSettings: async () => true },
@@ -140,4 +140,16 @@ test('ownership races, dismissal during posting and invalidated actions are igno
   const stale = fixture(); await stale.post(); stale.invalidate();
   stale.nativeResult.resolve({ clicked: true }); await setImmediate();
   assert.equal(stale.focused.length, 0);
+});
+
+test('inbox alerts target the exact record in the resident launchpad without changing the IM read state',async()=>{
+  const f=fixture();
+  f.switchWindow();
+  f.notice.source.id='studio.inbox.store';
+  f.notice.id='f3d6e7a3-f6e9-42d0-8ab5-c9bd61615a71';
+  assert.equal(await f.post(),true);
+  f.nativeResult.resolve({clicked:true});await setImmediate();
+  assert.deepEqual(f.launchpad,[f.notice.id]);
+  assert.deepEqual(f.actions.map(([id])=>id),['studio.internalIsLaunchpad']);
+  assert.equal(f.focused.length,0);
 });

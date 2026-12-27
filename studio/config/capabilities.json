@@ -1,6 +1,11 @@
 {
   "projectDependencyModes": { "default": "studio", "choices": ["studio", "fixed", "npm"] },
   "schemaVersion": 1,
+  "notifications": {
+    "locations": ["online", "local"], "categories": ["store", "library", "collaboration", "models", "billing", "security", "system"],
+    "actions": ["read", "archive", "restore", "respond"], "sectionCounts": true, "latestPreview": true, "chatReadIndependent": true,
+    "desktop": true, "tray": true, "live": true, "runProtocol": 1
+  },
   "launchpadCollaboration": { "inlineChat": true, "imWindow": true, "search": ["users", "groups", "history", "favorites"], "scopedHistory": true, "modalActions": true, "resizableList": true, "restoreLastChat": true, "cachedStartup": true, "reuseChatView": true, "messageContextMenu": true, "contactInfo": true, "groupInfo": true, "favoritePreview": true },
   "systemModelProtocols": ["openai-responses", "openai-completion", "anthropic"],
   "botReasoning": { "default": "high", "modes": ["max", "persistent"] },
@@ -29,7 +34,6 @@
     "studio.logout",
     "studio.connectProjectConfiguration",
     "studio.connectSystemAi",
-    "studio.disconnectSystemAi",
     "studio.openHostedWebApp",
     "studio.publishProjectToStore",
     "studio.submitStoreProjectVersion",
@@ -47,6 +51,7 @@
     "remote-access"
   ],
   "accountAndModels": {
+    "singleAccount": true,
     "usageHover": ["launchpadAccount", "projectAvatar", "balance", "monthlyLimits", "creditPacks"],
     "account": ["balance", "plans", "recentOrders", "payments", "usage"],
     "models": ["configuredModels", "effectiveTokenPrices", "billingSource", "planOffers", "balance", "balanceFallback", "planPriority", "accountDefaultModel", "recharge"],
@@ -93,7 +98,8 @@
     "system-ai",
     "store",
     "store-publish",
-    "/api/store/projects/ready-to-list",
+    "/api/notifications",
+    "studio.internalNotifications",
     "/api/store/ai-plans",
     "/api/ai/usage",
     "/api/ai/preferences",

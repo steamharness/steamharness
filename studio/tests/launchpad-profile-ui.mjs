@@ -77,7 +77,7 @@ async function checkListScrollbar(page, list) {
 async function checkRecentToolbar({ page, panel, names, t, screenshot }) {
   const create = panel.getByRole('button', { name: t('Add', '添加'), exact: true });
   const input = panel.getByRole('searchbox', { name: t('Search users, groups, messages and favorites', '搜索用户、群聊、聊天记录和收藏') });
-  const popup = panel.locator('.lp-search-results:popover-open');
+  const popup = page.locator('#lp-page-profile .lp-search-results:popover-open');
   const match = name => popup.locator('.lp-search-hit').filter({ hasText: new RegExp(name, 'i') });
   const noMatch = popup.getByText(t('No results found', '没有找到相关结果'), { exact: true });
   const viewport = page.viewportSize();
@@ -118,106 +118,15 @@ async function checkRecentToolbar({ page, panel, names, t, screenshot }) {
 const unreadNotice = (row, t) => row.getByRole('button', { name: t('Mark read', '标为已读'), exact: true })
   .or(row.getByRole('img', { name: t('Unread', '未读'), exact: true }));
 
-export async function checkStudioNoticeAcknowledgement({ page, rows, t }) {
-  const repeatedError = 'Repeated release compilation error';
-  const repeatedRow = rows.filter({ hasText: repeatedError });
-  const otherRow = rows.filter({ hasText: 'Unrelated project error' });
-  await page.evaluate(title => {
-    window.seedLegacyNotice('1000-old',title);
-    window.seedLegacyNotice('2000-old',title);
-    window.notify(title);
-    window.notify(title); // The first toast is closed by replacement, not by the user.
-    window.notify('Unrelated project error').close();
-  }, repeatedError);
-  await unreadNotice(repeatedRow, t).waitFor();
-  await unreadNotice(otherRow, t).waitFor();
-  assert.equal(await repeatedRow.count(), 1, 'legacy and current duplicates share one row');
-  await page.evaluate(title => window.acknowledgeNotice(title), repeatedError);
-  await unreadNotice(repeatedRow, t).waitFor({ state: 'detached' });
-  assert.equal(await unreadNotice(otherRow, t).isVisible(), true, 'project-window acknowledgement leaves other errors unread');
-  await page.evaluate(title => { window.notify(title); }, repeatedError);
-  await unreadNotice(repeatedRow, t).waitFor();
-  assert.equal(await repeatedRow.count(), 1, 'a new failure after acknowledgement reopens the same row');
-}
-
-export async function checkTrayClearRead({ page, rows, t, hasAccountService }) {
-  const cleared = rows.filter({ hasText: 'Already acknowledged workbench error' });
-  const other = rows.filter({ hasText: 'Unrelated project error' });
-  const repeated = rows.filter({ hasText: 'Repeated release compilation error' });
-  const hosted = rows.filter({ hasText: 'Old request' });
-  await page.evaluate(() => {
-    const title = 'Already acknowledged workbench error';
-    window.seedLegacyNotice('3000-cleared',title,{read:true});
-    window.seedLegacyNotice('4000-cleared',title,{read:true});
-    window.notify(title);
-    window.acknowledgeNotice(title);
-    window.seedLegacyNotice('5000-other-scope','Other account history',{owner:'b'.repeat(64),read:true});
-  });
-  await cleared.locator('.codicon-mail-read').waitFor();
-  if (hasAccountService) { await hosted.waitFor(); }
-  await page.waitForFunction(() => window.trayState?.items.some(item => item.title === 'Unrelated project error'));
-  assert.deepEqual(await page.evaluate(async () => {
-    const before = window.trayState.count, actions = window.actions.length;
-    await window.trayAction('clear-read','clearRead');
-    await window.trayAction('clear-again','clearRead');
-    return {
-      result: window.trayActionResult,
-      unchanged: window.trayState.count === before,
-      stored: ['3000-cleared','4000-cleared','5000-other-scope'].map(id => window.hasStoredNotice(id)),
-      writes: window.actions.slice(actions).filter(([id]) => ['studio.markAllNoticesRead','studio.markAllImMessagesRead','studio.changeSocial'].includes(id)),
-    };
-  }), { result:{id:'clear-again',success:true}, unchanged:true, stored:[false,false,true], writes:[] });
-  await cleared.waitFor({state:'detached'});
-  await unreadNotice(other, t).waitFor();
-  await unreadNotice(repeated, t).waitFor();
-  if (!hasAccountService) return;
-
-  await hosted.waitFor({state:'detached'});
-  const invitation = rows.filter({hasText:'Dana'});
-  await invitation.waitFor();
-  const accept = { name: t('Accept', '接受'), exact: true };
-  if (!await invitation.getByRole('button', accept).isVisible()) {
-    await invitation.getByRole('button').click();
-    await page.getByRole('dialog').getByRole('button', accept).waitFor();
-    await page.keyboard.press('Escape');
-  }
-  await unreadNotice(rows.filter({hasText:'Erin'}), t).waitFor();
-  await page.evaluate(() => {
-    window.addSocialNotice({id:'after-clear',title:'Read after clear',source:'studio',read:true});
-    window.holdScopedSocialSnapshot = true;
-    window.trayAction('old-account-clear','clearRead');
-  });
-  await page.waitForFunction(() => typeof window.resumeScopedSocialSnapshot === 'function');
-  await page.evaluate(() => {
-    window.updateAccount({scopeKey:'b'.repeat(64)});
-    window.resumeScopedSocialSnapshot();
-  });
-  await page.waitForFunction(() => window.trayActionResult?.id === 'old-account-clear');
-  assert.deepEqual(await page.evaluate(() => window.trayActionResult), {id:'old-account-clear',success:false});
-  await rows.filter({hasText:'Other account history'}).waitFor();
-  await page.evaluate(() => window.updateAccount({scopeKey:'a'.repeat(64)}));
-  await rows.filter({hasText:'Read after clear'}).waitFor();
-  assert.equal(await hosted.count(), 0, 'clearing survives a rebuilt notification list for the same account');
-
-  await page.evaluate(() => {
-    window.imTrayFixture = {count:2,items:[{title:'IM unread after clear'}]};
-    window.refreshInbox();
-  });
-  await page.waitForFunction(() => window.trayState.items.some(item => item.title === 'IM unread after clear'));
-  await page.evaluate(() => window.trayAction('mark-all-after-clear','markAllRead'));
-  assert.deepEqual(await page.evaluate(() => window.trayActionResult), {id:'mark-all-after-clear',success:true});
-  await page.waitForFunction(() => window.trayState.count === 0);
-}
-
 export async function checkProfileSections({ page, profile, frame, t, screenshot }) {
   const tab = (en, zh) => profile.getByRole('tab', { name: t(en, zh), exact: true });
-  const friends = tab('Contacts & friends', '通讯录与好友'), favorites = tab('Favorites', '收藏'), notices = tab('Notifications', '通知');
+  const friends = tab('Contacts & friends', '通讯录与好友'), favorites = tab('Favorites', '收藏'), notices = tab('Pending requests', '待处理申请');
   const panel = profile.getByRole('tabpanel'), rows = panel.getByRole('listitem'), status = panel.getByRole('status');
   const statusText = regex => status.filter({ hasText: regex });
   const empty = panel.getByText(t('No friends or groups yet.', '暂无好友或群聊。'), { exact: true });
   const noMatch = panel.getByText(t('No matching friends or groups.', '没有匹配的好友或群聊。'), { exact: true });
   const names = () => rows.locator('.lp-social-text strong').allTextContents();
-  const readCount = () => page.evaluate(() => window.actions.filter(([id, , view]) => id === 'studio.getSocialSnapshot' && view !== 'notices').length);
+  const readCount = () => page.evaluate(() => window.actions.filter(([id, , view]) => id === 'studio.getSocialSnapshot' && view !== 'requests').length);
   const actions = () => page.evaluate(() => window.actions.filter(([id]) => id === 'studio.changeSocial').map(([, a]) => a));
   const button = (where, en, zh) => where.getByRole('button', { name: t(en, zh), exact: true });
   const addFriend = button(panel, 'Add', '添加');
@@ -296,34 +205,9 @@ export async function checkProfileSections({ page, profile, frame, t, screenshot
   await dana.locator('img').evaluate(img => img.decode());
   await dana.locator(':scope > span[hidden]').waitFor({ state: 'attached' });
   assert.equal(await rows.filter({ hasText: 'Erin' }).locator('.lp-avatar').textContent(), 'E');
-  const oldRequest = rows.filter({ hasText: 'Old request' });
-  await oldRequest.locator('.lp-avatar img').waitFor({ state: 'detached' });
-  assert.equal(await oldRequest.locator('.lp-avatar').textContent(), 'O');
-  await rows.filter({ hasText: 'Ordinary Studio notice' }).locator('.codicon-mail').waitFor();
-  await screenshot('profile-notification-avatars');
-  await checkStudioNoticeAcknowledgement({ page, rows, t });
-  const requestDetails = page.getByRole('dialog', { name: t('Notification details', '通知详情') });
+  const requestDetails = page.getByRole('dialog', { name: t('Request details', '申请详情') });
   const accept = button(requestDetails, 'Accept', '接受');
-  await oldRequest.getByRole('button').press('Enter');
-  await requestDetails.waitFor();
-  assert.equal(await button(requestDetails, 'Decline', '拒绝').count(), 0);
-  await page.keyboard.press('Escape');
-  const markAll = button(panel, 'Mark all as read', '全部已读');
-  const bell = button(page, 'Studio notifications', 'Studio 通知');
-  const latest = page.locator('.lp-latest-notice');
-  await page.evaluate(() => { window.notify('Local alert before mark all'); window.markAllFails = true; });
-  await rows.filter({ hasText: 'Local alert before mark all' }).locator('.codicon-mail').waitFor();
-  await latest.getByText('Team: Review the plan').waitFor();
-  await markAll.click();
-  await statusText(/Could not mark all|未能将所有通知标为已读/).waitFor();
-  await page.evaluate(() => { window.markAllFails = false; });
-  await markAll.click();
-  await panel.locator('.lp-notice-dot').first().waitFor({ state: 'detached' });
-  await page.waitForFunction(() => !document.querySelector('.lp-has-unread'));
-  assert.equal(await markAll.isDisabled(), true);
-  assert.equal(await bell.isVisible(), true);
-  await latest.getByText('Team: Review the plan').waitFor();
-  assert.deepEqual(await actions(), [], 'marking notices does not respond to friend requests');
+  await screenshot('profile-request-avatars');
   await rows.filter({ hasText: 'Dana' }).getByRole('button').click();
   await accept.click(); await requestDetails.waitFor({ state: 'hidden' });
   await rows.filter({ hasText: 'Erin' }).getByRole('button').press('Shift+F10');
@@ -394,7 +278,7 @@ export async function checkProfileAccountConnection({ page, profile, t, hasAccou
   await setStatus('signed-out', false);
   await signIn.waitFor();
   await setStatus('authenticated');
-  await profile.getByRole('tab', { name: t('Notifications', '通知'), exact: true }).click();
+  await profile.getByRole('tab', { name: t('Pending requests', '待处理申请'), exact: true }).click();
 }
 
 export async function checkProfileRowInteractions({ page, profile, t, hasAccountService, screenshot }) {
@@ -403,67 +287,17 @@ export async function checkProfileRowInteractions({ page, profile, t, hasAccount
   const row = text => rows.filter({ hasText: text });
   const entry = text => row(text).getByRole('button');
   const menu = (en, zh) => page.getByRole('menuitem', { name: t(en, zh), exact: true });
-  const unread = where => where.getByRole('img', { name: t('Unread', '未读'), exact: true });
-  const notice = page.getByRole('dialog', { name: t('Notification details', '通知详情') });
-  const preview = 'A long Studio error with an unbroken path_'.repeat(10);
-  const date = await page.evaluate(title => {
-    window.notify(title);
-    const record = window.localNotices().find(n => n.title === title);
-    return new Date(Number(record.id.split('-')[0])).toISOString();
-  }, preview);
-  const local = row('A long Studio error');
-  await unread(local).waitFor();
-  assert.equal(await local.locator('time').getAttribute('datetime'), date, 'local history recovers its original time from the stored ID');
-  assert.equal(await local.getByRole('button').count(), 1);
-  const viewport = page.viewportSize();
-  for (const width of [viewport.width, 360]) {
-    await page.setViewportSize({ ...viewport, width });
-    const [text, time, dot] = await Promise.all([local.locator('strong').boundingBox(), local.locator('time').boundingBox(), unread(local).boundingBox()]);
-    assert.ok(text && time && dot && text.x + text.width <= time.x && time.x + time.width <= dot.x && dot.x + dot.width <= width);
-    assert.ok(await local.locator('strong').evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'));
-    await screenshot(`profile-notifications-${width}`);
-  }
-  await page.setViewportSize(viewport);
-  await entry('A long Studio error').press('Enter');
-  await notice.getByText(preview.trim(), { exact: true }).waitFor();
-  await local.locator('.lp-notice-dot').waitFor({ state: 'detached' });
-  await page.keyboard.press('Escape');
-  assert.ok(await entry('A long Studio error').evaluate(el => el === document.activeElement), 'closing after a read repaint restores row focus');
-  await page.evaluate(() => window.notify('Read from the context menu'));
-  const mark = row('Read from the context menu'); await unread(mark).waitFor();
-  await mark.getByRole('button').click({ button: 'right' });
-  await menu('Mark as read', '标为已读').click({ delay: 150 });
-  await unread(mark).waitFor({ state: 'detached' });
-  assert.equal(await notice.isVisible(), false);
   if (!hasAccountService) return;
-
-  const time = 1741000000000;
-  await page.evaluate(value => window.seedProfileRowCases(value), time);
-  const direct = row('A direct chat notice'), summary = row('An IM summary');
-  await unread(direct).waitFor();
-  assert.equal(await direct.locator('time').getAttribute('datetime'), new Date(time).toISOString());
-  assert.equal(await row('Old request').locator('time').count(), 0, 'a notice without a timestamp does not acquire a fake one');
-  assert.equal(await direct.getByRole('button').count(), 1);
-  assert.equal(await summary.getByRole('button').count(), 1);
-  assert.deepEqual(capabilities.launchpadCollaboration, { inlineChat: true, imWindow: true, search: ['users', 'groups', 'history', 'favorites'], scopedHistory: true, modalActions: true, resizableList: true, restoreLastChat: true, cachedStartup: true, reuseChatView: true, messageContextMenu: true, contactInfo: true, groupInfo: true, favoritePreview: true });
-  const back = page.locator('.lp-back-home');
-  await direct.getByRole('button').click();
-  await expectChat(profile, 'solo', t);
-  await back.click();
-  await unread(direct).waitFor({ state: 'detached' });
-  await summary.getByRole('button').click();
-  assert.equal(await tab('Recent chats', '最近会话').getAttribute('aria-selected'), 'true');
-  await expectChat(profile, 'solo', t);
-  await entry('Team').press('Shift+F10'); await menu('Remove star', '取消星标').waitFor(); await page.keyboard.press('Escape');
-  await tab('Notifications', '通知').click(); await unread(summary).waitFor({ state: 'detached' });
-
+  const time=1741000000000;
+  const viewport=page.viewportSize();
+  const back=page.locator('.lp-back-home');
+  const notice=page.getByRole('dialog',{name:t('Request details','申请详情')});
+  await page.evaluate(time=>window.seedProfileRowCases(time),time);
   const request = entry('Erin'); await request.click();
   await notice.getByRole('button', { name: t('Accept', '接受'), exact: true }).waitFor();
   assert.ok(await notice.getByRole('button', { name: t('Decline', '拒绝'), exact: true }).isVisible());
   assert.equal(await page.evaluate(() => window.actions.filter(([id, action]) => id === 'studio.changeSocial' && /-invite$/.test(action.action)).length), 0);
   await page.keyboard.press('Escape');
-  await panel.getByRole('button', { name: t('Mark all as read', '全部已读'), exact: true }).click();
-  await panel.locator('.lp-notice-dot').first().waitFor({ state: 'detached' });
   await entry('Dana').click();
   await notice.getByRole('button', { name: t('Accept', '接受'), exact: true }).click();
   await request.press('Shift+F10'); await menu('Decline', '拒绝').click({ delay: 150 });

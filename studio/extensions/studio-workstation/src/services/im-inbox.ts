@@ -8,7 +8,7 @@ import { imRecord, imRequest, type StudioImSession } from './im-web-app.ts';
 
 interface ConversationUnread { count: number; latest?: { time: number; id: string } }
 export type Unread = Record<string, ConversationUnread>;
-interface InboxUnread { total: number; unread: Unread; latestNotice?: ImMessageNotice; previews?: ImTrayMessage[] }
+interface InboxUnread { chats?: {id:string;title:string;detail:string;time:number;count:number}[]; total: number; unread: Unread; latestNotice?: ImMessageNotice; previews?: ImTrayMessage[] }
 export interface UnreadSample extends InboxUnread { at: number }
 interface ImMessageNotice { id: string; conversation: string; title: string; detail?: string; time: number; read: boolean }
 interface ImTrayMessage { title: string; detail?: string; time: number }
@@ -31,6 +31,7 @@ export async function readUnread(post: (route: string, body: unknown) => Promise
   let total = 0;
   let latestNotice: ImMessageNotice | undefined;
   const previews: ImTrayMessage[] = [];
+  const chats:NonNullable<InboxUnread['chats']>=[];
   const limit = 100;
   for (let skip = 0; skip < 10_000; skip += limit) {
     const { data } = await post('/im/conversations/list', { type: 'unread', refreshProfiles: false, skip, limit });
@@ -49,14 +50,15 @@ export async function readUnread(post: (route: string, body: unknown) => Promise
           previews.sort((a, b) => b.time - a.time);
           previews.length = Math.min(previews.length, 12);
         }
-        if (mute === true) continue; // Muted chats are shown only when the user opens the tray.
+        if (mute === true) continue; // Muted chats stay in the IM conversation list.
+        chats.push({id,title:title||'IM',detail:latest?.detail||'',time:latest?.time??conversationState(row).time??0,count:unreadCount});
         current[hash(id)] = { count: unreadCount, ...(latest ? { latest: { id: latest.id, time: latest.time } } : {}) };
         if (latest && (!latestNotice || latest.time > latestNotice.time)) latestNotice = latest;
       }
     }
     if (data.length < limit) break;
   }
-  return { total, unread: current, previews, ...(latestNotice ? { latestNotice } : {}) };
+  return { total, unread: current, previews, chats, ...(latestNotice ? { latestNotice } : {}) };
 }
 
 function incoming(message: Record<string, unknown>, userId: string): boolean {
@@ -444,7 +446,7 @@ export function monitorImInbox(options: {
   session: StudioImSession;
   signal: AbortSignal;
   onUnread(sample: UnreadSample): Promise<void>;
-  onNotices?(rows: unknown[]): void;
+  onNotices?(): void;
   onBotProfileChanged?(): void;
   onHealthy?(): void;
   onExpired(): void;
@@ -458,7 +460,6 @@ export function monitorImInbox(options: {
   let disposeSocket: (() => void) | undefined, debounce: ReturnType<typeof setTimeout> | undefined;
   let renewal: ReturnType<typeof setTimeout> | undefined;
   let reading = false, readAgain = false, expired = false;
-  let noticesDirty = true, syncingNotices = false;
   const connectBackoff = imBackoff(timings.retryMs ?? 1_000, 30_000);
   const renewBackoff = imBackoff(timings.renewRetryMs ?? 2_000, 30_000);
   const stop = () => {
@@ -472,27 +473,10 @@ export function monitorImInbox(options: {
     expired = true; stop(); options.onExpired();
   };
   const rejected = (error: unknown) => imRecord(error).reason === 'account-unavailable';
-  const syncNotices = async () => {
-    if (!options.onNotices || !noticesDirty || syncingNotices || !current()) return;
-    noticesDirty = false; syncingNotices = true;
-    let synced = false;
-    try {
-      // The authenticated IM service mirrors its own records; never trust push text as a notice.
-      const { data } = await post('/im/notifications/list', {limit: 100, syncToHost: true}, AbortSignal.any([signal, AbortSignal.timeout(12_000)]));
-      if (!Array.isArray(data)) throw new Error('Invalid IM notification response');
-      if (current()) options.onNotices(data);
-      synced = true;
-    } catch { noticesDirty = true; }
-    finally {
-      syncingNotices = false;
-      if (synced && noticesDirty) scheduleRead();
-    }
-  };
   let profileDirty = false;
   const read = async () => {
     if (!current()) return;
     if (Date.now() >= session.expiresAt) { expire(); return; }
-    void syncNotices();
     if (profileDirty) { profileDirty = false; options.onBotProfileChanged?.(); }
     if (reading) { readAgain = true; return; }
     reading = true;
@@ -578,9 +562,9 @@ export function monitorImInbox(options: {
       if (kind === 'ready' && !ready) {
         ready = true;
         clearTimeout(deadline); deadline = undefined;
-        noticesDirty = true; schedulePing(); scheduleRead();
+        schedulePing(); scheduleRead();
       } else if (kind === 'notice' && ready) {
-        noticesDirty = true; scheduleRead();
+        options.onNotices?.(); scheduleRead();
       } else if (kind === 'profile' && ready) {
         profileDirty = true; scheduleRead();
       } else if (kind === 'change' && ready) scheduleRead();
@@ -609,7 +593,7 @@ export function monitorImInbox(options: {
     const wait = retry === undefined ? remaining - Math.min(60_000, remaining / 2) : Math.min(remaining, retry);
     renewal = setTimeout(() => void renew(), Math.max(0, Math.min(2 ** 31 - 1, wait))).unref();
   };
-  const interval = setInterval(() => { noticesDirty = true; scheduleRead(); }, timings.readIntervalMs ?? 90_000).unref();
+  const interval = setInterval(scheduleRead, timings.readIntervalMs ?? 90_000).unref();
   signal.addEventListener('abort', stop, { once: true });
   scheduleRenewal(); connect(); scheduleRead();
   return scheduleRead;

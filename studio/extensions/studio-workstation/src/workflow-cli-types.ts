@@ -16,6 +16,7 @@ export interface WebReady {
   studioProjectWorkbenchVersion?: number;
   studioProjectWorkbenchNewRun?: boolean;
   installedCliVersion?: string;
+  studioNotificationProtocolVersion?: number;
   studioDetachProtocolVersion?: number;
   localStorageVersion?: number;
   accountProtocolVersion?: number;

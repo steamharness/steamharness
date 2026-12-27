@@ -14,7 +14,7 @@ export async function reconcileImNotifications({ directory, key, sample, current
   const { DatabaseSync } = await import('node:sqlite');
   await mkdir(directory, { recursive: true, mode: 0o700 });
   if (!current()) return;
-  const db = new DatabaseSync(sqliteFilename(path.join(directory, 'im-notifications.sqlite')));
+  const db = new DatabaseSync(sqliteFilename(path.join(directory, 'im-chat-observations.sqlite')));
   try {
     db.exec('PRAGMA busy_timeout = 50; BEGIN IMMEDIATE');
     db.exec('CREATE TABLE IF NOT EXISTS unread (account TEXT PRIMARY KEY, observed INTEGER NOT NULL, data TEXT NOT NULL)');

@@ -1,3 +1,4 @@
+import { LocalNotifications } from './notification-store';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createProjectCliEnvironment, prepareProjectDistributionCli } from './workflow-cli-process';
@@ -130,6 +131,13 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       const bot = await new FolderBotStore(path.join(data, 'folder-bots')).read(instance.id);
       return bot?.source.kind === 'assistant' && bot.directory === instance.directory && currentData() === data;
     });
+  if (account.grants) account.grants.onRequest = (target,capability)=>{
+    const store=new LocalNotifications(currentData()), topic='grant:'+randomUUID();
+    try {
+      store.add({key:topic,topic,kind:'permission',detail:target.name+' · '+capability,target:{type:'permissions'}});
+      return ()=>{try{store.resolve(topic);}catch{ /* authorization is independent of inbox storage */ }};
+    } catch { return undefined; }
+  };
   account.authorizeBackgroundModels = async (project, signal, interactive, selection) => {
     if (backgroundModels(project, [], selection)?.size === 0) return true;
     if (!account.grants) return false;
@@ -729,7 +737,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
             && !!await vscode.commands.executeCommand<boolean>('studio.internalSidebarProjectTrust',vscode.Uri.file(directory).toString(),false),
             scope.lifetime.signal,scope.processes?.dispatchMountedBoard.bind(scope.processes))
           : undefined;
-        const session = await startProjectCli({ projectDir: projectDirectory, nodePath: runtime.nodePath, runtime, followRuntimeChanges: true,
+        const session = await startProjectCli({ projectDir: projectDirectory, nodePath: runtime.nodePath, runtime, followRuntimeChanges: true, background:options?.background,
           projectRoute:projectHost?.route({...project,folderPath:projectDirectory},runSignal),
           assistantProjectDir: assistant ? project.folderPath : undefined,
           folderBot: project.folderBot,
@@ -788,8 +796,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
           const revision = ++generation;
           const currentAi = inheritSystemAi || explicitAiConnection ? account.getAiConnection() : undefined;
           if (!same(explicitAiConnection, currentAi)) explicitAiConnection = undefined;
-          // Only reuse the login already given to this editor. A separate AI
-          // credential still needs an explicit connection for this project.
+          // Both grants use one verified identity, but the temporary capabilities remain separate.
           const sharedAi = inheritSystemAi && same(projectConnection, currentAi) ? projectConnection : undefined;
           const candidate = projectConnection;
           const granted = candidate && await access.allowed('account', !background && (interactive || !!restrictedConfigurations));
@@ -823,8 +830,9 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
             if (session.ready.systemAiConnectionProtocolVersion !== 2) throw new Error(t('Update the project CLI to connect to System AI.'));
             const connection = interactive && !background ? await account.connectAi() : account.getAiConnection();
             runSignal.throwIfAborted();
+            if (!connection || !isCurrent() || !same(connection, account.getConnection())) return;
             if (!await access!.allowed('system',interactive && !background)) throw new Error(t('Project access was denied.'));
-            if (connection && same(connection, account.getAiConnection())) {
+            if (!runSignal.aborted && isCurrent() && same(connection, account.getAiConnection())) {
               explicitAiConnection = connection;
               await syncAuthentication();
             }

@@ -1,3 +1,4 @@
+import { recordRun,ActiveRuns } from './notification-store';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
@@ -407,12 +408,13 @@ class ProjectProcess {
   private pendingAuth?: { socket: Socket; message: Frame };
   private readonly scheduleKey?: string;
 
-  constructor(readonly launch: ProcessLaunch, configuration: Frame, private readonly exited: () => void, private readonly accessProxy: ProjectAccessProxy, private readonly control?: WindowControl) {
+  constructor(readonly launch: ProcessLaunch, dataDirectory:string, configuration: Frame, private readonly exited: () => void, private readonly accessProxy: ProjectAccessProxy, private readonly control?: WindowControl) {
     this.sources = launch.sources;
     this.scheduleKey = configuration.workflowScheduleKey;
     const pick: ClientPicker = predicate => this.preferredClient(predicate);
     this.accessProxy.bind(pick);
     this.control?.bind(pick);
+    const activeRuns = new ActiveRuns(dataDirectory,launch.projectId, launch.sources[0]);
     const child = this.child = spawn(launch.command, launch.args, { cwd: launch.directory, env: launch.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     const timer = setTimeout(() => this.stop(false), startupMs);
     let force: ReturnType<typeof setTimeout> | undefined;
@@ -422,6 +424,7 @@ class ProjectProcess {
     child.on('error', error => { if (!this.ready) this.stderr = error.message; });
     child.stdin.on('error', () => undefined);
     this.closed = new Promise<void>(resolve => child.once('close', (code, signal) => {
+      if (!this.stopping) activeRuns.interrupted();
       clearTimeout(timer); clearTimeout(force); lines.close(); this.control?.close(); this.accessProxy.close();
       this.exited();
       for (const key of this.requests.keys()) {
@@ -446,6 +449,12 @@ class ProjectProcess {
           }
           clearTimeout(timer); this.ready = message;
           for (const socket of this.clients) this.publishReady(socket);
+        } else if (message.type==='studio-run-state' && this.ready?.studioNotificationProtocolVersion===1) {
+          activeRuns.observe(message);
+          const owner=this.preferredClient();
+          if (!owner || !send(owner,{type:'stdout',line:text})) {
+            recordRun(dataDirectory, launch.projectId, launch.sources[0], message, true);
+          }
         } else if (message.type === 'web-app-configuration' && this.ready) {
           this.ready.webAppConfigurations = { ...this.ready.webAppConfigurations, [message.entryId]: message.configuration };
           for (const socket of this.clients) send(socket, { type: 'stdout', line: text });
@@ -681,7 +690,7 @@ async function serve(directory: string) {
           const bridge = await control.start(launch.controlUnavailable);
           env = { ...env, [controlUrl]: bridge.url, [controlToken]: bridge.token };
         }
-        const runtime = new ProjectProcess({ ...launch, env }, configuration, () => { hosts.delete(launch.key); emptySince = Date.now(); }, accessProxy, control);
+        const runtime = new ProjectProcess({ ...launch, env }, path.dirname(directory), configuration, () => { hosts.delete(launch.key); emptySince = Date.now(); }, accessProxy, control);
         hosts.set(launch.key, runtime);
         return runtime;
       } catch (error) { control?.close(); accessProxy.close(); throw error; }

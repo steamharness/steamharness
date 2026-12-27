@@ -1,3 +1,5 @@
+import { LocalNotifications } from './notification-store';
+import {pathToFileURL} from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
@@ -112,8 +114,10 @@ export class WorkflowScheduleStore {
       .all(id, before ?? Number.MAX_SAFE_INTEGER).map(row => ({ ...this.fire(row), cursor: Number(row.cursor) }));
   }
   private insert(plan: string, at: number, manual: boolean, status: ScheduleFireStatus, reason?: string): void {
-    this.db.prepare('INSERT OR IGNORE INTO fires (id,plan,at,manual,status,reason) VALUES (?,?,?,?,?,?)')
-      .run(randomUUID(), plan, at, Number(manual), status, reason ?? null);
+    const id=randomUUID();
+    const result=this.db.prepare('INSERT OR IGNORE INTO fires (id,plan,at,manual,status,reason) VALUES (?,?,?,?,?,?)')
+      .run(id, plan, at, Number(manual), status, reason ?? null);
+    if(result.changes && !fireActive(status)) this.notify(id,plan,status);
   }
   manual(id: string, now: number, expected?: LocalSchedule): void {
     this.transaction(() => {
@@ -147,8 +151,23 @@ export class WorkflowScheduleStore {
   }
   unsettled(): LocalFire[] { return this.db.prepare("SELECT * FROM fires WHERE status IN ('running','waiting_for_input') ORDER BY at").all().map(row => this.fire(row)); }
   mark(fire: LocalFire, status: ScheduleFireStatus, reason?: string, runId = fire.runId): boolean {
-    return this.db.prepare('UPDATE fires SET status=?,reason=?,run=? WHERE id=? AND status=?')
+    const changed=this.db.prepare('UPDATE fires SET status=?,reason=?,run=? WHERE id=? AND status=?')
       .run(status, reason ?? null, runId ?? null, fire.id, fire.status).changes === 1;
+    if(changed) this.notify(fire.id,fire.scheduleId,status,runId);
+    return changed;
+  }
+  private notify(id:string, planId:string,status:ScheduleFireStatus,runId?:string) {
+    const plan=this.get(planId);
+    if(!plan)return;
+    try{
+      const {directory,projectId,entryId}=plan.target, store=new LocalNotifications(path.dirname(this.directory));
+      const topic=JSON.stringify([projectId,directory,entryId,runId||id]);
+      if(status!=='waiting_for_input')store.resolve(topic);
+      if(status==='pending'||status==='running')return;
+      const kind=status==='waiting_for_input'?'waiting_for_input':status==='success'?'schedule':status==='failed'?'failed':'missed';
+      store.add({kind,key:status==='waiting_for_input'?randomUUID():topic+status,topic:kind==='waiting_for_input'?topic:undefined,
+        detail:plan.name+' · '+entryId,uri:pathToFileURL(directory).href,target:{type:'run',ref:projectId,id:runId,entry:entryId}});
+    }catch{ /* A notification must not invalidate a scheduled run. */ }
   }
   publishHost(host: ScheduleHost): void {
     this.db.prepare('INSERT INTO hosts (id,directory,project,pid,port,capability) VALUES (?,?,?,?,?,?)').run(host.id, host.directory, host.projectId, host.pid, host.port, host.capability);

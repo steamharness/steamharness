@@ -79,8 +79,8 @@ try {
     XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DATA_HOME: path.join(home, '.local/share'), XDG_CACHE_HOME: path.join(home, '.cache'),
     STEAMHARNESS_STUDIO_INTERNAL_SERVER_URL: serverOrigin });
   await mkdir(home);
-  await build({ entryPoints: [path.join(studioExtension, 'src/account-workspace-data-node.ts')], bundle: true, platform: 'node', format: 'esm', outfile: storeFile });
-  const { NodeAccountWorkspace } = await import(pathToFileURL(storeFile).href);
+  await build({ stdin: { contents: "export * from './account-workspace-data-node'; export * from './notification-store';", loader:'ts', resolveDir:path.join(studioExtension,'src') }, bundle: true, platform: 'node', format: 'esm', outfile: storeFile });
+  const { NodeAccountWorkspace, LocalNotifications } = await import(pathToFileURL(storeFile).href);
   const store = new NodeAccountWorkspace(createHash('sha256').update(JSON.stringify([serverOrigin, 'A'])).digest('hex'));
   managedRuns = store.runs;
   await cp(path.join(ROOT, 'examples/workflow'), project, { recursive: true, filter: file => !['node_modules', '.data', 'dist'].includes(path.basename(file)) });
@@ -112,8 +112,9 @@ try {
   await writeFile(packageFile, JSON.stringify(packageJson));
   store.prepare();
   store.updateHistory(history => ({ ...history, recent: [{ uri: pathToFileURL(project).href, label: 'Shared Workflow', kind: 'folder', lastOpened: Date.now() }] }));
-  const notice = { id: `${Date.now()}-${randomUUID()}`, title: 'Desktop run receipt', read: false };
-  store.inbox({ kind: 'add', notice });
+  const inbox=new LocalNotifications(store.runs);
+  const notice={kind:'success',key:randomUUID(),detail:'Desktop run receipt'};
+  const noticeId=inbox.add(notice);
   desktop = spawn(process.execPath, [path.join(root, 'cli/dist/index.js'), 'web', project, '--entry', 'main', '--host-account', store.owner, '--no-open', '--host-stdio', '--json'],
     { env: { ...process.env, STEAMHARNESS_CLI_AUTH_DIR: path.join(temp, 'cli-auth'), STEAMHARNESS_WEB_HOST: 'studio' }, stdio: ['pipe', 'pipe', 'inherit'] });
   desktop.stdin.write(`${JSON.stringify({ type: 'configure', surface: 'editor', platform: true })}\n`);
@@ -166,13 +167,13 @@ try {
   await page.mouse.move(520, 180);
   await preview.waitFor({ state: 'detached', timeout: 2500 });
   assert.deepEqual(billingReads, ['A']);
-  await view.getByRole('tab', { name: 'Notifications', exact: true }).click();
-  const row = view.getByRole('button', { name: /Desktop run receipt/ }).first();
+  await launchpad(page).locator('#lp-tab-notifications').click();
+  const row=launchpad(page).locator('.lp-notice-main').filter({hasText:'Desktop run receipt'});
   await row.click();
-  await until(() => store.inbox({ kind: 'list' }).notices.find(item => item.id === notice.id)?.read, 'Web did not persist the desktop notice acknowledgement.');
-  store.inbox({ kind: 'clear', ids: [notice.id] });
+  await until(()=>inbox.get(noticeId)?.read,'Web did not persist the desktop notice acknowledgement.');
+  inbox.change({action:'archive',ids:[noticeId]});
   await row.waitFor({ state: 'detached', timeout: 20_000 });
-  console.log('[OK] The Web inbox reads, acknowledges and observes deletion of a desktop notice.');
+  console.log('[OK] The Web inbox reads, acknowledges and observes archival of a desktop notice.');
   await page.keyboard.press('Escape');
   await launchpad(page).locator('#lp-tab-library').click();
   await card(page).click();
@@ -231,7 +232,7 @@ try {
   await until(async () => (await message('ready'))[0].runs.find(run => run.id === live.id)?.status === 'success', 'The running task did not finish after refresh.');
   assert.equal((await readFile(started, 'utf8')).trim().split('\n').length, 1, 'Refresh must not start the task a second time.');
   console.log('[OK] Reloading the workbench reattaches to the same running Workflow; it finishes once.');
-  store.inbox({ kind: 'add', notice: { ...notice, id: `${Date.now()}-${randomUUID()}` } });
+  inbox.add({...notice,key:randomUUID()});
   const other = await open(); const otherView = await login(other, 'B');
   await launchpad(other).locator('.lp-account').hover();
   const otherUsage = other.locator('.studio-account-usage');
@@ -240,8 +241,8 @@ try {
   assert.equal(billingReads.at(-1), 'B');
   await other.mouse.move(520, 180);
   await otherUsage.waitFor({ state: 'detached', timeout: 2500 });
-  await otherView.getByRole('tab', { name: 'Notifications', exact: true }).click();
-  assert.equal(await otherView.getByText('Desktop run receipt', { exact: true }).count(), 0);
+  await launchpad(other).locator('#lp-tab-notifications').click();
+  assert.equal(await launchpad(other).getByText('Desktop run receipt', { exact: true }).count(), 0);
   await launchpad(other).locator('#lp-tab-library').click();
   await launchpad(other).locator('.lp-library-loading').waitFor({ state: 'hidden' });
   assert.equal(await card(other).count(), 0);

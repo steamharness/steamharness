@@ -890,10 +890,9 @@ export async function checkLibraryExperience({ page, language, hasAccountService
     await tab('library').click();
     await checkFolderBotBranches({ page, language, hasAccountService, screenshot });
   } else {
-    assert.ok(!await home.locator('.lp-latest-notice').isVisible()); await tab('profile').click();
-    const profile=home.locator('#lp-page-profile'); assert.equal(await profile.getByRole('tab').count(),1);
-    assert.equal(await profile.getByRole('tab',{name:'Notifications',exact:true}).getAttribute('aria-selected'),'true');
-    await profile.getByRole('heading',{name:'Notifications',exact:true}).waitFor();
+    assert.ok(!await home.locator('.lp-latest-notice').isVisible());
+    await home.locator('#lp-tab-notifications').click();
+    await home.locator('#lp-page-notifications').getByRole('heading',{name:t('Notifications','通知中心'),exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>window.actions.filter(([id])=>id==='studio.getSocialSnapshot').length),0);
   }
   await tab('library').click();

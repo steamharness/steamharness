@@ -15,7 +15,6 @@ const module = { exports: {} };
 runInNewContext(source, { module, exports: module.exports, require: createRequire(import.meta.url), process, URL });
 const { NodeAccountWorkspace } = module.exports;
 const first = 'a'.repeat(64), second = 'b'.repeat(64);
-const notice = { id: '1720100000000-10000000-1000-4000-8000-100000000000', title: 'Project finished', source: 'studio', read: false };
 const normalize = value => JSON.parse(JSON.stringify(value));
 
 async function rootFor(t) {
@@ -65,21 +64,4 @@ test('the account workspace persists remote library links without storing previe
   assert.deepEqual(normalize(other.readRemoteProjects()), []);
   web.updateRemoteProjects(items => items.filter(item => item.id !== id));
   assert.deepEqual(normalize(desktop.readRemoteProjects()), []);
-});
-
-test('read state and dismissal are shared; importing legacy notifications cannot resurrect cleared entries', async t => {
-  const root = await rootFor(t);
-  const desktop = new NodeAccountWorkspace(first, root), web = new NodeAccountWorkspace(first, root), other = new NodeAccountWorkspace(second, root);
-  desktop.inbox({ kind: 'add', notice });
-  web.inbox({ kind: 'read', ids: [notice.id] });
-  desktop.inbox({ kind: 'import', notices: [notice], dismissed: ['social-previous'] });
-  assert.deepEqual(normalize(web.inbox({ kind: 'list' })), { notices: [{ ...notice, read: true }], dismissed: ['social-previous'] });
-  web.inbox({ kind: 'clear', ids: [notice.id] });
-  desktop.inbox({ kind: 'import', notices: [notice] });
-  assert.deepEqual(normalize(web.inbox({ kind: 'list' })), { notices: [], dismissed: ['social-previous'] });
-  const next = { ...notice, id: '1720200000000-20000000-2000-4000-8000-200000000000' };
-  desktop.inbox({ kind: 'add', notice: next });
-  web.inbox({ kind: 'read-all' });
-  assert.deepEqual(normalize(desktop.inbox({ kind: 'list' })).notices, [{ ...next, read: true, source: 'studio' }]);
-  assert.deepEqual(normalize(other.inbox({ kind: 'list' })), { notices: [], dismissed: [] });
 });

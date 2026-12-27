@@ -31,24 +31,8 @@ function dependencyRecords(value: unknown) {
   return {revision: data.revision, bindings: bindings(data.bindings)};
 }
 
-type Notice = { id: string; title: string; fingerprint?: string; read: boolean; source: 'studio' };
-type Inbox = { notices: Notice[]; dismissed: string[]; removed: string[] };
-const noticeId = (value: unknown): value is string => typeof value === 'string' && /^\d{1,16}-[a-f0-9-]{36}$/iu.test(value);
-const socialId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 256;
 const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' ? value as Record<string, unknown> : {};
 const array = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
-const readNotice = (value: unknown): Notice | undefined => {
-  const { id, title, fingerprint, read } = object(value);
-  if (!noticeId(id) || typeof title !== 'string' || typeof read !== 'boolean') return;
-  return { id, title: title.slice(0, 500), read, source: 'studio',
-    ...(typeof fingerprint === 'string' && /^[a-f0-9]{40}$/u.test(fingerprint) && { fingerprint }) };
-};
-const readNotices = (value: unknown) => array(value).slice(0, 300).flatMap(row => { const entry = readNotice(row); return entry ? [entry] : []; });
-const readInbox = (value: unknown): Inbox => {
-  const row = object(value);
-  return { notices: readNotices(row.notices), dismissed: array(row.dismissed).filter(socialId).slice(-1000), removed: array(row.removed).filter(noticeId).slice(-1000) };
-};
-
 function privateDirectory(directory: string): void {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const stat = lstatSync(directory);
@@ -71,6 +55,8 @@ export class NodeAccountWorkspace implements AccountWorkspace {
     this.prepareDirectory();
     privateDirectory(path.join(this.directory, 'projects'));
     privateDirectory(this.schedules);
+    // Drop only the previous notification blob, never project history, dependencies or remote grants.
+    this.use(db=>db.prepare("DELETE FROM workspace WHERE key='inbox'").run());
   }
 
   private prepareDirectory(): void {
@@ -155,34 +141,6 @@ export class NodeAccountWorkspace implements AccountWorkspace {
     this.update('remote-projects', remoteProjects, old => remoteProjects(edit(old)));
   }
 
-  inbox(input: unknown): { notices: Notice[]; dismissed: string[] } {
-    const request = object(input);
-    const inbox = request.kind === 'list' ? this.use(db => this.read('inbox', readInbox, db)) : this.update('inbox', readInbox, previous => {
-      const { notices, dismissed, removed } = previous;
-      if (request.kind === 'add' || request.kind === 'import') {
-        const incoming = request.kind === 'import' ? readNotices(request.notices) : readNotices([request.notice]);
-        const items = new Map(notices.map(notice => [notice.id, notice]));
-        const deleted = new Set(removed);
-        for (const notice of incoming) {
-          if (deleted.has(notice.id)) continue;
-          const existing = items.get(notice.id);
-          items.set(notice.id, existing ? { ...existing, read: existing.read || notice.read } : notice);
-        }
-        return { ...previous, notices: [...items.values()].sort((a, b) => b.id.localeCompare(a.id)).slice(0, 300),
-          dismissed: dismissals(dismissed, request.kind === 'import' ? request.dismissed : undefined) };
-      }
-      if (request.kind === 'dismiss') return { ...previous, dismissed: dismissals(dismissed, request.ids) };
-      const ids = new Set(array(request.ids).slice(0, 300).filter(noticeId));
-      if (request.kind === 'read' || request.kind === 'read-all') return { ...previous,
-        notices: notices.map(row => !row.read && (request.kind === 'read-all' || ids.has(row.id)) ? { ...row, read: true } : row) };
-      if (request.kind === 'clear') {
-        const deleting = notices.filter(row => row.read && ids.has(row.id)).map(row => row.id);
-        return { ...previous, notices: notices.filter(row => !row.read || !ids.has(row.id)), removed: [...new Set([...removed, ...deleting])].slice(-1000) };
-      }
-      return previous;
-    }).value;
-    return { notices: inbox.notices, dismissed: inbox.dismissed };
-  }
 }
 
 function history(value: unknown): ProjectHistory {
@@ -205,8 +163,4 @@ function remoteProjects(value: unknown): RemoteLibraryProject[] {
     projects.set(id, { id, name, link: url.href, entryTypes: [...new Set(types)] });
   }
   return [...projects.values()];
-}
-
-function dismissals(previous: string[], value: unknown): string[] {
-  return [...new Set([...previous, ...array(value).slice(0, 1000).filter(socialId)])].slice(-1000);
 }

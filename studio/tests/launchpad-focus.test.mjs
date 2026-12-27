@@ -46,7 +46,7 @@ test('a recent group chat update restores the row without raising the desktop la
   const opened = [];
   const inline = { element: window.document.createElement('div'), onDidSearchHistory: () => ({ dispose() {} }), onDidNavigate: () => ({ dispose() {} }), onDidOpen: () => ({ dispose() {} }), hide() {}, reset() {},
     open({ conversation }) { opened.push(conversation); } };
-  const profile = new LaunchpadProfile(label, { chat: inline }, () => {}, new LaunchpadPicker(label), () => {});
+  const profile = new LaunchpadProfile(label, { chat: inline }, new LaunchpadPicker(label), () => {});
   t.after(() => profile.dispose());
   window.document.body.append(profile.element);
   const row = () => profile.element.querySelector('[data-key="chat:group-demo"]');

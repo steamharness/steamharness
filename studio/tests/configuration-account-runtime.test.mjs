@@ -139,17 +139,13 @@ test('a legacy embedded CLI runs locally but receives no Studio credentials', as
   assert.equal(f.connects, 0); assert.equal(f.aiConnects, 0);
 });
 
-test('a separate AI credential is only passed to a project that explicitly connects it', async t => {
+test('rejects a mismatched model credential even when a project requests system AI', async t => {
   const f = await fixture(t, { ai: separateAi });
   scoped((await until(f.auth, items => items.length === 1))[0], false);
-  assert.equal(f.aiConnects, 0);
   await f.session.connectPlatform('ai', 'main');
-  const authorized = await until(f.auth, items => items.length === 2);
-  scoped(authorized.at(-1));
+  assert.equal((await f.auth()).length, 1);
   f.changeAi(undefined);
-  const fallback = await until(f.auth, items => items.length === 3);
-  scoped(fallback.at(-1));
-  assert.notEqual(fallback.at(-1).systemAiConnection.accessToken, authorized.at(-1).systemAiConnection.accessToken);
+  scoped((await until(f.auth, items => items.length === 2)).at(-1));
   assert.equal(f.aiConnects, 1);
 });
 

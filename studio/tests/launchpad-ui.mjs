@@ -6,7 +6,7 @@ import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
 import { settingsFixture, settingsThemeCss } from './settings-ui-fixture.mjs';
 import { checkLibraryPalette } from './launchpad-artwork-ui.mjs';
 import { browseImportedFolder, checkFolderBotBranches, checkFolderBotStartup, checkLaunchpadResources, checkLaunchpadSearch, checkLibraryExperience, primaryFolderBotName } from './launchpad-library-ui.mjs';
-import { checkProfileAccountConnection, checkProfileRowInteractions, checkStudioNoticeAcknowledgement, checkTrayClearRead } from './launchpad-profile-ui.mjs';
+import { checkProfileAccountConnection, checkProfileRowInteractions } from './launchpad-profile-ui.mjs';
 import { checkStoreExperience, storeFixture } from './launchpad-store-ui.mjs';
 import { checkUsageCard, usageFixture } from './account-usage-fixture.mjs';
 
@@ -24,7 +24,6 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
   import { StudioLaunchpad } from './src/vs/workbench/electron-browser/studioLaunchpad.ts';
   import { StudioLibrarySnapshot } from './src/vs/workbench/electron-browser/studioLibrarySnapshot.ts';
-  import { StudioLaunchpadUnreadPreview } from './src/vs/workbench/electron-browser/studioLaunchpadUnreadPreview.ts';
   import { StudioProjectCreateDialog } from './src/vs/workbench/contrib/studioStart/browser/studioProjectCreateDialog.ts';
   import { URI } from './src/vs/base/common/uri.ts';
   import { decodeBase64, VSBuffer } from './src/vs/base/common/buffer.ts';
@@ -123,21 +122,40 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.prewarm = () => kernelCommand('PrepareLaunchpadApp','account-key',{port:4321});
   const people = [{id:'alice',name:'Alice',relation:'friend',avatarUrl:chatAvatar},{id:'build-bot',name:'Build Bot',relation:'friend',badge:'Bot',avatarUrl:chatAvatar},{id:'visitor',name:'Visitor'},
     {id:'dana',name:'Dana',relation:'incoming'},{id:'erin',name:'Erin',relation:'incoming'},{id:'sent',name:'Outgoing',relation:'outgoing'},{id:'removed',name:'Former friend',relation:'removed'}];
-  const notices = [{id:'request:first',inviteId:'first',title:'Dana',source:'studio',read:true,avatarUrl:chatAvatar},
-    {id:'request:second',inviteId:'second',title:'Erin',source:'studio',read:false},
-    {id:'request:old',title:'Old request',source:'studio',read:true,avatarUrl:'data:image/png;base64,bm90IGFuIGltYWdl'},
-    {id:'ordinary',title:'Ordinary Studio notice',source:'studio',read:false}];
+  const requests = [{inviteId:'first',title:'Dana',message:'Hi',avatarUrl:chatAvatar,time:Date.now()},
+    {inviteId:'second',title:'Erin',message:'Hello',time:Date.now()}];
+  const heads = {local:1,online:2,chat:1};
+  const feed = [
+    {id:'chat-team',origin:'chat',category:'collaboration',title:'Team',detail:'Review the plan',count:2,target:{type:'chat',id:'group-team'}},
+    {id:'review',origin:'online',category:'store',title:'Review approved',detail:'Board',target:{type:'store-project',id:'board'}},
+    {id:'invite',origin:'online',category:'collaboration',title:'Erin',detail:'Hello',task:'open',target:{type:'friend',id:'second'}}
+  ].map((row,i)=>({...row,level:'info',time:Date.now()-i,read:false,archived:false,owner:'a'.repeat(64)}));
+  window.translateInboxExample=()=>{
+    if(zh)for(const row of feed){
+      if(row.title==='Local error'){row.title='运行失败';row.detail='周报汇总 · 生成报告';}
+      if(row.title==='Team'){row.title='产品讨论组';row.detail='请看一下新版本的发布计划';}
+      if(row.title==='Review approved'){row.title='项目代码审核通过';row.detail='工作看板 v1.2.0';}
+      if(row.title==='Erin'){row.title='收到好友申请';row.detail='林晓';}
+    }else for(const row of feed){
+      if(row.title==='Local error'){row.title='Run failed';row.detail='Weekly summary · Generate report';}
+      if(row.title==='Review approved'){row.title='Project package approved';row.detail='Project board v1.2.0';}
+      if(row.title==='Erin'){row.title='New friend request';row.detail='Erin';}
+    }
+    heads.local++;window.refreshSocial();
+  };
+  const activeRows=()=>feed.filter(n=>n.owner===(account.scopeKey||'local'));
+  window.localNotices=()=>activeRows().filter(n=>n.origin==='local');
+  window.readNotice=id=>{const row=window.localNotices().find(n=>n.id===id);if(row)row.read=true;};
+  window.notify=(title,latest=false)=>{
+    const time=latest?Date.now()+1000:Date.now()-600000;
+    feed.unshift({id:'local-'+crypto.randomUUID(),origin:'local',owner:account.scopeKey||'local',category:'library',title,detail:'Workflow',
+      time,level:'important',read:false,archived:false});
+    heads.local++;window.refreshSocial();
+  };
   const favorites = [{id:'saved',title:'Saved message',conversation:'group-team'}];
   window.seedProfileRowCases = time => {
-    notices.push({id:'profile-direct',title:'A direct chat notice',source:'im',conversation:'solo',time,read:false},
-      {id:'profile-summary',title:'An IM summary',source:'im',time:time-1000,read:false});
     favorites[0].time = time;
     favorites.push({id:'saved-content',title:'Favorite without conversation',detail:'Stored message content'});
-    window.refreshSocial();
-  };
-  window.addSocialNotice = notice => notices.push(notice);
-  window.addHostedImNotice = () => {
-    notices.push({id:'im-unread:fixture',title:'2',source:'im',read:false});
     window.refreshSocial();
   };
   const commands = { onDidExecuteCommand:commandEvent.event, async executeCommand(id, ...args) {
@@ -242,41 +260,50 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       const {page,query,type}=args[0], pageSize=2, rows=window.storeFixture.items.filter(p=>p.name.toLowerCase().includes(query.toLowerCase()) && (!type || type===p.projectType));
       return {items:rows.slice((page-1)*pageSize,page*pageSize),total:rows.length,pageSize};
     }
-    if (id === 'studio.getSocialSnapshot') {
-      if (args[1] === 'notices' && args[2] !== account.scopeKey) throw new Error('Wrong notice account');
-      const owned = account.scopeKey === 'a'.repeat(64);
-      if (args[1] === 'notices' && window.holdScopedSocialSnapshot) {
-        window.holdScopedSocialSnapshot = false;
-        await new Promise(resolve => { window.resumeScopedSocialSnapshot = resolve; });
+    if(id==='studio.internalNotifications'){
+      const [owner,op]=args;
+      if(owner!==(window.serviceAccountScope??account.scopeKey??'local'))throw new Error('Stale notification owner');
+      const rows=activeRows().filter(r=>r.origin==='local'||account.status==='authenticated').sort((a,b)=>b.time-a.time);
+      if (op.kind==='summary' && window.holdScopedSocialSnapshot) {
+        window.holdScopedSocialSnapshot=false;
+        await new Promise(resolve=>{window.resumeScopedSocialSnapshot=resolve;});
       }
+      if(op.kind==='summary') {
+        const previews=rows.filter(r=>!r.read&&!r.archived),counts={};
+        for(const n of previews)counts[n.category]=(counts[n.category]??0)+(n.count??1);
+        return structuredClone({heads,counts,unread:previews.reduce((n,r)=>n+(r.count??1),0),latest:rows.find(r=>!r.archived),previews,offline:false});
+      }
+      if(op.kind==='page'){
+        const q=op.query;
+        const items=rows.filter(r=>(!q.category||r.category===q.category)&&(!q.origin||r.origin===q.origin)&&r.archived===(q.filter==='archived')&&
+          (q.filter!=='unread'||!r.read)&&(q.filter!=='pending'||r.task==='open')&&r.title.toLowerCase().includes(q.q.toLowerCase()));
+        return structuredClone({heads,items});
+      }
+      if(op.kind==='open')return structuredClone(rows.find(n=>n.id===op.id));
+      if(op.kind==='change'){
+        if(window.markAllFails)throw new Error('Try again');
+        for(const row of rows)if(row.origin!=='chat'&&(!op.ids||op.ids.includes(row.id))&&(!op.query?.category||op.query.category===row.category)){
+          if(op.action==='read')row.read=true;
+          else if(row.task!=='open'&&row.read)row.archived=op.action==='archive';
+        }
+        heads.online++;return true;
+      }
+      if(op.kind==='respond'){rows.find(r=>r.id===op.id).task='done';heads.online++;return true;}
+      return true;
+    }
+    if(id==='studio.getSocialSnapshot') {
       if (window.socialGate) await window.socialGate;
       if (window.socialFailure === 'unsupported') return {unavailable:'unsupported'};
       if (window.socialFailure) throw new Error('Service unavailable');
-      return owned ? structuredClone({people:people.filter(p=>p.name.toLowerCase().includes(args[0].toLowerCase())),favorites,notices}) : {people:[],favorites:[],notices:[]};
-    }
-    if (id === 'studio.hasUnreadNotices') return args[0] === account.scopeKey && account.scopeKey === 'a'.repeat(64) && notices.some(notice=>!notice.read);
-    if (id === 'studio.getTrayImNotices') return args[0] === account.scopeKey ? window.imTrayFixture : undefined;
-    if (id === 'studio.markAllImMessagesRead') {
-      if (args[0] !== (window.serviceAccountScope ?? account.scopeKey)) return false;
-      if (window.imMarkAllFails === 'offline') return false;
-      if (window.imMarkAllFails) throw new Error('Service unavailable');
-      window.imTrayFixture = {count:0,items:[]};
-      return true;
-    }
-    if (id === 'studio.markAllNoticesRead') {
-      if (args[0] !== (window.serviceAccountScope ?? account.scopeKey)) throw new Error('Wrong notice account');
-      if (window.markAllFails) throw new Error('Service unavailable');
-      if (account.scopeKey === 'a'.repeat(64)) for (const notice of notices) notice.read=true;
-      return;
+      return account.scopeKey==='a'.repeat(64)?structuredClone({people:people.filter(p=>p.name.toLowerCase().includes(args[0].toLowerCase())),favorites,requests}):{people:[],favorites:[],requests:[]};
     }
     if (id === 'studio.changeSocial') {
       const {action,id:key}=args[0];
       if(action==='remove') people.find(p=>p.id===key).relation='removed';
-      else if(action==='read') notices.find(n=>n.id===key).read=true;
       else if(action==='unfavorite') favorites.splice(favorites.findIndex(f=>f.id===key),1);
       else if(action==='accept-invite'||action==='decline-invite'){
-        const n=notices.find(n=>n.inviteId===key); if(!n) throw new Error('Invalid invitation');
-        people.find(p=>p.name===n.title).relation=action==='accept-invite'?'friend':'removed'; delete n.inviteId; n.read=true;
+        const n=requests.find(n=>n.inviteId===key); if(!n) throw new Error('Invalid invitation');
+        people.find(p=>p.name===n.title).relation=action==='accept-invite'?'friend':'removed'; requests.splice(requests.indexOf(n),1);
       }
       return;
     }
@@ -524,6 +551,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     if (window.testLibraryPreview) {
       const owner = window.hasAccountService ? 'a'.repeat(64) : 'local';
       window.previewHint = { key:'c'.repeat(64), owner };
+      if(window.hasAccountService) account={...account,status:'checking',workspaceOwner:owner};
       window.previewScan = new Promise(resolve => { window.releasePreviewScan = resolve; });
       const snapshot = new StudioLibrarySnapshot(noticeStorage);
       if (window.testReload) {
@@ -560,8 +588,6 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
           const language = window._VSCODE_NLS_LANGUAGE;
           window.previewAvatar = chatAvatar;
           window.previewHint.avatar = {name:'M', avatarUrl:chatAvatar};
-          const unread = new StudioLaunchpadUnreadPreview(noticeStorage);
-          unread.select(window.previewHint); unread.unread(window.previewHint, false, true);
           const appearance = snapshot.readAppearance(window.previewHint, language);
           appearance.categoryLabel = zh ? '已关联项目' : 'Linked projects';
           snapshot.updateListings(window.previewHint,language,appearance,{[id]:{name:'Cached Store title',avatarUrl:chatAvatar,accentColor:'#123456'}},[id]);
@@ -571,15 +597,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       window.changePreview = next => kernelCommand('SetLibraryPreviewScope',next);
     }
     const launchpadNotifications = new NotificationService(noticeStorage), projectNotifications = new NotificationService(noticeStorage);
-    const notices = new StudioNotificationInbox(noticeStorage, launchpadNotifications, commands);
-    const projectNotices = new StudioNotificationInbox(noticeStorage, projectNotifications, commands);
-    window.localNotices=()=>notices.list(); window.readNotice=id=>notices.read(id);
-    window.notify = message=>projectNotifications.notify({ severity:Severity.Error, message, source:{ id:'studio.studio-workstation', label:'SteamHarness Workstation' } });
-    window.acknowledgeNotice = title=>projectNotifications.model.notifications.find(item=>item.message.raw===title).acknowledge();
-    window.seedLegacyNotice = (id,title,{ owner = account.localProfile ? 'local' : account.scopeKey, read = false } = {}) =>
-      noticeStorage.store('studio.notificationInbox.'+id, { owner, id, title, source:'studio', read }, StorageScope.PROFILE, StorageTarget.MACHINE);
-    window.hasStoredNotice = id => noticeStorage.get('studio.notificationInbox.' + id, StorageScope.PROFILE) !== undefined;
-    window.notify('Owner not yet known');
+    const notices = new StudioNotificationInbox(noticeStorage, commands);
+    projectNotifications.notify({severity:Severity.Error,message:'Transient editor error'});
     const contextView = new ContextViewService(layout);
     const menus = new ContextMenuService({publicLog2(){}},{error:e=>{throw e;}},contextView,{lookupKeybinding:()=>undefined},{},contextKeys);
     const hoverConfiguration = {getValue:key=>key==='workbench.hover.delay'?40:undefined};
@@ -679,7 +698,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       root.removeEventListener('keydown', dispatchQuickInputKey);
       projectCenter?.dispose();projectCenter?.element.remove();projectLabels.forEach(label=>label.dispose());menuService.dispose();
       controller.dispose();quickInput.dispose();root.querySelector('.quick-input-widget')?.remove();
-      instantiation.dispose();lists.dispose();quickKeys.dispose();hover.dispose();menus.dispose();contextView.dispose();notices.dispose();projectNotices.dispose();
+      instantiation.dispose();lists.dispose();quickKeys.dispose();hover.dispose();menus.dispose();contextView.dispose();notices.dispose();
       for (const notifications of [launchpadNotifications,projectNotifications]) {
         for (const item of [...notifications.model.notifications]) item.close();
         notifications.dispose();
@@ -1780,11 +1799,11 @@ try {
       const title = hasAccountService ? 'Cached Store title' : 'Cached account-project';
       await row(title).waitFor();
       const header = page.locator('.lp-sidebar');
-      const dot = page.locator('.lp-titlebar .lp-has-unread');
+      const dot = page.locator('.lp-titlebar .lp-bell-count:not([hidden])');
       if (hasAccountService) {
         await page.waitForFunction(() => document.querySelector('.lp-account img')?.naturalWidth > 0);
         await page.evaluate(() => { window.firstToolbarAvatar = document.querySelector('.lp-account img'); });
-        assert.equal(await dot.count(), 1);
+        assert.equal(await dot.count(), 0, 'a preview must not restore legacy unread state without a live account');
         assert.equal(await page.locator('.lp-latest-notice:not([hidden])').count(), 0);
       } else { assert.equal(await header.locator('.lp-account img').count(), 0); assert.equal(await dot.count(), 0); }
       assert.equal(await page.locator('.lp-builtins .lp-art-stack > img').count(),2);
@@ -1814,7 +1833,7 @@ try {
       await page.waitForFunction(() => window.openRequests.length === 1 && typeof window.finishPreviewOpen === 'function');
       if (hasAccountService) {
         assert.ok(await page.evaluate(() => window.firstToolbarAvatar === document.querySelector('.lp-account img')));
-        assert.equal(await dot.count(), 1);
+        assert.equal(await dot.count(), 0, 'a preview must not restore legacy unread state without a live account');
       }
       assert.deepEqual(await page.evaluate(() => window.openRequests[0]), {openables:[{kind:'folderUri',path:'/projects/account-project'}],forceNewWindow:true,noRecentEntry:true});
       assert.equal(await page.evaluate(() => window.actions.filter(([id, , uri])=>id==='studio.internalResolveLibraryPreviewProject' && uri.endsWith('/account-project')).length),1);
@@ -2062,7 +2081,7 @@ try {
     if (profileRowsOnly) {
       const t = (en, zh) => language === 'zh-cn' ? zh : en;
       await page.evaluate(() => { window.activateProjects(); if (window.hasAccountService) { window.prewarm(); } });
-      await page.getByRole('button', { name: t('Studio notifications', 'Studio 通知'), exact: true }).click();
+      await page.locator('#lp-tab-profile').click();
       const profile = page.locator('#lp-page-profile');
       await checkProfileAccountConnection({ page, profile, t, hasAccountService });
       await checkProfileRowInteractions({ page, profile, t, hasAccountService,
@@ -2074,19 +2093,61 @@ try {
       continue;
     }
     if (notificationsOnly) {
-      const t = (en, zh) => language === 'zh-cn' ? zh : en;
-      if (hasAccountService) {
-        await page.evaluate(() => window.activateProjects());
-        await page.waitForFunction(() => window.trayState?.items.some(item => item.title.includes('Erin')));
+      const t=(en,cn)=>language==='zh-cn'?cn:en;
+      await page.evaluate(()=>{window.activateProjects();window.notify('Local error',true);});
+      await page.locator('.lp-latest-notice').getByText('Local error: Workflow').waitFor();
+      await page.locator('#lp-tab-notifications').click();
+      const center=page.locator('#lp-page-notifications');
+      await center.getByRole('heading',{name:t('Notifications','通知中心'),exact:true}).waitFor();
+      const rows=center.locator('.lp-notice-row');
+      await rows.filter({hasText:'Local error'}).waitFor();
+      assert.equal(await rows.filter({hasText:'Transient editor error'}).count(),0);
+      assert.equal(await page.locator('#lp-tab-library').locator('..').locator('.lp-notice-count').textContent(),'1');
+      if(hasAccountService){
+        assert.equal(await page.locator('#lp-tab-store').locator('..').locator('.lp-notice-count').textContent(),'1');
+        assert.equal(await page.locator('#lp-tab-profile').locator('..').locator('.lp-notice-count').textContent(),'3');
+        await page.locator('#lp-tab-store').locator('..').locator('.lp-notice-count').click();
+        await rows.filter({hasText:'Review approved'}).waitFor();assert.equal(await rows.count(),1);
+        await page.locator('#lp-tab-notifications').click();
+        await rows.filter({hasText:'Team'}).waitFor();
       }
-      await page.getByRole('button', { name: t('Studio notifications', 'Studio 通知'), exact: true }).click();
-      const rows = page.locator('#lp-page-profile').getByRole('tabpanel').getByRole('listitem');
-      await checkStudioNoticeAcknowledgement({ page, rows, t });
-      await checkTrayClearRead({ page, rows, t, hasAccountService });
-      await page.evaluate(() => window.cleanup());
-      assert.deepEqual(errors, []);
-      await page.close();
-      console.log(`${stem}: notification acknowledgement, duplicate history and tray clear-read passed`);
+      await center.getByRole('searchbox').fill('Local');
+      await page.waitForFunction(()=>document.querySelectorAll('.lp-notice-row').length===1);
+      await center.getByRole('searchbox').fill('');
+      await center.getByRole('button',{name:t('Mark all as read','全部已读')}).waitFor();
+      await page.locator('#lp-tab-notifications').focus();
+      await page.screenshot({path:fileURLToPath(new URL(stem+'-inbox.png',proof))});
+      if(process.argv.includes('--document-inbox') && hasAccountService) {
+        await page.evaluate(()=>window.translateInboxExample());
+        await rows.filter({hasText:t('Run failed','运行失败')}).waitFor();
+        await page.mouse.move(4,4);
+        await page.screenshot({path:fileURLToPath(new URL(stem+'-inbox-doc.png',proof))});
+        await page.evaluate(()=>window.cleanup());assert.deepEqual(errors,[]);await page.close();continue;
+      }
+      await rows.filter({hasText:'Local error'}).locator('.lp-notice-main').click();
+      await center.locator('.lp-notice-detail').getByText('Local error').waitFor();
+      await page.keyboard.press('Escape');
+      await rows.filter({hasText:'Local error'}).getByRole('button',{name:t('Archive','归档')}).click();
+      await rows.filter({hasText:'Local error'}).waitFor({state:'detached'});
+      await center.getByRole('button',{name:t('Archived','已归档')}).click();
+      await rows.filter({hasText:'Local error'}).getByRole('button',{name:t('Restore','恢复')}).click();
+      await rows.filter({hasText:'Local error'}).waitFor({state:'detached'});
+      await center.getByRole('button',{name:t('All','全部'),exact:true}).click();
+      const allRead=center.getByRole('button',{name:t('Mark all as read','全部已读')});
+      if(!hasAccountService)assert.ok(await allRead.isDisabled());
+      if(hasAccountService) {
+        await allRead.click();
+        await page.waitForFunction(()=>window.trayState?.count===2);
+        await center.getByRole('button',{name:t('Pending','待处理'),exact:true}).click();
+        await rows.filter({hasText:'Erin'}).locator('.lp-notice-main').click();
+        await center.locator('.lp-notice-detail').getByRole('button',{name:t('Accept','同意')}).click();
+        await rows.filter({hasText:'Erin'}).waitFor({state:'detached'});
+        await page.evaluate(()=>window.updateAccount({scopeKey:'b'.repeat(64)}));
+        await page.waitForFunction(()=>window.trayState?.count===0);
+        assert.equal(await center.getByText('Local error').count(),0);
+      }
+      await page.evaluate(()=>window.cleanup());assert.deepEqual(errors,[]);await page.close();
+      console.log(stem+': unified inbox, actions, badges, scope isolation and chat independence passed');
       continue;
     }
     await checkLibraryExperience({ page, language, hasAccountService, checkEditorSashes, checkProjectDrop,
@@ -2094,46 +2155,14 @@ try {
     if (hasAccountService) {
       await page.evaluate(() => {
         window.updateAccount({status:'authenticated',hasAccount:true,scopeKey:'a'.repeat(64)});
-        window.imTrayFixture={count:2,items:[{title:'Team',detail:'Tray message preview'}]};
         window.notify('Local Studio notification');
         window.refreshInbox();
       });
-      await page.waitForFunction(() => window.trayState?.items.some(item=>item.detail==='Tray message preview') && window.trayState.items.some(item=>item.title==='Local Studio notification'));
-      await page.evaluate(async () => {
-        window.serviceAccountScope='b'.repeat(64);
-        await window.trayAction('account-update-pending','markAllRead');
-        delete window.serviceAccountScope;
-      });
-      assert.deepEqual(await page.evaluate(() => [window.trayActionResult.success,window.imTrayFixture.count]), [false,2], 'a newer account in the extension host cannot be cleared by the old tray');
-      await page.evaluate(() => {
-        window.imMarkAllFails=true;
-        window.trayAction('failed','markAllRead');
-      });
-      await page.waitForFunction(() => window.trayActionResult?.id==='failed');
-      assert.deepEqual(await page.evaluate(() => [window.trayActionResult.success,window.trayState.count]), [false,2]);
-      await page.evaluate(() => {
-        window.imMarkAllFails=false;
-        window.trayAction('read-all','markAllRead');
-      });
-      await page.waitForFunction(() => window.trayActionResult?.id==='read-all');
-      assert.deepEqual(await page.evaluate(() => [window.trayActionResult.success,window.trayState.count]), [true,0]);
-      await page.evaluate(() => {
-        Object.defineProperty(document,'hidden',{configurable:true,value:true});
-        window.imTrayFixture=undefined;
-        window.imMarkAllFails='offline';
-        window.refreshInbox();
-        window.addHostedImNotice();
-      });
-      await page.waitForFunction(() => window.trayState?.count===1 && window.trayState.items.length === 1);
-      await page.evaluate(() => window.trayAction('offline','markAllRead'));
-      assert.deepEqual(await page.evaluate(() => [window.trayActionResult.success,window.trayState.count]), [false,1], 'a hosted summary must stay unread until IM can be cleared');
-      await page.evaluate(() => {
-        delete document.hidden;
-        const previousScope=window.trayState.scope;
-        window.updateAccount({scopeKey:'b'.repeat(64)});
-        window.trayAction('old-account','markAllRead',previousScope);
-      });
-      assert.deepEqual(await page.evaluate(() => window.trayActionResult), {id:'old-account',success:false});
+      await page.waitForFunction(()=>window.trayState?.items.some(item=>item.title==='Local Studio notification'));
+      await page.evaluate(async()=>{window.serviceAccountScope='b'.repeat(64);await window.trayAction('stale','markAllRead');delete window.serviceAccountScope;});
+      assert.equal(await page.evaluate(()=>window.trayActionResult.success),false);
+      await page.evaluate(()=>window.trayAction('read-all','markAllRead'));
+      await page.waitForFunction(()=>window.trayActionResult?.success&&window.trayState.count===2);
     }
     await page.evaluate(()=>window.cleanup()); assert.deepEqual(errors,[]); await page.close(); console.log(`${language}: launchpad resources, layout, keyboard actions, window changes, library import, drag and drop, creation${hasAccountService?', account and settings':''} passed`);
   }

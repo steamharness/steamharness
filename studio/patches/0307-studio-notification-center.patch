@@ -1,0 +1,2066 @@
+diff --git a/src/vs/platform/native/common/native.ts b/src/vs/platform/native/common/native.ts
+index 56748647b412e664635039780f8f48a92a706ebe..b6fdad3c9e8f77c75d98e7c3fb769845b7941e90 100644
+--- a/src/vs/platform/native/common/native.ts
++++ b/src/vs/platform/native/common/native.ts
+@@ -346,7 +346,7 @@ export interface ICommonNativeHostService {
+ 
+ 	openWindow(options?: IOpenEmptyWindowOptions): Promise<void>;
+ 	openWindow(toOpen: IWindowOpenable[], options?: IOpenWindowOptions): Promise<void>;
+-	openStudioLaunchpadInbox(): Promise<boolean>;
++	openStudioLaunchpadInbox(notice?: string): Promise<boolean>;
+ 	openStudioLaunchpadStore(): Promise<boolean>;
+ 	setStudioWorkspaceOwner(owner: string | null | undefined): Promise<void>;
+ 	focusStudioProjectWindow(uri: URI, owner: string | undefined, preferredWindowId?: number, chat?: { entryId?: string; conversationId: string }): Promise<boolean>;
+diff --git a/src/vs/platform/native/electron-main/nativeHostMainService.ts b/src/vs/platform/native/electron-main/nativeHostMainService.ts
+index aa31511098071b8998b049928819104d2bc1edab..e8edd93ff51ee1639c86480b5f85e5a44dcdcac0 100644
+--- a/src/vs/platform/native/electron-main/nativeHostMainService.ts
++++ b/src/vs/platform/native/electron-main/nativeHostMainService.ts
+@@ -344,9 +344,10 @@ export class NativeHostMainService extends Disposable implements INativeHostMain
+ 		return undefined;
+ 	}
+ 
+-	async openStudioLaunchpadInbox(): Promise<boolean> {
++	async openStudioLaunchpadInbox(_windowId: number | undefined, notice?: string): Promise<boolean> {
++		if (notice !== undefined && (typeof notice !== 'string' || !/^(local-)?[a-f0-9-]{36}$/.test(notice))) { return false; }
+ 		if (!this.windowsMainService.hasStudioLaunchpad) { return false; }
+-		await this.windowsMainService.openStudioLaunchpad(false, 'inbox');
++		await this.windowsMainService.openStudioLaunchpad(false, 'inbox', notice);
+ 		return true;
+ 	}
+ 
+diff --git a/src/vs/platform/windows/electron-main/windows.ts b/src/vs/platform/windows/electron-main/windows.ts
+index 4e64b9feda598e949b6db8c114770e25e32d4b78..4e2925a072ccb494fe2728b53f514b3ecbd4caff 100644
+--- a/src/vs/platform/windows/electron-main/windows.ts
++++ b/src/vs/platform/windows/electron-main/windows.ts
+@@ -43,7 +43,7 @@ export interface IWindowsMainService {
+ 	enableStudioLaunchpad(): void;
+ 	setStudioTrayNotifications(windowId: number, notices: IStudioTrayNotifications, scope: string): void;
+ 	finishStudioTrayNotificationAction(windowId: number, requestId: string, success: boolean): void;
+-	openStudioLaunchpad(background?: boolean, page?: 'home' | 'inbox' | 'store'): Promise<ICodeWindow>;
++	openStudioLaunchpad(background?: boolean, page?: 'home' | 'inbox' | 'store', notice?: string): Promise<ICodeWindow>;
+ 	open(openConfig: IOpenConfiguration): Promise<ICodeWindow[]>;
+ 	openEmptyWindow(openConfig: IOpenEmptyConfiguration, options?: IOpenEmptyWindowOptions): Promise<ICodeWindow[]>;
+ 	openExtensionDevelopmentHostWindow(extensionDevelopmentPath: string[], openConfig: IOpenConfiguration): Promise<ICodeWindow[]>;
+diff --git a/src/vs/platform/windows/electron-main/windowsMainService.ts b/src/vs/platform/windows/electron-main/windowsMainService.ts
+index 43f56eb2f5dbd7f669f5e45e8f2c29f02364c84f..8b845eda6dcecda55196560557fc265c75ec6c6b 100644
+--- a/src/vs/platform/windows/electron-main/windowsMainService.ts
++++ b/src/vs/platform/windows/electron-main/windowsMainService.ts
+@@ -367,7 +367,7 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
+ 		}
+ 	}
+ 
+-	async openStudioLaunchpad(background = false, page: 'home' | 'inbox' | 'store' = 'home'): Promise<ICodeWindow> {
++	async openStudioLaunchpad(background = false, page: 'home' | 'inbox' | 'store' = 'home', notice?: string): Promise<ICodeWindow> {
+ 		const existing = this.getWindows().find(window => window.isStudioLaunchpad && window.win && !window.win.isDestroyed());
+ 		const window = existing ?? await (this.launchpadOpening ??= this.openInBrowserWindow({
+ 			forceNewWindow: true,
+@@ -377,7 +377,7 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
+ 		if (!background && !this.lifecycleMainService.quitRequested && window.win) {
+ 			window.showStudioLaunchpad();
+ 			if (existing || page !== 'home') {
+-				window.sendWhenReady('vscode:runAction', CancellationToken.None, { id: page === 'store' ? 'studio.internalOpenStoreTab' : page === 'inbox' ? 'studio.internalOpenLaunchpadInbox' : 'studio.internalShowLaunchpad', from: 'menu' });
++				window.sendWhenReady('vscode:runAction', CancellationToken.None, notice ? { id: 'studio.internalOpenNotificationCenter', args: [notice], from: 'menu' } : { id: page === 'store' ? 'studio.internalOpenStoreTab' : page === 'inbox' ? 'studio.internalOpenLaunchpadInbox' : 'studio.internalShowLaunchpad', from: 'menu' });
+ 			}
+ 		}
+ 		return window;
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index 603dd0d7b193acec06791d1680f9b3dd749ad1b9..039f270d0a13e19b96313a6f4009b79cc7ebb8fe 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -556,9 +556,6 @@
+ .lp-profile-entry .lp-social-text > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+ .lp-conversation-meta,.lp-profile-time { display: grid; justify-items: end; gap: 3px; min-width: 0; max-width: 55%; flex: 0 1 auto; color: var(--lp-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+ .lp-profile-time time { white-space: nowrap; }
+-.lp-notice-meta { grid-template-columns: auto 6px; align-items: center; gap: 6px; }
+-.lp-notice-meta time { grid-column: 1; }
+-.lp-notice-dot { grid-column: 2; width: 6px; height: 6px; border-radius: 50%; background: var(--lp-accent); }
+ .lp-conversation-badges { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 3px 6px; }
+ .lp-conversation-badges > .codicon { font-size: 13px; }
+ .lp-entry-detail { display: grid; gap: 6px; padding-block: 7px; white-space: pre-wrap; overflow-wrap: anywhere; }
+@@ -703,3 +700,53 @@
+ .monaco-workbench .studio-quick-input .quick-input-titlebar { background: transparent !important; padding-inline: 10px; }
+ .monaco-workbench .studio-quick-input .quick-input-title { font-size: 14px; font-weight: 600; }
+ .monaco-workbench .studio-quick-input :is(.monaco-inputbox,.monaco-list-row,.monaco-button) { border-radius: 8px; }
++
++/* The launchpad bell and section links show the same account-scoped counts as the tray. */
++.studio-launchpad #lp-tab-notifications { position: relative; overflow: visible; }
++.studio-launchpad .lp-notice-count, .studio-launchpad .lp-bell-count {
++	display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; min-width: 19px; height: 19px;
++	font-size: 11px; font-weight: 600; line-height: 1; padding: 0 5px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground);
++}
++.studio-launchpad .lp-bell-count { position: absolute; top: -3px; right: -7px; min-width: 15px; height: 15px; font-size: 10px; pointer-events: none; }
++.studio-launchpad .lp-notice-count { margin-inline-end: 8px; flex: none; }
++.studio-launchpad .lp-notice-count:hover { outline: 1px solid var(--lp-accent); background: var(--vscode-badge-background); }
++.studio-launchpad .lp-source-notifications { -webkit-app-region: no-drag; white-space: nowrap; font-size: 12px; gap: 5px; padding-inline: 6px; }
++.studio-launchpad .lp-notifications { display: flex; flex-direction: column; container-type: inline-size; max-width: 1440px; margin-inline: auto; padding: var(--lp-pad); gap: 14px; user-select: text; }
++.lp-notice-head, .lp-notice-filters, .lp-notice-batch, .lp-notice-actions, .lp-notice-pages, .lp-notice-status { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
++.lp-notifications h1 { font-size: 23px; line-height: 1.35; color: var(--lp-strong); font-weight: 600; margin: 0 auto 0 0; }
++.lp-notifications h2 { font-size: 16px; line-height: 1.4; color: var(--lp-strong); margin: 0; }
++.lp-notice-filters { padding-block-end: 14px; border-bottom: 1px solid var(--lp-line); }
++.lp-notice-filters :is(select, input) { min-width: 0; height: 31px; border: 1px solid var(--lp-edge); border-radius: 5px; padding-inline: 9px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); font: inherit; }
++.lp-notice-filters select { cursor: pointer; }
++.lp-notice-filters input[type=search] { flex: 1 1 140px; max-width: 320px; margin-inline-start: auto; }
++.studio-launchpad .lp-notice-filters button { padding: 7px 11px; border-radius: 5px; }
++.studio-launchpad .lp-notice-filters button[aria-pressed=true] { background: var(--lp-active); color: var(--lp-strong); }
++.lp-notice-batch:empty, .lp-notice-status:empty, .lp-notice-pages:empty { display: none; }
++.lp-notice-body { min-height: 0; display: flex; flex: 1; gap: 14px; position: relative; }
++.lp-notice-list { flex: 1; min-width: 0; overflow-y: auto; }
++.lp-notice-detail { min-width: 0; flex: 0 0 clamp(260px,35%,500px); overflow-y: auto; padding: 18px; background: var(--lp-panel); border: 1px solid var(--lp-line); border-radius: 8px; overflow-wrap: anywhere; }
++.lp-notice-detail :is(p,h2) { margin-block: 14px; white-space: pre-wrap; user-select: text; }
++.lp-notice-detail p { font-size: 14px; line-height: 1.6; }
++.lp-notice-list h2 { font-size: 12px; font-weight: 500; color: var(--lp-muted); padding-block: 10px; }
++.lp-notice-row { display: flex; gap: 12px; padding: 12px 8px; align-items: center; border-bottom: 1px solid var(--lp-line); }
++.lp-notice-row:hover { background: var(--lp-hover); }
++.vs-dark .lp-notice-row input[type=checkbox], .hc-black .lp-notice-row input[type=checkbox] { color-scheme: dark; }
++.lp-notice-row input[type=checkbox] { width: 15px; height: 15px; margin: 0; accent-color: var(--lp-accent); flex: none; }
++.studio-launchpad .lp-notice-row button.lp-notice-main { min-width: 0; flex: 1; align-items: stretch; text-align: start; display: flex; flex-direction: column; gap: 6px; background: none; padding: 4px 0; height: auto; white-space: normal; user-select: text; }
++.lp-notice-sub { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
++.lp-notice-sub strong { color: var(--lp-accent); font-weight: 500; }
++.lp-notice-sub time { margin-inline-start: auto; }
++.lp-notice-sub, .lp-notice-detail small, .lp-notice-status { font-size: 12px; line-height: 1.5; color: var(--lp-muted); }
++.lp-notice-title { font-size: 14px; overflow-wrap: anywhere; }
++.lp-notice-row.unread .lp-notice-title { font-weight: 600; color: var(--lp-strong); }
++.lp-notice-description { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--lp-muted); }
++.lp-notice-pages { justify-content: end; }
++.lp-notice-empty { display: grid; gap: 12px; justify-items: center; padding-block: 10vh; color: var(--lp-muted); }
++.lp-notice-empty > .codicon { font-size: 28px; }
++@container (max-width: 680px) {
++	.lp-notice-head h1 { flex-basis: 100%; }
++	.lp-notice-filters input[type=search] { flex-basis: 100%; max-width: none; }
++	.lp-notice-detail { position: absolute; inset: 0; background: var(--lp-bg); z-index: 1; }
++	.lp-notice-row { flex-wrap: wrap; gap: 6px; }
++	.lp-notice-row > button.lp-outline { margin-inline-start: auto; }
++}
+diff --git a/src/vs/workbench/browser/studioAccountUsage.ts b/src/vs/workbench/browser/studioAccountUsage.ts
+index 69c5caeeef9901b61b2c96e8d562f9d97d4fd7de..e7353f6be16b32912e3b4caa82ea3d33cf494e4a 100644
+--- a/src/vs/workbench/browser/studioAccountUsage.ts
++++ b/src/vs/workbench/browser/studioAccountUsage.ts
+@@ -16,7 +16,6 @@ interface BillingPreview {
+ 	unavailable?: false;
+ 	balance: string;
+ 	conversion?: string;
+-	separateAccount?: boolean;
+ 	empty?: string;
+ 	plans: {
+ 		name: string;
+@@ -167,7 +166,7 @@ export class StudioAccountUsage extends Disposable {
+ 			this.content.replaceChildren(element('p', 'studio-usage-warning', this.t('Usage unavailable. Try refreshing.', '暂时无法读取用量，请刷新重试。')));
+ 		} else {
+ 			const balance = element('div', 'studio-usage-balance');
+-			const label = data.separateAccount ? this.t('Separate AI account balance', '独立 AI 账户余额') : this.t('Account balance', '账户余额');
++			const label = this.t('Account balance', '账户余额');
+ 			const amount = element('strong');
+ 			const parts = /^(.+?\.\d{2})(\d+)$/.exec(data.balance);
+ 			if (parts) {
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index 6344345e3f949fd367b9dcf99f85324d24f98507..9ad5926804db0ef5fa3ca0034574d9f2b9d3d8f9 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -37,6 +37,7 @@ export interface LibraryActions {
+ 	listView?: boolean;
+ 	setListView?(list: boolean): void;
+ 	storeUpdateCountChanged?(count: number): void;
++	storeUpdateAvailable?(project: LaunchpadProject, version: string): void;
+ 	readPublished?: PublishedReader;
+ 	rememberPublished?(key: string, result: PublishedProjects, ids: readonly string[]): void;
+ 	storeAvailable?(): boolean;
+@@ -284,6 +285,10 @@ export class LaunchpadLibrary extends Disposable {
+ 
+ 	private publishStoreUpdates(updates: Map<string, string>): void {
+ 		if (updates.size === this.storeUpdates.size && Array.from(updates).every(([uri, version]) => this.storeUpdates.get(uri) === version)) { return; }
++		for (const [uri, version] of updates) {
++			const project = this.storeUpdateTargets.get(uri);
++			if (project && version !== this.storeUpdates.get(uri)) { this.actions.storeUpdateAvailable?.(project, version); }
++		}
+ 		this.storeUpdates = updates;
+ 		this.updatesButton.hidden = !updates.size && this.filter !== 'updates';
+ 		this.updateCount.textContent = updates.size > 99 ? '99+' : String(updates.size);
+diff --git a/src/vs/workbench/browser/studioLaunchpadNotifications.ts b/src/vs/workbench/browser/studioLaunchpadNotifications.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..78a56a45fcb3777524c65a58a2d094c802d830c9
+--- /dev/null
++++ b/src/vs/workbench/browser/studioLaunchpadNotifications.ts
+@@ -0,0 +1,301 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++import { RunOnceScheduler } from '../../base/common/async.js';
++import { Disposable } from '../../base/common/lifecycle.js';
++import { button, element, icon, type LaunchpadLabel } from './studioLaunchpadPicker.js';
++import { loadingStatus, setActionLoading } from './studioLoading.js';
++import type { NotificationPage, NotificationQuery, NoticeCategory, StudioNotice, StudioNotificationInbox } from './studioNotificationInbox.js';
++
++export class LaunchpadNotifications extends Disposable {
++	readonly element = element('section', 'lp-notifications');
++	private readonly category = element('select');
++	private readonly origin = element('select');
++	private readonly search = element('input');
++	private readonly list = element('div', 'lp-notice-list lp-scroll');
++	private readonly detail = element('article', 'lp-notice-detail lp-scroll');
++	private readonly status = element('div', 'lp-notice-status');
++	private readonly toolbar = element('div', 'lp-notice-actions');
++	private readonly batch = element('div', 'lp-notice-batch');
++	private readonly pages = element('div', 'lp-notice-pages');
++	private readonly tabs = new Map<NotificationQuery['filter'], HTMLButtonElement>();
++	private readonly selected = new Set<string>();
++	private readonly previous: string[] = [];
++	private readonly debounce = this._register(new RunOnceScheduler(() => this.reset(), 220));
++	private readonly names: Record<NoticeCategory, string>;
++	private scope?: string;
++	private active = false;
++	private token = '';
++	private filter: NotificationQuery['filter'] = 'all';
++	private page?: NotificationPage;
++	private current?: StudioNotice;
++	private generation = 0;
++	private selection = 0;
++	private saving = false;
++
++	constructor(private readonly t: LaunchpadLabel, private readonly inbox: StudioNotificationInbox, private readonly open: (row: StudioNotice) => void) {
++		super();
++		this.names = { store: t('Store', '商店'), library: t('Library', '仓库'), collaboration: t('Collaboration', '协作'), models: t('Models', '模型'), billing: t('Billing', '账单'), security: t('Security', '安全'), system: t('System', '系统') };
++		const header = element('header', 'lp-notice-head');
++		const settings = button(t('Notification settings', '通知设置'), 'settings-gear', () => void this.execute(settings, () => inbox.request({ kind: 'settings' })), 'lp-outline');
++		header.append(element('h1', '', t('Notifications', '通知中心')), this.toolbar, settings);
++		const filters = element('div', 'lp-notice-filters');
++		for (const [id, name] of [['all', t('All', '全部')], ['unread', t('Unread', '未读')], ['pending', t('Pending', '待处理')], ['archived', t('Archived', '已归档')]] as const) {
++			const tab = button(name, '', () => { if (this.filter !== id) { this.filter = id; this.reset(); } });
++			this.tabs.set(id, tab);
++			filters.append(tab);
++		}
++		const select = (node: HTMLSelectElement, choices: Record<string, string>) => {
++			node.setAttribute('aria-label', choices['']);
++			for (const [key, name] of Object.entries(choices)) {
++				const option = element('option', '', name);
++				option.value = key;
++				node.append(option);
++			}
++			node.addEventListener('change', () => this.reset());
++			filters.append(node);
++		};
++		select(this.origin, { '': t('Online and local', '线上和本地'), online: t('Online', '线上'), local: t('Local', '本地') });
++		select(this.category, { '': t('All sources', '全部来源'), ...this.names });
++		this.search.type = 'search';
++		this.search.maxLength = 200;
++		this.search.placeholder = t('Search notifications', '搜索通知');
++		this.search.setAttribute('aria-label', this.search.placeholder);
++		this.search.addEventListener('input', () => this.debounce.schedule());
++		this.search.addEventListener('keydown', e => { if (e.key === 'Enter') { this.debounce.cancel(); this.reset(); } });
++		filters.append(this.search);
++		this.status.setAttribute('role', 'status');
++		this.detail.hidden = true;
++		const body = element('div', 'lp-notice-body');
++		body.append(this.list, this.detail);
++		this.element.append(header, filters, this.batch, this.status, body, this.pages);
++		this.element.addEventListener('keydown', e => { if (e.key === 'Escape' && this.current) { e.stopPropagation(); this.hideDetail(); } });
++	}
++
++	private query(): NotificationQuery {
++		return { filter: this.filter, category: this.category.value as NoticeCategory || undefined, origin: this.origin.value as NotificationQuery['origin'] || undefined,
++			q: this.search.value.trim(), before: this.previous.at(-1) };
++	}
++
++	update(active: boolean): void {
++		if (this.scope !== this.inbox.scope) {
++			this.scope = this.inbox.scope;
++			this.active = false;
++			this.saving = false;
++			this.configure();
++		}
++		const enter = active && !this.active;
++		this.active = active;
++		if (!active) { ++this.generation; return; }
++		const token = JSON.stringify(this.inbox.summary);
++		if (enter || this.token !== token) {
++			this.token = token;
++			void this.load();
++			if (this.current && this.current.origin !== 'chat') { void this.show(this.current.id, false); }
++		}
++	}
++
++	configure(category?: NoticeCategory): void {
++		this.filter = 'all';
++		this.origin.value = '';
++		this.category.value = category ?? '';
++		this.search.value = '';
++		this.reset();
++	}
++
++	private hideDetail(): void {
++		++this.selection;
++		this.current = undefined;
++		this.detail.hidden = true;
++		this.detail.replaceChildren();
++	}
++
++	private reset(clearHistory = true): void {
++		this.debounce.cancel();
++		++this.generation;
++		this.hideDetail();
++		if (clearHistory) { this.previous.length = 0; }
++		this.page = undefined;
++		this.selected.clear();
++		this.list.replaceChildren();
++		this.toolbar.replaceChildren();
++		this.batch.replaceChildren();
++		this.pages.replaceChildren();
++		this.status.replaceChildren();
++		if (this.active) { void this.load(); }
++	}
++
++	private fail(retry: () => void): void {
++		this.status.replaceChildren(element('span', '', this.t('Could not update notifications.', '未能更新通知。')), button(this.t('Retry', '重试'), 'refresh', retry));
++	}
++
++	private async load(): Promise<void> {
++		const generation = ++this.generation;
++		const t = this.t;
++		for (const [key, tab] of this.tabs) { tab.setAttribute('aria-pressed', String(key === this.filter)); }
++		this.list.setAttribute('aria-busy', 'true');
++		if (!this.page) { this.status.replaceChildren(loadingStatus(t('Loading notifications…', '正在加载通知…'))); }
++		try {
++			const page = await this.inbox.request<NotificationPage>({ kind: 'page', query: this.query() });
++			if (generation !== this.generation || this._store.isDisposed) { return; }
++			if (!page || !Array.isArray(page.items)) { throw new Error(); }
++			if (page.offline && this.page && this.page.items.some(item => item.origin === 'online')) {
++				this.fail(() => void this.load());
++				return;
++			}
++			if (!page.items.length && this.previous.length && !page.offline) { this.previous.pop(); this.reset(false); return; }
++			this.page = page;
++			this.status.replaceChildren();
++			if (page.offline) {
++				this.status.append(element('span', '', t('Online notifications unavailable.', '线上通知暂不可用。')), button(t('Retry', '重试'), 'refresh', () => void this.load()));
++			}
++			for (const id of this.selected) { if (!page.items.some(row => row.id === id)) { this.selected.delete(id); } }
++			this.render(page);
++		} catch {
++			if (generation === this.generation) { this.fail(() => void this.load()); }
++		} finally {
++			if (generation === this.generation) { this.list.setAttribute('aria-busy', 'false'); }
++		}
++	}
++
++	private async execute(control: HTMLButtonElement, work: () => Promise<unknown>): Promise<void> {
++		if (this.saving) { return; }
++		const owner = this.scope;
++		this.saving = true;
++		setActionLoading(control, true);
++		try {
++			const ok = await work();
++			if (ok === false) { throw new Error(); }
++			if (owner === this.scope && this.active) { this.selected.clear(); void this.load(); }
++		} catch {
++			if (owner === this.scope && this.active) { this.fail(() => void this.execute(control, work)); }
++		} finally {
++			if (owner === this.scope) { this.saving = false; }
++			setActionLoading(control, false);
++		}
++	}
++
++	private control(name: string, glyph: string, action: 'read' | 'archive' | 'restore', ids?: string[]): HTMLButtonElement {
++		const query = this.query(), heads = this.page?.heads;
++		const b = button(name, glyph, () => void this.execute(b, () => this.inbox.change(action, ids, query, heads)), 'lp-outline');
++		return b;
++	}
++	private batchControls(): void {
++		const t = this.t;
++		this.batch.replaceChildren();
++		if (!this.selected.size) { return; }
++		const ids = [...this.selected];
++		const items = this.page!.items.filter(row => this.selected.has(row.id));
++		this.batch.append(element('span', '', t(`${ids.length} selected`, `已选 ${ids.length} 条`)));
++		if (items.some(row => !row.read)) { this.batch.append(this.control(t('Mark as read', '标为已读'), 'mail-read', 'read', ids)); }
++		if (this.filter === 'archived') { this.batch.append(this.control(t('Restore', '恢复'), 'discard', 'restore', ids)); }
++		else if (items.every(row => row.read && row.task !== 'open')) { this.batch.append(this.control(t('Archive', '归档'), 'archive', 'archive', ids)); }
++	}
++
++	private render(page: NotificationPage): void {
++		const t = this.t;
++		const focus = this.list.ownerDocument.activeElement;
++		const focused = this.list.contains(focus) ? (focus as HTMLElement).closest<HTMLElement>('[data-key]')?.dataset.key : undefined;
++		const scroll = this.list.scrollTop;
++		let restore: HTMLButtonElement | undefined;
++		const fragment = this.list.ownerDocument.createDocumentFragment();
++		this.toolbar.replaceChildren();
++		if (!this.search.value.trim() && this.filter !== 'archived' && this.filter !== 'pending') {
++			const readAll = this.control(t('Mark all as read', '全部已读'), 'check-all', 'read');
++			const summary = this.inbox.summary;
++			const category = this.query().category;
++			if (summary && !(category ? summary.counts[category] : summary.unread)) { readAll.disabled = true; }
++			this.toolbar.append(readAll);
++		}
++		this.batchControls();
++		if (!page.items.length) {
++			const empty = element('div', 'lp-notice-empty');
++			empty.append(icon('inbox'), element('span', '', t('No notifications', '暂无通知')));
++			fragment.append(empty);
++		}
++		let day = '';
++		for (const item of page.items) {
++			const date = new Date(item.time);
++			const label = date.toLocaleDateString();
++			if (label !== day) { day = label; fragment.append(element('h2', '', label)); }
++			const row = element('div', 'lp-notice-row');
++			row.dataset.key = item.id;
++			row.classList.toggle('unread', !item.read);
++			if (item.origin !== 'chat') {
++				const checkbox = element('input');
++				checkbox.type = 'checkbox'; checkbox.checked = this.selected.has(item.id);
++				checkbox.setAttribute('aria-label', t('Select ', '选择 ') + item.title);
++				checkbox.addEventListener('change', () => { if (checkbox.checked) { this.selected.add(item.id); } else { this.selected.delete(item.id); } this.batchControls(); });
++				row.append(checkbox);
++			} else { row.append(icon('comment-discussion')); }
++			const main = button('', '', () => item.origin === 'chat' ? this.open(item) : void this.show(item.id), 'lp-notice-main');
++			const meta = element('span', 'lp-notice-sub');
++			meta.append(element('span', '', this.names[item.category] + ' · ' + (item.origin === 'local' ? t('Local', '本地') : t('Online', '线上'))));
++			if (!item.read) { meta.append(element('strong', '', item.count ? t(`${item.count} unread`, `${item.count} 条未读`) : t('Unread', '未读'))); }
++			if (item.task) { meta.append(element('span', '', item.task === 'open' ? t('Pending', '待处理') : t('Resolved', '已处理'))); }
++			if (item.level !== 'info') { meta.append(element('span', '', item.level === 'urgent' ? t('Urgent', '紧急') : t('Important', '重要'))); }
++			meta.append(element('time', '', date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })));
++			main.append(meta, element('span', 'lp-notice-title', item.title));
++			if (item.detail) { main.append(element('span', 'lp-notice-description', item.detail)); }
++			row.append(main);
++			if (focused === item.id) { restore = main; }
++			if (item.origin !== 'chat') {
++				if (!item.read) { row.append(this.control(t('Mark as read', '标为已读'), 'mail-read', 'read', [item.id])); }
++				else if (item.archived) { row.append(this.control(t('Restore', '恢复'), 'discard', 'restore', [item.id])); }
++				else if (item.task !== 'open') { row.append(this.control(t('Archive', '归档'), 'archive', 'archive', [item.id])); }
++			}
++			fragment.append(row);
++		}
++		this.list.replaceChildren(fragment);
++		this.list.scrollTop = scroll;
++		restore?.focus({ preventScroll: true });
++		this.pages.replaceChildren();
++		if (this.previous.length) { this.pages.append(button(t('Previous', '上一页'), 'chevron-left', () => { this.previous.pop(); this.reset(false); })); }
++		const next = page.next;
++		if (next) { this.pages.append(button(t('Next', '下一页'), 'chevron-right', () => { this.previous.push(next); this.reset(false); })); }
++	}
++
++	async show(id: string, mark = true): Promise<void> {
++		const seq = ++this.selection;
++		const t = this.t;
++		if (mark) {
++			this.current = undefined;
++			this.detail.hidden = false;
++			this.detail.replaceChildren(loadingStatus(t('Loading…', '加载中…')));
++		}
++		try {
++			const item = await this.inbox.request<StudioNotice>({ kind: 'open', id });
++			if (seq !== this.selection || this._store.isDisposed) { return; }
++			if (!item) { throw new Error(); }
++			this.current = item;
++			const close = button(t('Close', '关闭'), 'close', () => this.hideDetail(), 'lp-outline');
++			const actions = element('div', 'lp-notice-actions');
++			if (item.task === 'open' && (item.target?.type === 'friend' || item.target?.type === 'join')) {
++				for (const accept of [true, false]) {
++					const b = button(accept ? t('Accept', '同意') : t('Decline', '拒绝'), accept ? 'check' : 'close', () => void this.execute(b, async () => {
++						const ok = await this.inbox.request<boolean>({ kind: 'respond', id, accept });
++						if (ok) { this.hideDetail(); }
++						return ok;
++					}), accept ? 'lp-primary' : 'lp-outline');
++					actions.append(b);
++				}
++			} else if (item.target && item.task !== 'done') {
++				actions.append(button(t('Open', '前往查看'), 'arrow-right', () => this.open(item), 'lp-primary'));
++			}
++			actions.append(close);
++			this.detail.hidden = false;
++			this.detail.replaceChildren(element('small', '', this.names[item.category] + ' · ' + new Date(item.time).toLocaleString()),
++				element('h2', '', item.title), element('p', '', item.detail), actions);
++			if (mark) {
++				close.focus({ preventScroll: true });
++				if (!item.read) { await this.inbox.change('read', [id]); }
++			}
++		} catch {
++			if (seq === this.selection) {
++				this.hideDetail();
++				this.fail(() => void this.show(id));
++			}
++		}
++	}
++}
+diff --git a/src/vs/workbench/browser/studioLaunchpadProfile.ts b/src/vs/workbench/browser/studioLaunchpadProfile.ts
+index 6b89f2e668143dcf19c4f8dcf4103c8d9de9dd9c..624b36725b749caf44b4dbd66fe5266f0d496c49 100644
+--- a/src/vs/workbench/browser/studioLaunchpadProfile.ts
++++ b/src/vs/workbench/browser/studioLaunchpadProfile.ts
+@@ -5,7 +5,7 @@
+ 
+ import { LaunchpadSearch } from './studioLaunchpadSearch.js';
+ import type { InboxAction, LaunchpadChatTarget, StudioLaunchpadChat } from './studioLaunchpadChat.js';
+-import { loadingStatus, setActionLoading, StudioLoading } from './studioLoading.js';
++import { loadingStatus, StudioLoading } from './studioLoading.js';
+ import { addDisposableListener, EventType } from '../../base/browser/dom.js';
+ import { Orientation, Sash } from '../../base/browser/ui/sash/sash.js';
+ import { DomScrollableElement } from '../../base/browser/ui/scrollbar/scrollableElement.js';
+@@ -44,23 +44,16 @@ export function launchpadAccount(state: LaunchpadMenuAccount | undefined): Launc
+ interface NamedIdentity { name: string; avatarUrl?: string; badge?: string }
+ interface ConversationState { id: string; peerId?: string; unread: number; time?: number; pinned?: boolean; starred?: boolean; muted?: boolean }
+ interface RecentChat extends NamedIdentity, ConversationState { preview: string; group?: boolean }
+-export interface LaunchpadInbox { connection?: 'connected' | 'offline' | 'connecting' | 'guest'; cached?: boolean; message?: string; items: RecentChat[]; latestNotice?: StudioNotice }
++export interface LaunchpadInbox { connection?: 'connected' | 'offline' | 'connecting' | 'guest'; cached?: boolean; message?: string; items: RecentChat[]; latestNotice?: {id:string;title:string;time:number;detail?:string;conversation?:string} }
+ export interface StudioPerson extends NamedIdentity { id: string; relation?: 'friend' | 'incoming' | 'outgoing' }
+ interface StudioGroup extends NamedIdentity { id: string; conversation: string; members?: number }
+ export interface LaunchpadDirectory { groups: StudioGroup[]; conversations: ConversationState[] }
+ export interface StudioFavorite { id: string; title: string; detail?: string; conversation?: string; time?: number }
+-export interface StudioNotice { id: string; title: string; source: 'studio' | 'im'; read: boolean; conversation?: string; inviteId?: string; legacyInvite?: boolean; avatarUrl?: string; time?: number; detail?: string }
+-export interface SocialSnapshot { people: StudioPerson[]; favorites: StudioFavorite[]; notices: StudioNotice[]; directory?: LaunchpadDirectory; directoryUnavailable?: boolean }
++interface ContactRequest { inviteId:string;title:string;message?:string;avatarUrl?:string;time:number;group?:string }
++export interface SocialSnapshot { people: StudioPerson[]; favorites: StudioFavorite[]; requests: ContactRequest[]; directory?: LaunchpadDirectory; directoryUnavailable?: boolean }
+ export type SocialResult = SocialSnapshot | { unavailable: 'unsupported' };
+ 
+-export function studioNoticeTitle(notice: StudioNotice, t: LaunchpadLabel): string {
+-	const { id, title } = notice;
+-	return id.startsWith('im-unread:') ? t(`${title} unread IM messages`, `${title} 条未读 IM 消息`)
+-		: id.startsWith('request:') ? t(`${title} sent you a friend request`, `${title} 请求添加你为好友`)
+-			: id.startsWith('friend:') ? t(`${title} accepted your request`, `${title} 已接受好友申请`) : title;
+-}
+-
+-export interface SocialAction { action: 'accept-invite' | 'decline-invite' | 'remove' | 'unfavorite' | 'read'; id: string }
++export interface SocialAction { action: 'accept-invite' | 'decline-invite' | 'remove' | 'unfavorite' | 'accept-group' | 'decline-group'; id: string }
+ export interface ConversationAction { setting: 'pin' | 'star' | 'mute' | 'read' | 'hide'; id: string; value: boolean }
+ export interface ProfileActions {
+ 	signIn(): void; retryConnection(): void;
+@@ -68,9 +61,8 @@ export interface ProfileActions {
+ 	chat: StudioLaunchpadChat;
+ 	contextMenu: IContextMenuService;
+ 	confirmRemoveFriend(name: string): Promise<boolean>;
+-	social(query: string, directory: boolean): Promise<SocialResult>; change(action: SocialAction): Promise<void>;
++	social(query: string, directory: boolean, requests?: boolean): Promise<SocialResult>; change(action: SocialAction): Promise<void>;
+ 	changeConversation(action: ConversationAction): Promise<void>;
+-	readAllNotices(): Promise<void>;
+ }
+ export function avatar(name: string, src?: string, glyph = 'account'): HTMLElement {
+ 	const mark = element('span', 'lp-avatar');
+@@ -86,7 +78,7 @@ export function avatar(name: string, src?: string, glyph = 'account'): HTMLEleme
+ 	return mark;
+ }
+ 
+-type Section = 'activity' | 'people' | 'favorites' | 'notifications';
++type Section = 'activity' | 'people' | 'favorites' | 'requests';
+ type Failure = 'unsupported' | 'unavailable' | 'change';
+ interface ProfileDetail { key: string; label: string; kind: 'contact' | 'favorite' | 'chat'; action?: HTMLButtonElement }
+ 
+@@ -97,12 +89,6 @@ function socialText(name: string, detail: string): HTMLElement {
+ 	return text;
+ }
+ 
+-function localNoticeTime(id: string): number | undefined {
+-	// Local inbox records have always used a timestamp followed by a UUID.
+-	const timestamp = /^(\d{13})-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.exec(id)?.[1];
+-	return timestamp === undefined ? undefined : Number(timestamp);
+-}
+-
+ export class LaunchpadProfile extends Disposable {
+ 	readonly element = element('div', 'lp-profile');
+ 	private readonly loading = new StudioLoading();
+@@ -129,7 +115,6 @@ export class LaunchpadProfile extends Disposable {
+ 	private readonly search = element('label', 'lp-search-field');
+ 	private readonly filter = element('input', 'lp-query');
+ 	private readonly peopleTools = element('div', 'lp-social-actions');
+-	private readonly readAll: HTMLButtonElement;
+ 	private readonly status = element('div', 'lp-message lp-profile-status');
+ 	private readonly debounce = this._register(new RunOnceScheduler(() => void this.load(), 220));
+ 	private restorePending = false;
+@@ -140,19 +125,14 @@ export class LaunchpadProfile extends Disposable {
+ 	private pending?: { query: string; generation: number; directory: boolean };
+ 	private failure?: { query: string; reason: Failure };
+ 	private changing = new Set<string>();
+-	private markingAll = false;
+-	private markAllFailed = false;
+ 	private scope?: string;
+ 	private active = false;
+ 	private section: Section = 'activity';
+ 	private inbox?: LaunchpadInbox;
+-	private nativeNotices: StudioNotice[] = [];
+-	private dismissedSocialNoticeIds?: ReadonlySet<string>;
+-	private notificationUnread = false;
+ 	private platform = false;
+ 	private account?: LaunchpadAccount;
+ 
+-	constructor(private readonly t: LaunchpadLabel, private readonly actions: ProfileActions, private readonly readNative: (id: string) => void, private readonly picker: LaunchpadPicker, private readonly navigate: () => void, private readonly storage?: IStorageService) {
++	constructor(private readonly t: LaunchpadLabel, private readonly actions: ProfileActions, private readonly picker: LaunchpadPicker, private readonly navigate: () => void, private readonly storage?: IStorageService) {
+ 		super();
+ 		this.status.setAttribute('role', 'status'); this.filter.type = 'search'; this.filter.maxLength = 100;
+ 		this.filter.placeholder = t('Search friends and groups', '搜索好友和群聊'); this.filter.setAttribute('aria-label', this.filter.placeholder);
+@@ -188,8 +168,6 @@ export class LaunchpadProfile extends Disposable {
+ 			if (this.selected?.kind !== 'chat') { return; }
+ 			this.openAction('search-history', t('Search chat history', '搜索聊天记录'), this.detail, { conversation, history: { scoped: true } });
+ 		}));
+-		this.readAll = button(t('Mark all as read', '全部已读'), 'check-all', () => void this.markAllRead(), 'lp-outline');
+-		this.readAll.hidden = true;
+ 		this.peopleTools.hidden = true;
+ 		this.peopleTools.append(this.search, this.addButton());
+ 		this.filter.addEventListener('input', () => { if (this.pending?.query !== this.query) { this.pending = undefined; } this.failure = undefined; this.renderRows(); this.debounce.schedule(); });
+@@ -199,7 +177,7 @@ export class LaunchpadProfile extends Disposable {
+ 			['activity', t('Recent chats', '最近会话'), t('Chats', '会话'), 'comment-discussion'],
+ 			['people', t('Contacts & friends', '通讯录与好友'), t('Friends', '好友'), 'organization'],
+ 			['favorites', t('Favorites', '收藏'), t('Favorites', '收藏'), 'star-empty'],
+-			['notifications', t('Notifications', '通知'), t('Notices', '通知'), 'bell'],
++			['requests', t('Pending requests', '待处理申请'), t('Requests', '申请'), 'person-add'],
+ 		] as const) {
+ 			const b = button('', glyph, () => this.select(id)); b.append(element('span', 'lp-profile-label', title), element('span', 'lp-profile-short', short));
+ 			b.id = `lp-profile-tab-${id}`; b.title = title; b.setAttribute('aria-label', title); b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', this.content.id);
+@@ -215,7 +193,7 @@ export class LaunchpadProfile extends Disposable {
+ 			this.select(id); this.tabs.get(id)!.focus();
+ 		});
+ 		const body = element('div', 'lp-profile-body'), toolbar = element('header', 'lp-profile-toolbar');
+-		const title = element('div', 'lp-profile-title'); title.append(this.heading, this.count); toolbar.append(title, this.recentTools, this.peopleTools, this.readAll);
++		const title = element('div', 'lp-profile-title'); title.append(this.heading, this.count); toolbar.append(title, this.recentTools, this.peopleTools);
+ 		this.openIm = button('', 'open-in-window', () => actions.openImWindow(), 'lp-tool lp-profile-popout');
+ 		this.openIm.ariaLabel = this.openIm.title = t('Open IM in a new window', '在新窗口中打开 IM');
+ 		this.rail.append(this.nav, this.openIm);
+@@ -451,7 +429,7 @@ export class LaunchpadProfile extends Disposable {
+ 		this.closeDetail();
+ 		this.restorePending = section === 'activity' && this.platform;
+ 		if (this.restorePending) { this.restoreChat.schedule(); }
+-		if (this.section === section || (!this.platform && section !== 'notifications')) { return; }
++		if (this.section === section || (!this.platform && section !== 'requests')) { return; }
+ 		if (this.section === 'activity') { this.inboxSearch.clear(); }
+ 		this.debounce.cancel(); this.section = section; this.failure = undefined;
+ 		if (section === 'activity' || this.pending?.query !== this.query || this.pending.directory !== (section === 'people')) { this.pending = undefined; }
+@@ -459,7 +437,7 @@ export class LaunchpadProfile extends Disposable {
+ 		this.renderSection(); this.list.scrollTop = 0;
+ 		void this.load();
+ 	}
+-	update(active: boolean, platform: boolean, account: LaunchpadAccount | undefined, inbox: LaunchpadInbox | undefined, notices: StudioNotice[], notificationUnread: boolean, dismissedSocialNoticeIds?: ReadonlySet<string>, pending = false): void {
++	update(active: boolean, platform: boolean, account: LaunchpadAccount | undefined, inbox: LaunchpadInbox | undefined, pending = false): void {
+ 		// Opening an IM preview can reverify the same account before returning the hosted document.
+ 		const verifying = platform === this.platform && account?.status === 'checking' && !!account.scopeKey && account.scopeKey === this.account?.scopeKey;
+ 		const scope = verifying ? this.scope : JSON.stringify([platform, account?.signedIn, account?.scopeKey ?? account?.email ?? account?.name]);
+@@ -467,12 +445,10 @@ export class LaunchpadProfile extends Disposable {
+ 		// A session check can clear the host snapshot briefly. Keep only this account's rows.
+ 		if (!changed && !inbox && this.inbox?.items.length && (verifying || account?.signedIn)) { inbox = this.inbox; }
+ 		const accountChanged = this.account?.status !== account?.status || this.account?.statusLabel !== account?.statusLabel || this.account?.hasAccount !== account?.hasAccount;
+-		const repaint = changed || enter || accountChanged || (this.section === 'activity' && inbox !== this.inbox) || (this.section === 'notifications' &&
+-			(notificationUnread !== this.notificationUnread || dismissedSocialNoticeIds !== this.dismissedSocialNoticeIds || JSON.stringify(notices) !== JSON.stringify(this.nativeNotices)));
+-		if (!platform) { this.section = 'notifications'; } else if (!this.platform) { this.section = 'activity'; }
+-		this.active = active; this.platform = platform; this.account = account; this.inbox = inbox; this.nativeNotices = notices; this.notificationUnread = notificationUnread;
++		const repaint = changed || enter || accountChanged || (this.section === 'activity' && inbox !== this.inbox);
++		if (!this.platform && platform) { this.section = 'activity'; }
++		this.active = active; this.platform = platform; this.account = account; this.inbox = inbox;
+ 		this.startupPending = pending;
+-		this.dismissedSocialNoticeIds = dismissedSocialNoticeIds;
+ 		if (changed || !active) { this.addMenu.hidePopover?.(); this.closeDetail(); this.inboxSearch.clear(); }
+ 		if (changed || enter || !active) { this.restorePending = active && this.section === 'activity'; }
+ 		if (changed) {
+@@ -480,7 +456,6 @@ export class LaunchpadProfile extends Disposable {
+ 			this.pending = undefined;
+ 			this.cache.clear();
+ 			this.changing = new Set();
+-			this.markingAll = this.markAllFailed = false;
+ 			this.debounce.cancel();
+ 			this.failure = undefined;
+ 			this.scope = scope;
+@@ -516,7 +491,7 @@ export class LaunchpadProfile extends Disposable {
+ 			(this.pending?.query === query && this.pending.generation === generation && (!directory || this.pending.directory))) { return; }
+ 		const request = this.pending = { query, generation, directory };
+ 		try {
+-			const result = await this.actions.social(query, directory);
++			const result = await this.actions.social(query, directory, this.section === 'requests');
+ 			if (this.pending !== request) { return; }
+ 			if (hasKey(result, { unavailable: true })) { this.failure = { query, reason: result.unavailable }; }
+ 			else {
+@@ -682,55 +657,18 @@ export class LaunchpadProfile extends Disposable {
+ 		], meta);
+ 	}
+ 
+-	private noticeEntry(notice: StudioNotice, local: boolean, time: number | undefined): HTMLLIElement {
+-		const { id, read, conversation } = notice, t = this.t;
+-		const request = id.startsWith('request:'), recent = !conversation && !request && notice.source === 'im';
+-		const source = notice.source === 'im' ? 'IM' : 'Studio';
+-		const detail = notice.legacyInvite ? t('Update the Studio server to respond to this request.', '更新 Studio 服务器后可处理此申请。') : notice.detail;
+-		const title = studioNoticeTitle(notice, t);
+-		const markRead = () => {
+-			if (!read) { return local ? this.readNative(id) : this.mutate({ action: 'read', id }); }
+-			return undefined;
+-		};
+-		const inviteId = id === 'request:' + notice.inviteId ? notice.inviteId : undefined;
++	private requestEntry(request: ContactRequest): HTMLLIElement {
++		const { inviteId: id, group, message, time } = request, t = this.t;
++		const title = group ? t(`${request.title} requested to join a group`, `${request.title} 申请加入群聊`) : t(`${request.title} sent a friend request`, `${request.title} 申请添加你为好友`);
+ 		const scope = this.changing;
+-		const respond = (action: 'accept-invite' | 'decline-invite') => () => {
+-			if (inviteId && scope === this.changing) { return this.mutate({ action, id: inviteId }); }
+-			return undefined;
+-		};
+-		const responses = inviteId ? [
+-			{ id: 'accept-invite', label: t('Accept', '接受'), glyph: 'check', run: respond('accept-invite') },
+-			{ id: 'decline-invite', label: t('Decline', '拒绝'), glyph: 'close', run: respond('decline-invite') },
+-		] : [];
+-		const details = (origin: HTMLElement) => {
+-			this.showEntryDetails(t('Notification details', '通知详情'), title, detail ?? source, time, origin, responses);
+-			void markRead();
+-		};
+-		const open = (origin: HTMLElement) => {
+-			if (conversation) { void this.openChat({ conversation, title }, `${local ? 'local' : 'social'}-notice:${id}`); }
+-			else if (recent) { this.select('activity'); this.tabs.get('activity')?.focus({ preventScroll: true }); }
+-			else { details(origin); return; }
+-			void markRead();
+-		};
+-		const meta = element('span', 'lp-profile-time lp-notice-meta'), date = this.entryTime(time);
+-		if (date) { meta.append(date); }
+-		if (!read) {
+-			const dot = element('span', 'lp-notice-dot');
+-			dot.setAttribute('role', 'img'); dot.setAttribute('aria-label', t('Unread', '未读')); dot.title = t('Unread', '未读');
+-			meta.append(dot);
+-		}
+-		const mark = request ? avatar(notice.title, notice.avatarUrl) : avatar('', undefined, read ? 'mail-read' : 'mail');
+-		const viewDetails = t('View details', '查看详情');
+-		return this.entry(`${local ? 'local' : 'social'}-notice:${id}`, mark, title, detail ?? source, open, origin => {
+-			const items = [this.menuAction('open', conversation ? t('Open conversation', '打开会话') : recent ? t('View recent chats', '查看最近会话') : viewDetails, () => open(origin))];
+-			if (conversation || recent) { items.push(this.menuAction('details', viewDetails, () => details(origin))); }
+-			if (!read || responses.length) { items.push(new Separator()); }
+-			if (!read) { items.push(this.menuAction('read', t('Mark as read', '标为已读'), markRead, !this.changing.has(id))); }
+-			if (inviteId) {
+-				for (const choice of responses) { items.push(this.menuAction(choice.id, choice.label, choice.run, !this.changing.has(inviteId))); }
+-			}
+-			return items;
+-		}, meta);
++		const respond = (accept: boolean) => () => scope === this.changing ? this.mutate({
++			action: group ? (accept ? 'accept-group' : 'decline-group') : (accept ? 'accept-invite' : 'decline-invite'), id
++		}) : undefined;
++		const choices = [{ id: 'accept-invite', label: t('Accept', '接受'), glyph: 'check', run: respond(true) },
++			{ id: 'decline-invite', label: t('Decline', '拒绝'), glyph: 'close', run: respond(false) }];
++		return this.entry('request:' + id, avatar(request.title, request.avatarUrl), title, message ?? '',
++			origin => this.showEntryDetails(t('Request details', '申请详情'), title, message, time, origin, choices),
++			() => choices.map(choice => this.menuAction(choice.id, choice.label, choice.run, !scope.has(id))), this.entryTime(time));
+ 	}
+ 
+ 	private showEntryDetails(heading: string, title: string, detail: string | undefined, timestamp: number | undefined, origin: HTMLElement, options: LaunchpadOption[] = []): void {
+@@ -773,42 +711,17 @@ export class LaunchpadProfile extends Disposable {
+ 			for (const { snapshot } of this.cache.values()) {
+ 				if (action.action === 'remove') { snapshot.people = snapshot.people.filter(p => p.id !== action.id); }
+ 				if (action.action === 'unfavorite') { snapshot.favorites = snapshot.favorites.filter(f => f.id !== action.id); }
+-				if (action.action === 'read' || action.action.endsWith('-invite')) {
+-					snapshot.notices = snapshot.notices.map(n => n.id === action.id || n.inviteId === action.id ? { ...n, read: true, inviteId: action.action === 'read' ? n.inviteId : undefined } : n);
+-				}
++				if (action.action.endsWith('-invite') || action.action.endsWith('-group')) { snapshot.requests = (snapshot.requests ?? []).filter(r => r.inviteId !== action.id); }
+ 			}
+ 			this.failure = undefined; this.refresh();
+ 		} catch { if (changing === this.changing && section === this.section) { this.failure = { query: this.query, reason: 'change' }; } }
+ 		finally { changing.delete(action.id); if (changing === this.changing && this.active) { this.renderRows(); } }
+ 	}
+ 
+-	private async markAllRead(): Promise<void> {
+-		if (this.markingAll) { return; }
+-		const owner = this.changing;
+-		const existing = new Set([...this.cache.values()].flatMap(({ snapshot }) => snapshot.notices.map(notice => notice.id)));
+-		this.markingAll = true; this.markAllFailed = false; this.renderRows();
+-		try {
+-			await this.actions.readAllNotices();
+-			if (owner !== this.changing) { return; }
+-			for (const { snapshot } of this.cache.values()) {
+-				snapshot.notices = snapshot.notices.map(notice => existing.has(notice.id) ? { ...notice, read: true } : notice);
+-			}
+-			this.failure = undefined;
+-		} catch {
+-			if (owner === this.changing) { this.markAllFailed = true; }
+-		} finally {
+-			if (owner === this.changing) {
+-				this.markingAll = false;
+-				this.refresh();
+-				if (this.active) { this.renderRows(); }
+-			}
+-		}
+-	}
+-
+ 	private renderSection(): void {
+ 		this.openIm.hidden = !this.platform || !this.account?.signedIn;
+ 		for (const [id, b] of this.tabs) {
+-			const selected = this.section === id; b.hidden = !this.platform && id !== 'notifications'; b.setAttribute('aria-selected', String(selected)); b.tabIndex = selected ? 0 : -1;
++			const selected = this.section === id; b.hidden = !this.platform && id !== 'requests'; b.setAttribute('aria-selected', String(selected)); b.tabIndex = selected ? 0 : -1;
+ 			if (selected) { this.heading.textContent = b.title; this.content.setAttribute('aria-labelledby', b.id); }
+ 		}
+ 		this.peopleTools.hidden = this.section !== 'people' || !this.platform || !this.account?.signedIn;
+@@ -818,15 +731,9 @@ export class LaunchpadProfile extends Disposable {
+ 
+ 	private renderRows(): void {
+ 		const t = this.t, needsSocial = this.section !== 'activity' && this.platform && !!this.account?.signedIn;
+-		const query = this.query, snapshot = this.cache.get(query)?.snapshot, dismissed = this.dismissedSocialNoticeIds;
+-		const data = this.section === 'notifications' && snapshot && dismissed?.size
+-			? { ...snapshot, notices: snapshot.notices.filter(n => n.read !== true || n.inviteId || n.legacyInvite || !dismissed.has(n.id)) }
+-			: snapshot;
++		const query = this.query, data = this.cache.get(query)?.snapshot;
+ 		const directory = data?.directory ?? this.cache.get('')?.snapshot.directory;
+ 		const directoryUnavailable = this.section === 'people' && data?.directoryUnavailable;
+-		this.readAll.hidden = this.section !== 'notifications';
+-		setActionLoading(this.readAll, this.markingAll);
+-		this.readAll.disabled = this.markingAll || !(this.markAllFailed || this.notificationUnread || data?.notices.some(notice => !notice.read));
+ 		const failure = this.failure?.query === query ? this.failure.reason : undefined;
+ 		const friends = data?.people ?? (query ? this.cache.get('')?.snapshot.people.filter(p => p.name.toLocaleLowerCase().includes(query.toLocaleLowerCase())) : undefined);
+ 		this.status.replaceChildren();
+@@ -843,8 +750,6 @@ export class LaunchpadProfile extends Disposable {
+ 				: button(t('Sign in', '登录'), 'sign-in', this.actions.signIn, 'lp-primary'));
+ 		} else if (this.section === 'activity' && this.inbox?.connection === 'offline') {
+ 			this.status.append(this.inbox.message || t('Could not connect to IM.', '无法连接 IM。'), button(t('Retry', '重试'), 'refresh', this.actions.retryConnection));
+-		} else if (this.section === 'notifications' && this.markAllFailed) {
+-			this.status.textContent = t('Could not mark all notifications as read. Try again.', '未能将所有通知标为已读，请重试。');
+ 		} else if (failure === 'change') {
+ 			this.status.textContent = t('Change could not be saved.', '更改未能保存。');
+ 		} else if (needsSocial) {
+@@ -886,13 +791,7 @@ export class LaunchpadProfile extends Disposable {
+ 				items.push(this.favoriteEntry(f));
+ 			}
+ 		} else {
+-			const notices = [
+-				...this.nativeNotices.map(notice => ({ notice, local: true, time: notice.time ?? localNoticeTime(notice.id) })),
+-				...(data?.notices ?? []).map(notice => ({ notice, local: false, time: notice.time })),
+-			];
+-			for (const { notice, local, time } of notices.sort((a, b) => (b.time ?? 0) - (a.time ?? 0))) {
+-				items.push(this.noticeEntry(notice, local, time));
+-			}
++			for (const request of data?.requests ?? []) { items.push(this.requestEntry(request)); }
+ 		}
+ 		const active = mainWindow.document.activeElement;
+ 		const focused = this.rows.contains(active) ? active as HTMLButtonElement : undefined;
+@@ -903,14 +802,14 @@ export class LaunchpadProfile extends Disposable {
+ 		if (this.selected && this.selected.kind !== 'chat' && !this.selected.key.startsWith('search:') && !findEntry(this.selected.key)) { this.closeDetail(); }
+ 		if (focused) { (findEntry(focused.dataset.key) ?? this.tabs.get(this.section))?.focus({ preventScroll: true }); }
+ 		this.count.textContent = String(items.length); this.count.hidden = !items.length;
+-		const accountUnavailable = this.platform && this.section !== 'notifications' &&
++		const accountUnavailable = this.platform && this.section !== 'requests' &&
+ 			(!this.account || this.account.status === 'checking' || (this.account.status === 'error' && this.account.hasAccount));
+ 		this.empty.hidden = items.length > 0 || connecting || (this.section === 'activity' && this.inbox?.connection === 'offline') || accountUnavailable || (needsSocial && (!data || !!failure || !!directoryUnavailable));
+ 		if (!this.empty.hidden) {
+ 			const guest = this.platform && !this.account?.signedIn;
+ 			const label = this.section === 'people' ? guest ? t('Sign in to see your friends and groups.', '登录后可查看好友和群聊。') : query ? t('No matching friends or groups.', '没有匹配的好友或群聊。') : t('No friends or groups yet.', '暂无好友或群聊。')
+ 				: this.section === 'favorites' ? guest ? t('Sign in to see your favorites.', '登录后可查看收藏。') : t('No favorites yet.', '暂无收藏。')
+-					: this.section === 'activity' ? guest ? t('Sign in to see your recent chats.', '登录后可查看最近会话。') : this.inbox?.message || t('No recent chats.', '暂无最近会话。') : t('No notifications.', '暂无通知。');
++					: this.section === 'activity' ? guest ? t('Sign in to see your recent chats.', '登录后可查看最近会话。') : this.inbox?.message || t('No recent chats.', '暂无最近会话。') : t('No pending requests.', '暂无待处理申请。');
+ 			this.empty.replaceChildren(icon(this.section === 'people' ? query ? 'search' : 'organization' : this.section === 'favorites' ? 'star-empty' : this.section === 'activity' ? 'comment-discussion' : 'bell'), element('p', '', label));
+ 		}
+ 	}
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index a36103ad4f1ea41296414c650b01295723c19e4d..12d22440a193f8e96a41faa9b4e15922e67472c0 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -16,6 +16,8 @@ import { StorageScope, StorageTarget } from '../../platform/storage/common/stora
+ import type { IQuickInputService } from '../../platform/quickinput/common/quickInput.js';
+ import { STEAMHARNESS_ICON_DATA_URI } from '../common/studioBranding.js';
+ import { glyph, LaunchpadProject, openProjectLabel, picture } from './studioLaunchpadCards.js';
++import { LaunchpadNotifications } from './studioLaunchpadNotifications.js';
++import type { NoticeCategory, StudioNotice, StudioNotificationInbox } from './studioNotificationInbox.js';
+ import { LaunchpadHome } from './studioLaunchpadHome.js';
+ import { LaunchpadLibrary, LibraryActions, LibraryProjectCategory } from './studioLaunchpadLibrary.js';
+ import { LaunchpadEntryWorkbench } from './studioLaunchpadBotChats.js';
+@@ -23,7 +25,7 @@ import { workbenchEntries } from './studioLaunchpadWorkbenchCatalogue.js';
+ import type { BotChatActions } from './studioLaunchpadBotChatFrame.js';
+ import { button, element, icon, LaunchpadLabel, LaunchpadOption, LaunchpadPicker, LaunchpadSearch } from './studioLaunchpadPicker.js';
+ import type { LaunchpadChatTarget } from './studioLaunchpadChat.js';
+-import { avatar, LaunchpadAccount, LaunchpadInbox, LaunchpadProfile, ProfileActions, StudioNotice } from './studioLaunchpadProfile.js';
++import { avatar, LaunchpadAccount, LaunchpadInbox, LaunchpadProfile, ProfileActions } from './studioLaunchpadProfile.js';
+ import { LaunchpadStore, StoreActions } from './studioLaunchpadStore.js';
+ import { StudioLaunchpadStoreFrame } from './studioLaunchpadStoreFrame.js';
+ import { StudioLaunchpadUpdate, type LaunchpadVersion } from './studioLaunchpadUpdate.js';
+@@ -40,8 +42,7 @@ export interface LaunchpadToolbar {
+ export interface LaunchpadState {
+ 	windows: LaunchpadProject[]; recent: LaunchpadProject[]; platform: boolean; canCreate: boolean;
+ 	builtinProjects?: LaunchpadProject[];
+-	account?: LaunchpadAccount; inbox?: LaunchpadInbox; notices: StudioNotice[]; notificationUnread: boolean;
+-	dismissedSocialNoticeIds?: ReadonlySet<string>;
++	account?: LaunchpadAccount; inbox?: LaunchpadInbox; notificationUnread: boolean;
+ 	libraryCategory?: LibraryProjectCategory;
+ 	libraryLoading?: boolean;
+ 	libraryPreview?: boolean;
+@@ -59,12 +60,13 @@ interface LaunchpadActions extends Omit<LibraryActions, 'importProjects'>, Store
+ 	addFolders(folders: URI[]): void;
+ 	importLink(value: string): void;
+ 	open(): void; workspace(): void; settings(): void;
+-	profile?: ProfileActions & { readNotice(id: string): void };
++	profile?: ProfileActions;
++	center?: StudioNotificationInbox;
+ }
+ const assistantProjectId = 'a3aca697-b086-459b-84e4-d357ad2d9fb2';
+ const homeSeenKey = 'studio.launchpad.homeSeen';
+ const lastPageKey = 'studio.launchpad.lastPage';
+-type Tab = 'home' | 'store' | 'library' | 'downloads' | 'community' | 'profile' | 'workbench';
++type Tab = 'home' | 'store' | 'library' | 'downloads' | 'community' | 'profile' | 'workbench' | 'notifications';
+ 
+ export class StudioLaunchpadView extends Disposable {
+ 	readonly element = element('div', 'studio-launchpad');
+@@ -91,6 +93,11 @@ export class StudioLaunchpadView extends Disposable {
+ 	private readonly latestNotice: HTMLButtonElement;
+ 	private readonly noticeContent = element('span');
+ 	private readonly bell: HTMLButtonElement;
++	private readonly center?: LaunchpadNotifications;
++	private readonly total = element('span', 'lp-bell-count');
++	private readonly badges = new Map<NoticeCategory, HTMLButtonElement>();
++	private readonly sourceButton: HTMLButtonElement;
++	private previousTab: Tab = 'home';
+ 	private collapsed = false;
+ 	private readonly picker: LaunchpadPicker;
+ 	private readonly search: LaunchpadSearch;
+@@ -164,8 +171,16 @@ export class StudioLaunchpadView extends Disposable {
+ 				section: t('Recently opened projects', '最近打开的项目'), avatarUrl: projectAvatarSource(p.avatarUrl, p.projectType),
+ 				description: p.path, run: () => this.select('library', p.uri) }))];
+ 		}, query => this.workbench?.searchMessages(query) ?? Promise.resolve([])));
+-		this.bell = tool(t('Studio notifications', 'Studio 通知'), 'bell', () => { this.select('profile'); this.profile?.select('notifications'); });
+-		this.bell.hidden = !actions.profile;
++		if (actions.center) { this.center = this._register(new LaunchpadNotifications(t, actions.center, notice => this.openNotification(notice))); }
++		this.bell = tool(t('Studio notifications', 'Studio 通知'), 'bell', () => this.showNotifications());
++		this.bell.id = 'lp-tab-notifications';
++		this.bell.setAttribute('aria-controls', 'lp-page-notifications');
++		this.bell.hidden = !this.center;
++		this.total.hidden = true;
++		this.bell.append(this.total);
++		this.sourceButton = button(t('Notifications', '通知'), 'mail', () => this.showNotifications(this.source()), 'lp-source-notifications');
++		this.sourceButton.hidden = true;
++		location.append(this.sourceButton);
+ 		this.settingsButton = button('', '', actions.settings, 'lp-account');
+ 		this.settingsButton.title = this.settingsButton.ariaLabel = t('Account and settings', '账号与设置');
+ 		this.accountUsage = this._register(new StudioAccountUsage(this.settingsButton, commands, language));
+@@ -214,6 +229,14 @@ export class StudioLaunchpadView extends Disposable {
+ 			b.append(element('span', 'lp-tab-caption', name));
+ 			this.tabButtons.set(id, b);
+ 			row.append(b);
++			if (this.center && (id === 'library' || id === 'profile' || id === 'store')) {
++				const source = id === 'profile' ? 'collaboration' : id;
++				const badge = button('', '', () => this.showNotifications(source), 'lp-notice-count');
++				badge.hidden = true;
++				badge.title = t(`${name} notifications`, `${name}通知`);
++				this.badges.set(source, badge);
++				row.append(badge);
++			}
+ 			this.tabs.append(row);
+ 		}
+ 		// Keep the status actionable without nesting buttons or changing the name of the destination.
+@@ -258,6 +281,10 @@ export class StudioLaunchpadView extends Disposable {
+ 		this.library = this._register(new LaunchpadLibrary(t, {
+ 			...actions,
+ 			storeUpdateCountChanged: showUpdates,
++			storeUpdateAvailable: (project, version) => {
++				if (actions.center?.scope !== this.state?.account?.workspaceOwner) { return; }
++				void actions.center?.request({ kind: 'update', id: project.uri, title: project.name, version, uri: project.uri }).catch(() => undefined);
++			},
+ 			listView: actions.botChats?.storage.getBoolean('studio.launchpad.libraryListView', StorageScope.PROFILE),
+ 			setListView: list => actions.botChats?.storage.store('studio.launchpad.libraryListView', list, StorageScope.PROFILE, StorageTarget.MACHINE),
+ 			inWorkbench: project => workbenchEntries(project).some(entry => this.workbench?.isJoined(project, entry)),
+@@ -332,11 +359,11 @@ export class StudioLaunchpadView extends Disposable {
+ 			onlineStore.element.hidden = true;
+ 			this.storePage.append(onlineStore.element);
+ 		}
+-		if (actions.profile) { this.profile = this._register(new LaunchpadProfile(t, actions.profile, actions.profile.readNotice, this.picker, () => this.updateNavigation(), actions.botChats?.storage)); }
++		if (actions.profile) { this.profile = this._register(new LaunchpadProfile(t, actions.profile, this.picker, () => this.updateNavigation(), actions.botChats?.storage)); }
+ 		const community = element('div', 'lp-community'); community.append(icon('organization'), element('h1', '', t('Community', '社区')), element('p', '', t('Coming soon', '暂未开放')));
+ 		const savedPage = this.savedPage();
+ 		for (const [id, page] of [['home', this.home.element], ['store', this.storePage], ['library', this.library.element], ['downloads', this.downloads.element], ['community', community], ['profile', this.profile?.element],
+-			['workbench', this.workbench?.element]] as const) {
++			['notifications', this.center?.element], ['workbench', this.workbench?.element]] as const) {
+ 			if (!page) { continue; }
+ 			if (id === savedPage) { this.active = id; }
+ 			page.id = `lp-page-${id}`; page.setAttribute('role', 'region');
+@@ -346,8 +373,9 @@ export class StudioLaunchpadView extends Disposable {
+ 		}
+ 		const foot = element('footer', 'lp-sidebar-footer');
+ 		this.latestNotice = button('', 'bell', () => {
+-			const notice = this.state?.inbox?.latestNotice;
+-			if (notice?.conversation) { void this.openChat({ conversation: notice.conversation, title: notice.title }); }
++			const latest = this.actions.center?.summary?.latest;
++			if (latest?.origin === 'chat') { this.openNotification(latest); }
++			else if (latest) { this.showNotifications(undefined, latest.id); }
+ 		}, 'lp-latest-notice');
+ 		this.latestNotice.hidden = true;
+ 		this.latestNotice.append(this.noticeContent);
+@@ -456,7 +484,48 @@ export class StudioLaunchpadView extends Disposable {
+ 		return this.state?.platform ? this.onlineStore?.detail : this.store.detailOpen ? 'project' : undefined;
+ 	}
+ 
++	private source(): NoticeCategory | undefined {
++		return this.active === 'profile' ? 'collaboration' : this.active === 'store' || this.active === 'library' ? this.active : undefined;
++	}
++
++	showNotifications(category?: NoticeCategory, id?: string): void {
++		if (!this.center) { return; }
++		if (this.active !== 'notifications') { this.previousTab = this.active; }
++		this.center.configure(category);
++		this.select('notifications');
++		if (id) { void this.center.show(id); }
++	}
++
++	private openNotification(row: StudioNotice): void {
++		const target = row.target;
++		if (!target) { return; }
++		if (target.type === 'chat' && target.id) { void this.openChat({ conversation: target.id, title: row.title }); return; }
++		if (target.type === 'im-group' && target.id) { void this.openChat({ conversation: 'group_' + target.id, title: row.detail }); return; }
++		if (target.type === 'friend') { this.showSocial('people'); return; }
++		if (row.origin === 'online') {
++			void this.actions.center?.request({ kind: 'settings', id: row.id }).catch(() => this.notifications.warn(this.t('Sign in to view this notification.', '请登录后查看通知。')));
++			return;
++		}
++		if (target.type === 'download') { this.select('downloads'); return; }
++		if (target.type === 'permissions') { void this.commands.executeCommand('studio.openSettings', { section: 'permissions', target: 'user' }); return; }
++		const projects = [...this.state?.recent ?? [], ...this.state?.builtinProjects ?? [], ...this.state?.windows ?? []];
++		const project = projects.find(p => p.uri === row.uri && (!target.ref || p.projectId === target.ref));
++		if (project && target.type === 'run' && this.workbench && target.entry && target.ref && target.id) {
++			const entry = workbenchEntries(project).find(candidate => candidate.entryId === target.entry);
++			if (entry) {
++				this.select('workbench');
++				this.workbench.openPreview(project, entry, { requestId: row.id, entryId: target.entry, projectId: target.ref,
++					...(target.session ? { conversationId: target.session, turnId: target.id } : { runId: target.id }) });
++				return;
++			}
++		}
++		this.select('library', project?.uri);
++		if (!project && target.type === 'update') { this.library.showUpdates(); }
++		else if (!project) { this.notifications.warn(this.t('Project not found in Library.', '未能在仓库中找到项目。')); }
++	}
++
+ 	private goBack(): void {
++		if (this.active === 'notifications') { this.select(this.previousTab); return; }
+ 		if (this.active === 'profile' && this.profile?.detailLabel) {
+ 			this.profile.back();
+ 		} else if (this.active === 'library' && !this.workbenchDetails && (this.library.detailOpen || this.library.groupName)) {
+@@ -479,8 +548,9 @@ export class StudioLaunchpadView extends Disposable {
+ 		const path = JSON.stringify([root, detail, group, store, social, socialParent]);
+ 		if (path === this.navigationPath) { return; }
+ 		this.navigationPath = path;
+-		const page = root === 'home' ? this.brand.title : root === 'workbench' ? t('Workbench', '工作台') : this.tabButtons.get(root)?.title ?? '';
+-		const parent = socialParent ?? (detail && group ? group : store || detail || group ? page : t('Workbench', '工作台'));
++		this.sourceButton.hidden = !this.center || !this.source();
++		const page = root === 'notifications' ? t('Notifications', '通知中心') : root === 'home' ? this.brand.title : root === 'workbench' ? t('Workbench', '工作台') : this.tabButtons.get(root)?.title ?? '';
++		const parent = this.active === 'notifications' ? this.tabButtons.get(this.previousTab)?.title ?? t('Workbench', '工作台') : socialParent ?? (detail && group ? group : store || detail || group ? page : t('Workbench', '工作台'));
+ 		this.back.hidden = this.active === 'home' || this.active === 'workbench' || !(this.workbench || store || detail || group || social);
+ 		this.back.title = this.back.ariaLabel = t(`Back to ${parent}`, `返回${parent}`);
+ 		this.pageName.textContent = this.pageButton.title = this.pageButton.ariaLabel = page;
+@@ -599,6 +669,9 @@ export class StudioLaunchpadView extends Disposable {
+ 		const account = this.state?.account;
+ 		if (!p?.scope || account?.scopeKey && p.scope !== account.scopeKey || account?.status === 'signed-out' || account?.status === 'expired') { return false; }
+ 		if (!this.downloads.update(p)) { return false; }
++		if (['complete', 'failed', 'cancelled'].includes(p.stage) && this.actions.center?.scope === p.scope) {
++			void this.actions.center.request({ kind: 'transfer', id: p.id, title: p.title, version: p.version, stage: p.stage, operation: p.kind }).catch(() => undefined);
++		}
+ 		if (p.kind === 'update' && p.stage === 'complete') { this.library.refreshStoreUpdates(); }
+ 		if (reveal && this.active !== 'downloads') { this.select('downloads'); }
+ 		return true;
+@@ -711,16 +784,28 @@ export class StudioLaunchpadView extends Disposable {
+ 			this.settingsButton.replaceChildren(avatar(initial, src), this.accountName, icon('settings-gear'));
+ 			this.avatarFace = { key: toolbar.key, initial, src };
+ 		}
+-		const notice = state.platform && state.account?.signedIn ? state.inbox?.latestNotice : undefined;
+-		this.latestNotice.hidden = !notice?.conversation;
++		const summary = this.actions.center?.summary;
++		const notice = summary?.latest;
++		this.latestNotice.hidden = !notice;
++		const count = summary?.unread ?? 0;
++		this.total.hidden = count === 0;
++		this.total.textContent = count > 99 ? '99+' : String(count);
++		this.bell.ariaLabel = count ? this.t(`${count} unread notifications`, `${count} 条未读通知`) : this.bell.title;
++		for (const [key, badge] of this.badges) {
++			const unread = summary?.counts[key] ?? 0;
++			badge.hidden = unread === 0;
++			badge.textContent = unread > 99 ? '99+' : String(unread);
++			badge.ariaLabel = badge.title + ' ' + unread;
++		}
++		this.center?.update(this.active === 'notifications');
+ 		const preview = notice ? `${notice.title}${notice.detail ? `: ${notice.detail}` : ''}` : '';
+ 		if (this.noticeContent.textContent !== preview) { this.noticeContent.textContent = this.latestNotice.title = preview; }
+-		this.bell.classList.toggle('lp-has-unread', toolbar.unread);
++		this.bell.classList.toggle('lp-has-unread', toolbar.unread && !count);
+ 		this.updateLibraryVisibility();
+ 		this.updateLibrary();
+ 		this.updateStoreVisibility();
+ 		if (this.active === 'store' && state.platform !== previous?.platform) { this.updateNavigation(); }
+-		this.profile?.update(this.active === 'profile', state.platform, state.account, state.inbox, state.notices, state.notificationUnread, state.dismissedSocialNoticeIds, state.collaborationPending);
++		this.profile?.update(this.active === 'profile', state.platform, state.account, state.inbox, state.collaborationPending);
+ 		this.picker.update();
+ 		this.search.update();
+ 	}
+diff --git a/src/vs/workbench/browser/studioNotificationInbox.ts b/src/vs/workbench/browser/studioNotificationInbox.ts
+index 2da9654ff6956fd642759418692134af4034f396..dd741e94be3ba409339f3040d03b830b73c01d47 100644
+--- a/src/vs/workbench/browser/studioNotificationInbox.ts
++++ b/src/vs/workbench/browser/studioNotificationInbox.ts
+@@ -3,232 +3,115 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
+-import { Emitter, Event } from '../../base/common/event.js';
+-import { StringSHA1 } from '../../base/common/hash.js';
+-import { Disposable, DisposableMap } from '../../base/common/lifecycle.js';
+-import { generateUuid } from '../../base/common/uuid.js';
+-import { ICommandService } from '../../platform/commands/common/commands.js';
+-import { INotificationService } from '../../platform/notification/common/notification.js';
++import { Emitter } from '../../base/common/event.js';
++import { Disposable } from '../../base/common/lifecycle.js';
++import { RunOnceScheduler } from '../../base/common/async.js';
++import { CommandsRegistry, ICommandService } from '../../platform/commands/common/commands.js';
+ import { IStorageService, StorageScope, StorageTarget } from '../../platform/storage/common/storage.js';
+-import { INotificationViewItem, NotificationChangeType } from '../common/notifications.js';
+-import { NotificationService } from '../services/notification/common/notificationService.js';
+-import type { StudioNotice } from './studioLaunchpadProfile.js';
+ 
+-const prefix = 'studio.notificationInbox.';
+-const socialDismissalsPrefix = 'studio.dismissedSocialNotifications.';
+-const scope = StorageScope.PROFILE, target = StorageTarget.MACHINE;
+-const titleLimit = 500;
+-interface Notice extends StudioNotice { owner: string; fingerprint?: string }
+-interface SharedSnapshot { notices: Omit<Notice, 'owner'>[]; dismissed: string[] }
+-type SharedAction = { kind: 'list' | 'read-all' } | { kind: 'add'; notice: Notice } | { kind: 'import'; notices: Notice[]; dismissed: string[] }
+-	| { kind: 'read' | 'clear' | 'dismiss'; ids: string[] };
+-interface SharedInbox {
+-	owner: string;
+-	pending: Promise<unknown>;
+-	migrated: boolean;
+-	snapshot?: SharedSnapshot;
+-	refreshing?: Promise<void>;
++export type NoticeCategory = 'store' | 'library' | 'collaboration' | 'system' | 'models' | 'security' | 'billing';
++export interface StudioNotice {
++	id: string;
++	origin: 'online' | 'local' | 'chat';
++	category: NoticeCategory;
++	kind: string;
++	level: 'info' | 'important' | 'urgent';
++	title: string;
++	detail: string;
++	time: number;
++	read: boolean;
++	archived: boolean;
++	task?: 'open' | 'done';
++	count?: number;
++	uri?: string;
++	target?: { type: string; id?: string; ref?: string; entry?: string; session?: string };
+ }
+-
+-function fingerprint(item: INotificationViewItem): string {
+-	const hash = new StringSHA1();
+-	hash.update(JSON.stringify([item.sourceId, item.sourceId === undefined ? item.source : undefined, item.severity, item.message.raw, item.message.linkedText.nodes]));
+-	return hash.digest();
++export interface NotificationHeads { online: number; local: number; chat: number }
++export interface NotificationSummary {
++	unread: number; counts: Partial<Record<NoticeCategory, number>>;
++	latest?: StudioNotice; heads: NotificationHeads; previews: StudioNotice[]; offline: boolean;
++}
++export interface NotificationPage { items: StudioNotice[]; heads: NotificationHeads; next?: string; offline: boolean }
++export interface NotificationQuery {
++	origin?: 'local' | 'online' | 'chat'; category?: NoticeCategory; filter: 'all' | 'unread' | 'archived' | 'pending';
++	q?: string; before?: string;
+ }
+ 
+-/** Separate occurrence keys preserve independent writes from project windows. */
++/** The workbench only presents the host-owned inbox. Transient editor messages never become account data. */
+ export class StudioNotificationInbox extends Disposable {
+ 	private owner?: string;
+-	private stored?: Notice[];
+-	private dismissedSocial?: ReadonlySet<string>;
+-	private shared?: SharedInbox;
++	private previewOwner?: string;
++	private snapshot?: NotificationSummary;
+ 	private revision = 0;
+-	private readonly change = this._register(new Emitter<void>());
+-	private readonly acknowledgements = this._register(new DisposableMap<INotificationViewItem>());
+-	private collectLocalNotifications = true;
+-	readonly onDidChange = this.change.event;
++	private reading = false;
++	private again = false;
++	private readonly changed = this._register(new Emitter<void>());
++	private readonly wake = this._register(new RunOnceScheduler(() => this.refresh(), 100));
++	readonly onDidChange = this.changed.event;
++	get summary(): NotificationSummary | undefined { return this.scope ? this.snapshot : undefined; }
++	get scope(): string | undefined { return this.previewOwner && this.previewOwner !== this.owner ? undefined : this.owner; }
++	setPreviewOwner(owner: string | undefined): void {
++		if (owner === this.previewOwner) { return; }
++		this.previewOwner = owner;
++		if (!this.scope) { this.snapshot = undefined; }
++		this.changed.fire();
++		this.refresh();
++	}
+ 
+-	constructor(@IStorageService private readonly storage: IStorageService, @INotificationService notifications: INotificationService, @ICommandService private readonly commands: ICommandService) {
++	constructor(@IStorageService storage: IStorageService, @ICommandService private readonly commands: ICommandService) {
+ 		super();
++		for (const key of storage.keys(StorageScope.PROFILE, StorageTarget.MACHINE)) {
++			if (key.startsWith('studio.notificationInbox.') || key.startsWith('studio.dismissedSocialNotifications.') || key === 'studio.launchpad.unreadPreview.v1') {
++				storage.remove(key, StorageScope.PROFILE);
++			}
++		}
+ 		const update = (value: unknown) => {
+-			const account = value && typeof value === 'object' ? value as Record<string, unknown> : undefined;
+-			const shared = typeof account?.workspaceOwner === 'string' && /^[a-f\d]{64}$/.test(account.workspaceOwner) ? account.workspaceOwner : undefined;
+-			const owner = shared ?? (account?.localProfile === true ? 'local' : account?.status === 'authenticated' && account.hasAccount === true && typeof account.scopeKey === 'string' && /^[a-f\d]{64}$/.test(account.scopeKey) ? account.scopeKey : undefined);
+-			if (owner !== this.owner || shared !== this.shared?.owner) {
++			const state = value as { workspaceOwner?: string; scopeKey?: string; status?: string; localProfile?: boolean } | undefined;
++			const owner = state?.workspaceOwner ?? state?.scopeKey ?? (state?.localProfile || state?.status === 'signed-out' ? 'local' : undefined);
++			if (owner !== this.owner) {
+ 				this.owner = owner;
+-				this.shared = shared ? { owner: shared, pending: Promise.resolve(), migrated: false } : undefined;
+-				this.acknowledgements.clearAndDisposeAll();
+-				this.stored = this.dismissedSocial = undefined;
+-				this.change.fire();
+-				this.refresh();
++				this.snapshot = undefined;
++				this.changed.fire();
+ 			}
++			this.refresh();
+ 		};
++		this._register(CommandsRegistry.registerCommand('studio.internalNotificationChanged', () => this.wake.schedule()));
+ 		this._register(commands.onDidExecuteCommand(({ commandId, args }) => {
+-			if (commandId === 'studio.internalUpdateAccountMenuState') { this.revision++; update(args[0]); }
+-		}));
+-		const model = (notifications as NotificationService).model;
+-		this._register(model.onDidChangeNotification(({ kind, item }) => {
+-			if (kind === NotificationChangeType.REMOVE) {
+-				this.acknowledgements.deleteAndDispose(item);
+-			}
+-			const owner = this.owner;
+-			if (this.collectLocalNotifications && owner && kind === NotificationChangeType.ADD && !item.hasActiveProgress && item.sourceId !== 'studio.builtinIm') {
+-				this.add(item, owner);
+-			}
+-		}));
+-		this._register(storage.onDidChangeValue(scope, undefined, this._store)(e => {
+-			if (this.shared) { return; }
+-			if (e.key.startsWith(prefix)) { this.stored = undefined; this.change.fire(); }
+-			else if (this.owner && e.key === socialDismissalsPrefix + this.owner) { this.dismissedSocial = undefined; this.change.fire(); }
++			if (commandId === 'studio.internalUpdateAccountMenuState') { ++this.revision; update(args[0]); }
+ 		}));
+-		// Until the profile is known, do not persist potentially account-specific text.
+-		const rev = this.revision;
+-		void commands.executeCommand('studio.internalGetAccountMenuState').then(a => { if (rev === this.revision && !this._store.isDisposed) { update(a); } }, () => undefined);
++		const revision = this.revision;
++		void commands.executeCommand('studio.internalGetAccountMenuState').then(state => {
++			if (this.revision === revision && !this._store.isDisposed) { update(state); }
++		}, () => undefined);
+ 	}
+ 
+-	/** Launchpad windows display the shared inbox but must not persist their own alerts into it. */
+-	observeOnly(): this {
+-		this.collectLocalNotifications = false;
+-		return this;
++	async request<T>(request: object): Promise<T> {
++		const owner = this.scope;
++		if (!owner || this._store.isDisposed) { throw new Error('Notification account unavailable'); }
++		const result = await this.commands.executeCommand<T>('studio.internalNotifications', owner, request);
++		if (result === undefined || owner !== this.scope || this._store.isDisposed) { throw new Error('Notification account changed'); }
++		return result;
+ 	}
+ 
+ 	refresh(): void {
+-		const current = this.shared;
+-		if (!current || current.refreshing) { return; }
+-		current.refreshing = this.updateShared(current, { kind: 'list' }).catch(() => undefined).finally(() => { current.refreshing = undefined; });
+-	}
+-
+-	private updateShared(current: SharedInbox, action: SharedAction): Promise<void> {
+-		const run = async () => {
+-			const isCurrent = () => this.shared === current && !this._store.isDisposed;
+-			const send = (request: SharedAction) => this.commands.executeCommand<SharedSnapshot | undefined>('studio.internalWorkspaceInbox', current.owner, request);
+-			if (!isCurrent()) { return; }
+-			let snapshot: SharedSnapshot | undefined;
+-			if (!current.migrated) {
+-				// Only the legacy records that were already tagged with this account can be adopted.
+-				const notices = this.legacyNotices(current.owner);
+-				const dismissalKey = socialDismissalsPrefix + current.owner;
+-				const dismissed = this.storage.getObject<string[]>(dismissalKey, scope, []);
+-				if (notices.length || dismissed.length) {
+-					snapshot = await send({ kind: 'import', notices, dismissed });
+-					if (!isCurrent() || !snapshot) { return; }
+-					for (const notice of notices) {
+-						if (JSON.stringify(this.storage.getObject(prefix + notice.id, scope)) === JSON.stringify(notice)) { this.storage.remove(prefix + notice.id, scope); }
+-					}
+-					if (JSON.stringify(this.storage.getObject(dismissalKey, scope, [])) === JSON.stringify(dismissed)) { this.storage.remove(dismissalKey, scope); }
+-				}
+-				current.migrated = true;
+-			}
+-			if (!snapshot || action.kind !== 'list') { snapshot = await send(action); }
+-			if (!isCurrent() || !snapshot || JSON.stringify(snapshot) === JSON.stringify(current.snapshot)) { return; }
+-			current.snapshot = snapshot;
+-			this.stored = snapshot.notices.map(notice => ({ ...notice, owner: current.owner }));
+-			this.dismissedSocial = new Set(snapshot.dismissed);
+-			this.change.fire();
+-		};
+-		const operation = current.pending.then(run);
+-		current.pending = operation.catch(() => undefined);
+-		return operation;
+-	}
+-
+-	private add(item: INotificationViewItem, owner: string): void {
+-		const shared = this.shared;
+-		const key = fingerprint(item);
+-		const existing = this.owned().find(notice => notice.fingerprint === key && !notice.read);
+-		const id = existing?.id ?? `${Date.now()}-${generateUuid()}`;
+-		this.acknowledgements.set(item, Event.once(item.onDidAcknowledge)(() => {
+-			// An old toast must not acknowledge a later occurrence or another account's notice.
+-			if (this.owner === owner && this.shared === shared) {
+-				if (shared && !this.get(id)) { void this.updateShared(shared, { kind: 'read', ids: [id] }).catch(() => undefined); }
+-				else { void this.read(id).catch(() => undefined); }
+-			}
+-		}));
+-		if (!existing) {
+-			const notice: Notice = { owner, id, title: item.message.raw.slice(0, titleLimit), fingerprint: key, source: 'studio', read: false };
+-			if (shared) { void this.updateShared(shared, { kind: 'add', notice }).catch(() => undefined); return; }
+-			this.storage.store(prefix + id, notice, scope, target);
+-			for (const stale of this.keys().slice(300)) { this.storage.remove(stale, scope); }
+-		}
+-	}
+-
+-	private keys(): string[] { return this.storage.keys(scope, target).filter(k => k.startsWith(prefix)).sort().reverse(); }
+-	private legacyNotices(owner: string): Notice[] { return this.keys().map(k => this.storage.getObject<Notice>(k, scope)).filter((n): n is Notice => !!n && n.owner === owner); }
+-	private owned(): Notice[] { return this.stored ??= this.owner && !this.shared ? this.legacyNotices(this.owner) : []; }
+-	private get(id: string): Notice | undefined {
+-		if (this.shared) { return this.owned().find(notice => notice.id === id); }
+-		const notice = this.storage.getObject(prefix + id, scope) as Notice | undefined;
+-		return this.owner && notice?.owner === this.owner && notice.id === id ? notice : undefined;
+-	}
+-
+-	private groups(): Notice[][] {
+-		const notices = this.owned();
+-		// Older records only have the displayed title. Do not match a potentially truncated or ambiguous title to a newer record.
+-		const byTitle = new Map<string, string | null>();
+-		for (const notice of notices) {
+-			if (notice.fingerprint && notice.title.length < titleLimit) {
+-				const previous = byTitle.get(notice.title);
+-				byTitle.set(notice.title, previous === undefined || previous === notice.fingerprint ? notice.fingerprint : null);
++		if (!this.scope || this._store.isDisposed) { return; }
++		if (this.reading) { this.again = true; return; }
++		this.reading = true;
++		void this.request<NotificationSummary>({ kind: 'summary' }).then(summary => {
++			if (summary && JSON.stringify(summary) !== JSON.stringify(this.snapshot)) {
++				this.snapshot = summary;
++				this.changed.fire();
+ 			}
+-		}
+-		const groups = new Map<string, Notice[]>();
+-		for (const notice of notices) {
+-			const key = notice.fingerprint ?? (notice.title.length >= titleLimit ? `occurrence:${notice.id}` : byTitle.get(notice.title) ?? `legacy:${notice.title}`);
+-			const group = groups.get(key);
+-			if (group) {
+-				group.push(notice);
+-			} else {
+-				groups.set(key, [notice]);
+-			}
+-		}
+-		return [...groups.values()];
+-	}
+-
+-	list(): StudioNotice[] { return this.groups().slice(0, 100).map(group => ({ ...group[0], read: group.every(notice => notice.read) })); }
+-	unread(): StudioNotice[] { return this.groups().flatMap(group => group.find(notice => !notice.read) ?? []); }
+-	hasUnread(): boolean { return this.owned().some(notice => !notice.read); }
+-	/** An unresolved shared inbox has no authoritative empty state yet. */
+-	unreadForOwner(owner: string): boolean | undefined {
+-		if (this.owner !== owner || (this.shared && !this.shared.snapshot)) { return undefined; }
+-		return this.hasUnread();
+-	}
+-	async readAll(): Promise<void> {
+-		if (this.shared) { await this.updateShared(this.shared, { kind: 'read-all' }); }
+-		else { await this.markRead(this.owned()); }
+-	}
+-	async clearRead(): Promise<void> {
+-		// Clear every occurrence of a read group, not just the one shown in the list.
+-		const ids = this.groups().filter(group => group.every(notice => notice.read === true)).flatMap(group => group.map(notice => notice.id));
+-		if (this.shared) { await this.updateShared(this.shared, { kind: 'clear', ids }); }
+-		else { this.storage.storeAll(ids.map(id => ({ key: prefix + id, value: undefined, scope, target })), false); }
+-	}
+-
+-	get dismissedSocialNoticeIds(): ReadonlySet<string> | undefined {
+-		if (!this.owner || this.owner === 'local') { return undefined; }
+-		if (this.shared) { return this.dismissedSocial; }
+-		return this.dismissedSocial ??= new Set(this.storage.getObject<string[]>(socialDismissalsPrefix + this.owner, scope, []));
+-	}
+-
+-	async dismissReadSocialNotices(owner: string, notices: readonly StudioNotice[]): Promise<void> {
+-		if (owner !== this.owner || owner === 'local') { throw new Error('The notification account changed'); }
+-		// Pending invitations must stay actionable.
+-		const read = notices.filter(notice => notice.read && !notice.inviteId && !notice.legacyInvite).map(notice => notice.id);
+-		if (this.shared) { await this.updateShared(this.shared, { kind: 'dismiss', ids: read }); return; }
+-		const ids = new Set(this.dismissedSocialNoticeIds);
+-		const previousSize = ids.size;
+-		for (const id of read) { ids.add(id); }
+-		if (ids.size > previousSize) { this.storage.store(socialDismissalsPrefix + owner, [...ids].slice(-1000), scope, target); }
+-	}
+-
+-	async read(id: string): Promise<void> {
+-		const notice = this.get(id);
+-		if (notice) {
+-			await this.markRead(this.groups().find(group => group.some(item => item.id === id)) ?? [notice]);
+-		}
++		}, () => undefined).finally(() => {
++			this.reading = false;
++			if (this.again) { this.again = false; this.wake.schedule(); }
++		});
+ 	}
+ 
+-	private async markRead(notices: Notice[]): Promise<void> {
+-		if (this.shared) { await this.updateShared(this.shared, { kind: 'read', ids: notices.filter(notice => !notice.read).map(notice => notice.id) }); return; }
+-		const entries = notices.filter(notice => !notice.read).map(notice => ({ key: prefix + notice.id, value: { ...notice, read: true }, scope, target }));
+-		this.storage.storeAll(entries, false);
++	async change(action: 'read' | 'archive' | 'restore', ids?: string[], query?: NotificationQuery, heads = this.snapshot?.heads): Promise<void> {
++		await this.request({ kind: 'change', action, ids, heads, query });
++		this.refresh();
+ 	}
++	unreadForOwner(owner: string): boolean | undefined { return this.scope === owner && this.snapshot ? this.snapshot.unread > 0 : undefined; }
++	hasUnread(): boolean { return !!this.summary?.unread; }
+ }
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index d35a934c7bb3e986433aa817a936f8615be586d6..7263a539427c6334df18ef13982af52ee1493e4e 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -25,6 +25,7 @@ import { FileOperationResult, IFileService, toFileOperationResult } from '../../
+ import { IHoverService } from '../../platform/hover/browser/hover.js';
+ import { IInstantiationService } from '../../platform/instantiation/common/instantiation.js';
+ import { ILabelService } from '../../platform/label/common/label.js';
++import { hasKey } from '../../base/common/types.js';
+ import { INotificationService } from '../../platform/notification/common/notification.js';
+ import { IOpenerService } from '../../platform/opener/common/opener.js';
+ import { IProductService } from '../../platform/product/common/productService.js';
+@@ -107,7 +108,6 @@ export class StudioWebLaunchpad extends Disposable {
+ 	private readonly view: StudioLaunchpadView;
+ 	private readonly settings: StudioLaunchpadSettings;
+ 	private readonly refreshInbox = this._register(new RunOnceScheduler(() => void this.readInbox(), 160));
+-	private readonly refreshNotices = this._register(new RunOnceScheduler(() => void this.readNotices(), 160));
+ 	private readonly projectReads = this._register(new MutableDisposable<Throttler>());
+ 	private readonly projectRefresh = this._register(new RunOnceScheduler(() => {
+ 		const reads = this.projectReads.value ?? (this.projectReads.value = new Throttler());
+@@ -120,8 +120,6 @@ export class StudioWebLaunchpad extends Disposable {
+ 	private accountRevision = 0;
+ 	private inbox?: LaunchpadInbox;
+ 	private inboxRevision = 0;
+-	private socialUnread = false;
+-	private noticeRevision = 0;
+ 	private projects?: LaunchpadProject[];
+ 	private libraryExtras?: LibraryExtras;
+ 	private readonly missingProjects = new Set<string>();
+@@ -235,6 +233,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 			contextMenu, hoverService,
+ 			cover: projectCoverReader(files, uri => !!this.localUri(uri) && !uri.query && !uri.fragment),
+ 			settings: () => run(commands.executeCommand('studio.openSettings', { section: 'account', target: 'user' })),
++			center: notices,
+ 			profile: {
+ 				contextMenu,
+ 				signIn: () => run(commands.executeCommand('studio.launchpadSignIn')),
+@@ -245,19 +244,19 @@ export class StudioWebLaunchpad extends Disposable {
+ 					message: studioLabel(`Remove “${name}” from your friends?`, `从好友中移除「${name}」？`),
+ 					primaryButton: studioLabel('Remove friend', '移除好友'),
+ 				})).confirmed,
+-				social: (query, directory) => this.readSocial(query, directory),
+-				change: async action => { await commands.executeCommand('studio.changeSocial', action); this.refreshNotices.schedule(); },
++				social: (query, directory, requests) => this.readSocial(query, directory, requests),
++				change: async action => {
++					if (action.action.endsWith('-group')) {
++						if (!await commands.executeCommand('studio.internalGroupDecision', this.account?.scopeKey, action.id, action.action === 'accept-group')) { throw new Error('Group request unavailable'); }
++					} else {
++						await commands.executeCommand('studio.changeSocial', action);
++					}
++					this.notices.refresh();
++				},
+ 				changeConversation: async action => {
+ 					await commands.executeCommand('studio.changeLaunchpadConversation', action);
+ 					this.refreshInbox.schedule(); this.view.refreshDirectory();
+ 				},
+-				readNotice: id => run(notices.read(id)),
+-				readAllNotices: async () => {
+-					const account = this.account?.signedIn ? this.account.scopeKey : undefined;
+-					await notices.readAll();
+-					if (account && account === this.account?.scopeKey && this.account.signedIn) { await commands.executeCommand('studio.markAllNoticesRead', account); }
+-					this.refreshNotices.schedule();
+-				},
+ 			},
+ 			catalog: async request => {
+ 				const page = await commands.executeCommand<CatalogPage>('studio.getLocalCatalog', request);
+@@ -276,7 +275,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 		for (const part of parts) { part.inert = true; }
+ 		this._register(toDisposable(() => {
+ 			++this.revision;
+-			++this.accountRevision; ++this.inboxRevision; ++this.noticeRevision;
++			++this.accountRevision; ++this.inboxRevision;
+ 			start.setVisible('launchpad', false);
+ 			for (const part of parts) { part.inert = false; }
+ 			this.view.element.remove();
+@@ -345,7 +344,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 		this._register(addDisposableListener(document, 'visibilitychange', () => { visible(); this.refreshProfile(); }));
+ 		const poll = mainWindow.setInterval(() => this.refreshProfile(), 60_000);
+ 		this._register(toDisposable(() => mainWindow.clearInterval(poll)));
+-		const inboxPoll = mainWindow.setInterval(() => { if (!document.hidden) { notices.refresh(); } }, 5_000);
++		const inboxPoll = mainWindow.setInterval(() => { if (!document.hidden) { notices.refresh(); } }, 2_500);
+ 		this._register(toDisposable(() => mainWindow.clearInterval(inboxPoll)));
+ 		const activityPoll = mainWindow.setInterval(() => this.view.refreshLibraryActivity(), 2_000);
+ 		this._register(toDisposable(() => mainWindow.clearInterval(activityPoll)));
+@@ -385,8 +384,8 @@ export class StudioWebLaunchpad extends Disposable {
+ 		this.account = account;
+ 		if (!this.builtinProjects) { this.scheduleBuiltins(); }
+ 		if (changed) {
+-			++this.inboxRevision; ++this.noticeRevision;
+-			if (ownerChanged || (!account.signedIn && account.status !== 'checking')) { this.inbox = undefined; this.socialUnread = false; }
++			++this.inboxRevision;
++			if (ownerChanged || (!account.signedIn && account.status !== 'checking')) { this.inbox = undefined; }
+ 			this.refreshProfile();
+ 		}
+ 		this.paint();
+@@ -395,16 +394,16 @@ export class StudioWebLaunchpad extends Disposable {
+ 	private refreshProfile(): void {
+ 		this.notices.refresh();
+ 		if (!this.account?.signedIn || document.hidden || this.view.element.hidden || this._store.isDisposed) { return; }
+-		this.refreshInbox.schedule(); this.refreshNotices.schedule(); this.view.refreshSocial();
++		this.refreshInbox.schedule(); this.view.refreshSocial();
+ 	}
+ 
+-	private async readSocial(query: string, includeDirectory: boolean): Promise<SocialResult> {
++	private async readSocial(query: string, includeDirectory: boolean, requests?: boolean): Promise<SocialResult> {
+ 		const [result, directory] = await Promise.all([
+-			this.commands.executeCommand<SocialResult>('studio.getSocialSnapshot', query, undefined, this.account?.scopeKey),
++			this.commands.executeCommand<SocialResult>('studio.getSocialSnapshot', query, requests ? 'requests' : undefined, this.account?.scopeKey),
+ 			includeDirectory ? this.commands.executeCommand<LaunchpadDirectory>('studio.getLaunchpadDirectory').catch(() => undefined) : undefined,
+ 		]);
+ 		if (!result) { throw new Error('Social data unavailable'); }
+-		if ('unavailable' in result) { return directory ? { people: [], favorites: [], notices: [], directory } : result; }
++		if (hasKey(result, { unavailable: true })) { return directory ? { people: [], favorites: [], requests: [], directory } : result; }
+ 		return { ...result, directory, directoryUnavailable: includeDirectory && !directory };
+ 	}
+ 
+@@ -418,16 +417,6 @@ export class StudioWebLaunchpad extends Disposable {
+ 		if (JSON.stringify(next) !== JSON.stringify(this.inbox)) { this.inbox = next; this.paint(); }
+ 	}
+ 
+-	private async readNotices(): Promise<void> {
+-		if (!this.account?.signedIn || document.hidden || this._store.isDisposed) { return; }
+-		const revision = ++this.noticeRevision;
+-		const unread = await this.commands.executeCommand<boolean>('studio.hasUnreadNotices', this.account.scopeKey).catch(() => undefined);
+-		if (revision === this.noticeRevision && !this._store.isDisposed && typeof unread === 'boolean' && unread !== this.socialUnread) {
+-			this.socialUnread = unread;
+-			this.paint();
+-		}
+-	}
+-
+ 	private hostUri(uri: URI): URI | undefined {
+ 		// A Node extension host can publish file: URI strings. Those paths live on the Studio host.
+ 		if (uri.scheme === Schemas.file && !uri.authority) { return uri.with({ scheme: Schemas.vscodeRemote, authority: this.authority }); }
+@@ -576,7 +565,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 			collaborationPending: state ? state.workspaceRestoring : !this.startVisibilitySettled,
+ 			libraryLoading: recent === undefined || !!state && !recent.length && !this.builtinProjects?.length && !this.builtinSettled,
+ 			platform: !!state?.platform, account: this.account, inbox: this.inbox, canCreate: !!state?.canCreate && !state.busy,
+-			notices: this.notices.list(), notificationUnread: this.socialUnread || this.notices.hasUnread(), dismissedSocialNoticeIds: this.notices.dismissedSocialNoticeIds });
++			notificationUnread: this.notices.hasUnread() });
+ 	}
+ 
+ 	private projectScopeReady(): boolean {
+diff --git a/src/vs/workbench/browser/web.main.ts b/src/vs/workbench/browser/web.main.ts
+index 005ae4ebafb4556d66cb4a958f64998dcb30444a..689216a6b5534ec95cfdd4f28b421f5df9f7549b 100644
+--- a/src/vs/workbench/browser/web.main.ts
++++ b/src/vs/workbench/browser/web.main.ts
+@@ -175,9 +175,8 @@ export class BrowserMain extends Disposable {
+ 				if (this.configuration.remoteAuthority) {
+ 					this._register(instantiationService.createInstance(StudioWebBotCredentials, this.configuration.remoteAuthority));
+ 				}
+-				const inbox = this._register(instantiationService.createInstance(StudioNotificationInbox));
+-				if (studioLaunchpad) { inbox.observeOnly(); }
+ 				if (studioLaunchpad && this.configuration.remoteAuthority) {
++					const inbox = this._register(instantiationService.createInstance(StudioNotificationInbox));
+ 					this._register(instantiationService.createInstance(StudioWebLaunchpad, this.configuration.remoteAuthority, inbox));
+ 				} else {
+ 					this._register(instantiationService.createInstance(StudioWebLaunchpadNavigation));
+diff --git a/src/vs/workbench/electron-browser/desktop.main.ts b/src/vs/workbench/electron-browser/desktop.main.ts
+index 05efe7c90b801bcd892d8b70742efa0c0a4869fc..18065b627fa7790e241f6207d095365cbb0748a6 100644
+--- a/src/vs/workbench/electron-browser/desktop.main.ts
++++ b/src/vs/workbench/electron-browser/desktop.main.ts
+@@ -179,9 +179,8 @@ export class DesktopMain extends Disposable {
+ 		this._register(CommandsRegistry.registerCommand('studio.internalIsLaunchpad', () => !!this.configuration.isStudioLaunchpad));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalRevealStore', accessor => accessor.get(INativeHostService).openStudioLaunchpadStore()));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalRevealChat', accessor => accessor.get(INativeHostService).openStudioLaunchpadInbox()));
+-		const inbox = this._register(instantiationService.createInstance(StudioNotificationInbox));
+ 		if (this.configuration.isStudioLaunchpad) {
+-			inbox.observeOnly();
++			const inbox = this._register(instantiationService.createInstance(StudioNotificationInbox));
+ 			this._register(instantiationService.createInstance(StudioLaunchpad, inbox));
+ 		}
+ 	}
+diff --git a/src/vs/workbench/electron-browser/studioDesktopNotifications.ts b/src/vs/workbench/electron-browser/studioDesktopNotifications.ts
+index 0606e861433d2d12b3b8dee385d0e0bb98223b3a..30b6c98778a5194b0d912dc3218978aa02e0625c 100644
+--- a/src/vs/workbench/electron-browser/studioDesktopNotifications.ts
++++ b/src/vs/workbench/electron-browser/studioDesktopNotifications.ts
+@@ -47,7 +47,8 @@ CommandsRegistry.registerCommand('studio.internalPostDesktopNotification', async
+ 	const { id, source, message, title, actionLabel } = notice;
+ 	pending.add(id);
+ 	let owner = false;
+-	try { owner = await nativeHost.isStudioNotificationWindow(); } catch { /* No window claimed the notification. */ }
++	const inbox = source.id.startsWith('studio.inbox.');
++	try { owner = inbox ? !!await commands.executeCommand<boolean>('studio.internalIsLaunchpad') : await nativeHost.isStudioNotificationWindow(); } catch { /* No window claimed the notification. */ }
+ 	finally { pending.delete(id); }
+ 	if (cancelled.delete(id) || !owner) {
+ 		return false;
+@@ -76,7 +77,7 @@ CommandsRegistry.registerCommand('studio.internalPostDesktopNotification', async
+ 	};
+ 	const closeIfIdle = () => { if (!handle && !native && !activating) { close(); } };
+ 	const acknowledge = () => {
+-		if (!closed && !acknowledging) {
++		if (!inbox && !closed && !acknowledging) {
+ 			acknowledging = true;
+ 			void commands.executeCommand('studio.internalAcknowledgeDesktopNotification', id).catch(() => undefined).finally(() => { acknowledging = false; });
+ 		}
+@@ -85,6 +86,10 @@ CommandsRegistry.registerCommand('studio.internalPostDesktopNotification', async
+ 		if (closed || activating) { return; }
+ 		activating = true;
+ 		try {
++			if (inbox) {
++				if (await nativeHost.openStudioLaunchpadInbox(id)) { close(); }
++				return;
++			}
+ 			const target = await commands.executeCommand<boolean | 'launchpadInbox'>('studio.internalDesktopNotificationAction', id);
+ 			if (!target || closed) { return; }
+ 			if (target === 'launchpadInbox') {
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index 6a1e5ba30366c5a2e483ccfc310ccea53f0661cf..c92839aea0bb355be4cf54125994f4d592eb85de 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -31,6 +31,7 @@ import { FileOperationResult, IFileService, toFileOperationResult } from '../../
+ import { IHoverService } from '../../platform/hover/browser/hover.js';
+ import { IInstantiationService } from '../../platform/instantiation/common/instantiation.js';
+ import { INativeHostService } from '../../platform/native/common/native.js';
++import { hasKey } from '../../base/common/types.js';
+ import { INotificationService } from '../../platform/notification/common/notification.js';
+ import { IOpenerService } from '../../platform/opener/common/opener.js';
+ import { IProductService } from '../../platform/product/common/productService.js';
+@@ -41,7 +42,7 @@ import { IUserDataProfilesService } from '../../platform/userDataProfile/common/
+ import { isSingleFolderWorkspaceIdentifier, isWorkspaceIdentifier } from '../../platform/workspace/common/workspace.js';
+ import { IWorkspaceTrustManagementService } from '../../platform/workspace/common/workspaceTrust.js';
+ import { parseStudioReleaseProject } from '../../platform/window/common/studioReleaseProject.js';
+-import { emptyStudioTrayNotifications, IStudioTrayNotifications, studioTrayPreviewLimit } from '../../platform/windows/common/studioTrayNotifications.js';
++import { studioTrayPreviewLimit } from '../../platform/windows/common/studioTrayNotifications.js';
+ import { IWorkspacesService, isRecentFolder } from '../../platform/workspaces/common/workspaces.js';
+ import { IStudioStartService, isStudioProjectScopeReady } from '../browser/parts/editor/studioStart.js';
+ import { INativeWorkbenchEnvironmentService } from '../services/environment/electron-browser/environmentService.js';
+@@ -55,11 +56,10 @@ import { IAuxiliaryWindowService } from '../services/auxiliaryWindow/browser/aux
+ import { removeStudioLaunchpadSplash } from './studioLaunchpadSplash.js';
+ import { STUDIO_LAUNCHPAD_BAR_HEIGHT } from '../common/studioBranding.js';
+ import { type LibraryPreviewScope, type LibrarySnapshot, StudioLibrarySnapshot, validPreviewScope } from './studioLibrarySnapshot.js';
+-import { StudioLaunchpadUnreadPreview } from './studioLaunchpadUnreadPreview.js';
+ import { LaunchpadInbox, LaunchpadProject, LaunchpadState, type LaunchpadToolbar, StudioLaunchpadView } from '../browser/studioLaunchpadView.js';
+ import { LaunchpadAppView, StudioLaunchpadChat } from '../browser/studioLaunchpadChat.js';
+ import { LaunchpadApp, StudioChatWebviews } from './studioChatWindow.js';
+-import { launchpadAccount, LaunchpadDirectory, LaunchpadMenuAccount, SocialResult, StudioNotice, studioNoticeTitle } from '../browser/studioLaunchpadProfile.js';
++import { launchpadAccount, LaunchpadDirectory, LaunchpadMenuAccount, SocialResult } from '../browser/studioLaunchpadProfile.js';
+ import { CatalogPage } from '../browser/studioLaunchpadStore.js';
+ import { StudioLaunchpadStoreFrame } from '../browser/studioLaunchpadStoreFrame.js';
+ import { LaunchpadProjectMetadata, projectCoverReader, setLibraryPinned } from '../browser/studioLaunchpadCards.js';
+@@ -88,7 +88,6 @@ export class StudioLaunchpad extends Disposable {
+ 	private startVisibilitySettled = false;
+ 	private hasProjectSnapshot = false;
+ 	private readonly cache: StudioLibrarySnapshot;
+-	private readonly unreadPreview: StudioLaunchpadUnreadPreview;
+ 	private previewScope?: LibraryPreviewScope;
+ 	private blockedOwner?: string;
+ 	private preview?: LibrarySnapshot;
+@@ -115,14 +114,8 @@ export class StudioLaunchpad extends Disposable {
+ 	private windowRevision = 0;
+ 	private libraryCategoryRevision = 0;
+ 	private inboxRevision = 0;
+-	private noticeRevision = 0;
+-	private socialUnread?: boolean;
+-	private socialTrayNotices: StudioNotice[] = [];
+-	private imTrayNotices?: IStudioTrayNotifications;
+-	private imTrayRevision = 0;
+ 	private trayScope = generateUuid();
+ 	private trayPublished?: string;
+-	private readonly noticeReads = this._register(new Throttler());
+ 	private readonly refreshProjects = this._register(new RunOnceScheduler(() => void this.readProjects().catch(() => undefined), 100));
+ 	private readonly language = getNLSLanguage() ?? 'en';
+ 	private readonly refreshInbox = this._register(new RunOnceScheduler(() => void this.readInbox(), 160));
+@@ -161,7 +154,6 @@ export class StudioLaunchpad extends Disposable {
+ 	) {
+ 		super();
+ 		this.cache = new StudioLibrarySnapshot(storage);
+-		this.unreadPreview = new StudioLaunchpadUnreadPreview(storage);
+ 		this._register(storage.onWillSaveState(() => { this.rememberLibrary(); this.toolbarState(); }));
+ 		this.chat = new StudioChatWebviews(webviews, opener, native, contextMenu,
+ 			(key, link, isCurrent) => this.openProjectLink(key, link, isCurrent));
+@@ -253,22 +245,30 @@ export class StudioLaunchpad extends Disposable {
+ 			},
+ 			catalog: async request => { const page = await commands.executeCommand<CatalogPage>('studio.getLocalCatalog', request); if (!page) { throw new Error('Catalog unavailable'); } return page; },
+ 			createExample: id => run(commands.executeCommand('studio.createExample', id)),
++			center: notices,
+ 			profile: {
+ 				contextMenu,
+ 				signIn: () => run(commands.executeCommand('studio.launchpadSignIn')),
+ 				retryConnection: () => run(commands.executeCommand('studio.refreshAccount')),
+ 				chat: inlineChat,
+ 				openImWindow: () => run(inlineChat.openWindow(auxiliaryWindows, target => native.focusWindow({ targetWindowId: target.vscodeWindowId }))),
+-				social: async (query, includeDirectory) => {
++				social: async (query, includeDirectory, requests) => {
+ 					const [result, directory] = await Promise.all([
+-						commands.executeCommand<SocialResult>('studio.getSocialSnapshot', query),
++						commands.executeCommand<SocialResult>('studio.getSocialSnapshot', query, requests ? 'requests' : undefined, this.account?.scopeKey),
+ 						includeDirectory ? commands.executeCommand<LaunchpadDirectory>('studio.getLaunchpadDirectory').catch(() => undefined) : undefined,
+ 					]);
+ 					if (!result) { throw new Error('Social data unavailable'); }
+-					if ('unavailable' in result) { return directory ? { people: [], favorites: [], notices: [], directory } : result; }
++					if (hasKey(result, { unavailable: true })) { return directory ? { people: [], favorites: [], requests: [], directory } : result; }
+ 					return { ...result, directory, directoryUnavailable: includeDirectory && !directory };
+ 				},
+-				change: async action => { await commands.executeCommand('studio.changeSocial', action); this.queueNoticeRefresh(); },
++				change: async action => {
++					if (action.action.endsWith('-group')) {
++						if (!await commands.executeCommand('studio.internalGroupDecision', this.account?.scopeKey, action.id, action.action === 'accept-group')) { throw new Error('Group request unavailable'); }
++					} else {
++						await commands.executeCommand('studio.changeSocial', action);
++					}
++					this.notices.refresh();
++				},
+ 				changeConversation: async action => {
+ 					await commands.executeCommand('studio.changeLaunchpadConversation', action);
+ 					this.refreshInbox.schedule(); this.view.refreshDirectory();
+@@ -279,8 +279,6 @@ export class StudioLaunchpad extends Disposable {
+ 						buttons: zh ? ['移除好友', '取消'] : ['Remove friend', 'Cancel'], cancelId: 1, defaultId: 1, noLink: true });
+ 					return response === 0;
+ 				},
+-				readNotice: id => run(this.notices.read(id)),
+-				readAllNotices: () => this.markAllNoticesRead(),
+ 			},
+ 		}, quickInput, commands, notifications, storeFrame, {
+ 			version: product.studioVersion,
+@@ -343,6 +341,7 @@ export class StudioLaunchpad extends Disposable {
+ 		this._register(CommandsRegistry.registerCommand('studio.internalShowLaunchpad', () => this.showHome()));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalShowLaunchpadSettings', (_accessor, title: string) => this.settings.show(title, this.view.element.classList.contains('lp-pointer'))));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalCloseLaunchpadSettings', () => { if (this.settings.isOpen) { this.showHome(); } }));
++		this._register(CommandsRegistry.registerCommand('studio.internalOpenNotificationCenter', (_accessor, id?: string) => { this.showHome(); this.view.showNotifications(undefined, id); }));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalOpenLaunchpadInbox', () => { this.showHome(); this.view.showSocial('activity'); }));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalPrepareLaunchpadApp', (_accessor, key: string, app: LaunchpadApp) => this.chat.prepare(key, app)));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalShowLaunchpadApp', (_accessor, key: string, requestId: string, view: LaunchpadAppView) => {
+@@ -371,7 +370,7 @@ export class StudioLaunchpad extends Disposable {
+ 			}
+ 			this.refreshInbox.schedule();
+ 			// The IM listener already debounces pushes. Don't wait on throttled timers in the hidden Launchpad.
+-			void this.readImTrayNotices();
++			this.notices.refresh();
+ 			this.view.refreshDirectory();
+ 		}));
+ 		const onTrayNotificationAction = async (_event: unknown, requestId: unknown, scope: unknown, action: unknown) => {
+@@ -379,8 +378,8 @@ export class StudioLaunchpad extends Disposable {
+ 			let success = false;
+ 			try {
+ 				if (scope === this.trayScope && !this._store.isDisposed && (action === 'markAllRead' || action === 'clearRead')) {
+-					if (action === 'markAllRead') { await this.markAllNoticesRead(true); }
+-					else { await this.clearReadNotices(); }
++					if (action === 'markAllRead') { await this.notices.change('read'); }
++					else { await this.notices.change('archive'); }
+ 					success = scope === this.trayScope && !this._store.isDisposed;
+ 				}
+ 			} catch { /* The tray reports a retryable error without generating another notification. */ }
+@@ -394,7 +393,6 @@ export class StudioLaunchpad extends Disposable {
+ 			const scope = validPreviewScope(hint) ? hint : undefined;
+ 			const changed = scope?.key !== this.previewScope?.key;
+ 			if (changed) {
+-				if (this.previewScope) { ++this.noticeRevision; this.socialUnread = undefined; }
+ 				++this.previewEpoch;
+ 				++this.libraryCategoryRevision;
+ 				this.libraryCategory = undefined;
+@@ -407,10 +405,10 @@ export class StudioLaunchpad extends Disposable {
+ 					this.preview.recent = this.preview.recent.filter(p => p.managed || !this.isManagedWorkspace(p, roots));
+ 				}
+ 				this.appearance = scope && this.cache.readAppearance(scope, this.language);
+-				this.unreadPreview.select(scope);
+ 			}
+ 			this.previewScope = scope;
+-			if (changed && scope && scope.owner === this.account?.workspaceOwner) { this.scheduleLibraryCategory(); this.queueNoticeRefresh(); }
++			this.notices.setPreviewOwner(scope?.owner);
++			if (changed && scope && scope.owner === this.account?.workspaceOwner) { this.scheduleLibraryCategory(); this.notices.refresh(); }
+ 			if (repaint) { this.paint(); }
+ 		};
+ 		this._register(CommandsRegistry.registerCommand('studio.internalSetLibraryPreviewScope', (_accessor, hint?: LibraryPreviewScope) => { ++hintRevision; setPreview(hint); }));
+@@ -428,8 +426,6 @@ export class StudioLaunchpad extends Disposable {
+ 			const workspaceChanged = account?.workspaceOwner !== this.account?.workspaceOwner;
+ 			const scopeChanged = account?.scopeKey !== this.account?.scopeKey || !!account?.signedIn !== !!this.account?.signedIn;
+ 			if (scopeChanged) {
+-				++this.noticeRevision; this.socialUnread = undefined; this.socialTrayNotices = [];
+-				++this.imTrayRevision; this.imTrayNotices = undefined;
+ 				this.trayScope = generateUuid();
+ 				++this.inboxRevision; this.inbox = undefined; this.refreshInbox.schedule();
+ 				this.libraryCategory = undefined;
+@@ -445,8 +441,7 @@ export class StudioLaunchpad extends Disposable {
+ 			if (scopeChanged) {
+ 				this.scheduleLibraryCategory();
+ 				void this.publishTrayNotifications();
+-				void this.readImTrayNotices();
+-				this.queueNoticeRefresh();
++				this.notices.refresh();
+ 			}
+ 		};
+ 		this._register(commands.onDidExecuteCommand(({ commandId, args }) => {
+@@ -486,10 +481,10 @@ export class StudioLaunchpad extends Disposable {
+ 		this._register(workspaces.onDidChangeRecentlyOpened(changed));
+ 		this._register(addDisposableListener(mainWindow, 'focus', () => { changed(); this.refreshInbox.schedule(); this.refreshSocialState(); }));
+ 		const poll = mainWindow.setInterval(() => this.refreshSocialState(), 60_000);
+-		this._register(toDisposable(() => { ++this.noticeRevision; mainWindow.clearInterval(poll); }));
++		this._register(toDisposable(() => { mainWindow.clearInterval(poll); }));
+ 		const activityPoll = mainWindow.setInterval(() => this.view.refreshLibraryActivity(), 1000);
+ 		this._register(toDisposable(() => mainWindow.clearInterval(activityPoll)));
+-		const inboxPoll = mainWindow.setInterval(() => this.notices.refresh(), 5_000);
++		const inboxPoll = mainWindow.setInterval(() => this.notices.refresh(), 2_500);
+ 		this._register(toDisposable(() => mainWindow.clearInterval(inboxPoll)));
+ 		this._register(addDisposableListener(document, 'visibilitychange', () => {
+ 			if (document.hidden) { clearProjectDrop(); }
+@@ -500,7 +495,7 @@ export class StudioLaunchpad extends Disposable {
+ 		const parts = Array.from(layout.mainContainer.querySelectorAll<HTMLElement>('.part:not(.titlebar)')).filter(part => !part.inert);
+ 		for (const part of parts) { part.inert = true; }
+ 		this._register(toDisposable(() => {
+-			++this.windowRevision; ++this.inboxRevision; ++this.libraryCategoryRevision; ++this.imTrayRevision; ++this.noticeRevision;
++			++this.windowRevision; ++this.inboxRevision; ++this.libraryCategoryRevision;
+ 			this.start.setVisible('launchpad', false);
+ 			for (const part of parts) { part.inert = false; }
+ 			this.view.element.remove();
+@@ -599,15 +594,9 @@ export class StudioLaunchpad extends Disposable {
+ 	private refreshSocialState(): void {
+ 		this.notices.refresh();
+ 		if (!this.account?.signedIn) { return; }
+-		this.queueNoticeRefresh();
+ 		if (!document.hidden && !this.view.element.hidden) { this.view.refreshSocial(); }
+ 	}
+ 
+-	private queueNoticeRefresh(): void {
+-		// Hidden renderers throttle timers; coalesce concurrent refreshes without waiting on one.
+-		if (this.account?.signedIn && !this._store.isDisposed) { void this.noticeReads.queue(() => this.readNotices()); }
+-	}
+-
+ 	private async openFolderInWorkbench(): Promise<void> {
+ 		if (!this.projectScopeReady()) { return; }
+ 		const owner = this.account?.workspaceOwner;
+@@ -931,47 +920,11 @@ export class StudioLaunchpad extends Disposable {
+ 			}
+ 		}
+ 	}
+-	private async readNotices(): Promise<void> {
+-		const account = this.account?.signedIn ? this.account.scopeKey : undefined;
+-		if (!account) { return; }
+-		const revision = ++this.noticeRevision;
+-		try {
+-			const unread = await this.commands.executeCommand<boolean>('studio.hasUnreadNotices', account);
+-			if (revision !== this.noticeRevision || typeof unread !== 'boolean') { return; }
+-			if (unread !== this.socialUnread) {
+-				this.socialUnread = unread;
+-				this.paint();
+-			}
+-			const feed = unread ? await this.commands.executeCommand<SocialResult>('studio.getSocialSnapshot', '', 'notices', account).catch(() => undefined) : undefined;
+-			if (revision !== this.noticeRevision) { return; }
+-			if (!unread) { this.socialTrayNotices = []; }
+-			else if (feed && 'notices' in feed) { this.socialTrayNotices = feed.notices.filter(notice => !notice.read); }
+-			await this.publishTrayNotifications();
+-		} catch { /* Keep the last known badge while the same account is offline. */ }
+-	}
+-
+-	private async readImTrayNotices(): Promise<void> {
+-		const account = this.account?.signedIn ? this.account.scopeKey : undefined;
+-		if (!account) { return; }
+-		const revision = ++this.imTrayRevision;
+-		try {
+-			const notices = await this.commands.executeCommand<IStudioTrayNotifications | undefined>('studio.getTrayImNotices', account);
+-			if (revision === this.imTrayRevision) {
+-				this.imTrayNotices = notices;
+-				await this.publishTrayNotifications();
+-			}
+-		} catch { /* Preserve the last confirmed snapshot on a transient failure. */ }
+-	}
+-
+ 	private async publishTrayNotifications(): Promise<void> {
+ 		const scope = this.trayScope;
+-		const im = this.imTrayNotices ?? emptyStudioTrayNotifications;
+-		const local = this.notices.unread();
+-		// The hosted unread summary describes the same chats as the live IM preview.
+-		const social = this.socialTrayNotices.filter(notice => !this.imTrayNotices || !notice.id.startsWith('im-unread:'));
+-		const t = (en: string, zh: string) => this.language.startsWith('zh') ? zh : en;
+-		const items = [...im.items, ...[...local, ...social].map(notice => ({ title: studioNoticeTitle(notice, t), detail: notice.detail }))].slice(0, studioTrayPreviewLimit);
+-		const count = Math.min(1e9, im.count + local.length + (social.length || Number(this.socialUnread === true && !this.socialTrayNotices.length)));
++		const summary = this.notices.summary;
++		const items = (summary?.previews ?? []).slice(0, studioTrayPreviewLimit).map(({ title, detail }) => ({ title, detail }));
++		const count = summary?.unread ?? 0;
+ 		const snapshot = JSON.stringify([scope, count, items]);
+ 		if (snapshot === this.trayPublished) { return; }
+ 		this.trayPublished = snapshot;
+@@ -980,53 +933,6 @@ export class StudioLaunchpad extends Disposable {
+ 		});
+ 	}
+ 
+-	private async markAllNoticesRead(includeIm = false): Promise<void> {
+-		const scope = this.trayScope;
+-		const checkScope = () => { if (scope !== this.trayScope || this._store.isDisposed) { throw new Error('The notification account changed'); } };
+-		try {
+-			await this.notices.readAll();
+-			checkScope();
+-			if (!this.start.state?.platform || !this.account?.signedIn) { return; }
+-			const account = this.account.scopeKey;
+-			if (!account) { throw new Error('The notification account is unavailable'); }
+-			// The hosted summary may be the only IM notice until the first live snapshot arrives.
+-			const hasImUnread = this.imTrayNotices ? this.imTrayNotices.count > 0 : this.socialTrayNotices.some(notice => notice.id.startsWith('im-unread:'));
+-			if (includeIm && hasImUnread && await this.commands.executeCommand<boolean>('studio.markAllImMessagesRead', account) !== true) {
+-				throw new Error('IM unread messages could not be marked as read');
+-			}
+-			checkScope();
+-			// Run this after IM so a pending hosted summary can't be posted after read-all.
+-			await this.commands.executeCommand('studio.markAllNoticesRead', account);
+-			checkScope();
+-			++this.noticeRevision;
+-			this.socialUnread = false;
+-			this.socialTrayNotices = [];
+-			this.paint();
+-		} finally {
+-			if (scope === this.trayScope && !this._store.isDisposed) {
+-				await this.readImTrayNotices();
+-				await this.publishTrayNotifications();
+-				this.paint();
+-				this.refreshInbox.schedule();
+-				this.refreshSocialState();
+-			}
+-		}
+-	}
+-
+-	private async clearReadNotices(): Promise<void> {
+-		const scope = this.trayScope;
+-		await this.notices.clearRead();
+-		if (scope !== this.trayScope || this._store.isDisposed) { return; }
+-		if (!this.start.state?.platform || !this.account?.signedIn) { return; }
+-		const account = this.account.scopeKey;
+-		if (!account) { throw new Error('The notification account is unavailable'); }
+-		const feed = await this.commands.executeCommand<SocialResult>('studio.getSocialSnapshot', '', 'notices', account);
+-		if (scope !== this.trayScope || this._store.isDisposed) { return; }
+-		if (!feed) { throw new Error('Social data unavailable'); }
+-		if ('notices' in feed) { await this.notices.dismissReadSocialNotices(account, feed.notices); }
+-		if (!document.hidden && !this.view.element.hidden) { this.view.refreshSocial(); }
+-	}
+-
+ 	private projectHistory(): LaunchpadProject[] {
+ 		const owner = this.account?.workspaceOwner;
+ 		const state = this.start.state;
+@@ -1044,7 +950,7 @@ export class StudioLaunchpad extends Disposable {
+ 			if (this.blockedOwner && this.blockedOwner === account?.scopeKey) { return { unread: false }; }
+ 			const owner = account?.hasAccount ? account.scopeKey ?? account.workspaceOwner : 'local';
+ 			return { key: account?.scopeKey, avatar: account?.hasAccount ? account : undefined,
+-				unread: (!!owner && this.notices.unreadForOwner(owner) === true) || (account?.signedIn === true && this.socialUnread === true) };
++				unread: (!!owner && this.notices.unreadForOwner(owner) === true) };
+ 		}
+ 		if (!validPreviewScope(scope)) { return { unread: false }; }
+ 		if (scope.owner === 'local') { return { unread: this.notices.unreadForOwner('local') === true }; }
+@@ -1052,7 +958,7 @@ export class StudioLaunchpad extends Disposable {
+ 			(account?.status === 'signed-out' && !this.start.state?.workspaceRestoring)) { return { unread: false }; }
+ 		const live = account?.scopeKey === scope.owner && account.hasAccount ? account : undefined;
+ 		return { key: scope.owner, avatar: live?.signedIn ? live : scope.avatar ?? live,
+-			unread: this.unreadPreview.unread(scope, this.notices.unreadForOwner(scope.owner), live?.signedIn ? this.socialUnread : undefined) };
++			unread: this.notices.unreadForOwner(scope.owner) === true };
+ 	}
+ 
+ 	private paint(): void {
+@@ -1129,8 +1035,7 @@ export class StudioLaunchpad extends Disposable {
+ 			workbenchPending: this.builtinPending || waitingForMetadata || !!this.presentedPreview.size,
+ 			collaborationPending: state ? state.workspaceRestoring : !this.startVisibilitySettled,
+ 			libraryLoading: loading && !preview, libraryPreview: !!preview, libraryAppearance: validPreviewScope(scope) && (!wrongScope || !!preview) ? this.appearance : undefined,
+-			platform: !!state?.platform, account: this.account, toolbar: this.toolbarState(), inbox: this.inbox, notices: this.notices.list(), notificationUnread: this.socialUnread === true || this.notices.hasUnread(),
+-			dismissedSocialNoticeIds: this.notices.dismissedSocialNoticeIds,
++			platform: !!state?.platform, account: this.account, toolbar: this.toolbarState(), inbox: this.inbox, notificationUnread: this.notices.hasUnread(),
+ 			libraryCategory: loading ? undefined : this.libraryCategory, builtinProjects: shownBuiltins });
+ 		if (this.startupHandoff.isScheduled() && (this.view.workbenchReadyToShow ||
+ 			!loading && (!this.builtinPending || shownBuiltins.length) &&
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpadUnreadPreview.ts b/src/vs/workbench/electron-browser/studioLaunchpadUnreadPreview.ts
+deleted file mode 100644
+index 9d59e865a5a74476540a0b60adda64eb51e3e5ee..0000000000000000000000000000000000000000
+--- a/src/vs/workbench/electron-browser/studioLaunchpadUnreadPreview.ts
++++ /dev/null
+@@ -1,46 +0,0 @@
+-/*---------------------------------------------------------------------------------------------
+- *  Copyright (c) Microsoft Corporation. All rights reserved.
+- *  Licensed under the MIT License. See License.txt in the project root for license information.
+- *--------------------------------------------------------------------------------------------*/
+-
+-import { IStorageService, StorageScope, StorageTarget } from '../../platform/storage/common/storage.js';
+-import { validPreviewScope, type LibraryPreviewScope } from './studioLibrarySnapshot.js';
+-
+-const storageKey = 'studio.launchpad.unreadPreview.v1';
+-interface UnreadSnapshot { key: string; local?: boolean; social?: boolean }
+-
+-/** Only the toolbar dot is restored. Each source replaces its own bit on the first successful read. */
+-export class StudioLaunchpadUnreadPreview {
+-	private snapshot?: UnreadSnapshot;
+-
+-	constructor(private readonly storage: IStorageService) { }
+-
+-	select(scope?: LibraryPreviewScope): void {
+-		const key = validPreviewScope(scope) && scope.owner !== 'local' ? scope.key : undefined;
+-		this.snapshot = key ? { key } : undefined;
+-		const raw = this.storage.get(storageKey, StorageScope.PROFILE);
+-		if (!raw) { return; }
+-		try {
+-			const saved = raw.length <= 256 ? JSON.parse(raw) : undefined;
+-			if (this.snapshot && saved?.key === key) {
+-				this.snapshot.local = typeof saved.local === 'boolean' ? saved.local : undefined;
+-				this.snapshot.social = typeof saved.social === 'boolean' ? saved.social : undefined;
+-				return;
+-			}
+-		} catch { /* Discard a malformed record. */ }
+-		this.storage.remove(storageKey, StorageScope.PROFILE);
+-	}
+-
+-	unread(scope: LibraryPreviewScope, local: boolean | undefined, social: boolean | undefined): boolean {
+-		const snapshot = this.snapshot;
+-		if (!validPreviewScope(scope) || snapshot?.key !== scope.key) { return false; }
+-		const nextLocal = local ?? snapshot.local;
+-		const nextSocial = social ?? snapshot.social;
+-		if (nextLocal !== snapshot.local || nextSocial !== snapshot.social) {
+-			snapshot.local = nextLocal;
+-			snapshot.social = nextSocial;
+-			this.storage.store(storageKey, JSON.stringify(snapshot), StorageScope.PROFILE, StorageTarget.MACHINE);
+-		}
+-		return nextLocal === true || nextSocial === true;
+-	}
+-}
+diff --git a/src/vs/workbench/test/browser/studioNotificationInbox.test.ts b/src/vs/workbench/test/browser/studioNotificationInbox.test.ts
+index 218f6d782b94a1cc5acdb79a83a4cefce49c7f42..4212816dd5e1d7be49cedb98ad742da3e8de1658 100644
+--- a/src/vs/workbench/test/browser/studioNotificationInbox.test.ts
++++ b/src/vs/workbench/test/browser/studioNotificationInbox.test.ts
+@@ -4,44 +4,29 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
+ import assert from 'assert';
+-import { DeferredPromise } from '../../../base/common/async.js';
++import { Emitter } from '../../../base/common/event.js';
+ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../base/test/common/utils.js';
+-import { ICommandService } from '../../../platform/commands/common/commands.js';
+-import { Severity } from '../../../platform/notification/common/notification.js';
++import { ICommandService, type ICommandEvent } from '../../../platform/commands/common/commands.js';
+ import { InMemoryStorageService } from '../../../platform/storage/common/storage.js';
+-import { NotificationService } from '../../services/notification/common/notificationService.js';
+ import { StudioNotificationInbox } from '../../browser/studioNotificationInbox.js';
+ 
+-suite('StudioNotificationInbox', () => {
++suite('Studio notification account isolation', () => {
+ 	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
+-
+-	function setup() {
+-		const storage = disposables.add(new InMemoryStorageService());
+-		const notifications = disposables.add(new NotificationService(storage));
+-		const account = new DeferredPromise<unknown>();
+-		const commands = {
+-			_serviceBrand: undefined,
+-			onWillExecuteCommand: () => ({ dispose() { } }),
+-			onDidExecuteCommand: () => ({ dispose() { } }),
+-			executeCommand: async (id: string) => id === 'studio.internalGetAccountMenuState' ? account.p : undefined,
++	test('does not apply a response from a prior account', async () => {
++		const executed = disposables.add(new Emitter<ICommandEvent>());
++		let resolve!: (result: object) => void;
++		const pending = new Promise<object>(r => resolve = r);
++		const commands = { onDidExecuteCommand: executed.event,
++			executeCommand: async (command: string, owner: string) => command === 'studio.internalGetAccountMenuState' ? undefined : owner === 'a' ? pending : { unread: 0 }
+ 		} as unknown as ICommandService;
+-		return { account, inbox: disposables.add(new StudioNotificationInbox(storage, notifications, commands)), notifications };
+-	}
+-
+-	async function ready(account: DeferredPromise<unknown>) {
+-		account.complete({ localProfile: true });
+-		await new Promise<void>(resolve => setTimeout(resolve, 0));
+-	}
+-
+-	test('observe-only launchpad does not collect its own notifications while a project window does', async () => {
+-		const launchpadSetup = setup();
+-		const projectSetup = setup();
+-		launchpadSetup.inbox.observeOnly();
+-		await ready(launchpadSetup.account);
+-		await ready(projectSetup.account);
+-		const notification = { severity: Severity.Error, message: 'Studio runtime failure', source: { id: 'studio.studio-workstation', label: 'SteamHarness Workstation' } };
+-		launchpadSetup.notifications.notify(notification);
+-		projectSetup.notifications.notify(notification);
+-		assert.deepStrictEqual({ launchpad: launchpadSetup.inbox.list(), project: projectSetup.inbox.list().map(notice => notice.title) }, { launchpad: [], project: ['Studio runtime failure'] });
++		const inbox = disposables.add(new StudioNotificationInbox(disposables.add(new InMemoryStorageService()), commands));
++		const change = (workspaceOwner: string) => executed.fire({ commandId: 'studio.internalUpdateAccountMenuState', args: [{ workspaceOwner }] });
++		change('a');
++		const request = inbox.request({ kind: 'page' });
++		change('b');
++		resolve({ unread: 4 });
++		await assert.rejects(request);
++		assert.strictEqual(inbox.hasUnread(), false);
++		assert.strictEqual(inbox.scope, 'b');
+ 	});
+ });

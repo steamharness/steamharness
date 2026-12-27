@@ -1,0 +1,403 @@
+import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import * as vscode from 'vscode';
+import { setTimeout as delay } from 'node:timers/promises';
+import {
+  allowsAlert,
+  isCategory,
+  type Notice,
+  type Summary,
+  type Preferences,
+  type Page,
+  type NotificationAction,
+  type NotificationQuery,
+} from '../../../../shared/notifications/index';
+import { accountRequest, responseData } from './service-request.mts';
+import { LocalNotifications, type LocalKind } from './notification-store';
+import { conversations, mergePage, refreshOnline, snapshot, type Heads, type ChatCount } from './notification-hub';
+import type { AccountController } from './workflow-auth';
+
+const empty = (): Summary => ({ version: 0, unread: 0, counts: {} });
+const root = '/api/notifications';
+const signalCommand = 'studio.internalNotificationChanged';
+const simpleId = /^[\w.-]{1,180}$/;
+interface Request {
+  kind: 'summary' | 'page' | 'change' | 'open' | 'respond' | 'transfer' | 'update' | 'settings';
+  query?: NotificationQuery;
+  action?: NotificationAction['action'];
+  ids?: string[];
+  heads?: Heads;
+  accept?: boolean;
+  id?: string;
+  title?: string;
+  version?: string;
+  stage?: string;
+  operation?: string;
+  uri?: string;
+}
+
+export function registerNotifications(context: vscode.ExtensionContext, account: AccountController) {
+  const zh = vscode.env.language.toLowerCase().startsWith('zh');
+  let lifetime = new AbortController(),
+    scope = '',
+    token: string | undefined;
+  let server = empty(),
+    unread: Notice[] = [],
+    offline = false,
+    lastRead = 0,
+    preferences: Preferences | undefined;
+  let reading: Promise<void> | undefined,
+    streaming = false;
+  let dirty = 0;
+  const browser = vscode.env.uiKind === vscode.UIKind.Web;
+  const live = new Set<string>();
+  const retired = context.globalState?.keys?.().filter((key) => key.startsWith('studio.store.reminders.')) ?? [];
+  for (const key of retired) void context.globalState.update(key, undefined).then(undefined, () => undefined);
+  if (context.globalStorageUri?.fsPath) {
+    void rm(join(context.globalStorageUri.fsPath, 'im-notifications.sqlite'), { force: true }).catch(() => undefined);
+  }
+  const invalidate = () => {
+    lastRead = 0;
+    dirty++;
+    void vscode.commands.executeCommand(signalCommand).then(undefined, () => undefined);
+  };
+  function reset() {
+    lifetime.abort();
+    lifetime = new AbortController();
+    lastRead = 0;
+    server = empty();
+    unread = [];
+    preferences = undefined;
+    reading = undefined;
+    offline = false;
+    streaming = false;
+    for (const id of live)
+      void vscode.commands
+        .executeCommand('studio.internalDismissDesktopNotification', id)
+        .then(undefined, () => undefined);
+    live.clear();
+  }
+  function select() {
+    const next = account.workspace()?.owner ?? account.getAccountScopeKey() ?? 'local';
+    const nextToken = account.getConnection()?.accessToken;
+    if (next !== scope || nextToken !== token) {
+      reset();
+      scope = next;
+      token = nextToken;
+    }
+    return scope;
+  }
+  function connect(signal: AbortSignal) {
+    const auth = accountRequest(account);
+    return async <T>(path: string, body?: object) => {
+      signal.throwIfAborted();
+      const value = await responseData<T>(
+        await auth.fetch(root + path, {
+          method: body ? 'POST' : 'GET',
+          headers: {
+            'X-SteamHarness-Locale': zh ? 'zh-CN' : 'en',
+            ...(body ? { 'Content-Type': 'application/json' } : {}),
+          },
+          body: body ? JSON.stringify(body) : undefined,
+          signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+        }),
+      );
+      signal.throwIfAborted();
+      auth.check();
+      return value;
+    };
+  }
+  async function stream(signal: AbortSignal) {
+    if (streaming) return;
+    streaming = true;
+    let wait = 1000;
+    while (!signal.aborted) {
+      try {
+        const auth = accountRequest(account);
+        const response = await auth.fetch(root + '/stream', {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(340_000)]),
+        });
+        if (!response.body) throw new Error();
+        wait = 1000;
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        try {
+          while (!signal.aborted) {
+            const value = await reader.read();
+            if (value.done) break;
+            signal.throwIfAborted();
+            auth.check();
+            buffer += decoder.decode(value.value, { stream: true });
+            if (buffer.length > 8192) break;
+            const lines = buffer.split('\n');
+            buffer = lines.pop()!;
+            for (const line of lines)
+              if (line.startsWith('data:') && Number(line.slice(5)) > server.version) invalidate();
+          }
+        } finally {
+          await reader.cancel().catch(() => undefined);
+        }
+      } catch {
+        /* reconnect below, HTTP polling reconciles changes if streaming is unavailable */
+      }
+      if (signal.aborted) return;
+      await delay(wait, undefined, { signal, ref: false }).catch(() => undefined);
+      wait = Math.min(wait * 2, 30_000);
+    }
+  }
+  const chatRows = async () => {
+    if (!account.getAccountScopeKey()) return [];
+    const rows = await vscode.commands
+      .executeCommand<ChatCount[]>('studio.internalChatNotifications', account.getAccountScopeKey())
+      .then(
+        (r) => r,
+        () => undefined,
+      );
+    return conversations(Array.isArray(rows) ? rows : []);
+  };
+  async function alert(rows: Notice[], signal: AbortSignal) {
+    if (browser || !rows.length || signal.aborted) return;
+    const visible = rows.filter(
+      (n) => n.level !== 'info' && (!preferences || allowsAlert(n, preferences, 'desktop', Date.now())),
+    );
+    if (!visible.length) return;
+    const first = visible[0];
+    const id = first.id;
+    if (live.has(id)) return;
+    live.add(id);
+    const message =
+      visible.length > 1
+        ? zh
+          ? `还有 ${visible.length - 1} 条新通知`
+          : `${visible.length - 1} more notifications`
+        : first.detail || first.title;
+    const shown = await vscode.commands
+      .executeCommand<boolean>('studio.internalPostDesktopNotification', {
+        id,
+        source: { id: 'studio.inbox.' + first.category, label: 'SteamHarness' },
+        title: first.title.replace(/[\r\n]+/g, ' ').slice(0, 120),
+        message: message.replace(/[\r\n]+/g, ' ').slice(0, 300),
+        actionLabel: zh ? '查看通知' : 'View notification',
+      })
+      .then(Boolean, () => false);
+    if (!shown || signal.aborted) live.delete(id);
+    if (live.size > 128) live.delete(live.values().next().value!);
+  }
+  async function sync(signal: AbortSignal) {
+    if (!account.getAccountScopeKey()) return;
+    void stream(signal);
+    if (reading) return reading;
+    if (Date.now() - lastRead < (offline ? 5000 : 45_000)) return;
+    const revision = dirty;
+    const api = connect(signal);
+    reading = (async () => {
+      try {
+        const [state, prefs] = await Promise.all([api<Summary>('/summary'), api<Preferences>('/preferences')]);
+        signal.throwIfAborted();
+        const feed = await refreshOnline(api, server, unread, state);
+        signal.throwIfAborted();
+        if (!Array.isArray(feed) || !state.counts) throw new Error();
+        server = state;
+        unread = feed;
+        preferences = prefs;
+        offline = false;
+        const ids = unread.map((n) => n.id);
+        if (ids.length) {
+          const active = vscode.window.state.focused;
+          const background = !browser && vscode.workspace.getConfiguration('studio').get('notifications.desktop', true);
+          const alerts = unread.filter((n) => n.level !== 'info' && allowsAlert(n, prefs, 'desktop', Date.now()));
+          const claim = async (selected: string[]) => {
+            const result = await api<{ claimed: string[] }>('/receipt', { ids: selected, active: true });
+            if (!signal.aborted)
+              await alert(
+                alerts.filter((n) => result.claimed.includes(n.id)),
+                signal,
+              );
+          };
+          if (active) await claim(ids);
+          else {
+            await api('/receipt', { ids, active: false });
+            // A visible Console/Studio window gets first refusal before a resident tray alerts.
+            if (background && alerts.length)
+              void delay(1800, undefined, { signal, ref: false })
+                .then(() => claim(alerts.map((n) => n.id)))
+                .catch(() => undefined);
+          }
+        }
+        for (const id of live)
+          if (!id.startsWith('local-') && !ids.includes(id)) {
+            live.delete(id);
+            void vscode.commands
+              .executeCommand('studio.internalDismissDesktopNotification', id)
+              .then(undefined, () => undefined);
+          }
+      } catch {
+        if (!signal.aborted) offline = true;
+      } finally {
+        if (!signal.aborted) {
+          reading = undefined;
+          lastRead = dirty === revision ? Date.now() : 0;
+          if (!lastRead) invalidate();
+        }
+      }
+    })();
+    return reading;
+  }
+  context.subscriptions.push(
+    vscode.commands.registerCommand('studio.internalAllowChatAlert', async (owner: string) => {
+      if (owner !== select()) return false;
+      if (!preferences && account.getAccountScopeKey()) {
+        const signal = lifetime.signal;
+        const next = await connect(signal)<Preferences>('/preferences').catch(() => undefined);
+        if (signal.aborted) return false;
+        preferences = next;
+      }
+      return (
+        !preferences || allowsAlert({ level: 'info', category: 'collaboration' }, preferences, 'desktop', Date.now())
+      );
+    }),
+    account.onDidChange(() => {
+      select();
+      invalidate();
+    }),
+    { dispose: reset },
+    vscode.commands.registerCommand('studio.internalNotifications', async (owner: string, request: Request) => {
+      await account.waitForWorkspaceAccount();
+      if (!request || owner !== select()) throw new Error('Notification account changed');
+      const signal = lifetime.signal;
+      const workspace = account.workspace();
+      const local = workspace && new LocalNotifications(workspace.runs, zh);
+      const signed = !!account.getAccountScopeKey();
+      const api = signed ? connect(signal) : undefined;
+      const query = request.query ?? {};
+      if (query.category && !isCategory(query.category)) throw new Error('Invalid notification category');
+      const id = request.id ?? '';
+      switch (request.kind) {
+        case 'summary': {
+          const [chats] = await Promise.all([chatRows(), sync(signal)]);
+          signal.throwIfAborted();
+          const saved = local?.summary() ?? empty();
+          if (local && !browser) await alert(local.claim(), signal);
+          signal.throwIfAborted();
+          return snapshot(
+            server,
+            saved,
+            chats,
+            [...unread, ...(local?.page({ filter: 'unread', limit: 12 }).items ?? [])],
+            offline,
+          );
+        }
+        case 'page': {
+          const chats = await chatRows();
+          signal.throwIfAborted();
+          let unavailable = false;
+          const result = await mergePage(
+            { ...query, limit: 40 },
+            chats,
+            (q) => local?.page(q),
+            async (q) => {
+              if (!api) return;
+              const params = new URLSearchParams();
+              for (const key of ['filter', 'category', 'before', 'q', 'limit'] as const)
+                if (q[key]) params.set(key, String(q[key]));
+              try {
+                return await api<Page>('?' + params);
+              } catch {
+                unavailable = true;
+                return;
+              }
+            },
+          );
+          signal.throwIfAborted();
+          return { ...result, offline: unavailable };
+        }
+        case 'change': {
+          const { ids, heads, action } = request;
+          if (!action || !['read', 'archive', 'restore'].includes(action) || (!ids?.length && !heads))
+            throw new Error('Invalid notification action');
+          if (ids && (!Array.isArray(ids) || ids.some((i) => !simpleId.test(i)))) throw new Error('Invalid selection');
+          const localIds = ids?.filter((i) => i.startsWith('local-'));
+          const hostedIds = ids?.filter((i) => !i.startsWith('local-'));
+          const filter = { action, category: query.category };
+          if (local && (!query.origin || query.origin === 'local') && (!ids || localIds?.length))
+            local.change({ ...filter, ids: localIds, through: ids ? undefined : heads?.local });
+          try {
+            if (api && (!query.origin || query.origin === 'online') && (!ids || hostedIds?.length))
+              await api('/' + action, {
+                category: query.category,
+                ids: hostedIds,
+                through: ids ? undefined : heads?.online,
+              });
+          } finally {
+            if (!signal.aborted) invalidate();
+          }
+          return true;
+        }
+        case 'open':
+          if (!simpleId.test(id)) return;
+          if (id.startsWith('local-')) return local?.get(id);
+          return api?.<Notice>('/' + encodeURIComponent(id));
+        case 'respond': {
+          if (!simpleId.test(id) || !api || typeof request.accept !== 'boolean') return false;
+          const n = await api<Notice>('/' + id);
+          if (n.task !== 'open') return false;
+          if (n.target?.type === 'friend') await api('/' + id + '/respond', { accept: request.accept });
+          else if (n.target?.type === 'join') {
+            if (
+              !(await vscode.commands.executeCommand(
+                'studio.internalGroupDecision',
+                owner,
+                n.target.id,
+                request.accept,
+              ))
+            )
+              return false;
+          } else return false;
+          signal.throwIfAborted();
+          invalidate();
+          return true;
+        }
+        case 'settings': {
+          const connection = account.getConnection();
+          if (!connection) return vscode.commands.executeCommand('studio.openLogin');
+          const url = new URL('/notifications/' + (id && simpleId.test(id) ? id : 'settings'), connection.serverUrl);
+          if (url.hostname === '127.0.0.1') url.hostname = 'localhost';
+          return vscode.env.openExternal(vscode.Uri.parse(url.href));
+        }
+        case 'transfer':
+        case 'update': {
+          if (!local || !id || id.length > 512 || typeof request.title !== 'string') return;
+          const { stage, operation } = request;
+          const kind: LocalKind | undefined =
+            request.kind === 'update'
+              ? 'update'
+              : stage === 'failed'
+                ? 'transferFailed'
+                : stage === 'cancelled'
+                  ? 'cancelled'
+                  : stage === 'complete'
+                    ? operation === 'install'
+                      ? 'install'
+                      : operation === 'update'
+                        ? 'installed'
+                        : 'download'
+                    : undefined;
+          if (!kind) return;
+          const key = JSON.stringify([kind, id, request.version]);
+          if (
+            local.add({
+              kind,
+              key,
+              detail: [request.title, request.version].filter(Boolean).join(' · '),
+              uri: request.uri,
+              target: { type: request.kind === 'update' ? 'update' : 'download', id },
+            })
+          )
+            invalidate();
+          return true;
+        }
+      }
+    }),
+  );
+}

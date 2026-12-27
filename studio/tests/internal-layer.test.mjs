@@ -39,7 +39,7 @@ async function fixture(t, source, env = { uiKind: 1 }) {
         context.grantStorageDirectory = grantStorage?.directory;
         context.modelStorageDirectory = modelStorage?.directory;
         if (context.globalStorageUri) context.modelLockDirectory = await writeLock(() => undefined);
-        return { getConnection() {}, getState() { return { status: 'signed-out' }; } };
+        return { onDidChange() {return {dispose(){}}}, getConnection() {}, getState() { return { status: 'signed-out' }; } };
       }`,
     './user-models-node': `export class LocalUserModelStorage { constructor(directory) { this.directory = directory; } }
       export class LocalProjectGrantStorage extends LocalUserModelStorage {}
@@ -77,7 +77,7 @@ test('standalone startup registers both AI providers and the Store before sign-i
   assert.ok(context.subscriptions.some(command => command.id === 'studio.openStoreInBrowser'));
   const store = context.subscriptions.find(entry => entry.id === 'studio.launchpadStore');
   assert.ok(store?.provider, 'Store must have a provider');
-  for (const id of ['system-ai','models','studio.connectSystemAi']) assert.equal(context.subscriptions.filter(item => item.id === id).length, 1);
+  for (const id of ['system-ai','models','studio.connectSystemAi','studio.internalNotifications']) assert.equal(context.subscriptions.filter(item => item.id === id).length, 1);
   let receive, reply;
   const view = {
     visible: true,

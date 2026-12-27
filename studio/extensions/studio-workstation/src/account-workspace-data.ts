@@ -21,7 +21,6 @@ export interface AccountWorkspace {
   readRemoteProjects(): RemoteLibraryProject[];
   updateRemoteProjects(edit: (projects: RemoteLibraryProject[]) => RemoteLibraryProject[]): void;
   prepare(): void;
-  inbox(input: unknown): unknown;
 }
 
 export const isWorkspaceOwner = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);

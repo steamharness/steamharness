@@ -123,11 +123,6 @@ export async function activate(
     if (opened.length) await saveRecent(previous => rememberProjects(previous, opened, recentLimit()));
   };
 
-  context.subscriptions.push(vscode.commands.registerCommand('studio.internalWorkspaceInbox', (owner: unknown, input: unknown) => {
-    const holder = account.workspace();
-    if (holder && holder.owner === owner) return holder.inbox(input);
-    return undefined;
-  }));
   register('studio.internalSetLibraryPinned', async (expectedOwner: string | null, record: RecentProject, pinned: boolean, fromUri?: string) => {
     const holder = account.workspace();
     if ((holder?.owner ?? null) !== expectedOwner || typeof pinned !== 'boolean' || !readRecentProjects([record]).length
