@@ -312,6 +312,7 @@
     "0312-studio-notification-cache.patch": "22661e9a3daa6fe0813442feb5ab70587cdb8e08a72b959f3f5b85a95f57d852",
     "0313-studio-notification-delivery.patch": "e42dd74eec27cbd02d36ddb51d14e681dbdd8c4ad60cec6f7985680af63b4620",
     "0314-studio-store-developer.patch": "2ba695f40cb25aca781dac811b9e771fdfbce16090de0d3c631e0af2287fe8e8",
-    "0315-studio-library-filters.patch": "d5c772e6a6f9d833bc526be200b665ff2b9a28dd15512d4f422e895ae4df8966"
+    "0315-studio-library-filters.patch": "d5c772e6a6f9d833bc526be200b665ff2b9a28dd15512d4f422e895ae4df8966",
+    "0316-studio-launchpad-titlebar.patch": "b4e19d2d7214f93ba5beb9edae37afaf81b50d9a1429f77f72fb36fa08268ff9"
   }
 }
