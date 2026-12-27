@@ -1,0 +1,915 @@
+diff --git a/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts b/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts
+index 1d58466c037845f5aed88d354f9c2021081e9520..e9631684911be011a6150a36b892b7da494da533 100644
+--- a/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts
++++ b/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts
+@@ -85,6 +85,7 @@ export interface ITitlebarPart extends IDisposable {
+ 
+ 	/** Controls contributed to this title bar, even while the layout is hiding it. */
+ 	readonly hasTitlebarContent?: boolean;
++	readonly windowControlInsets?: { left: number; right: number };
+ 	readonly onDidChangeTitlebarContent?: Event<void>;
+ 
+ 	/**
+@@ -200,6 +201,7 @@ export class BrowserTitleService extends MultiWindowParts<BrowserTitlebarPart> i
+ 
+ 	readonly onMenubarVisibilityChange: Event<boolean>;
+ 	get hasTitlebarContent(): boolean { return this.mainPart.hasTitlebarContent; }
++	get windowControlInsets() { return this.mainPart.windowControlInsets; }
+ 	get onDidChangeTitlebarContent(): Event<void> { return this.mainPart.onDidChangeTitlebarContent; }
+ 
+ 	private properties: ITitleProperties | undefined = undefined;
+@@ -289,6 +291,20 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
+ 
+ 	protected rootContainer!: HTMLElement;
+ 	protected windowControlsContainer: HTMLElement | undefined;
++	private secondaryWindowControls: HTMLElement | undefined;
++
++	private controlsIn(parent: HTMLElement): HTMLElement | undefined {
++		if (this.windowControlsContainer?.parentElement === parent) { return this.windowControlsContainer; }
++		if (this.secondaryWindowControls?.parentElement === parent) { return this.secondaryWindowControls; }
++		return undefined;
++	}
++
++	get windowControlInsets() {
++		return {
++			left: this.controlsIn(this.leftContent)?.getBoundingClientRect().width ?? 0,
++			right: this.controlsIn(this.rightContent)?.getBoundingClientRect().width ?? 0
++		};
++	}
+ 
+ 	protected dragRegion: HTMLElement | undefined;
+ 	private title!: HTMLElement;
+@@ -686,12 +702,12 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
+ 				if (isWCOEnabled()) {
+ 					this.windowControlsContainer.classList.add('wco-enabled');
+ 					if (isWeb || isLinux) {
+-						append(primaryWindowControlsLocation === 'left' ? this.rightContent : this.leftContent, $('div.window-controls-container.wco-enabled'));
++						this.secondaryWindowControls = append(primaryWindowControlsLocation === 'left' ? this.rightContent : this.leftContent, $('div.window-controls-container.wco-enabled'));
+ 					}
+ 				} else if (isWeb) {
+ 					// Web: its possible to have control overlays on both sides, for example on macOS
+ 					// with window controls on the left and PWA controls on the right.
+-					append(primaryWindowControlsLocation === 'left' ? this.rightContent : this.leftContent, $('div.window-controls-container'));
++					this.secondaryWindowControls = append(primaryWindowControlsLocation === 'left' ? this.rightContent : this.leftContent, $('div.window-controls-container'));
+ 				}
+ 			}
+ 		}
+@@ -770,7 +786,7 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
+ 		const position = () => {
+ 			const parent = studioModeState.steam ? steamAccount : this.rightContent;
+ 			if (host.parentElement !== parent) {
+-				parent.insertBefore(host, parent.querySelector(':scope > .window-controls-container'));
++				parent.insertBefore(host, this.controlsIn(parent) ?? null);
+ 			}
+ 		};
+ 		position();
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index 9ad5926804db0ef5fa3ca0034574d9f2b9d3d8f9..561089ba5260b010f0c9784a3cf03641b2bf4e49 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -4,7 +4,7 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
+ import { setActionLoading, StudioLoading } from './studioLoading.js';
+-import { addDisposableListener } from '../../base/browser/dom.js';
++import { addDisposableListener, isHTMLElement } from '../../base/browser/dom.js';
+ import type { IDelayedHoverOptions } from '../../base/browser/ui/hover/hover.js';
+ import { HoverPosition } from '../../base/browser/ui/hover/hoverWidget.js';
+ import { IAction, Separator, toAction } from '../../base/common/actions.js';
+@@ -93,6 +93,7 @@ export class LaunchpadLibrary extends Disposable {
+ 	private readonly importButton: HTMLButtonElement;
+ 	private readonly search = element('input', 'lp-query');
+ 	private readonly filters = element('div', 'lp-filters');
++	private readonly filterButtons = new Map<string, HTMLButtonElement>();
+ 	private readonly categoryButton: HTMLButtonElement;
+ 	private readonly updatesButton: HTMLButtonElement;
+ 	private readonly updateCount: HTMLElement;
+@@ -108,7 +109,10 @@ export class LaunchpadLibrary extends Disposable {
+ 	private storeUpdateTargets = new Map<string, LaunchpadProject>();
+ 	private storeUpdates = new Map<string, string>();
+ 	private readonly updateLabels = new Map<string, HTMLElement>();
+-	private readonly statusRows = new Map<HTMLButtonElement, LaunchpadProject[]>();
++	private readonly cards = new Map<string, HTMLButtonElement>();
++	private readonly indexControls = new Map<string, HTMLElement>();
++	private readonly contentControls = new Map<string, HTMLElement>();
++	private readonly statusRows = new Map<HTMLButtonElement, { projects: LaunchpadProject[]; status: HTMLElement }>();
+ 	private variants = new Map<string, LibraryVariant>();
+ 	private category?: LibraryProjectCategory;
+ 	private filter = 'all';
+@@ -163,7 +167,7 @@ export class LaunchpadLibrary extends Disposable {
+ 		const toggleIndex = (show: boolean) => {
+ 			rail.hidden = !show;
+ 			index.setAttribute('aria-expanded', String(show));
+-			if (show) { rail.querySelector<HTMLElement>('button')?.focus(); }
++			if (show) { help.focus(); }
+ 		};
+ 		this._register(addDisposableListener(this.element.ownerDocument, 'pointerdown', e => {
+ 			if (!rail.hidden && e.target instanceof Node && !rail.contains(e.target) && !index.contains(e.target)) { toggleIndex(false); }
+@@ -180,8 +184,7 @@ export class LaunchpadLibrary extends Disposable {
+ 			const revision = this.actionRevision;
+ 			this.actions.contextMenu.showContextMenu({
+ 				getAnchor: () => this.quickFilter,
+-				getActions: () => Array.from(this.filters.querySelectorAll<HTMLButtonElement>('button:not([hidden])'), item => {
+-					const id = item.dataset.id!;
++				getActions: () => [...this.filterButtons].filter(([, item]) => !item.hidden).map(([id, item]) => {
+ 					const label = id === 'all' ? t('All projects', '全部项目') : id === 'source' ? t('Development source', '开发源码') : item.textContent!;
+ 					return toAction({ id: 'studio.library.filter.' + id, label, checked: this.filter === id, enabled: !item.disabled,
+ 						run: () => { if (revision === this.actionRevision && !item.hidden && !item.disabled) { this.selectFilter(id); } } });
+@@ -203,7 +206,7 @@ export class LaunchpadLibrary extends Disposable {
+ 		rail.append(railHeading, this.index);
+ 		const addFilter = (id: string, label: string) => {
+ 			const b = button(label, '', () => this.selectFilter(id), 'lp-filter-btn');
+-			b.dataset.id = id; b.dataset.label = label; this.filters.append(b);
++			b.dataset.id = id; b.dataset.label = label; this.filterButtons.set(id, b); this.filters.append(b);
+ 			return b;
+ 		};
+ 		addFilter('all', t('All', '全部'));
+@@ -372,6 +375,9 @@ export class LaunchpadLibrary extends Disposable {
+ 				this.projectUsage();
+ 				this.projects = new Map();
+ 				this.statusRows.clear();
++				this.cards.clear();
++				this.contentControls.clear();
++				this.indexControls.clear();
+ 				this.index.replaceChildren();
+ 				this.content.replaceChildren();
+ 				this.content.setAttribute('aria-busy', 'true');
+@@ -390,7 +396,7 @@ export class LaunchpadLibrary extends Disposable {
+ 		this.categoryButton.textContent = category?.label ?? appearance?.categoryLabel ?? '';
+ 		if (!category && this.filter === 'product') {
+ 			this.filter = 'all';
+-			if (document.activeElement === this.categoryButton) { this.filters.querySelector<HTMLButtonElement>('[data-id="all"]')?.focus(); }
++			if (this.element.ownerDocument.activeElement === this.categoryButton) { this.filterButtons.get('all')?.focus(); }
+ 		}
+ 		this.categoryButton.hidden = !this.categoryButton.textContent;
+ 		this.categoryButton.disabled = !category;
+@@ -488,8 +494,7 @@ export class LaunchpadLibrary extends Disposable {
+ 			this.shelf.scrollTop = this.groupScroll;
+ 		} else { this.show(); }
+ 		if (uri) {
+-			Array.from(this.content.querySelectorAll<HTMLElement>('.lp-library-card')).find(card =>
+-				card.dataset.key?.endsWith(':' + uri))?.focus({ preventScroll: true });
++			this.cards.get(uri)?.focus({ preventScroll: true });
+ 		}
+ 	}
+ 
+@@ -517,7 +522,7 @@ export class LaunchpadLibrary extends Disposable {
+ 		if (!uri) { this.selectedGroup = undefined; }
+ 		this.selected = uri; this.render();
+ 		this.shelf.scrollTop = uri ? 0 : this.homeScroll;
+-		if (uri) { this.content.querySelector('h1')?.focus({ preventScroll: true }); }
++		if (uri) { this.contentControls.get('detail:' + uri)?.focus({ preventScroll: true }); }
+ 	}
+ 
+ 	private manage(p: LaunchpadProject, origin: HTMLElement, point?: { x: number; y: number }): void {
+@@ -601,19 +606,25 @@ export class LaunchpadLibrary extends Disposable {
+ 		finally { this.readingActivity = false; }
+ 	}
+ 
++	private trackIndexStatus(row: HTMLButtonElement, projects: LaunchpadProject[]): void {
++		const current = this.statusRows.get(row);
++		if (current) {
++			current.projects = projects;
++			return;
++		}
++		const status = element('span', 'lp-index-status');
++		status.setAttribute('aria-hidden', 'true');
++		row.append(status);
++		this.statusRows.set(row, { projects, status });
++	}
++
+ 	private updateIndexStatuses(): void {
+ 		const t = this.t;
+-		for (const [row, projects] of this.statusRows) {
++		for (const [row, { projects, status }] of this.statusRows) {
+ 			const dots: { state: string; label: string }[] = [];
+ 			if (projects.some(p => !p.missing && this.activeProjects.has(p.uri))) { dots.push({ state: 'running', label: t('Task running', '任务正在运行') }); }
+ 			else if (projects.some(p => p.windowId !== undefined)) { dots.push({ state: 'open', label: t('Open', '已打开') }); }
+ 			if (projects.some(p => !p.missing && this.linkedProjects.has(p.uri))) { dots.push({ state: 'linked', label: t('Bot linked to chat', 'Bot 已加入对话') }); }
+-			let status = row.querySelector('.lp-index-status');
+-			if (!status) {
+-				status = element('span', 'lp-index-status');
+-				status.setAttribute('aria-hidden', 'true');
+-				row.append(status);
+-			}
+ 			const description = dots.map(dot => dot.label).join(' · ');
+ 			if (row.getAttribute('aria-description') === (description || null)) { continue; }
+ 			if (description) { row.setAttribute('aria-description', description); }
+@@ -675,11 +686,15 @@ export class LaunchpadLibrary extends Disposable {
+ 						});
+ 					}, 'studio-project-action lp-outline');
+ 					action.disabled = this.runningActions.has(key);
+-					action.dataset.key = key;
++					this.trackControl(action, key);
+ 					action.dataset.detailAction = item.id;
+ 					return action;
+ 				});
+-				for (const action of dynamicButtons) { action.remove(); }
++				for (const action of dynamicButtons) {
++					const key = action.dataset.key;
++					if (key && this.contentControls.get(key) === action) { this.contentControls.delete(key); }
++					action.remove();
++				}
+ 				controls.append(...buttons);
+ 				group.hidden = !alwaysVisible && !controls.childElementCount;
+ 				dynamicButtons = buttons;
+@@ -698,7 +713,7 @@ export class LaunchpadLibrary extends Disposable {
+ 		if (this.actions.openStore && this.actions.storeAvailable?.() !== false) {
+ 			const link = element('a', '', t('Browse the Store', '去商店找找'));
+ 			link.href = '#lp-page-store';
+-			link.dataset.key = 'folder-bot-store:' + project.uri;
++			this.trackControl(link, 'folder-bot-store:' + project.uri);
+ 			link.addEventListener('click', event => { event.preventDefault(); this.actions.openStore?.(); });
+ 			message.append(t(' Need a different Bot? ', '没有合适的 Bot？'), link);
+ 		}
+@@ -822,13 +837,13 @@ export class LaunchpadLibrary extends Disposable {
+ 		const shortcut = layout === 'shortcut';
+ 		const row = LaunchpadLibrary.indexRow(p, this.t, layout, () => this.show(p.uri), { parent: this.parentProject(p), variant: this.variants.get(p.uri), location });
+ 		const line = element('div', 'lp-index-line'); line.append(row);
+-		row.dataset.key = (shortcut ? 'shortcut:' : 'index:') + p.uri;
++		this.trackControl(row, (shortcut ? 'shortcut:' : 'index:') + p.uri, this.indexControls);
+ 		if (p.uri === this.selected) { row.setAttribute('aria-current', 'page'); }
+-		this.statusRows.set(row, [p]);
++		this.trackIndexStatus(row, [p]);
+ 		this.bindMenu(row, p);
+ 		if (!this.preview && !p.previewOnly && !p.builtin && !p.remote && this.actions.setPinned) {
+ 			const pin = button('', p.pinnedAt ? 'pinned' : 'pin', () => this.actions.setPinned!(p, !p.pinnedAt), 'lp-index-pin');
+-			pin.dataset.key = (shortcut ? 'shortcut-pin:' : 'pin:') + p.uri;
++			this.trackControl(pin, (shortcut ? 'shortcut-pin:' : 'pin:') + p.uri, this.indexControls);
+ 			pin.title = `${this.pinLabel(p)}: ${row.getAttribute('aria-label')}`; pin.setAttribute('aria-label', pin.title);
+ 			this.bindMenu(pin, p); line.append(pin);
+ 		}
+@@ -836,10 +851,10 @@ export class LaunchpadLibrary extends Disposable {
+ 	}
+ 
+ 	private indexSection(key: string, title: string, entries: HTMLElement[]): HTMLElement {
+-		return LaunchpadLibrary.section(key, title, entries, this.indexExpansion, this.indexExpansion === this.filteredExpansion);
++		return LaunchpadLibrary.section(key, title, entries, this.indexExpansion, this.indexExpansion === this.filteredExpansion, 'lp-index-', this.indexControls);
+ 	}
+ 
+-	static section(key: string, title: string, entries: HTMLElement[], expansion: Map<string, boolean>, filtered: boolean, prefix = 'lp-index-'): HTMLElement {
++	static section(key: string, title: string, entries: HTMLElement[], expansion: Map<string, boolean>, filtered: boolean, prefix = 'lp-index-', controls?: Map<string, HTMLElement>): HTMLElement {
+ 		const node = element('section', 'lp-index-' + key), heading = element('h3', 'lp-index-section-title');
+ 		const list = element('div', 'lp-index-list'); list.id = prefix + key + '-list';
+ 		const toggle = button('', '', () => {
+@@ -853,6 +868,7 @@ export class LaunchpadLibrary extends Disposable {
+ 			arrow.className = 'codicon codicon-chevron-' + (expanded ? 'down' : 'right');
+ 		};
+ 		toggle.dataset.key = 'section:' + key; toggle.setAttribute('aria-controls', list.id);
++		controls?.set(toggle.dataset.key, toggle);
+ 		toggle.setAttribute('aria-label', title); node.setAttribute('aria-label', title);
+ 		toggle.append(arrow, element('span', 'lp-ellipsis', title));
+ 		if (key === 'builtin') { toggle.append(element('small', '', String(entries.length))); }
+@@ -869,7 +885,7 @@ export class LaunchpadLibrary extends Disposable {
+ 			this.indexExpansion.set(key, true);
+ 			this.showGroup(current && this.selectedGroup ? this.selectedGroup : { uri: first.uri });
+ 		}, 'lp-variants-toggle');
+-		title.dataset.key = key; title.id = children.id + '-title'; title.title = group.title;
++		this.trackControl(title, key, this.indexControls); title.id = children.id + '-title'; title.title = group.title;
+ 		title.setAttribute('aria-label', group.title);
+ 		title.append(projectMark(first), element('span', 'lp-project-name lp-ellipsis', group.title));
+ 		const purpose = projectPurpose(first, this.t);
+@@ -880,7 +896,7 @@ export class LaunchpadLibrary extends Disposable {
+ 			this.indexExpansion.set(key, expanded);
+ 			update(expanded); this.updateIndexStatuses();
+ 		}, 'lp-index-toggle');
+-		toggle.dataset.key = 'toggle:' + key; toggle.setAttribute('aria-controls', children.id);
++		this.trackControl(toggle, 'toggle:' + key, this.indexControls); toggle.setAttribute('aria-controls', children.id);
+ 		const selected = members.some(p => p.uri === this.selected);
+ 		const update = (expanded: boolean) => {
+ 			children.hidden = !expanded;
+@@ -890,7 +906,7 @@ export class LaunchpadLibrary extends Disposable {
+ 			toggle.setAttribute('aria-label', toggle.title);
+ 			if (!this.selected && current || !expanded && selected) { title.setAttribute('aria-current', 'page'); }
+ 			else { title.removeAttribute('aria-current'); }
+-			this.statusRows.set(title, expanded ? [] : members);
++			this.trackIndexStatus(title, expanded ? [] : members);
+ 		};
+ 		update(this.indexExpansion.get(key) ?? (this.indexExpansion === this.filteredExpansion || selected));
+ 		children.setAttribute('role', 'group'); children.setAttribute('aria-labelledby', title.id);
+@@ -900,6 +916,7 @@ export class LaunchpadLibrary extends Disposable {
+ 
+ 	private renderIndex(groups: LibraryGroup[], rows: LaunchpadProject[], builtins: LaunchpadProject[], current?: LibraryGroup): void {
+ 		this.statusRows.clear();
++		this.indexControls.clear();
+ 		const t = this.t, sections: HTMLElement[] = [], entries: HTMLElement[] = [];
+ 		const matching = new Set(rows.map(p => p.uri));
+ 		const locations = new Map<string, string>();
+@@ -958,7 +975,7 @@ export class LaunchpadLibrary extends Disposable {
+ 				if (this.selectedGroup !== selection || selection.tag === tag) { return; }
+ 				selection.tag = tag; this.render();
+ 			}, 'lp-filter-btn');
+-			filter.dataset.key = tag === undefined ? 'group-all' : 'group-tag:' + tag;
++			this.trackControl(filter, tag === undefined ? 'group-all' : 'group-tag:' + tag);
+ 			filter.setAttribute('aria-pressed', String(selection.tag === tag));
+ 			controls.append(filter);
+ 		}
+@@ -967,11 +984,20 @@ export class LaunchpadLibrary extends Disposable {
+ 		return { controls, projects };
+ 	}
+ 
++	private trackControl(control: HTMLElement, key: string, controls = this.contentControls): void {
++		control.dataset.key = key;
++		controls.set(key, control);
++	}
++
++	private actionButton(key: string): HTMLElement | undefined {
++		return this.indexControls.get(key) ?? this.contentControls.get(key);
++	}
++
+ 	private render(activityOnly = false): void {
+ 		if (!this.pendingSelection) { this.openingDeadline.cancel(); }
+ 		const t = this.t, query = this.search.value.trim().toLocaleLowerCase();
+ 		this.updatesButton.hidden = !this.storeUpdates.size && this.filter !== 'updates';
+-		for (const b of this.filters.querySelectorAll('button')) {
++		for (const b of this.filterButtons.values()) {
+ 			b.setAttribute('aria-pressed', String(b.dataset.id === this.filter));
+ 			if (b.dataset.id === this.filter) {
+ 				this.quickFilter.title = `${t('Filter projects', '筛选项目')}: ${b.dataset.label ?? b.textContent}`;
+@@ -1015,7 +1041,8 @@ export class LaunchpadLibrary extends Disposable {
+ 		};
+ 		const builtins = [...this.projects.values()].filter(p => p.builtin && (filter === 'installed' || inFilter(p)) && matching(p));
+ 		const rows = library.filter(p => inFilter(p) && matching(p));
+-		const focus = document.activeElement instanceof HTMLElement && this.element.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
++		const active = this.element.ownerDocument.activeElement;
++		const focus = isHTMLElement(active) && this.element.contains(active) ? active.dataset.key : undefined;
+ 		const heading = (title: string, count?: number, action?: HTMLElement) => {
+ 			const h = element('header', 'lp-shelf-head'); h.append(element('h2', '', title));
+ 			if (count !== undefined) { h.append(element('small', '', String(count))); }
+@@ -1027,16 +1054,17 @@ export class LaunchpadLibrary extends Disposable {
+ 		this.navigationChanged?.();
+ 		const restoreFocus = () => {
+ 			if (!focus) { return; }
+-			const target = Array.from(this.element.querySelectorAll<HTMLElement>('[data-key]')).find(b => b.dataset.key === focus);
+-			const fallback = !target && focus.startsWith('group-tag:') ? this.content.querySelector<HTMLElement>('[data-key="group-all"]')
+-				: !target && focus.startsWith('shortcut') ? Array.from(this.index.querySelectorAll<HTMLElement>('[data-key]')).find(b => b.dataset.key === focus.replace(/^shortcut(-pin)?:/, 'index:')) : undefined;
+-			(target ?? fallback)?.focus({ preventScroll: true });
++			const fallback = focus.startsWith('group-tag:') ? 'group-all' : focus.replace(/^shortcut(-pin)?:/, 'index:');
++			(this.actionButton(focus) ?? (fallback !== focus ? this.actionButton(fallback) : undefined))?.focus({ preventScroll: true });
+ 		};
+ 		this.updateIndexStatuses();
+ 		if (activityOnly && (selected || group)) { restoreFocus(); return; }
+ 		this.updateLabels.clear();
++		this.cards.clear();
++		this.contentControls.clear();
+ 		this.updateWorkbenchLabels.length = 0;
+ 		if (selected) {
++			const headingRef = (heading: HTMLElement) => this.contentControls.set('detail:' + selected.uri, heading);
+ 			const showDetails = (detail: HTMLElement) => {
+ 				this.content.replaceChildren(detail);
+ 				restoreFocus();
+@@ -1051,8 +1079,8 @@ export class LaunchpadLibrary extends Disposable {
+ 					try { await this.actions.openPreview?.(selected, scopeKey); }
+ 					finally { open.disabled = false; setActionLoading(open, false); }
+ 				}, 'studio-project-action lp-primary');
+-				open.dataset.key = 'open:' + selected.uri;
+-				showDetails(projectDetails(selected, t, { actions: [open] }));
++				this.trackControl(open, 'open:' + selected.uri);
++				showDetails(projectDetails(selected, t, { headingRef, actions: [open] }));
+ 				return;
+ 			}
+ 			const canRun = !!selected.distribution && !selected.missing;
+@@ -1066,9 +1094,9 @@ export class LaunchpadLibrary extends Disposable {
+ 				? button(runLabel, 'play', () => runProject(), 'studio-project-action lp-primary')
+ 				: button(this.actions.openLabel?.(selected) ?? openProjectLabel(selected, t), 'open-in-window', () => this.actions.project(selected), 'studio-project-action lp-primary');
+ 			primary.disabled = !!(selected.managed && selected.missing);
+-			primary.dataset.key = (showRun ? 'run:' : 'open:') + selected.uri;
++			this.trackControl(primary, (showRun ? 'run:' : 'open:') + selected.uri);
+ 			const more = button('', 'ellipsis', () => this.manage(selected, more), 'studio-project-action lp-outline lp-tool');
+-			more.dataset.key = 'more:' + selected.uri;
++			this.trackControl(more, 'more:' + selected.uri);
+ 			more.title = t('Project actions', '项目操作'); more.setAttribute('aria-label', more.title); more.setAttribute('aria-haspopup', 'menu');
+ 			const secondaryActions = element('div', 'lp-detail-secondary');
+ 			const bot = this.detailActionGroup(selected, 'local', t('Bot instances', 'Bot 分身'), studioBotIcon);
+@@ -1090,7 +1118,7 @@ export class LaunchpadLibrary extends Disposable {
+ 						const open = button(label, icon, () => {
+ 							this.openBotModal(kind, selected, entry?.entryId, label, open);
+ 						}, 'studio-project-action lp-outline');
+-						open.dataset.key = `bot-${kind}:${selected.uri}:${entry?.entryId ?? ''}`;
++						this.trackControl(open, `bot-${kind}:${selected.uri}:${entry?.entryId ?? ''}`);
+ 						open.setAttribute('aria-haspopup', 'dialog');
+ 						controls.append(open);
+ 					};
+@@ -1108,7 +1136,7 @@ export class LaunchpadLibrary extends Disposable {
+ 					for (const entry of workflows) {
+ 						const title = workflows.length > 1 ? `${label} · ${entry?.name ?? entry?.entryId}` : label;
+ 						const open = button(title, 'calendar', () => this.actions.openProjectSchedules?.(selected, entry?.entryId), 'studio-project-action lp-outline');
+-						open.dataset.key = `workflow-schedules:${selected.uri}:${entry?.entryId ?? ''}`;
++						this.trackControl(open, `workflow-schedules:${selected.uri}:${entry?.entryId ?? ''}`);
+ 						controls.append(open);
+ 					}
+ 					secondaryActions.append(group);
+@@ -1121,7 +1149,7 @@ export class LaunchpadLibrary extends Disposable {
+ 				const open = button('', item.glyph, () => item.open(open), 'studio-project-action lp-outline');
+ 				const label = element('span');
+ 				open.append(label);
+-				open.dataset.key = `workbench:${selected.uri}:${entry.type}:${entry.entryId ?? ''}`;
++				this.trackControl(open, `workbench:${selected.uri}:${entry.type}:${entry.entryId ?? ''}`);
+ 				const updateLabel = () => {
+ 					const text = item.label;
+ 					if (label.textContent === text) { return; }
+@@ -1134,7 +1162,7 @@ export class LaunchpadLibrary extends Disposable {
+ 				const controls = element('span', 'lp-entry-actions');
+ 				for (const option of additional) {
+ 					const action = button('', option.glyph, () => option.open(action), 'studio-project-action lp-outline');
+-					action.dataset.key = option.id + ':' + entry.entryId;
++					this.trackControl(action, option.id + ':' + entry.entryId);
+ 					action.title = option.label;
+ 					action.ariaLabel = option.label + ': ' + entry.name;
+ 					controls.append(action);
+@@ -1151,11 +1179,11 @@ export class LaunchpadLibrary extends Disposable {
+ 				const remove = item.id === 'removeWorkbench';
+ 				const action = button(remove ? '' : item.label, item.glyph, () => item.open(action), 'studio-project-action ' + (remove ? 'lp-outline lp-tool' : 'lp-primary'));
+ 				if (remove) { action.title = action.ariaLabel = item.label; }
+-				action.dataset.key = item.id + ':' + selected.uri;
++				this.trackControl(action, item.id + ':' + selected.uri);
+ 				return action;
+ 			});
+ 			if (workbench.length) { primary.classList.replace('lp-primary', 'lp-outline'); }
+-			const detail = projectDetails(selected, t, { actions: [...workbench.slice(0, 1), primary, ...workbench.slice(1), more], secondaryActions, usage: usage?.element,
++			const detail = projectDetails(selected, t, { headingRef, actions: [...workbench.slice(0, 1), primary, ...workbench.slice(1), more], secondaryActions, usage: usage?.element,
+ 				runtimeDependencies: this.projectRuntimeDependencies(selected), versionAction: this.projectStoreUpdate(selected),
+ 				openEntry: canRun ? runProject : undefined, defaultEntry: fallbackAction ? fallback : undefined,
+ 				entryAction: entry => entry === fallback ? fallbackAction : entryAction(entry) });
+@@ -1197,7 +1225,8 @@ export class LaunchpadLibrary extends Disposable {
+ 			const section = element('section', `lp-collection lp-${group}`), grid = element('div', 'lp-library-grid');
+ 			for (const p of projects) {
+ 				const item = element('article', 'lp-library-item');
+-				const b = button('', '', () => this.show(p.uri), 'lp-library-card'); b.dataset.key = group + ':' + p.uri; b.title = p.path;
++				const b = button('', '', () => this.show(p.uri), 'lp-library-card'); this.trackControl(b, group + ':' + p.uri); b.title = p.path;
++				if (!this.cards.has(p.uri)) { this.cards.set(p.uri, b); }
+ 				const art = libraryArtwork(p, p.publishedCoverKey ? this.actions.publishedCover?.(p.publishedCoverKey) : p.artwork?.cover && this.actions.cover(p));
+ 				b.append(art, this.projectCaption(p));
+ 				if (p.published) { b.append(publishedBadge(document, t, 'icon')); }
+@@ -1306,7 +1335,7 @@ export class LaunchpadLibrary extends Disposable {
+ 			lifetime.dispose();
+ 			dialog.close(); dialog.remove();
+ 			if (this.selected === project.uri) {
+-				const button = origin.isConnected ? origin : Array.from(this.content.querySelectorAll<HTMLButtonElement>('button[data-key]')).find(candidate => candidate.dataset.key === origin.dataset.key);
++				const button = origin.isConnected ? origin : origin.dataset.key ? this.actionButton(origin.dataset.key) : undefined;
+ 				button?.focus({ preventScroll: true });
+ 			}
+ 		} };
+@@ -1317,7 +1346,7 @@ export class LaunchpadLibrary extends Disposable {
+ 			const surface = element('div', 'lp-bot-modal-frame'); surface.inert = true; body.append(surface);
+ 			attempt.add({ dispose: () => surface.remove() });
+ 			dialog.classList.remove('lp-bot-modal-ready'); state.hidden = false;
+-			if (document.activeElement === retry) { dismiss.focus({ preventScroll: true }); }
++			if (retry.ownerDocument.activeElement === retry) { dismiss.focus({ preventScroll: true }); }
+ 			retry.hidden = true;
+ 			symbol.className = 'codicon codicon-loading codicon-modifier-spin'; message.textContent = t('Loading…', '正在加载…');
+ 			const fail: LibraryBotModal['fail'] = reason => {
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index 12d22440a193f8e96a41faa9b4e15922e67472c0..842b6a32dc5e1b1c31b253a60a685309163c8f14 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -8,9 +8,10 @@ import { addDisposableListener } from '../../base/browser/dom.js';
+ import { mainWindow } from '../../base/browser/window.js';
+ import type { URI } from '../../base/common/uri.js';
+ import { RunOnceScheduler } from '../../base/common/async.js';
+-import { Disposable } from '../../base/common/lifecycle.js';
++import { Disposable, IDisposable, toDisposable } from '../../base/common/lifecycle.js';
+ import { isMacintosh } from '../../base/common/platform.js';
+ import { CommandsRegistry, type ICommandService } from '../../platform/commands/common/commands.js';
++import { createDecorator } from '../../platform/instantiation/common/instantiation.js';
+ import type { INotificationService } from '../../platform/notification/common/notification.js';
+ import { StorageScope, StorageTarget } from '../../platform/storage/common/storage.js';
+ import type { IQuickInputService } from '../../platform/quickinput/common/quickInput.js';
+@@ -31,8 +32,27 @@ import { StudioLaunchpadStoreFrame } from './studioLaunchpadStoreFrame.js';
+ import { StudioLaunchpadUpdate, type LaunchpadVersion } from './studioLaunchpadUpdate.js';
+ import { StudioAccountUsage } from './studioAccountUsage.js';
+ import { projectAvatarSource } from './studioProjectDetails.js';
++import { IWorkbenchLayoutService, Parts } from '../services/layout/browser/layoutService.js';
+ import type { LibraryAppearance } from './studioPublishedProjects.js';
+ 
++/** Launchpad windows receive the workbench's webview hosts from the Studio contribution. */
++export const IStudioLaunchpadWebviews = createDecorator<IStudioLaunchpadWebviews>('studioLaunchpadWebviews');
++export interface IStudioLaunchpadWebviews extends Pick<BotChatActions, 'webviews' | 'views'> {
++	readonly _serviceBrand: undefined;
++}
++
++/** Leave pre-existing inert parts alone and restore only parts claimed by this launchpad. */
++export function suspendLaunchpadParts(layout: IWorkbenchLayoutService, keepTitlebar: boolean): IDisposable {
++	const ids = [Parts.BANNER_PART, Parts.ACTIVITYBAR_PART, Parts.SIDEBAR_PART, Parts.EDITOR_PART,
++		Parts.PANEL_PART, Parts.AUXILIARYBAR_PART, Parts.CHAT_PART, Parts.STATUSBAR_PART];
++	if (!keepTitlebar) { ids.push(Parts.TITLEBAR_PART); }
++	const parts = ids.map(id => layout.getContainer(mainWindow, id)).filter((part): part is HTMLElement => !!part && !part.inert);
++	for (const part of parts) { part.inert = true; }
++	return toDisposable(() => {
++		for (const part of parts) { part.inert = false; }
++	});
++}
++
+ export type { LaunchpadProject, LaunchpadAccount, LaunchpadInbox };
+ export interface LaunchpadToolbar {
+ 	key?: string;
+diff --git a/src/vs/workbench/browser/studioProjectDetails.ts b/src/vs/workbench/browser/studioProjectDetails.ts
+index d0c42f0857092b50cc16a5fbb153d18ccb4815c1..19e9f5af601ae33313041ca4fbfc2c933d9415fa 100644
+--- a/src/vs/workbench/browser/studioProjectDetails.ts
++++ b/src/vs/workbench/browser/studioProjectDetails.ts
+@@ -145,6 +145,7 @@ export function storeUpgradeControl(t: StudioLabel, uri: string, install: (ready
+ 
+ interface ProjectDetailsOptions {
+ 	versionAction?: HTMLElement;
++	headingRef?(heading: HTMLElement): void;
+ 	actions: readonly HTMLElement[];
+ 	secondaryActions?: HTMLElement;
+ 	openEntry?(entryId: string): void;
+@@ -157,17 +158,9 @@ interface ProjectDetailsOptions {
+ }
+ 
+ /** Native surfaces add window state and their own actions to the shared details view. */
+-export function projectDetails(p: StudioProjectDetails, t: StudioLabel, options: ProjectDetailsOptions): HTMLElement {
+-	const versionAction = p.version && options.versionAction;
+-	const detail = renderProjectDetails(document, { ...p, version: versionAction ? undefined : p.version, avatarUrl: projectAvatarSource(p.avatarUrl, p.projectType) },
++export function projectDetails(p: StudioProjectDetails, t: StudioLabel, options: ProjectDetailsOptions) {
++	return renderProjectDetails(document, { ...p, avatarUrl: projectAvatarSource(p.avatarUrl, p.projectType) },
+ 		t, { ...options, fallbackIcon: glyph(p), showWindowStatus: true });
+-	if (versionAction) {
+-		const facts = detail.querySelector('.lp-detail-facts');
+-		const row = $('div', undefined, $('dt', undefined, t('Project version', '项目版本')),
+-			$('dd.studio-project-version-value', undefined, $('span', undefined, p.version!), versionAction));
+-		facts?.insertBefore(row, facts.querySelector('.lp-detail-location')?.parentElement ?? null);
+-	}
+-	return detail;
+ }
+ 
+ export function projectEntryList(entries: readonly ProjectDetailsEntry[], t: StudioLabel): HTMLElement {
+diff --git a/src/vs/workbench/browser/studioProjectDetailsView.ts b/src/vs/workbench/browser/studioProjectDetailsView.ts
+index 8f91c5dd8acb53b9a857c94ea4479ce6c64c0375..df238c5d68c751e408f5070d42e45ea224415fba 100644
+--- a/src/vs/workbench/browser/studioProjectDetailsView.ts
++++ b/src/vs/workbench/browser/studioProjectDetailsView.ts
+@@ -56,7 +56,7 @@ export interface ProjectRuntimeDependency {
+ 	linked?: true;
+ 	requested?: string;
+ 	matches?: boolean;
+-	archive?: { version: string; sha256: string } | { error: 'missing' | 'unreadable' };
++	archive?: { version: string; sha256: string; error?: never } | { error: 'missing' | 'unreadable'; version?: never };
+ }
+ 
+ export type ProjectBotAction = 'artifacts' | 'memory' | 'settings' | 'credentials';
+@@ -101,6 +101,8 @@ interface EntryListOptions {
+ interface ProjectDetailsOptions extends Pick<EntryListOptions, 'openEntry' | 'entryAction'> {
+ 	defaultEntry?: ProjectDetailsEntry;
+ 	title?: 'h1' | 'h3';
++	versionAction?: HTMLElement;
++	headingRef?(heading: HTMLElement): void;
+ 	fallbackIcon?: string;
+ 	formatLabel?: string;
+ 	locationLabel?: string;
+@@ -211,7 +213,7 @@ function runtimeDependencyFacts(doc: Document, t: ProjectDetailsLabel, dependenc
+ 	const facts = element(doc, 'dl', 'lp-detail-facts');
+ 	for (const dep of dependencies) {
+ 		const row = element(doc, 'div'), value = element(doc, 'dd');
+-		const archive = dep.archive && 'version' in dep.archive ? dep.archive : undefined;
++		const archive = dep.archive?.version !== undefined ? dep.archive : undefined;
+ 		if (archive || dep.installed) { value.append(element(doc, 'code', '', archive?.version ?? dep.installed)); }
+ 		const state: string[] = [];
+ 		if (dep.source === 'studio') { state.push(t('Follow Studio', '跟随 Studio')); }
+@@ -221,7 +223,7 @@ function runtimeDependencyFacts(doc: Document, t: ProjectDetailsLabel, dependenc
+ 		if (dep.source === 'other') { state.push(t('Other source', '其他来源')); }
+ 		if (dep.source === 'undeclared') { state.push(t('Not declared', '未声明')); }
+ 		if (dep.linked && dep.installed) { state.push(t('Linked installation', '链接安装')); }
+-		if (dep.archive && 'error' in dep.archive) {
++		if (dep.archive?.error !== undefined) {
+ 			state.push(dep.archive.error === 'missing' ? t('Archive missing', '归档缺失') : t('Archive unreadable', '归档无法读取'));
+ 		}
+ 		if (dep.requested && (!dep.installed || dep.matches === false)) { state.push(`${t('Declared', '声明版本')}: ${dep.requested}`); }
+@@ -281,13 +283,19 @@ export function renderProjectDetails(doc: Document, project: ProjectDetailsData,
+ 	}
+ 	const status = project.published ? 'listed' : project.listingStatus;
+ 	if (status) { addFact(facts, t('Store status', '商店状态'), listingLabel(status, t), 'lp-detail-listing'); }
+-	addFact(facts, t('Project version', '项目版本'), project.version);
++	if (!options.versionAction) { addFact(facts, t('Project version', '项目版本'), project.version); }
+ 	for (const [label, value] of options.extraFacts ?? []) { addFact(facts, label, value); }
+ 	if (options.showWindowStatus) {
+ 		addFact(facts, t('Window', '窗口状态'), project.missing ? t('Not found', '路径失效')
+ 			: project.windowId === undefined && !options.currentWindow ? t('Closed', '未打开') : project.dirty ? t('Unsaved', '未保存') : t('Open', '已打开'));
+ 		if (project.lastOpened !== undefined) { addFact(facts, t('Last opened', '最近打开时间'), new Date(project.lastOpened).toLocaleString(t('en', 'zh-CN'))); }
+ 	}
++	if (project.version && options.versionAction) {
++		const version = element(doc, 'div'), value = element(doc, 'dd', 'studio-project-version-value');
++		value.append(element(doc, 'span', '', project.version), options.versionAction);
++		version.append(element(doc, 'dt', '', t('Project version', '项目版本')), value);
++		facts.append(version);
++	}
+ 	addFact(facts, options.locationLabel ?? t('Location', '位置'), project.path, 'lp-detail-location');
+ 	addFact(facts, t('Project ID', '项目 ID'), project.projectId);
+ 	page.append(facts);
+@@ -307,6 +315,7 @@ export function renderProjectDetails(doc: Document, project: ProjectDetailsData,
+ 		for (const [label, value] of section.rows) { addFact(list, label, value); }
+ 		disclosure.append(element(doc, 'summary', '', section.title), list); page.append(disclosure);
+ 	}
++	options.headingRef?.(title);
+ 	return page;
+ }
+ 
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index 7263a539427c6334df18ef13982af52ee1493e4e..c2dd742e578735aa86431e0027381f259b79a26f 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -32,15 +32,13 @@ import { IProductService } from '../../platform/product/common/productService.js
+ import { IQuickInputService } from '../../platform/quickinput/common/quickInput.js';
+ import { IStorageService } from '../../platform/storage/common/storage.js';
+ import { IWorkspacesService, isRecentFolder } from '../../platform/workspaces/common/workspaces.js';
+-import { IWebviewService } from '../contrib/webview/browser/webview.js';
+-import { IWebviewViewService } from '../contrib/webviewView/browser/webviewViewService.js';
+ import type { BrowserHostService } from '../services/host/browser/browserHostService.js';
+ import { IHostService } from '../services/host/browser/host.js';
+ import { IWorkbenchLayoutService } from '../services/layout/browser/layoutService.js';
+ import { IAuxiliaryWindowService } from '../services/auxiliaryWindow/browser/auxiliaryWindowService.js';
+ import { IStatusbarService, StatusbarAlignment } from '../services/statusbar/browser/statusbar.js';
+ import { IStudioStartService, StudioStartState, isStudioProjectScopeReady } from './parts/editor/studioStart.js';
+-import { LaunchpadProject, StudioLaunchpadView } from './studioLaunchpadView.js';
++import { LaunchpadProject, StudioLaunchpadView, IStudioLaunchpadWebviews, suspendLaunchpadParts } from './studioLaunchpadView.js';
+ import { launchpadAccount, LaunchpadAccount, LaunchpadDirectory, LaunchpadInbox, LaunchpadMenuAccount, SocialResult } from './studioLaunchpadProfile.js';
+ import { StudioLaunchpadSettings } from './studioLaunchpadSettings.js';
+ import { projectUsageBridge } from './studioProjectUsage.js';
+@@ -68,7 +66,7 @@ export class StudioWebLaunchpadNavigation extends Disposable {
+ 		// both the live account and the current root, including after a reload.
+ 		try {
+ 			const opener: Window | null = mainWindow.opener;
+-			if (opener?.document.querySelector('.studio-web-launchpad-window')) {
++			if (opener?.document.documentElement.dataset.studioWebLaunchpad === 'true') {
+ 				this._register(addDisposableListener(opener, 'studio-reveal-bot-chat', (event: Event) => {
+ 					const target = (event as CustomEvent).detail;
+ 					const current = workspace.getWorkspace();
+@@ -86,7 +84,7 @@ export class StudioWebLaunchpadNavigation extends Disposable {
+ 		this._register(CommandsRegistry.registerCommand('studio.showLaunchpad', () => {
+ 			try {
+ 				const launchpad: Window | null = mainWindow.opener;
+-				if (launchpad && !launchpad.closed && launchpad.document.querySelector('.studio-web-launchpad-window')) {
++				if (launchpad && !launchpad.closed && launchpad.document.documentElement.dataset.studioWebLaunchpad === 'true') {
+ 					launchpad.focus();
+ 					return;
+ 				}
+@@ -148,8 +146,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 		@IContextMenuService contextMenu: IContextMenuService,
+ 		@IHoverService hoverService: IHoverService,
+ 		@IContextKeyService contextKeys: IContextKeyService,
+-		@IWebviewService webviews: IWebviewService,
+-		@IWebviewViewService webviewViews: IWebviewViewService,
++		@IStudioLaunchpadWebviews hosts: IStudioLaunchpadWebviews,
+ 		@IProductService product: IProductService,
+ 		@IStorageService storage: IStorageService,
+ 		@IQuickInputService quickInput: IQuickInputService,
+@@ -157,6 +154,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 		@IAuxiliaryWindowService auxiliaryWindows: IAuxiliaryWindowService,
+ 	) {
+ 		super();
++		const { webviews, views: webviewViews } = hosts;
+ 		const run = (operation: Promise<unknown>) => { void operation.catch(error => notifications.error(error)); };
+ 		let preview: { key: string; accountUrl?: string } | undefined;
+ 		const inlineChat = this._register(new StudioLaunchpadChat(studioLabel, commands,
+@@ -271,19 +269,19 @@ export class StudioWebLaunchpad extends Disposable {
+ 
+ 		const root = layout.mainContainer;
+ 		root.append(this.view.element);
+-		const parts = Array.from(root.querySelectorAll<HTMLElement>('.part')).filter(part => !part.inert);
+-		for (const part of parts) { part.inert = true; }
++		this._register(suspendLaunchpadParts(layout, false));
++		root.ownerDocument.documentElement.dataset.studioWebLaunchpad = 'true';
+ 		this._register(toDisposable(() => {
+ 			++this.revision;
+ 			++this.accountRevision; ++this.inboxRevision;
++			delete root.ownerDocument.documentElement.dataset.studioWebLaunchpad;
+ 			start.setVisible('launchpad', false);
+-			for (const part of parts) { part.inert = false; }
+ 			this.view.element.remove();
+ 		}));
+ 
+ 		const changed = () => { ++this.revision; this.projectRefresh.schedule(this.projects ? undefined : 0); };
+ 		const visible = () => {
+-			const isVisible = !document.hidden && !this.view.element.hidden;
++			const isVisible = !mainWindow.document.hidden && !this.view.element.hidden;
+ 			const activation = start.setVisible('launchpad', isVisible);
+ 			if (isVisible && !start.state && !this.startVisibilitySettled && activation) {
+ 				void activation.then(() => {
+@@ -341,10 +339,10 @@ export class StudioWebLaunchpad extends Disposable {
+ 		const repaintNotices = this._register(new RunOnceScheduler(() => this.paint(), 100));
+ 		this._register(notices.onDidChange(() => repaintNotices.schedule()));
+ 		this._register(addDisposableListener(mainWindow, 'keydown', event => this.view.shortcut(event), true));
+-		this._register(addDisposableListener(document, 'visibilitychange', () => { visible(); this.refreshProfile(); }));
++		this._register(addDisposableListener(mainWindow.document, 'visibilitychange', () => { visible(); this.refreshProfile(); }));
+ 		const poll = mainWindow.setInterval(() => this.refreshProfile(), 60_000);
+ 		this._register(toDisposable(() => mainWindow.clearInterval(poll)));
+-		const inboxPoll = mainWindow.setInterval(() => { if (!document.hidden) { notices.refresh(); } }, 2_500);
++		const inboxPoll = mainWindow.setInterval(() => { if (!mainWindow.document.hidden) { notices.refresh(); } }, 2_500);
+ 		this._register(toDisposable(() => mainWindow.clearInterval(inboxPoll)));
+ 		const activityPoll = mainWindow.setInterval(() => this.view.refreshLibraryActivity(), 2_000);
+ 		this._register(toDisposable(() => mainWindow.clearInterval(activityPoll)));
+@@ -358,7 +356,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 		};
+ 		this._register(start.onDidChange(changedProjects));
+ 		this._register(addDisposableListener(mainWindow, 'focus', () => { changed(); this.refreshProfile(); }));
+-		this._register(addDisposableListener(document, 'visibilitychange', () => this.scheduleBuiltins()));
++		this._register(addDisposableListener(mainWindow.document, 'visibilitychange', () => this.scheduleBuiltins()));
+ 		this._register(start.onDidChange(() => { if (!this.builtinProjects) { this.scheduleBuiltins(); } }));
+ 		this.view.element.focus({ preventScroll: true });
+ 		updatePlatform();
+@@ -393,7 +391,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 
+ 	private refreshProfile(): void {
+ 		this.notices.refresh();
+-		if (!this.account?.signedIn || document.hidden || this.view.element.hidden || this._store.isDisposed) { return; }
++		if (!this.account?.signedIn || mainWindow.document.hidden || this.view.element.hidden || this._store.isDisposed) { return; }
+ 		this.refreshInbox.schedule(); this.view.refreshSocial();
+ 	}
+ 
+@@ -408,7 +406,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 	}
+ 
+ 	private async readInbox(): Promise<void> {
+-		if (!this.account?.signedIn || document.hidden || this._store.isDisposed) { return; }
++		if (!this.account?.signedIn || mainWindow.document.hidden || this._store.isDisposed) { return; }
+ 		const revision = ++this.inboxRevision;
+ 		const inbox = await this.commands.executeCommand<LaunchpadInbox>('studio.getLaunchpadInbox').catch(() => undefined);
+ 		if (revision !== this.inboxRevision || this._store.isDisposed) { return; }
+@@ -518,7 +516,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 				const saved = previous.get(project.uri);
+ 				if (saved) { projects.set(project.uri, saved); } else { projects.delete(project.uri); }
+ 			}
+-			if (incomplete && !document.hidden) { this.projectRefresh.schedule(5000); }
++			if (incomplete && !mainWindow.document.hidden) { this.projectRefresh.schedule(5000); }
+ 			if (!projects.size && pending.size) {
+ 				// No declaration was readable: don't replace the pending shelf with an authoritative empty state.
+ 				this.projects = undefined; this.paint(); return;
+@@ -529,11 +527,11 @@ export class StudioWebLaunchpad extends Disposable {
+ 	}
+ 
+ 	private scheduleBuiltins(): void {
+-		if (this.projectScopeReady() && !document.hidden && !this.builtinReading && !this.builtinRefresh.isScheduled()) { this.builtinRefresh.schedule(); }
++		if (this.projectScopeReady() && !mainWindow.document.hidden && !this.builtinReading && !this.builtinRefresh.isScheduled()) { this.builtinRefresh.schedule(); }
+ 	}
+ 
+ 	private async refreshBuiltins(): Promise<void> {
+-		if (!this.projectScopeReady() || document.hidden || this._store.isDisposed) { return; }
++		if (!this.projectScopeReady() || mainWindow.document.hidden || this._store.isDisposed) { return; }
+ 		const owner = this.account?.workspaceOwner;
+ 		this.builtinReading = true;
+ 		try {
+@@ -546,7 +544,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 				return uri && project.kind === 'folder' && project.distribution === 'release' ? [{ ...project, uri: uri.toString(), builtin: true as const }] : [];
+ 			});
+ 			this.paint();
+-			if (result.pending && !document.hidden) { this.builtinRefresh.schedule(1500); }
++			if (result.pending && !mainWindow.document.hidden) { this.builtinRefresh.schedule(1500); }
+ 		} catch { if (!this._store.isDisposed && owner === this.account?.workspaceOwner) { this.builtinSettled = true; this.paint(); } }
+ 		finally {
+ 			this.builtinReading = false;
+diff --git a/src/vs/workbench/contrib/studioStart/browser/studioStart.contribution.ts b/src/vs/workbench/contrib/studioStart/browser/studioStart.contribution.ts
+index fdbd99438609dd47bd8605607876a0b68be6ffde..6141661c55ef68896d3e06b4eacd0c41078d253b 100644
+--- a/src/vs/workbench/contrib/studioStart/browser/studioStart.contribution.ts
++++ b/src/vs/workbench/contrib/studioStart/browser/studioStart.contribution.ts
+@@ -6,6 +6,7 @@
+ import { Dimension } from '../../../../base/browser/dom.js';
+ import { CommandsRegistry } from '../../../../platform/commands/common/commands.js';
+ import { SyncDescriptor } from '../../../../platform/instantiation/common/descriptors.js';
++import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
+ import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
+ import { Registry } from '../../../../platform/registry/common/platform.js';
+ import { IStorageService } from '../../../../platform/storage/common/storage.js';
+@@ -14,14 +15,26 @@ import { IThemeService } from '../../../../platform/theme/common/themeService.js
+ import { EditorPaneDescriptor, IEditorPaneRegistry } from '../../../browser/editor.js';
+ import { EditorPane } from '../../../browser/parts/editor/editorPane.js';
+ import { StudioStartView } from '../../../browser/parts/editor/studioStart.js';
++import { IStudioLaunchpadWebviews } from '../../../browser/studioLaunchpadView.js';
+ import { StudioStartInput } from '../../../browser/parts/editor/studioStartInput.js';
+ import { EditorExtensions, IEditorFactoryRegistry } from '../../../common/editor.js';
+ import { EditorInput } from '../../../common/editor/editorInput.js';
+ import { IEditorGroup } from '../../../services/editor/common/editorGroupsService.js';
+ import { IEditorService } from '../../../services/editor/common/editorService.js';
++import { IWebviewService } from '../../webview/browser/webview.js';
++import { IWebviewViewService } from '../../webviewView/browser/webviewViewService.js';
+ import { ProjectCreationDialogRequest, StudioProjectCreateDialog } from './studioProjectCreateDialog.js';
+ import { ProjectUploadDialogRequest, StudioProjectUploadDialog } from './studioProjectUploadDialog.js';
+ 
++class StudioLaunchpadWebviews implements IStudioLaunchpadWebviews {
++	declare readonly _serviceBrand: undefined;
++	constructor(
++		@IWebviewService public readonly webviews: IWebviewService,
++		@IWebviewViewService public readonly views: IWebviewViewService
++	) { }
++}
++registerSingleton(IStudioLaunchpadWebviews, StudioLaunchpadWebviews, InstantiationType.Delayed);
++
+ class StudioStartEditor extends EditorPane {
+ 	static readonly ID = 'studio.startEditor';
+ 	private view: StudioStartView | undefined;
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index c92839aea0bb355be4cf54125994f4d592eb85de..0dd0a9db47c8027429778ca523baed0975ad5b78 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -48,15 +48,14 @@ import { IStudioStartService, isStudioProjectScopeReady } from '../browser/parts
+ import { INativeWorkbenchEnvironmentService } from '../services/environment/electron-browser/environmentService.js';
+ import { projectUsageBridge } from '../browser/studioProjectUsage.js';
+ import { projectHistoryFields, projectRuntimeDependencyReader } from '../browser/studioProjectDetails.js';
+-import { IWebviewService } from '../contrib/webview/browser/webview.js';
+ import type { StudioNotificationInbox } from '../browser/studioNotificationInbox.js';
+-import { IWebviewViewService } from '../contrib/webviewView/browser/webviewViewService.js';
++import { ITitleService } from '../services/title/browser/titleService.js';
+ import { IWorkbenchLayoutService, Parts } from '../services/layout/browser/layoutService.js';
+ import { IAuxiliaryWindowService } from '../services/auxiliaryWindow/browser/auxiliaryWindowService.js';
+ import { removeStudioLaunchpadSplash } from './studioLaunchpadSplash.js';
+ import { STUDIO_LAUNCHPAD_BAR_HEIGHT } from '../common/studioBranding.js';
+ import { type LibraryPreviewScope, type LibrarySnapshot, StudioLibrarySnapshot, validPreviewScope } from './studioLibrarySnapshot.js';
+-import { LaunchpadInbox, LaunchpadProject, LaunchpadState, type LaunchpadToolbar, StudioLaunchpadView } from '../browser/studioLaunchpadView.js';
++import { LaunchpadInbox, LaunchpadProject, LaunchpadState, type LaunchpadToolbar, StudioLaunchpadView, IStudioLaunchpadWebviews, suspendLaunchpadParts } from '../browser/studioLaunchpadView.js';
+ import { LaunchpadAppView, StudioLaunchpadChat } from '../browser/studioLaunchpadChat.js';
+ import { LaunchpadApp, StudioChatWebviews } from './studioChatWindow.js';
+ import { launchpadAccount, LaunchpadDirectory, LaunchpadMenuAccount, SocialResult } from '../browser/studioLaunchpadProfile.js';
+@@ -135,12 +134,12 @@ export class StudioLaunchpad extends Disposable {
+ 		@IFileDialogService private readonly dialogs: IFileDialogService,
+ 		@INotificationService notifications: INotificationService,
+ 		@IOpenerService opener: IOpenerService,
+-		@IWebviewService webviews: IWebviewService,
++		@IStudioLaunchpadWebviews hosts: IStudioLaunchpadWebviews,
+ 		@IContextKeyService contextKeys: IContextKeyService,
+ 		@IWorkspaceTrustManagementService trust: IWorkspaceTrustManagementService,
+ 		@IFileService private readonly files: IFileService,
+ 		@IExtensionStorageService extensionStorage: IExtensionStorageService,
+-		@IWebviewViewService webviewViews: IWebviewViewService,
++		@ITitleService titleService: ITitleService,
+ 		@IContextMenuService contextMenu: IContextMenuService,
+ 		@IHoverService hoverService: IHoverService,
+ 		@IClipboardService clipboard: IClipboardService,
+@@ -153,6 +152,7 @@ export class StudioLaunchpad extends Disposable {
+ 		@IAuxiliaryWindowService auxiliaryWindows: IAuxiliaryWindowService,
+ 	) {
+ 		super();
++		const { webviews, views: webviewViews } = hosts;
+ 		this.cache = new StudioLibrarySnapshot(storage);
+ 		this._register(storage.onWillSaveState(() => { this.rememberLibrary(); this.toolbarState(); }));
+ 		this.chat = new StudioChatWebviews(webviews, opener, native, contextMenu,
+@@ -328,10 +328,9 @@ export class StudioLaunchpad extends Disposable {
+ 				root.style.setProperty('--studio-launchpad-bar', `${height}px`);
+ 				try { mainWindow.sessionStorage.setItem('studio.launchpad.splashTop', String(height)); } catch { /* Optional layout hint. */ }
+ 			}
+-			const width = (side: string) => titlebar?.querySelector<HTMLElement>(`.titlebar-${side} .window-controls-container`)?.getBoundingClientRect().width ?? 0;
+-			const right = width('right');
++			const { left, right } = titleService.windowControlInsets ?? { left: 0, right: 0 };
+ 			const macInset = root.classList.contains('mac') && !root.classList.contains('fullscreen') && titlebar?.offsetHeight && !right ? 76 : 0;
+-			root.style.setProperty('--lp-controls-left', `${Math.max(width('left'), macInset)}px`);
++			root.style.setProperty('--lp-controls-left', `${Math.max(left, macInset)}px`);
+ 			root.style.setProperty('--lp-controls-right', `${right}px`);
+ 			root.classList.toggle('lp-no-native-bar', !titlebar?.offsetHeight);
+ 		};
+@@ -486,18 +485,16 @@ export class StudioLaunchpad extends Disposable {
+ 		this._register(toDisposable(() => mainWindow.clearInterval(activityPoll)));
+ 		const inboxPoll = mainWindow.setInterval(() => this.notices.refresh(), 2_500);
+ 		this._register(toDisposable(() => mainWindow.clearInterval(inboxPoll)));
+-		this._register(addDisposableListener(document, 'visibilitychange', () => {
+-			if (document.hidden) { clearProjectDrop(); }
++		this._register(addDisposableListener(mainWindow.document, 'visibilitychange', () => {
++			if (mainWindow.document.hidden) { clearProjectDrop(); }
+ 			this.updateStartVisibility();
+-			if (!document.hidden) { changed(); this.refreshInbox.schedule(); this.refreshSocialState(); if (!this.refreshBuiltins.isScheduled()) { this.refreshBuiltins.schedule(); } }
++			if (!mainWindow.document.hidden) { changed(); this.refreshInbox.schedule(); this.refreshSocialState(); if (!this.refreshBuiltins.isScheduled()) { this.refreshBuiltins.schedule(); } }
+ 		}));
+ 		// The resident window never becomes an editor, including while an app is opening or closing.
+-		const parts = Array.from(layout.mainContainer.querySelectorAll<HTMLElement>('.part:not(.titlebar)')).filter(part => !part.inert);
+-		for (const part of parts) { part.inert = true; }
++		this._register(suspendLaunchpadParts(layout, true));
+ 		this._register(toDisposable(() => {
+ 			++this.windowRevision; ++this.inboxRevision; ++this.libraryCategoryRevision;
+ 			this.start.setVisible('launchpad', false);
+-			for (const part of parts) { part.inert = false; }
+ 			this.view.element.remove();
+ 		}));
+ 		// Hand off once. Fast local restore gets a coherent first frame; slow or offline starts keep the normal interactive shell.
+@@ -576,7 +573,7 @@ export class StudioLaunchpad extends Disposable {
+ 	}
+ 
+ 	private updateStartVisibility(): void {
+-		const visible = !document.hidden && !this.view.element.hidden;
++		const visible = !mainWindow.document.hidden && !this.view.element.hidden;
+ 		const activation = this.start.setVisible('launchpad', visible);
+ 		if (visible && !this.start.state && !this.startVisibilitySettled && activation) {
+ 			void activation.then(() => {
+@@ -594,7 +591,7 @@ export class StudioLaunchpad extends Disposable {
+ 	private refreshSocialState(): void {
+ 		this.notices.refresh();
+ 		if (!this.account?.signedIn) { return; }
+-		if (!document.hidden && !this.view.element.hidden) { this.view.refreshSocial(); }
++		if (!mainWindow.document.hidden && !this.view.element.hidden) { this.view.refreshSocial(); }
+ 	}
+ 
+ 	private async openFolderInWorkbench(): Promise<void> {
+@@ -878,7 +875,7 @@ export class StudioLaunchpad extends Disposable {
+ 			const projects = result.projects.filter(p => p.kind === 'folder' && p.distribution === 'release' && p.uri.startsWith('file:'))
+ 				.map(p => ({ ...p, builtin: true as const }));
+ 			if (pendingChanged || JSON.stringify(projects) !== JSON.stringify(this.builtinProjects)) { this.builtinProjects = projects; this.paint(); }
+-			if (result.pending && !document.hidden) { this.refreshBuiltins.schedule(1500); }
++			if (result.pending && !mainWindow.document.hidden) { this.refreshBuiltins.schedule(1500); }
+ 		});
+ 	}
+ 
+@@ -908,7 +905,7 @@ export class StudioLaunchpad extends Disposable {
+ 	}
+ 
+ 	private async readInbox(): Promise<void> {
+-		if (document.hidden || this.view.element.hidden || !this.start.state?.platform || !this.account?.signedIn) { return; }
++		if (mainWindow.document.hidden || this.view.element.hidden || !this.start.state?.platform || !this.account?.signedIn) { return; }
+ 		const revision = ++this.inboxRevision;
+ 		try {
+ 			const inbox = await this.commands.executeCommand<LaunchpadInbox>('studio.getLaunchpadInbox');

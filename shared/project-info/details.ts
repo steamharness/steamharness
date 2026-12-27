@@ -54,7 +54,7 @@ export interface ProjectRuntimeDependency {
 	linked?: true;
 	requested?: string;
 	matches?: boolean;
-	archive?: { version: string; sha256: string } | { error: 'missing' | 'unreadable' };
+	archive?: { version: string; sha256: string; error?: never } | { error: 'missing' | 'unreadable'; version?: never };
 }
 
 export type ProjectBotAction = 'artifacts' | 'memory' | 'settings' | 'credentials';
@@ -99,6 +99,8 @@ interface EntryListOptions {
 interface ProjectDetailsOptions extends Pick<EntryListOptions, 'openEntry' | 'entryAction'> {
 	defaultEntry?: ProjectDetailsEntry;
 	title?: 'h1' | 'h3';
+	versionAction?: HTMLElement;
+	headingRef?(heading: HTMLElement): void;
 	fallbackIcon?: string;
 	formatLabel?: string;
 	locationLabel?: string;
@@ -209,7 +211,7 @@ function runtimeDependencyFacts(doc: Document, t: ProjectDetailsLabel, dependenc
 	const facts = element(doc, 'dl', 'lp-detail-facts');
 	for (const dep of dependencies) {
 		const row = element(doc, 'div'), value = element(doc, 'dd');
-		const archive = dep.archive && 'version' in dep.archive ? dep.archive : undefined;
+		const archive = dep.archive?.version !== undefined ? dep.archive : undefined;
 		if (archive || dep.installed) { value.append(element(doc, 'code', '', archive?.version ?? dep.installed)); }
 		const state: string[] = [];
 		if (dep.source === 'studio') { state.push(t('Follow Studio', '跟随 Studio')); }
@@ -219,7 +221,7 @@ function runtimeDependencyFacts(doc: Document, t: ProjectDetailsLabel, dependenc
 		if (dep.source === 'other') { state.push(t('Other source', '其他来源')); }
 		if (dep.source === 'undeclared') { state.push(t('Not declared', '未声明')); }
 		if (dep.linked && dep.installed) { state.push(t('Linked installation', '链接安装')); }
-		if (dep.archive && 'error' in dep.archive) {
+		if (dep.archive?.error !== undefined) {
 			state.push(dep.archive.error === 'missing' ? t('Archive missing', '归档缺失') : t('Archive unreadable', '归档无法读取'));
 		}
 		if (dep.requested && (!dep.installed || dep.matches === false)) { state.push(`${t('Declared', '声明版本')}: ${dep.requested}`); }
@@ -279,12 +281,18 @@ export function renderProjectDetails(doc: Document, project: ProjectDetailsData,
 	}
 	const status = project.published ? 'listed' : project.listingStatus;
 	if (status) { addFact(facts, t('Store status', '商店状态'), listingLabel(status, t), 'lp-detail-listing'); }
-	addFact(facts, t('Project version', '项目版本'), project.version);
+	if (!options.versionAction) { addFact(facts, t('Project version', '项目版本'), project.version); }
 	for (const [label, value] of options.extraFacts ?? []) { addFact(facts, label, value); }
 	if (options.showWindowStatus) {
 		addFact(facts, t('Window', '窗口状态'), project.missing ? t('Not found', '路径失效')
 			: project.windowId === undefined && !options.currentWindow ? t('Closed', '未打开') : project.dirty ? t('Unsaved', '未保存') : t('Open', '已打开'));
 		if (project.lastOpened !== undefined) { addFact(facts, t('Last opened', '最近打开时间'), new Date(project.lastOpened).toLocaleString(t('en', 'zh-CN'))); }
+	}
+	if (project.version && options.versionAction) {
+		const version = element(doc, 'div'), value = element(doc, 'dd', 'studio-project-version-value');
+		value.append(element(doc, 'span', '', project.version), options.versionAction);
+		version.append(element(doc, 'dt', '', t('Project version', '项目版本')), value);
+		facts.append(version);
 	}
 	addFact(facts, options.locationLabel ?? t('Location', '位置'), project.path, 'lp-detail-location');
 	addFact(facts, t('Project ID', '项目 ID'), project.projectId);
@@ -305,6 +313,7 @@ export function renderProjectDetails(doc: Document, project: ProjectDetailsData,
 		for (const [label, value] of section.rows) { addFact(list, label, value); }
 		disclosure.append(element(doc, 'summary', '', section.title), list); page.append(disclosure);
 	}
+	options.headingRef?.(title);
 	return page;
 }
 

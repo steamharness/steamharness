@@ -78,7 +78,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.sashDrags = [];
   sashes.forEach(sash=>sash.onDidStart(()=>window.sashDrags.push(sash.orientation)));
   const layoutChange = new Emitter();
-  const layout = { mainContainer:root, activeContainer:root, getContainer:(_window,part)=>part ? root.querySelector('.titlebar') : root,
+  const layout = { mainContainer:root, activeContainer:root, getContainer:(_window,part)=>part ? root.querySelector('.part.' + part.split('.').pop()) : root,
     mainContainerOffset:{top:36,quickPickTop:6}, activeContainerOffset:{top:36,quickPickTop:6},
     get activeContainerDimension() { return {width:root.clientWidth,height:root.clientHeight}; },
     onDidLayoutMainContainer:layoutChange.event, onDidLayoutContainer:Event.None, onDidChangeActiveContainer:Event.None,
@@ -680,7 +680,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       recent.workspaces=[...entries,...recent.workspaces.filter(row=>!paths.has((row.folderUri??row.workspace.configPath).path))]; historyChange.fire();
     },removeRecentlyOpened:async ([uri])=>{
       window.actions.push(['forget',uri.path]); recent.workspaces=recent.workspaces.filter(row=>(row.folderUri??row.workspace.configPath).path!==uri.path); historyChange.fire();
-    }},layout,commands,dialogs,{error:e=>{if(window.builtinErrors && /built-in project release|内置项目的发行文件/.test(e.message)) window.builtinErrors.push(e.message); else throw e;}},opener,webviews,contextKeys,trust,files,storage,webviewViews,menus,hover,{writeText:async text=>window.actions.push(['copy',text])},
+    }},layout,commands,dialogs,{error:e=>{if(window.builtinErrors && /built-in project release|内置项目的发行文件/.test(e.message)) window.builtinErrors.push(e.message); else throw e;}},opener,{ webviews, views:webviewViews },contextKeys,trust,files,storage,{get windowControlInsets(){
+      const width=side=>root.querySelector('.titlebar-'+side+' .window-controls-container')?.getBoundingClientRect().width??0;
+      return {left:width('left'),right:width('right')};
+    }},menus,hover,{writeText:async text=>window.actions.push(['copy',text])},
     {profiles: [{ globalStorageHome: profileStorage.with({ scheme: 'vscode-userdata' }) }]}, noticeStorage, {}, undefined, quickInput, {createInstance:()=>({ready:Promise.resolve(),layout(){},dispose(){}})}, auxiliaryWindows);
     window.addSearchProject=()=>{
       window.testSearch=[{id:crypto.randomUUID(),title:zh?'开发计划':'Development plan',updatedAt:Date.now()-90000},

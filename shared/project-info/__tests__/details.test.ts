@@ -34,6 +34,16 @@ describe('shared project details', () => {
 		expect(page.querySelector('[data-entry-id=workflow] > :first-child')?.className).toBe('lp-entry-identity');
 	});
 
+	it('provides the rendered heading and retains one actionable version before the location', () => {
+		const action = document.createElement('button');
+		const headingRef = vi.fn();
+		const page = renderProjectDetails(document, project, en => en, { versionAction: action, headingRef, showWindowStatus: true });
+		expect(headingRef).toHaveBeenCalledExactlyOnceWith(page.querySelector('h1'));
+		expect(action.parentElement?.textContent).toBe('1.2.3');
+		expect([...page.querySelectorAll('dd')].filter(row => row.textContent === '1.2.3')).toHaveLength(1);
+		expect(action.parentElement?.parentElement?.nextElementSibling?.querySelector('dd')?.textContent).toBe(project.path);
+	});
+
 	it('shows a published project’s Store status once, in its facts', () => {
 		const page = renderProjectDetails(document, { ...project, published: true }, en => en);
 		expect(page.querySelector('.lp-detail-head .lp-published-badge')).toBeNull();

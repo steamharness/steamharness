@@ -125,3 +125,5 @@
 `0227-studio-launchpad-toolbar-preview.patch` 让桌面启动台从本地会话显示账号头像，并在后台核对通知期间保留上次的未读圆点。
 
 `0307-studio-notification-center.patch` 在桌面和 Web 启动台提供通知中心、分区未读气泡和最近一条通知预览。托盘操作只管理通知，聊天继续使用会话自己的阅读状态。
+
+`0308-studio-launchpad-window.patch` 让启动台按窗口跟踪可见性、标题栏控件和键盘焦点。仓库或通知刷新时，焦点会回到原来的操作。
