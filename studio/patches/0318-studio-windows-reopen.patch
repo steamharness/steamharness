@@ -1,0 +1,147 @@
+diff --git a/build/win32/code.iss b/build/win32/code.iss
+index fc480170c02d7c1f2942bbb8669cf04617fe743b..1632d1e29f00cb76981bf646aca293aa8be490a0 100644
+--- a/build/win32/code.iss
++++ b/build/win32/code.iss
+@@ -1556,8 +1556,14 @@ end;
+ 
+ var
+   BackgroundUpdateSucceeded: Boolean;
++  ReopenAfterSwap: Boolean;
+   RestartPage: TOutputMarqueeProgressWizardPage;
+ 
++function ReopenRequestFile(): String;
++begin
++  Result := ExtractFilePath(ExpandConstant('{param:update}')) + '{#AppMutex}-reopen.flag';
++end;
++
+ // Ordinary exits stay silent. On an explicit restart, setup owns a single visible
+ // progress page from shutdown through the in-place file replacement.
+ procedure ShowRestartProgress();
+@@ -1576,7 +1582,7 @@ end;
+ function ShouldRunAfterUpdate(): Boolean;
+ begin
+   if IsBackgroundUpdate() then
+-    Result := BackgroundUpdateSucceeded and not LockFileExists() and not SessionEndFileExists() and not CancelFileExists()
++    Result := BackgroundUpdateSucceeded and (not LockFileExists() or ReopenAfterSwap) and not SessionEndFileExists() and not CancelFileExists()
+   else
+     Result := True;
+ end;
+@@ -1896,8 +1902,16 @@ procedure InstallStagedUpdate();
+ var
+   UpdaterStarted: Boolean;
+   UpdateResultCode: Integer;
++  SilentSwap: Boolean;
+ begin
+   ShowRestartProgress();
++  // An ordinary quit also replaces files in place. Do not let a second
++  // launch load DLLs while the helper holds exclusive handles to them.
++  SilentSwap := not IsVersionedUpdate() and LockFileExists();
++  if SilentSwap then begin
++    DeleteFile(ReopenRequestFile());
++    CreateMutex('{#AppMutex}-applying');
++  end;
+   StopTunnelServiceIfNeeded();
+   Log('Invoking inno_updater for background update');
+   // Setup owns the progress page. Do not also open the helper's progress window.
+@@ -1914,6 +1928,10 @@ begin
+   end;
+   DeleteFile(ExpandConstant('{app}\updating_version'));
+   CreateMutex('{#AppMutex}-installed');
++  if SilentSwap and FileExists(ReopenRequestFile()) then begin
++    ReopenAfterSwap := True;
++    DeleteFile(ReopenRequestFile());
++  end;
+   Log('inno_updater completed successfully');
+ end;
+ 
+diff --git a/src/vs/code/electron-main/main.ts b/src/vs/code/electron-main/main.ts
+index 272033427128b1af575aaacd14b8e0acfa44881c..999c17c5d440dbecb66874474513f343f5a31ac9 100644
+--- a/src/vs/code/electron-main/main.ts
++++ b/src/vs/code/electron-main/main.ts
+@@ -61,7 +61,7 @@ import { IStateReadService, IStateService } from '../../platform/state/node/stat
+ import { NullTelemetryService } from '../../platform/telemetry/common/telemetryUtils.js';
+ import { IThemeMainService } from '../../platform/theme/electron-main/themeMainService.js';
+ import { IUserDataProfilesMainService, UserDataProfilesMainService } from '../../platform/userDataProfile/electron-main/userDataProfile.js';
+-import { isInnoSetupInstall } from '../../platform/update/electron-main/win32UpdateType.js';
++import { isInnoSetupInstall, win32UpdateCachePath } from '../../platform/update/electron-main/win32UpdateType.js';
+ import { IPolicyService, NullPolicyService } from '../../platform/policy/common/policy.js';
+ import { NativePolicyService } from '../../platform/policy/node/nativePolicyService.js';
+ import { FilePolicyService } from '../../platform/policy/common/filePolicyService.js';
+@@ -571,11 +571,26 @@ class CodeMain {
+ 			const mutex = await import('@vscode/windows-mutex');
+ 
+ 			if (!productService.win32VersionedUpdate) {
+-				// Only defer to an explicit restart. A staged update may wait for ordinary use to end for hours.
++				// Staging can take place during normal use. Only defer while setup
++				// owns a restart or is replacing the files needed by the renderer.
+ 				if (mutex.isActive(`${productService.win32MutexName}-restarting`) && !mutex.isActive(`${productService.win32MutexName}-installed`)) {
+ 					onActive();
+ 					return true;
+ 				}
++				if (mutex.isActive(`${productService.win32MutexName}-applying`) && !mutex.isActive(`${productService.win32MutexName}-installed`)) {
++					// A normal close does not request a relaunch. Let setup remember this
++					// new launch without keeping the old executable or its DLLs open.
++					const request = join(win32UpdateCachePath(productService.quality, productService.target), `${productService.win32MutexName}-reopen.flag`);
++					try {
++						await promises.writeFile(request, '', { flag: 'wx' });
++					} catch (error) {
++						if (error.code !== 'EEXIST') {
++							logService.warn('Could not request a launch after the Windows update', error);
++						}
++					}
++					onActive();
++					return true;
++				}
+ 				return false;
+ 			}
+ 
+diff --git a/src/vs/platform/update/electron-main/updateService.win32.ts b/src/vs/platform/update/electron-main/updateService.win32.ts
+index 13317cf7d257b048844dafbb8db71edfd99e1224..97662d74ee15403471bded53932b6525c2a7e5d4 100644
+--- a/src/vs/platform/update/electron-main/updateService.win32.ts
++++ b/src/vs/platform/update/electron-main/updateService.win32.ts
+@@ -7,7 +7,7 @@ import { ChildProcess, spawn } from 'child_process';
+ import { app } from 'electron';
+ import { unlinkSync, writeFileSync } from 'fs';
+ import { mkdir, readFile, unlink } from 'fs/promises';
+-import { release, tmpdir } from 'os';
++import { release } from 'os';
+ import { ProcessTimeRunOnceScheduler, RunOnceScheduler, timeout } from '../../../base/common/async.js';
+ import { VSBuffer } from '../../../base/common/buffer.js';
+ import { CancellationTokenSource } from '../../../base/common/cancellation.js';
+@@ -38,7 +38,7 @@ import { ITelemetryService } from '../../telemetry/common/telemetry.js';
+ import { AvailableForDownload, DisablementReason, IQuitAndInstallOptions, IUpdate, State, StateType, UpdateType } from '../common/update.js';
+ import { AbstractUpdateService, createUpdateURL, getUpdateRequestHeaders, IUpdateURLOptions, UpdateErrorClassification, UpdateErrorEvent } from './abstractUpdateService.js';
+ import { getRelaunchArguments } from './updateRelaunchArguments.js';
+-import { getWin32UpdateType } from './win32UpdateType.js';
++import { getWin32UpdateType, win32UpdateCachePath } from './win32UpdateType.js';
+ 
+ interface IAvailableUpdate {
+ 	packagePath: string;
+@@ -66,7 +66,7 @@ export class Win32UpdateService extends AbstractUpdateService implements IRelaun
+ 	private readonly setupMutexName: string;
+ 
+ 	private get cachePathSync(): string {
+-		return path.join(tmpdir(), `vscode-${this.productService.quality}-${this.productService.target}-${process.arch}`);
++		return win32UpdateCachePath(this.productService.quality, this.productService.target);
+ 	}
+ 
+ 	@memoize
+diff --git a/src/vs/platform/update/electron-main/win32UpdateType.ts b/src/vs/platform/update/electron-main/win32UpdateType.ts
+index 9a0dffa57a0471928a7d08be1eccadb39bd4bd4f..f7f3e17b6f4ebde317ab54dcc17ebf0fdb19cdb8 100644
+--- a/src/vs/platform/update/electron-main/win32UpdateType.ts
++++ b/src/vs/platform/update/electron-main/win32UpdateType.ts
+@@ -3,8 +3,14 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
++import { tmpdir } from 'os';
++import { join } from '../../../base/common/path.js';
+ import { UpdateType } from '../common/update.js';
+ 
++export function win32UpdateCachePath(quality: string | undefined, target: string | undefined): string {
++	return join(tmpdir(), `vscode-${quality}-${target}-${process.arch}`);
++}
++
+ export function isInnoSetupInstall(target: string | undefined): boolean {
+ 	return target === 'user' || target === 'system';
+ }

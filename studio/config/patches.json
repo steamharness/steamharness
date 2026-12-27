@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "9047e4613a20dbd9ec3e9c8da9bf973e36dae61f",
+  "commit": "34965c9795e9cc47749949d5f09c777cb071e6a7",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -313,6 +313,8 @@
     "0313-studio-notification-delivery.patch": "e42dd74eec27cbd02d36ddb51d14e681dbdd8c4ad60cec6f7985680af63b4620",
     "0314-studio-store-developer.patch": "2ba695f40cb25aca781dac811b9e771fdfbce16090de0d3c631e0af2287fe8e8",
     "0315-studio-library-filters.patch": "d5c772e6a6f9d833bc526be200b665ff2b9a28dd15512d4f422e895ae4df8966",
-    "0316-studio-launchpad-titlebar.patch": "b4e19d2d7214f93ba5beb9edae37afaf81b50d9a1429f77f72fb36fa08268ff9"
+    "0316-studio-launchpad-titlebar.patch": "b4e19d2d7214f93ba5beb9edae37afaf81b50d9a1429f77f72fb36fa08268ff9",
+    "0317-studio-desktop-workbench.patch": "e7040cb584e6a9b952b3ea161fc6a0b97396595020617bed811ad7a296511e88",
+    "0318-studio-windows-reopen.patch": "00f23918f24104333b48b1e833f2244988a32d5cd779b8dfe85ca6d5dc6043b1"
   }
 }
