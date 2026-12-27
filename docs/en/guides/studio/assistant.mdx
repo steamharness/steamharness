@@ -74,7 +74,9 @@ In Steam mode, select **Open Other Project**, then choose the project and entry 
 
 ## Find, download, and update Store projects
 
-Ask the steamharness assistant, “Find a meeting notes Bot in the Store and show me the available versions.” You can browse public listings without signing in. Sign in to Studio to see releases, download a project, or update an installation. Read-only mode allows queries only.
+Ask the steamharness assistant, “Find a meeting notes Bot in the Store and show me the available versions.” You can search by developer or ask who published each project with the same name.
+
+Public listings are available without signing in. Sign in to Studio to see releases, download a project, or update an installation. Read-only mode allows queries only.
 
 - **Download**: Name the project and version, for example, “Download version 1.2.0 of this Bot.” The default is the currently listed version. Once you confirm the destination, Studio creates a new instance and adds it to your library.
 - **Update**: Specify the installation directory, for example, “Check `./meeting-notes` for updates and install the newer version.” Studio asks before closing and replacing the selected installation. It keeps the project ID and run history and leaves other copies alone.
@@ -84,6 +86,8 @@ Ask the steamharness assistant, “Find a meeting notes Bot in the Store and sho
 Sign in with an account that can publish to the Store. Save the source project's `steamharness.json`, then tell the steamharness assistant which project to submit. For example, “Submit this project for Store review.”
 
 With **Auto approve**, the steamharness assistant proceeds directly. If approval is required, you approve the tool call in the conversation without a separate Store dialog. To review the description first, say “Prepare a draft, but don't submit it yet.”
+
+The Store shows the applicant’s username as the **Developer**. If the account has no username, it uses a public display name when available. Ask the assistant for the project’s Store status to check the name.
 
 1. On the first application, Studio writes the Store entry ID to the project manifest.
 2. The steamharness assistant saves the listing information and uploads the code using the version in the manifest. Both reviews can run in parallel. If a reviewer requests changes, revise and resubmit just that part.
