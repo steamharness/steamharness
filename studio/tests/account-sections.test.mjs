@@ -138,8 +138,10 @@ test('changing accounts or servers aborts requests and ignores old results, incl
 
 test('only published actions run, and unregistering a provider cancels its pending work', async () => {
   const manager = new AccountSections(() => {}), actions = [];
-  const provider = manager.register({ id: 'extension', title: 'Extension', load: async () => data, onAction: (action, conn) => { actions.push({ action, conn }); } });
+  const disabled = { id: 'billing', title: 'Balance', actions: [{ id: 'balance', label: 'Top up', disabledReason: 'Unavailable' }] };
+  const provider = manager.register({ id: 'extension', title: 'Extension', load: async () => [...data, disabled], onAction: (action, conn) => { actions.push({ action, conn }); } });
   manager.setConnection(connection); await manager.refresh();
+  await manager.runAction('extension', 'balance');
   await manager.runAction('extension', 'unexpected');
   await manager.runAction('unknown', 'manage');
   await manager.runAction('extension', 'manage');

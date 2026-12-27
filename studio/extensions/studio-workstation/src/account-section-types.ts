@@ -2,6 +2,7 @@ export interface AccountSectionAction {
   id: string;
   label: string;
   icon?: string;
+  disabledReason?: string;
 }
 
 /** Display data only. Credentials and request logic stay in the extension host. */
@@ -9,7 +10,9 @@ export interface AccountSection {
   id: string;
   title: string;
   description?: string;
-  plan?: { kind: 'pack' | 'subscription'; label: string; expiry: string };
+  summary?: string;
+  plan?: { kind: 'pack' | 'subscription'; label: string; expiry: string; status: string };
+  recentOrders?: { name: string; amount: string; status: string; createdAt: string; kind: 'pack' | 'subscription' | 'balance_recharge' }[];
   message?: string;
   warning?: boolean;
   metrics?: { label: string; value: string; detail?: string }[];

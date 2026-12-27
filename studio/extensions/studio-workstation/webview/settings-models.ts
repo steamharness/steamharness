@@ -599,8 +599,11 @@ export class SettingsModels {
   }
   handle(message: any): boolean {
     if (this.billing.handle(message)) {
-      const target = this.billing.element.hidden ? this.headerActions : this.billing.actions;
-      if (this.account.parentElement !== target) target.prepend(this.account);
+      const target = this.billing.element.hidden ? this.headerActions : this.billing.footer;
+      if (this.account.parentElement !== target) {
+        if (target === this.headerActions) target.prepend(this.account);
+        else target.append(this.account);
+      }
       return true;
     }
     if (message.type === 'settings-models') {

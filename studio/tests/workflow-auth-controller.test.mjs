@@ -316,8 +316,12 @@ test('model billing uses the scoped host account, refreshes available models aft
   assert.equal(current().snapshot.balance, 12.34);
   assert.equal(reads, 1);
   const scope = current().scope;
+  await f.message({ type: 'settings-model-billing-action', action: 'plans', scope: 'stale' });
+  assert.deepEqual(f.opened, []);
+  await f.message({ type: 'settings-model-billing-action', action: 'plans', scope, url: 'https://untrusted.example/' });
+  assert.deepEqual(f.opened, ['http://localhost:7129/?resource=ai-plan']);
   await f.message({ type: 'settings-model-billing-action', action: 'recharge', scope });
-  assert.deepEqual(f.opened, ['http://127.0.0.1:7126/settings/ai#ai-balance']);
+  assert.equal(f.opened.at(-1), 'http://127.0.0.1:7126/settings/ai#ai-balance');
   const update = (scope, balance, requestId) =>
     f.message({ type: 'settings-model-billing-update', scope, model, change: { balance }, requestId });
   await update('stale', true, 'stale');
@@ -340,6 +344,25 @@ test('model billing uses the scoped host account, refreshes available models aft
   await late;
   assert.equal(current().snapshot, undefined);
   assert.equal(f.messages.some(message => message.type === 'settings-model-billing-result' && message.requestId === 'late'), false);
+});
+
+test('browsing plans stays available when the Server declines top-ups, with no order or payment request', async t => {
+  const f = await fixture(t, { uiKind: 2, serverUrl: 'https://tenant.example/work' });
+  f.fetch = (url, options) => {
+    if (url.endsWith('/api/ai/preferences')) {
+      assert.equal(options.method, 'GET');
+      return Response.json({ errCode: 0, data: { balance: 0, canRecharge: false, preferences: [] } });
+    }
+  };
+  f.controller.open({ section: 'models' });
+  await f.message({ type: 'ready' });
+  const current = () => f.messages.filter(message => message.type === 'settings-model-billing').at(-1)?.state;
+  await until(() => current()?.snapshot);
+  const scope = current().scope;
+  await f.message({ type: 'settings-model-billing-action', action: 'recharge', scope });
+  await f.message({ type: 'settings-model-billing-action', action: 'plans', scope });
+  assert.deepEqual(f.opened, ['https://tenant.example/work/settings/ai#ai-products']);
+  assert.ok(!f.requestUrls.some(url => /orders|payments/.test(url)));
 });
 
 test('returning from checkout refreshes only visible settings and coalesces focus changes', async t => {

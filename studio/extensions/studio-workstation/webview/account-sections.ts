@@ -29,7 +29,7 @@ export function renderAccountSections(root: HTMLElement, states: AccountSectionS
     if (!provider) {
       provider = element('section', 'account-extension'); provider.dataset.provider = state.id;
       const header = element('header', 'section-heading');
-      header.append(element('h2', '', state.id === 'system-ai' ? t('Balance and plans') : state.title), element('span', 'section-updated muted'));
+      header.append(element('h2', '', state.id === 'system-ai' ? t('Balance and usage') : state.title), element('span', 'section-updated muted'));
       header.append(button(t("Refresh"), 'refresh', () => postMessage({ type: 'refresh-sections', providerId: state.id }), true));
       const message = element('div', 'section-message'); message.setAttribute('role', 'status');
       provider.append(header, message, element('div', 'section-content'));
@@ -77,16 +77,18 @@ function renderSection(section: AccountSection, billing: boolean, onAction: (id:
   const node = element('section', 'extension-section');
   const heading = element('div', 'section-heading');
   const title = element('h3', '', section.title);
-  const overview = billing && section.id === 'overview' && section.actions?.some(action => action.id === 'plans');
-  if (overview) node.setAttribute('aria-label', section.title);
-  else heading.append(title);
+  const wallet = billing && section.id === 'overview' && section.actions?.some(action => action.id === 'balance');
+  if (wallet) node.classList.add('billing-wallet');
+  heading.append(title);
+  if (section.summary) title.append(element('span', 'billing-summary muted', section.summary));
   if (section.plan) {
-    const { kind, label, expiry } = section.plan;
+    const { kind, label, expiry, status } = section.plan;
     const icon = element('span', 'codicon codicon-' + (kind === 'pack' ? 'package' : 'calendar'));
     icon.setAttribute('aria-hidden', 'true');
     node.dataset.kind = kind;
     title.prepend(icon);
     title.append(element('span', 'section-plan-kind muted', label));
+    title.append(element('span', section.warning ? 'plan-state warning' : 'plan-state active', status));
     heading.append(element('span', 'section-expiry muted', expiry));
   }
   if (section.actions?.length) {
@@ -94,11 +96,19 @@ function renderSection(section: AccountSection, billing: boolean, onAction: (id:
     for (const action of section.actions) {
       const control = button(action.label, action.icon ?? 'link-external', () => onAction(action.id));
       control.dataset.sectionAction = action.id;
+      if (action.disabledReason) {
+        control.disabled = true;
+        control.title = action.disabledReason;
+        const reason = element('p', 'billing-note muted', action.disabledReason);
+        reason.id = 'settings-recharge-unavailable';
+        control.setAttribute('aria-describedby', reason.id);
+        node.append(reason);
+      }
       actions.append(control);
     }
     heading.append(actions);
   }
-  node.append(heading);
+  node.prepend(heading);
   if (section.description) { node.append(element('p', 'muted section-description', section.description)); }
   if (section.message) { node.append(element('p', section.warning ? 'section-message warning' : 'section-message muted', section.message)); }
   if (section.metrics?.length) {
@@ -108,11 +118,14 @@ function renderSection(section: AccountSection, billing: boolean, onAction: (id:
       const value = element('dd', 'metric-value');
       if (billing && section.id === 'overview' && index === 0) renderBalanceAmount(value, metric.value);
       else value.textContent = metric.value;
-      item.append(element('dt', '', metric.label), value);
+      const label = element('dt', '', metric.label);
+      label.hidden = !!wallet;
+      item.append(label, value);
       if (metric.detail) item.append(element('dd', 'muted metric-detail', metric.detail));
       stats.append(item);
     }
-    node.append(stats);
+    if (wallet) heading.after(stats);
+    else node.append(stats);
   }
   if (section.rows?.length) {
     const details = element('dl', 'section-details');
@@ -123,13 +136,14 @@ function renderSection(section: AccountSection, billing: boolean, onAction: (id:
     const meters = element('div', 'meters');
     for (const meter of section.meters) {
       const item = element('div', 'quota');
-      const reading = element('div', 'quota-value', meter.text);
+      const used = section.plan?.kind === 'subscription' && meter.max !== null ? t('Used {0}', meter.text) : meter.text;
+      const reading = element('div', 'quota-value', used);
       if (meter.max === null) reading.classList.add('muted');
       item.append(element('div', 'muted', meter.label), reading);
       if (meter.max !== null) {
         const progress = element('progress'); progress.max = 100;
         progress.value = meter.max <= 0 ? 100 : Math.min(100, Math.max(0, meter.value / meter.max * 100));
-        progress.setAttribute('aria-label', meter.label); progress.setAttribute('aria-valuetext', meter.text);
+        progress.setAttribute('aria-label', meter.label); progress.setAttribute('aria-valuetext', used);
         if (progress.value >= 90) { item.classList.add('warning'); }
         item.append(progress);
       }
@@ -137,6 +151,23 @@ function renderSection(section: AccountSection, billing: boolean, onAction: (id:
       meters.append(item);
     }
     node.append(meters);
+  }
+  if (section.recentOrders?.length) {
+    const list = element('ul', 'recent-orders');
+    list.setAttribute('aria-label', section.title);
+    for (const order of section.recentOrders) {
+      const item = element('li');
+      const glyph = order.kind === 'balance_recharge' ? 'credit-card' : order.kind === 'pack' ? 'package' : 'calendar';
+      const icon = element('span', 'codicon codicon-' + glyph);
+      icon.setAttribute('aria-hidden', 'true');
+      const detail = element('div', 'order-description');
+      const name = element('strong', '', order.name);
+      name.title = order.name;
+      detail.append(name, element('span', 'muted', order.createdAt));
+      item.append(icon, detail, element('span', 'order-state', order.status), element('strong', 'order-amount', order.amount));
+      list.append(item);
+    }
+    node.append(list);
   }
   if (section.table) {
     const data = section.table;

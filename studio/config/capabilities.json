@@ -54,8 +54,8 @@
   "accountAndModels": {
     "singleAccount": true,
     "usageHover": ["launchpadAccount", "projectAvatar", "balance", "monthlyLimits", "creditPacks"],
-    "account": ["balance", "plans", "recentOrders", "payments", "usage"],
-    "models": ["configuredModels", "effectiveTokenPrices", "billingSource", "planOffers", "balance", "balanceFallback", "planPriority", "accountDefaultModel", "recharge"],
+    "account": ["balance", "recharge", "plans", "recentOrders", "payments", "usage"],
+    "models": ["configuredModels", "effectiveTokenPrices", "billingSource", "planOffers", "browsePlans", "balance", "balanceFallback", "planPriority", "accountDefaultModel", "recharge"],
     "displayOnlyCatalog": true
   },
   "builtins": [

@@ -1,6 +1,5 @@
 import { accountBillingPreview, accountBillingSections, type OrderOverview, type PlanEntitlement } from './account-billing.ts';
 import { createHash } from "node:crypto";
-import { planStoreLink } from './store.ts';
 import { readModelDisplay } from './model-display.ts';
 import type { AccountSection, AccountSectionConnection, AccountSectionProvider } from "../account-section-types.ts";
 import type { VscodeLike } from "./vscode-types.ts";
@@ -43,7 +42,6 @@ export function createSystemAiAccountProvider(vscode: { env: VscodeLike["env"]; 
   const actions = {
     ai: { id: "ai", label: copy.manageAi, icon: "settings-gear" },
     usage: { id: "usage", label: copy.usageDetails, icon: "link-external" },
-    plans: { id: "plans", label: zh ? "选购套餐" : "Browse AI plans", icon: "link-external" },
     orders: { id: "orders", label: copy.orders, icon: "link-external" },
     payments: { id: "payments", label: zh ? "支付记录" : "Payment history", icon: "link-external" },
   };
@@ -91,7 +89,7 @@ export function createSystemAiAccountProvider(vscode: { env: VscodeLike["env"]; 
       } : previous?.models;
       cached = { key, catalog, summary, models };
       const sections: AccountSection[] = [{
-        id: "overview", title: copy.overview, actions: [actions.ai, actions.usage, actions.plans, actions.orders, actions.payments],
+        id: "overview", title: copy.overview, actions: [actions.ai, actions.usage, actions.orders, actions.payments],
         message: failures.join(" ") || undefined, warning: failures.length > 0,
         metrics: [
           { label: copy.balance, value: catalog ? money(catalog.balance) : copy.unavailable, detail: "USD" },
@@ -155,12 +153,10 @@ export function createSystemAiAccountProvider(vscode: { env: VscodeLike["env"]; 
       return sections;
     },
     async onAction(action, connection) {
-      if (action === "plans") {
-        await vscode.env.openExternal(vscode.Uri.parse(planStoreLink(serverUrl(connection.serverUrl))));
-        return;
-      }
       const paths: Record<string, string> = { ai: "/settings/ai", balance: "/settings/ai#ai-balance", owned: "/settings/ai#ai-owned", usage: "/settings/usage", orders: "/settings/orders", payments: "/settings/payments" };
-      if (Object.hasOwn(paths, action)) { await vscode.env.openExternal(vscode.Uri.parse(`${serverUrl(connection.serverUrl)}${paths[action]}`)); }
+      if (Object.hasOwn(paths, action) && !await vscode.env.openExternal(vscode.Uri.parse(`${serverUrl(connection.serverUrl)}${paths[action]}`))) {
+        throw new Error('Unable to open the account page.');
+      }
     },
   };
 }

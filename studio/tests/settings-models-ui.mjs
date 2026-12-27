@@ -246,6 +246,15 @@ try {
       const lastBilling = () => page.evaluate(() => window.messages.filter(message =>
         ['settings-model-billing-action', 'settings-model-billing-update'].includes(message.type)).at(-1));
       const saveBilling = (requestId, error) => send({ type: 'settings-model-billing-result', requestId, error });
+      const topUp = pane.getByRole('button', { name: zh ? '充值' : 'Top up', exact: true });
+      const browse = pane.getByRole('button', { name: zh ? '选购套餐' : 'Browse plans', exact: true });
+      await publishBilling({ ...billing, snapshot: { ...billing.snapshot, canRecharge: false } });
+      assert.ok(await topUp.isVisible() && await topUp.isDisabled());
+      assert.equal(await pane.locator('#settings-recharge-note').innerText(), zh ? '当前服务暂未开放充值。' : 'Top-ups are unavailable on this server.');
+      await browse.click();
+      assert.deepEqual(await lastBilling(), { type: 'settings-model-billing-action', action: 'plans', scope: billing.scope });
+      assert.ok(await pane.locator('.settings-model-billing').evaluate(n => n.scrollWidth <= n.clientWidth));
+      await screenshot('topup-disabled');
       await publishBilling({ ...billing, snapshot: { ...billing.snapshot, balance: 9.973554 } });
       assert.equal(await pane.locator('.settings-billing-amount').textContent(), '$9.973554');
       assert.equal(await pane.locator('.settings-billing-amount .balance-precision').textContent(), '3554');
@@ -262,7 +271,8 @@ try {
         assert.ok(await pane.locator('.settings-priced-labels').evaluate(header =>
           [...header.querySelectorAll('span')].every(label => label.offsetHeight <= 22)), 'Use a single row of column labels');
       }
-      await pane.getByRole('button', { name: zh ? '充值' : 'Top up', exact: true }).click();
+      assert.equal(await pane.locator('#settings-recharge-note').isVisible(), false);
+      await topUp.click();
       assert.equal((await lastBilling()).action, 'recharge');
       const toggle = listed.last().getByRole('switch');
       await toggle.focus();

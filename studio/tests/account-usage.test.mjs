@@ -3,12 +3,14 @@ import { test } from 'node:test';
 import { usageFixture } from './account-usage-fixture.mjs';
 const { accountBillingPreview, accountBillingSections } = await import('../extensions/studio-workstation/src/services/account-billing.ts');
 
-test('a balance route alone does not enable the checkout action', () => {
-  for (const checkoutEnabled of [undefined, false, true]) {
-    const catalog = { balance: 1, checkoutEnabled, sources: [{ balanceAvailable: true }] };
-    const [overview] = accountBillingSections({ catalog, failures: [], stale: false }, false);
-    assert.equal(overview.actions.some(action => action.id === 'balance'), checkoutEnabled === true);
-    assert.equal(overview.actions.some(action => action.id === 'plans'), true);
+test('top-up stays visible with an explanation until both payment and a model are available', () => {
+  for (const zh of [true, false]) for (const checkoutEnabled of [undefined, false, true]) for (const balanceAvailable of [true, false]) {
+    const catalog = { balance: 1, checkoutEnabled, sources: [{ balanceAvailable }] };
+    const [overview] = accountBillingSections({ catalog, failures: [], stale: false }, zh);
+    const topUp = overview.actions.find(action => action.id === 'balance');
+    assert.equal(topUp.label, zh ? '充值' : 'Top up');
+    assert.equal(!topUp.disabledReason, checkoutEnabled === true && balanceAvailable);
+    assert.equal(overview.actions.some(action => action.id === 'plans'), false);
   }
 });
 
@@ -18,8 +20,17 @@ test('recent orders distinguish payment expiry from cancellation in both languag
   }));
   for (const zh of [true, false]) {
     const sections = accountBillingSections({ orders: { recent, orderCount: 2, paymentCount: 0 }, failures: [] }, zh);
-    const rows = sections.find(section => section.id === 'orders').table.rows;
-    assert.deepEqual(rows.map(row => row[2]), zh ? ['超时关闭', '已取消'] : ['Expired', 'Cancelled']);
+    const orders = sections.find(section => section.id === 'orders');
+    assert.deepEqual(orders.recentOrders.map(row => row.status), zh ? ['超时关闭', '已取消'] : ['Expired', 'Cancelled']);
+    assert.equal(orders.summary, undefined);
+    const snapshot = { recent: [...recent, ...recent], orderCount: 9, paymentCount: 7 };
+    const preview = accountBillingSections({ orders: snapshot, failures: [], stale: true }, zh).find(section => section.id === 'orders');
+    assert.equal(preview.recentOrders.length, 3);
+    assert.equal(preview.summary, zh ? '显示最近 3 笔，共 9 笔' : 'Showing the latest 3 of 9');
+    assert.ok(preview.warning && preview.message);
+    const missing = accountBillingSections({ orders: { ...snapshot, recent: [] }, failures: [], stale: false }, zh).find(section => section.id === 'orders');
+    assert.ok(missing.warning);
+    assert.equal(missing.message, zh ? '订单摘要暂不可用。' : 'Order summary unavailable.');
   }
 });
 

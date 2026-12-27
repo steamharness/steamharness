@@ -133,7 +133,7 @@ export class AccountSections {
   async runAction(providerId: string, action: string): Promise<void> {
     const entry = this.entries.get(providerId);
     const connection = this.connection;
-    if (!entry || !connection || !entry.state.sections.some(section => section.actions?.some(item => item.id === action))) { return; }
+    if (!entry || !connection || !entry.state.sections.some(section => section.actions?.some(item => item.id === action && !item.disabledReason))) { return; }
     await entry.provider.onAction?.(action, { ...connection });
   }
 

@@ -1,5 +1,5 @@
 import { resolvePrincipalAvatarUrl } from '../../../../shared/avatar-fallback/index';
-import { t, locale } from './localization';
+import { t } from './localization';
 import './account.css';
 import { createSettingsView } from './settings';
 import { bindAvatar } from './avatar';
@@ -14,7 +14,7 @@ const app = settings.accountRoot;
 const icon = (name: string): string => `<span class="codicon codicon-${name}" aria-hidden="true"></span>`;
 const copyButton = (field: string, label: string): string => `<button type="button" class="icon-button copy-button" data-copy="${field}" title="${label}" aria-label="${label}">${icon('copy')}</button>`;
 app.innerHTML = `
-  <header class="page-header"><div id="account-status" role="status"></div><button id="verify-login" class="icon-button" title="${t("Refresh account")}" aria-label="${t("Refresh account")}" hidden>${icon('refresh')}</button></header>
+  <div id="account-status" role="status" hidden></div>
   <section id="account-sign-in" class="settings-card account-sign-in">
     <span class="codicon codicon-account" aria-hidden="true"></span><h2>${t('Sign in to SteamHarness')}</h2>
     <p class="muted">${t('Connect your account to access projects and services.')}</p>
@@ -22,18 +22,14 @@ app.innerHTML = `
   </section>
   <section id="profile" hidden>
     <div class="identity"><div class="avatar">${icon('account')}<img id="avatar-image" alt="" hidden></div><div class="identity-text"><h2 id="display-name"></h2><div class="inline-value"><span id="user-email" class="muted"></span>${copyButton('email', t("Copy email"))}</div><div class="inline-value user-id"><span class="muted">${t("User ID")}</span><span id="user-id" class="mono"></span>${copyButton('userId', t("Copy user ID"))}</div></div>
-      <button id="edit-profile" class="secondary">${icon('edit')}<span>${t("Edit profile")}</span></button>
-    </div>
-    <div class="account-details">
-      <div class="account-session"><h3>${icon('shield')}${t("Session")}</h3>
-        <div><span id="profile-expiry"></span><div id="profile-remaining" class="muted"></div></div>
-      </div>
       <div class="account-actions">
-        <button id="manage-sessions" class="text-button">${icon('link-external')}<span>${t("Manage sessions")}</span></button>
+        <button id="edit-profile" class="secondary">${icon('edit')}<span>${t("Edit profile")}</span></button>
+        <button id="verify-login" class="icon-button" title="${t("Refresh account")}" aria-label="${t("Refresh account")}">${icon('refresh')}</button>
+        <button id="manage-sessions" class="text-button">${icon('shield')}<span>${t("Manage sessions")}</span></button>
         <button id="logout" class="text-button">${icon('sign-out')}<span>${t("Sign out")}</span></button>
-        <span id="copy-status" class="muted" role="status"></span>
       </div>
     </div>
+    <div id="copy-status" class="muted" role="status"></div>
   </section>
   <div id="account-error" role="alert" hidden></div>`;
 
@@ -67,10 +63,10 @@ function render(next: AccountState): void {
   const signedIn = !!next.user && ['authenticated', 'checking', 'error'].includes(next.status);
   signIn.hidden = signedIn;
   document.querySelector<HTMLElement>('#profile')!.hidden = !signedIn;
-  verify.hidden = !signedIn;
   document.querySelectorAll<HTMLButtonElement>('#open-login, #verify-login, #logout, #edit-profile, #manage-sessions').forEach((button) => { button.disabled = pending; });
-  status.textContent = next.status === 'authenticated' ? t("Signed in; account verified") : next.status === 'checking' ? t("Verifying account...") : next.status === 'expired' ? t("Sign-in expired") : next.status === 'error' && next.user ? t("Connection not verified") : t("Signed out");
-  status.classList.toggle('connected', next.status === 'authenticated');
+  status.textContent = pending ? t("Verifying account...") : next.status === 'expired' ? t("Sign-in expired")
+    : next.status === 'error' && !next.error ? t("Connection not verified") : '';
+  status.hidden = !status.textContent;
   verify.classList.toggle('refreshing', pending);
   error.textContent = next.error ?? '';
   error.hidden = !next.error;
@@ -78,10 +74,6 @@ function render(next: AccountState): void {
     document.querySelector('#display-name')!.textContent = next.user.displayName || next.user.email;
     document.querySelector('#user-email')!.textContent = next.user.email;
     document.querySelector('#user-id')!.textContent = next.user.userId;
-    const expiry = next.expiresAt ? Date.parse(next.expiresAt) : NaN;
-    document.querySelector('#profile-expiry')!.textContent = Number.isFinite(expiry) ? new Date(expiry).toLocaleString(locale()) : t("Managed by server");
-    const days = Math.ceil((expiry - Date.now()) / 86_400_000);
-    document.querySelector('#profile-remaining')!.textContent = !Number.isFinite(expiry) ? '' : days <= 0 ? t("Sign-in expired") : days === 1 ? t("Expires within 24 hours") : t("Expires in {0} days", days);
   }
 }
 

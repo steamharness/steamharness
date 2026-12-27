@@ -31,12 +31,14 @@ const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'U
 
 export class SettingsModelBilling {
   readonly element = element('section', 'settings-model-billing');
-  readonly actions = element('div', 'settings-billing-actions');
+  readonly footer = element('div', 'settings-billing-footer');
   readonly dialog = element('dialog', 'settings-model-dialog settings-billing-dialog');
   private readonly defaultModel = element('strong', 'settings-billing-model', '—');
   private readonly amount = element('strong', 'settings-billing-amount', '—');
   private readonly detail = element('span', 'settings-billing-detail muted');
-  private readonly topUp = button(t('Top up'), 'secondary settings-billing-topup', () => this.action('recharge'));
+  private readonly topUp = button(t('Top up'), 'primary settings-billing-topup', () => this.action('recharge'));
+  private readonly plans = button(t('Browse plans'), 'secondary settings-billing-plans', () => this.action('plans'));
+  private readonly rechargeNote = element('span', 'settings-billing-detail muted');
   private readonly retry = button(t('Retry'), 'secondary', () => this.action('refresh'));
   private readonly status = element('p', 'settings-billing-status muted');
   private readonly title = element('h2');
@@ -69,12 +71,15 @@ export class SettingsModelBilling {
     const identity = element('div', 'settings-billing-balance');
     const value = element('div', 'settings-billing-value');
     value.append(title, this.amount);
-    identity.append(icon('credit-card'), value, this.detail);
+    this.rechargeNote.id = 'settings-recharge-note';
+    identity.append(icon('credit-card'), value, this.detail, this.rechargeNote);
     this.topUp.append(icon('link-external'));
-    this.topUp.title = t('Open the top-up form in your browser');
+    this.plans.append(icon('link-external'));
+    const billingActions = element('div', 'settings-billing-actions');
+    billingActions.append(this.topUp, this.plans, this.retry);
     this.status.setAttribute('role', 'status');
-    this.actions.append(this.topUp, this.retry);
-    this.element.append(defaultSummary, identity, this.actions, this.status);
+    this.footer.append(this.status);
+    this.element.append(defaultSummary, identity, billingActions, this.footer);
 
     this.title.id = 'settings-model-billing-title';
     this.dialog.setAttribute('aria-labelledby', this.title.id);
@@ -151,7 +156,7 @@ export class SettingsModelBilling {
     return this.state.snapshot?.preferences.find(item => item.model === model);
   }
 
-  private action(action: 'recharge' | 'refresh'): void {
+  private action(action: 'recharge' | 'refresh' | 'plans'): void {
     this.notice = '';
     this.post({ type: 'settings-model-billing-action', action, scope: this.state.scope });
   }
@@ -193,7 +198,16 @@ export class SettingsModelBilling {
     const conversion = cents ? t('$1 in credits = {0}', new Intl.NumberFormat(locale(), { style: 'currency', currency: 'CNY' }).format(cents / 100)) : '';
     setText(this.detail, conversion);
     this.detail.hidden = !this.detail.textContent;
-    this.topUp.hidden = !snapshot?.canRecharge;
+    this.topUp.disabled = !snapshot?.canRecharge;
+    const note = !snapshot || snapshot.canRecharge ? '' :
+      snapshot.editable && !snapshot.preferences.some(pref => pref.balanceAvailable)
+        ? t('No models currently support balance billing.')
+        : t('Top-ups are unavailable on this server.');
+    setText(this.rechargeNote, note);
+    this.rechargeNote.hidden = !note;
+    this.topUp.title = note || (snapshot?.canRecharge ? t('Open the top-up form in your browser') : '');
+    if (note) this.topUp.setAttribute('aria-describedby', this.rechargeNote.id);
+    else this.topUp.removeAttribute('aria-describedby');
     this.retry.hidden = !failed;
     this.retry.disabled = !!loading;
     this.status.classList.toggle('setting-error', !!(failed || this.notice));

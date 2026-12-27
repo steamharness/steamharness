@@ -28,7 +28,8 @@ function billingFormat(zh: boolean) {
   const yuan = new Intl.NumberFormat(language, { style: 'currency', currency: 'CNY' });
   const money = (value?: number | null) => typeof value === 'number' && Number.isFinite(value) ? dollars.format(value) : unavailable;
   const count = (value?: number) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value.toLocaleString(language) : unavailable;
-  const date = (value?: string | null) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleDateString(language) : unavailable;
+  const timestamp = new Intl.DateTimeFormat(language, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const date = (value?: string | null) => value && Number.isFinite(Date.parse(value)) ? timestamp.format(new Date(value)) : unavailable;
   return { unavailable, money, count, date, yuan };
 }
 
@@ -90,62 +91,67 @@ export function accountBillingSections({ catalog, summary, orders, stale, failur
   const format = billingFormat(zh);
   const { unavailable, money, count, date, yuan } = format;
   const actions = {
-    plans: { id: 'plans', label: zh ? '选购套餐' : 'Browse plans', icon: 'package' },
     balance: { id: 'balance', label: zh ? '充值' : 'Top up', icon: 'add' },
     ai: { id: 'ai', label: zh ? '扣费设置' : 'Billing settings', icon: 'settings-gear' },
-    owned: { id: 'owned', label: zh ? '全部套餐' : 'All my plans', icon: 'link-external' },
-    orders: { id: 'orders', label: zh ? '我的订单' : 'My orders', icon: 'list-unordered' },
-    payments: { id: 'payments', label: zh ? '支付记录' : 'Payment history', icon: 'credit-card' },
+    owned: { id: 'owned', label: zh ? '查看全部套餐' : 'View all plans', icon: 'link-external' },
+    orders: { id: 'orders', label: zh ? '查看全部订单' : 'View all orders', icon: 'link-external' },
+    payments: { id: 'payments', label: (zh ? '支付记录' : 'Payment history') + (orders ? ' (' + count(orders.paymentCount) + ')' : ''), icon: 'credit-card' },
     usage: { id: 'usage', label: zh ? '用量明细' : 'Usage details', icon: 'graph' },
   };
   const plans = currentPlans(catalog);
   const conversion = creditConversion(catalog?.balanceCreditCnyCents, zh, yuan);
-  const overview: AccountSection = {
-    id: 'overview', title: zh ? '账户概览' : 'Account overview',
-    actions: [...(catalog?.checkoutEnabled && catalog.sources?.some(s => s.balanceAvailable) ? [actions.balance] : []), actions.plans, actions.ai],
-    metrics: [
-      { label: zh ? '账户余额' : 'Balance', value: money(catalog?.balance), detail: conversion },
-      { label: zh ? '可用套餐' : 'Available plans', value: count(plans?.filter(p => p.status === 'active').length) },
-      { label: zh ? '订单' : 'Orders', value: count(orders?.orderCount) },
-      { label: zh ? '支付记录' : 'Payment records', value: count(orders?.paymentCount) },
-    ],
+  const disabledReason = !catalog ? (zh ? '无法读取充值状态，请刷新。' : 'Refresh to check top-up availability.')
+    : catalog.checkoutEnabled !== true ? (zh ? '当前服务暂未开放充值。' : 'Top-ups are unavailable on this server.')
+    : !catalog.sources?.some(source => source.balanceAvailable === true)
+      ? (zh ? '当前没有支持余额扣费的模型。' : 'No models currently support balance billing.') : undefined;
+  const balanceLabel = zh ? '账户余额' : 'Account balance';
+  const active = count(plans?.filter(plan => plan.status === 'active').length);
+  const sections: AccountSection[] = [{
+    id: 'overview', title: balanceLabel,
+    actions: [{ ...actions.balance, disabledReason }, actions.ai],
+    metrics: [{ label: balanceLabel, value: money(catalog?.balance), detail: conversion }],
     warning: !!failures.length, message: failures.join(' ') || undefined,
-  };
-  const sections: AccountSection[] = [overview, {
+  }, {
+    id: 'usage', title: zh ? '近 30 天用量' : 'Usage · last 30 days', actions: [actions.usage],
+    metrics: [
+      { label: zh ? '实际费用' : 'Actual cost', value: money(summary?.totalActualCostUsd) },
+      { label: zh ? '请求数' : 'Requests', value: count(summary?.totalRequests) },
+      { label: zh ? 'Token 数' : 'Tokens', value: count(summary?.totalTokens) },
+    ],
+  }, {
     id: 'plans', title: zh ? '我的套餐' : 'My plans', actions: [actions.owned],
+    summary: plans?.length ? (zh ? `${active} 个可用` : `${active} active`) : undefined,
     message: plans?.length ? undefined : !plans ? unavailable : zh ? '暂无生效中的套餐。' : 'No active plans.',
   }];
   for (const [index, entitlement] of (plans ?? []).entries()) {
     const plan = displayPlan(entitlement, zh, format);
     sections.push({
       id: 'entitlement-' + index, title: plan.name, description: entitlement.product.models.join(', '),
-      plan: { kind: entitlement.product.kind, label: plan.kind, expiry: plan.expiry },
-      warning: !!plan.warning, message: plan.warning, meters: plan.meters,
+      plan: { kind: entitlement.product.kind, label: plan.kind, expiry: plan.expiry, status: plan.warning ?? (zh ? '生效中' : 'Active') },
+      warning: !!plan.warning, meters: plan.meters,
     });
   }
   const states: Record<string, string> = zh
     ? { pending: '待付款', processing: '处理中', completed: '已完成', cancelled: '已取消', expired: '超时关闭', failed: '失败', refunded: '已退款' }
     : { pending: 'Pending', processing: 'Processing', completed: 'Completed', cancelled: 'Cancelled', expired: 'Expired', failed: 'Failed', refunded: 'Refunded' };
-  const rows = orders?.recent.slice(0, 3).map(order => [
-    order.kind === 'balance_recharge' ? (zh ? '余额充值' : 'Balance top-up') : order.name,
-    order.currency === 'CNY' && Number.isSafeInteger(order.amountCents) ? yuan.format(order.amountCents / 100) : unavailable,
-    Object.hasOwn(states, order.status) ? states[order.status] : unavailable, date(order.createdAt),
-  ]);
+  const recentOrders: AccountSection['recentOrders'] = orders?.recent.slice(0, 3).map(order => ({
+    kind: order.kind === 'balance_recharge' || order.kind === 'pack' ? order.kind : 'subscription',
+    name: order.kind === 'balance_recharge' ? (zh ? '余额充值' : 'Balance top-up') : order.name || unavailable,
+    amount: order.currency === 'CNY' && Number.isSafeInteger(order.amountCents) ? yuan.format(order.amountCents / 100) : unavailable,
+    status: Object.hasOwn(states, order.status) ? states[order.status]! : unavailable,
+    createdAt: date(order.createdAt),
+  }));
+  const shown = recentOrders?.length ?? 0;
+  const total = count(orders?.orderCount);
+  const missingOrders = !orders || (!shown && orders.orderCount > 0);
   sections.push({
-    id: 'orders', title: zh ? '最近订单' : 'Recent orders', actions: [actions.orders, actions.payments],
-    warning: stale || !orders,
-    message: !orders ? (zh ? '订单摘要暂不可用。' : 'Order summary unavailable.') :
+    id: 'orders', title: zh ? '最近订单' : 'Recent orders', actions: [actions.payments, actions.orders],
+    summary: orders && shown > 0 && orders.orderCount > shown ? (zh ? `显示最近 ${shown} 笔，共 ${total} 笔` : `Showing the latest ${shown} of ${total}`) : undefined,
+    warning: stale || missingOrders,
+    message: missingOrders ? (zh ? '订单摘要暂不可用。' : 'Order summary unavailable.') :
       stale ? (zh ? '订单刷新失败，显示上次结果。' : 'Showing previous orders. Refresh failed.') :
-      !rows?.length ? (zh ? '暂无订单。' : 'No orders yet.') : undefined,
-    table: rows?.length ? { columns: zh ? ['商品', '金额', '状态', '日期'] : ['Item', 'Amount', 'Status', 'Date'],
-      rows, filterLabel: '', emptyMessage: '' } : undefined,
-  }, {
-    id: 'usage', title: zh ? '近 30 天用量' : 'Usage · last 30 days', actions: [actions.usage],
-    metrics: [
-      { label: zh ? '请求数' : 'Requests', value: count(summary?.totalRequests) },
-      { label: zh ? 'Token 数' : 'Tokens', value: count(summary?.totalTokens) },
-      { label: zh ? '实际费用' : 'Actual cost', value: money(summary?.totalActualCostUsd) },
-    ],
+      !shown ? (zh ? '暂无订单。' : 'No orders yet.') : undefined,
+    recentOrders,
   });
   return sections;
 }

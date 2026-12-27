@@ -15,6 +15,7 @@ import type { ProjectSidebar } from './project-sidebar';
 import type { DependencyManager } from './project-dependencies';
 import { UserModels, USER_MODELS_SECRET, type UserModelStorage } from './user-models';
 import { ModelBillingSettings } from './model-billing';
+import { planStoreLink } from './services/store';
 import { ProjectGrants, type GrantStorage } from './project-grants';
 import type { BackgroundProject, BackgroundSelection } from './services/background-models';
 import type { UserModelCatalogProvider, UserModelWriteLock } from './user-model-types';
@@ -900,12 +901,13 @@ export class AccountController implements vscode.Disposable {
         if (!connection || this.pendingLogout || message.scope !== this.modelBilling.state().scope) return;
         if (message.action === 'refresh') {
           await this.modelBilling.refresh('manual');
-        } else if (message.action === 'recharge' && this.modelBilling.canRecharge(message.scope)) {
-          const url = new ServerClient(connection.serverUrl).serverUrl + '/settings/ai#ai-balance';
+        } else if (message.action === 'plans' || (message.action === 'recharge' && this.modelBilling.canRecharge(message.scope))) {
           try {
+            const server = new ServerClient(connection.serverUrl).serverUrl;
+            const url = message.action === 'plans' ? planStoreLink(server) : server + '/settings/ai#ai-balance';
             if (!await vscode.env.openExternal(vscode.Uri.parse(url))) throw new Error();
           } catch {
-            void vscode.window.showErrorMessage(t('Unable to open the top-up form.'));
+            void vscode.window.showErrorMessage(message.action === 'plans' ? t('Unable to open the plan catalog.') : t('Unable to open the top-up form.'));
           }
         }
         return;

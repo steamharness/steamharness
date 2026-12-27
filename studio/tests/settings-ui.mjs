@@ -4,7 +4,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
 import { settingsFixture, settingsThemeCss, selectSettingsOption } from './settings-ui-fixture.mjs';
+import { usageCatalog } from './account-usage-fixture.mjs';
 import inventory from '../config/capabilities.json' with { type: 'json' };
+const { accountBillingSections } = await import('../extensions/studio-workstation/src/services/account-billing.ts');
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const extension = path.join(root, 'extensions/studio-workstation');
@@ -26,7 +28,7 @@ const send = (type, data) => page.evaluate(message => window.dispatchEvent(new M
 const setting = key => page.locator(`[data-setting-input="${key}"]`);
 const category = id => page.locator(`#settings-navigation [data-section="${id}"]`);
 const last = type => page.evaluate(type => window.messages.filter(message => message.type === type).at(-1), type);
-const account = { status: 'authenticated', revision: 1, aiConfigured: true, serverUrl: 'https://server.example.test', user: { userId: 'user-id', displayName: 'SteamHarness Admin', email: 'admin@steamharness.local' } };
+const account = { status: 'authenticated', revision: 1, aiConfigured: true, serverUrl: 'https://server.example.test', expiresAt: '2027-02-12T15:00:00Z', user: { userId: 'user-id', displayName: 'SteamHarness Admin', email: 'admin@steamharness.local' } };
 const grantRows = Array.from({ length: 80 }, (_, index) => ({
   id: index.toString(16).padStart(64, '0'), name: index < 3 ? 'Notes' : `Project ${index}`,
   directory: `/projects/${'a'.repeat(160)}/build-${Math.max(index, 1)}/project`,
@@ -117,6 +119,52 @@ async function checkProjectAccess(language, theme, width) {
   assert.equal(await manage.isVisible(), false);
   assert.equal(await status.textContent(), zh ? '暂无已授权的项目。' : 'No project permissions granted.');
 }
+async function checkBilling(language, theme, width, provider) {
+  const zh = language === 'zh-cn';
+  const root = page.locator('#billing-sections');
+  const catalog = { ...usageCatalog(language), checkoutEnabled: false, sources: [{ balanceAvailable: true }] };
+  const names = zh ? ['双模型月包', 'DeepSeek 轻量额度包', ''] : ['Two-model subscription', 'DeepSeek starter', ''];
+  const orders = { orderCount: 18, paymentCount: 15, recent: names.map((name, index) => ({
+    name, kind: ['subscription', 'pack', 'balance_recharge'][index], currency: 'CNY',
+    amountCents: [3000, 500, 2500][index], status: ['pending', 'completed', 'expired'][index], createdAt: '2026-12-01T10:25:00Z',
+  })) };
+  const summary = { totalRequests: 352, totalTokens: 1234567, totalActualCostUsd: 6.53 };
+  const update = async () => send('account-sections', { states: [{ ...provider, sections:
+    accountBillingSections({ catalog, summary, orders, failures: [], stale: false }, zh) }] });
+  await update();
+  const topUp = root.getByRole('button', { name: zh ? '充值' : 'Top up', exact: true });
+  assert.ok(await topUp.isVisible() && await topUp.isDisabled());
+  assert.ok(await root.getByText(zh ? '当前服务暂未开放充值。' : 'Top-ups are unavailable on this server.').isVisible());
+  assert.equal(await root.getByRole('button', { name: zh ? '选购套餐' : 'Browse plans' }).count(), 0);
+  assert.equal(await root.getByRole('progressbar').count(), 4);
+  assert.match(await root.innerText(), /\$8\.75/);
+  assert.ok(await root.getByText(zh ? '显示最近 3 笔，共 18 笔' : 'Showing the latest 3 of 18').isVisible());
+  assert.equal(await root.getByRole('listitem').count(), 3);
+  await fits();
+  if (theme !== 'contrast' && [1440, 360].includes(width)) {
+    await page.locator('#settings-main').evaluate(node => { node.scrollTop = 0; });
+    const name = `billing-${language}-${theme}-${width}.png`;
+    await page.screenshot({ path: path.join(output, name) }); screenshots.push(name);
+  }
+  const long = 'long-name-'.repeat(15);
+  orders.recent[0].name = long;
+  catalog.entitlements[0].product.name = long;
+  catalog.checkoutEnabled = true;
+  await update();
+  assert.equal(await root.locator('.order-description strong').first().getAttribute('title'), long);
+  assert.ok(await root.locator('li, li *, [data-kind], .metrics, .section-heading').evaluateAll(nodes =>
+    nodes.every(node => node.scrollWidth <= node.clientWidth + 1 && node.scrollHeight <= node.clientHeight + 1)), 'Keep the entire order readable');
+  await root.getByRole('button', { name: zh ? '查看全部订单' : 'View all orders' }).click();
+  assert.equal((await last('section-action')).action, 'orders');
+  await topUp.click();
+  assert.equal((await last('section-action')).action, 'balance');
+  orders.recent = []; orders.orderCount = 0; catalog.entitlements = [];
+  await update();
+  assert.ok(await root.getByText(zh ? '暂无订单。' : 'No orders yet.').isVisible());
+  assert.ok(await root.getByText(zh ? '暂无生效中的套餐。' : 'No active plans.').isVisible());
+  assert.equal(await root.locator('.billing-summary').count(), 0);
+}
+
 async function fits() {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Settings must fit the editor width');
   const overflow = await page.evaluate(() => [...document.querySelectorAll('button,input,select,h1,h2,.setting-label')].filter(node => node.getClientRects().length).filter(node => {
@@ -397,6 +445,10 @@ try {
           }
         }
         assert.equal(await page.locator('#profile').isVisible(), true);
+        assert.equal(await page.locator('#account-status').isVisible(), false);
+        assert.equal(await page.locator('#profile-expiry, #profile-remaining, .account-session').count(), 0);
+        assert.ok(await page.locator('#manage-sessions').isVisible());
+        assert.ok(await page.locator('#verify-login').isVisible());
         assert.equal(await page.locator('#profile-server, #profile-transport, #account-server, [data-copy="serverUrl"]').count(), 0);
         assert.ok(!(await page.locator('#settings-account').innerText()).includes(account.serverUrl));
         await page.locator('[data-copy="userId"]').click(); assert.equal((await last('copy')).field, 'userId');
@@ -504,6 +556,7 @@ try {
         assert.equal(await page.locator('#settings-account .metric-value').textContent(), '$13.45');
         assert.ok(await ordersButton.evaluate(el => el === document.activeElement), 'An order update keeps keyboard focus');
         assert.equal(await page.locator('#settings-main').evaluate(el => el.scrollTop), accountScroll);
+        await checkBilling(language, theme, width, currentBilling);
         await send('account', {state:{ ...account, aiConfigured: false, user: undefined, status:'signed-out' }});
         assert.equal(await page.locator('#billing-sections .metric-value').count(), 0);
         assert.equal(await page.locator('#billing-account').count(), 0);
