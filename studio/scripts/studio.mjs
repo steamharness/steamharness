@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { stop as stopEsbuild } from 'esbuild';
 import { ROOT, assertRuntime, assertUpstream, builtinProjectDirectory, exists, git, prepareDistribution, readJSON, resolveMonorepoRoot, run } from './distribution.mjs';
 import { verifyWorkbenchPayload } from './workbench-payload.mjs';
 import { buildExtension } from './build-extension.mjs';
@@ -219,6 +220,8 @@ async function main() {
       if (!testing && process.platform === 'win32' && !process.env.VSCODE_DEV_SERVER_URL && targets.length === args.length) {
         try { workbench = await prepareDesktopWorkbench(upstream.directory); }
         catch (error) { console.warn(`[Studio] Using unbundled desktop modules: ${error.message}`); }
+        // The launcher lives as long as Electron. Release the compiler's workbench-sized heap before starting it.
+        finally { await stopEsbuild(); }
       }
       const desktopArgs = testing ? [
         `--extensionDevelopmentPath=${path.join(upstream.directory, 'extensions/vscode-api-tests')}`,

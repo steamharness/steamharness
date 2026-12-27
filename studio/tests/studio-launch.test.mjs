@@ -26,6 +26,7 @@ function launch(command, failure, args = [], product = {}, attached = false, pla
       events.push('bundle');
       return 'f'.repeat(64);
     },
+    stopEsbuild: async () => { await Promise.resolve(); events.push('compiler stopped'); },
     hasDesktopTerminal: () => attached,
     runDesktopSession: async () => { events.push('session'); return 130; },
     prepare: async () => { events.push('prepare'); return { upstream, product: { nameShort: 'Studio', applicationName: 'studio', ...product } }; },
@@ -70,7 +71,7 @@ function launch(command, failure, args = [], product = {}, attached = false, pla
 test('Windows desktop builds the current workbench before bundling and supports source debugging', async () => {
   const bundled = launch('dev', undefined, ['/my-project'], {}, false, 'win32');
   await bundled.run();
-  assert.deepEqual(bundled.events, ['prepare', 'build-fast', 'bundle', 'launch']);
+  assert.deepEqual(bundled.events, ['prepare', 'build-fast', 'bundle', 'compiler stopped', 'launch']);
   assert.equal(bundled.launches[0].env.STEAMHARNESS_STUDIO_DEV_WORKBENCH, 'f'.repeat(64));
   assert.equal(bundled.launches[0].args.at(-1), '/my-project');
   const raw = launch('workflow', undefined, ['--unbundled'], {}, false, 'win32');
@@ -81,6 +82,7 @@ test('Windows desktop builds the current workbench before bundling and supports 
   const fallback = launch('dev', undefined, [], {}, false, 'win32');
   fallback.context.prepareDesktopWorkbench = async () => { throw new Error('bundle is locked'); };
   await fallback.run();
+  assert.deepEqual(fallback.events, ['prepare', 'build-fast', 'compiler stopped', 'launch']);
   assert.equal(fallback.launches[0].env.STEAMHARNESS_STUDIO_DEV_WORKBENCH, '');
   const vite = launch('dev', undefined, [], {}, false, 'win32');
   vite.context.process.env.VSCODE_DEV_SERVER_URL = 'http://localhost:5173';
