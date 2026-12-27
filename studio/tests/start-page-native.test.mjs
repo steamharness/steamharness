@@ -9,6 +9,7 @@ import { JSDOM } from 'jsdom';
 import { ROOT, applyPatches } from '../scripts/distribution.mjs';
 import { pinnedKernel } from './helpers/pinned-kernel.mjs';
 import { kernelLock } from './helpers/kernel-lock.mjs';
+import { assertReplayFile, initPatchRepository } from './helpers/patch-replay.mjs';
 
 const file = 'src/vs/workbench/browser/parts/editor/studioStart.ts';
 const compiled = await build({ stdin: { contents: `export * from './parts/editor/studioStart'; export { LaunchpadLibrary } from './studioLaunchpadLibrary';`,
@@ -308,13 +309,13 @@ test(`${patchName} replays against its original files and preserves the index`, 
   }
   await mkdir(kernel); await mkdir(path.join(directory, 'patches'));
   const tracked = original(['ls-files', '-z', '--', ...files]).split('\0').filter(Boolean);
-  if (tracked.length) original(['checkout-index', `--prefix=${kernel}/`, '--', ...tracked]);
+  // The fork uses text=auto, so checkout-index can still choose native CRLF.
+  if (tracked.length) original(['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'checkout-index', `--prefix=${kernel}/`, '--', ...tracked]);
   original(['apply', '--cached', patch]);
   const after = new Set(original(['ls-files', '-z', '--', ...files]).split('\0').filter(Boolean));
   const expected = files.map(name => after.has(name) ? original(['show', `:${name}`], 'buffer') : null);
   await copyFile(patch, path.join(directory, 'patches', patchName));
-  const git = args => execFileSync('git', args, { cwd: kernel, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  git(['init', '-q']);
+  const git = initPatchRepository(kernel);
   git(['add', '.']);
   git(['-c', 'user.name=Studio Test', '-c', 'user.email=studio@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'fixture']);
   const index = git(['write-tree']);
@@ -322,7 +323,7 @@ test(`${patchName} replays against its original files and preserves the index`, 
     await applyPatches(directory, kernel);
     for (const [i, name] of files.entries()) {
       const result = await readFile(path.join(kernel, name)).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
-      assert.deepEqual(result, expected[i], name);
+      assertReplayFile(name, result, expected[i]);
     }
     assert.equal(git(['write-tree']), index);
   }

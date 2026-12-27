@@ -7,6 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { ROOT, applyPatches } from '../scripts/distribution.mjs';
 import { kernelLock } from './helpers/kernel-lock.mjs';
+import { assertReplayFile, initPatchRepository } from './helpers/patch-replay.mjs';
 
 test('the historical workspace-mode series replays twice without changing the index', async t => {
   const fixture = await mkdtemp(path.join(tmpdir(), 'studio-mode-patch-'));
@@ -21,8 +22,7 @@ test('the historical workspace-mode series replays twice without changing the in
   for (const [group, commit] of [['mode-files', undefined], ...(historical ? [['modes', original]] : [])]) {
     const root = path.join(fixture, group), kernel = path.join(root, 'vscode'), patches = [], paths = new Set();
     await mkdir(kernel, { recursive: true }); await mkdir(path.join(root, 'patches'));
-    const git = args => execFileSync('git', args, { cwd: kernel, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-    git(['init', '-q']);
+    const git = initPatchRepository(kernel);
     for (const name of [...names].sort()) {
       let patch = await readFile(path.join(ROOT, 'patches', name), 'utf8');
       if (!commit) {
@@ -39,7 +39,8 @@ test('the historical workspace-mode series replays twice without changing the in
       for (const line of git(['apply', '--numstat', dest]).trim().split('\n')) paths.add(line.split('\t')[2]);
     }
     assert.ok(paths.size > 0);
-    const bytes = () => Promise.all([...paths].map(file => readFile(path.join(kernel, file)).catch(error => {
+    const files = [...paths];
+    const bytes = () => Promise.all(files.map(file => readFile(path.join(kernel, file)).catch(error => {
       if (error.code === 'ENOENT') { return null; }
       throw error;
     })));
@@ -60,7 +61,7 @@ test('the historical workspace-mode series replays twice without changing the in
       await applyPatches(root, kernel);
       const actual = await bytes();
       expected ??= actual;
-      assert.deepEqual(actual, expected);
+      for (const [i, file] of files.entries()) assertReplayFile(file, actual[i], expected[i]);
       assert.equal(git(['write-tree']), index);
     }
   }

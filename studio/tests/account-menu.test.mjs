@@ -6,6 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { ROOT, applyPatches } from '../scripts/distribution.mjs';
 import { kernelLock } from './helpers/kernel-lock.mjs';
+import { assertReplayFile, initPatchRepository } from './helpers/patch-replay.mjs';
 
 test('the account menu patches apply repeatably to the pinned kernel and preserve extension authorization commands', async t => {
   const fixture = await mkdtemp(path.join(tmpdir(), 'studio-account-menu-'));
@@ -19,8 +20,7 @@ test('the account menu patches apply repeatably to the pinned kernel and preserv
     await mkdir(path.dirname(path.join(kernel, file)), { recursive: true });
     await writeFile(path.join(kernel, file), execFileSync('git', ['show', `${upstream.commit}:${file}`], { cwd: path.join(ROOT, upstream.path) }));
   }
-  const git = args => execFileSync('git', args, { cwd: kernel, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  git(['init', '-q']);
+  const git = initPatchRepository(kernel);
   await mkdir(path.join(fixture, 'patches'));
   const expected = await Promise.all(paths.map(file => readFile(path.join(kernel, file), 'utf8')));
   const patches = [];
@@ -42,9 +42,9 @@ test('the account menu patches apply repeatably to the pinned kernel and preserv
     '-c', `core.hooksPath=${path.join(fixture, 'hooks')}`, 'commit', '--quiet', '-m', 'pinned kernel fixture']);
   await applyPatches(fixture, kernel);
   const first = await Promise.all(paths.map(file => readFile(path.join(kernel, file), 'utf8')));
-  assert.deepEqual(first, expected);
+  for (const [i, file] of paths.entries()) assertReplayFile(file, first[i], expected[i]);
   await applyPatches(fixture, kernel);
-  assert.deepEqual(await Promise.all(paths.map(file => readFile(path.join(kernel, file), 'utf8'))), first);
+  for (const [i, file] of paths.entries()) assertReplayFile(file, await readFile(path.join(kernel, file), 'utf8'), first[i]);
   assert.match(first[0], /await this\.studioAccountMenu\.toggle\(this\.container/);
   assert.match(first[0], /executeCommand\('_manageTrustedExtensionsForAccount'/);
   assert.doesNotMatch(first[0], /MenuRegistry\.appendMenuItem\(MenuId\.AccountsContext/);
