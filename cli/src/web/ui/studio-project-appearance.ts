@@ -9,6 +9,7 @@ interface WindowAppearance {
   name: string;
   avatarUrl: string;
   published: boolean;
+  developerName?: string | null;
   storeImported?: boolean;
   listingStatus?: ListingStatus;
   distribution?: 'source' | 'release' | 'download';
@@ -41,6 +42,27 @@ function isAppearance(value: unknown): value is WindowAppearance {
       && ['bot', 'workflow', 'kanban'].includes(entry.type)) && view.catalog.entries.some(entry => entry.entryId === view.catalog!.defaultEntry)))
     && (view.listingStatus === undefined || ['listed', 'unlisted', 'unknown'].includes(view.listingStatus))
     && (view.distribution === undefined || ['source', 'release', 'download'].includes(view.distribution));
+}
+
+/** Keep newly opened details and already-mounted legacy dialogs in sync with the host. */
+export function updateStoreDeveloper(page: Element, view: WindowAppearance, label: (en: string, zh: string) => string) {
+  const facts = page.querySelector(':scope > .lp-detail-facts');
+  const listing = facts?.querySelector('.lp-detail-listing');
+  let field = facts?.querySelector<HTMLElement>('.lp-detail-developer');
+  if (!view.published || !listing) { field?.parentElement?.remove(); return; }
+  if (!field) {
+    const row = document.createElement('div');
+    const term = document.createElement('dt');
+    term.textContent = label('Developer', '开发者');
+    field = document.createElement('dd');
+    field.className = 'lp-detail-developer';
+    field.dir = 'auto';
+    row.append(term, field);
+    listing.parentElement?.after(row);
+  }
+  const name = view.developerName;
+  field.textContent = typeof name === 'string' && name.length <= 240 && name.trim() && !/[@\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(name)
+    ? name.trim() : label('Not provided', '未提供');
 }
 
 /** Also bundled as a small, standalone adapter for already-installed project CLIs. */
@@ -93,12 +115,13 @@ export function bindStudioProjectAppearance(legacy = false) {
     if (kind) setFact(kind, label('Application type', '应用类型'), projectPurpose(item, label));
     const status = view.published ? 'listed' : view.listingStatus;
     let field = facts.querySelector('.lp-detail-listing');
-    if (!status) { field?.parentElement?.remove(); return; }
+    if (!status) { field?.parentElement?.remove(); updateStoreDeveloper(page, view, label); return; }
     if (!field) {
       const row = document.createElement('div'); field = document.createElement('dd'); field.className = 'lp-detail-listing';
       row.append(document.createElement('dt'), field); (format || kind)?.parentElement?.after(row);
     }
     setFact(field, label('Store status', '商店状态'), listingLabel(status, label));
+    updateStoreDeveloper(page, view, label);
   };
   const refresh = () => {
     const view = project && hostedAppearance(project.id);

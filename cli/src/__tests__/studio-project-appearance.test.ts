@@ -24,8 +24,8 @@ it('matches the open project, updates mounted and lazy legacy images, and preser
     const user = document.createElement('span'); user.className = 'message-avatar user-avatar'; user.innerHTML = '<img src="user.png">'; document.body.append(user);
     bindStudioProjectAppearance(true);
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', project } }));
-    const send = (id: string, avatarUrl: string, source: Window | null = host, published = true) => window.dispatchEvent(new MessageEvent('message', { source,
-      data: { type: 'workflow-host', projectAppearance: { projectId: id, name: published ? 'Store name' : 'Local', avatarUrl, published, distribution: 'download' } } }));
+    const send = (id: string, avatarUrl: string, source: Window | null = host, published = true, developerName = 'river_dev') => window.dispatchEvent(new MessageEvent('message', { source,
+      data: { type: 'workflow-host', projectAppearance: { projectId: id, name: published ? 'Store name' : 'Local', developerName, avatarUrl, published, distribution: 'download' } } }));
     const uploaded = 'data:image/png;base64,YQ==';
     send('different', uploaded); send(project.id, uploaded, null); send(project.id, 'https://example.test/pixel');
     expect(button.querySelector('img')!.src).toBe(local); expect(hostedAppearance(project.id)).toBeUndefined();
@@ -43,9 +43,18 @@ it('matches the open project, updates mounted and lazy legacy images, and preser
     expect(page.querySelector('[data-entry-id="other"] img')?.getAttribute('src')).toBe(projectAvatarDataUrl(separate.projectCard, 'bot'));
     expect(page.querySelector('.lp-detail-title')?.textContent).toBe('Store name'); expect(page.querySelector('.lp-published-badge')).toBeNull();
     expect(page.querySelector('.lp-detail-listing')?.textContent).toBe('Listed in Store');
+    expect(page.querySelector('.lp-detail-developer')?.textContent).toBe('river_dev');
+    expect(projectInformation(project, { studio: true }).querySelector('.lp-detail-developer')?.textContent).toBe('river_dev');
+    send(project.id, uploaded, host, true, 'River <Studio>');
+    expect(page.querySelectorAll('.lp-detail-developer')).toHaveLength(1);
+    expect(page.querySelector('.lp-detail-developer')?.textContent).toBe('River <Studio>');
+    expect(page.querySelector('.lp-detail-developer studio')).toBeNull();
+    send(project.id, uploaded, host, true, 'private@example.test');
+    expect(page.querySelector('.lp-detail-developer')?.textContent).toBe('Not provided');
     expect(page.querySelector('.lp-detail-facts')?.textContent).toContain('Downloaded copy');
     const late = new Image(); reply.replaceChildren(late); late.src = local; late.dispatchEvent(new Event('load'));
     expect(late.src).toBe(uploaded); expect(user.querySelector('img')!.getAttribute('src')).toBe('user.png');
     send(project.id, local, host, false); expect(late.src).toBe(local); expect(page.querySelector('.lp-published-badge')).toBeNull();
+    expect(page.querySelector('.lp-detail-developer')).toBeNull();
   } finally { vi.unstubAllGlobals(); document.body.replaceChildren(); }
 });

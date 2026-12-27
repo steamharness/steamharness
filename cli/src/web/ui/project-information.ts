@@ -1,4 +1,4 @@
-import { aggregateAvatar, hostedAppearance } from './studio-project-appearance';
+import { aggregateAvatar, hostedAppearance, updateStoreDeveloper } from './studio-project-appearance';
 import { readProjectInfo, resolveProjectName } from '@steamharness/project-info';
 import { projectRuntimeDependencyView, renderProjectDetails, type ProjectDetailSection, type ProjectRuntimeDependency } from '@steamharness/project-info/details';
 import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
@@ -37,7 +37,7 @@ export function projectInformation(project: Project, { secondaryActions, usage, 
   const catalog = display?.catalog ?? project;
   const avatarUrl = aggregateAvatar(project);
   const defaultName = project.manifest?.name || project.name;
-  return renderProjectDetails(document, {
+  const page = renderProjectDetails(document, {
     kind: 'folder', uri: project.uri, name: display?.name ?? project.aggregateName, published: display?.published, storeImported: display?.storeImported, listingStatus: display?.listingStatus, projectId: project.id,
     projectType: primary?.type ?? project.projectType, path: project.assistant?.workdir || project.folderPath,
     version: project.manifest?.version || t('Not declared'), description: project.manifest?.description,
@@ -55,4 +55,6 @@ export function projectInformation(project: Project, { secondaryActions, usage, 
     locationLabel: !studio && project.assistant ? t('Working directory') : undefined,
     extraFacts: !studio && defaultName && defaultName !== project.aggregateName ? [[t('Default name'), defaultName]] : undefined,
   });
+  if (display) updateStoreDeveloper(page, display, label);
+  return page;
 }
