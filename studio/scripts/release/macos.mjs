@@ -79,7 +79,7 @@ export async function packageMacOS(output) {
     NODE_OPTIONS: '--max-old-space-size=4096',
   };
   const toolchain = path.join(ROOT, '.studio/release-node');
-  await stageMacToolchain(toolchain);
+  const headers = await stageMacToolchain(toolchain);
   const tools = await readJSON(path.join(toolchain, 'runtime.json'));
   env.PATH = path.join(toolchain, tools.bin) + path.delimiter + process.env.PATH;
   const call = (entry, args, cwd) => run(path.join(toolchain, tools.node), [path.join(toolchain, entry), ...args], cwd, env);
@@ -95,8 +95,8 @@ export async function packageMacOS(output) {
     await npm(['ci'], ROOT);
     await npm(['run', 'setup'], ROOT);
     await stageDesktopWorkbench(path.join(ROOT, 'extensions/studio-workstation'), path.join(kernel, 'extensions/studio-workstation'));
-    await run(process.execPath, [path.join(import.meta.dirname, 'desktop-gulp.mjs'), 'vscode-darwin-arm64-min'], kernel, env);
-    await run(process.execPath, [path.join(import.meta.dirname, 'desktop-gulp.mjs'), 'vscode-reh-web-darwin-arm64-min'], kernel, env);
+    await run(path.join(toolchain, tools.node), [path.join(import.meta.dirname, 'desktop-gulp.mjs'), 'vscode-darwin-arm64-min'], kernel, { ...env, CPATH: headers });
+    await run(path.join(toolchain, tools.node), [path.join(import.meta.dirname, 'desktop-gulp.mjs'), 'vscode-reh-web-darwin-arm64-min'], kernel, env);
   } finally {
     await writeFile(config, original);
   }

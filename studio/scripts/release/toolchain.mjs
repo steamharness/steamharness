@@ -235,9 +235,16 @@ export async function stageMacToolchain(directory) {
   const archive = await downloadVerified(toolchainLock.archives[platform], path.join(cache, `${archiveRoot}.tar.gz`));
   await mkdir(directory, { recursive: true });
   await run(toolchainTar, ['-xzf', archive, '-C', directory, '--strip-components=1', `${archiveRoot}/bin/node`]);
+  // Compile the notification and permission bridge with the verified Node headers.
+  // Keep build inputs outside the runtime copied into the application.
+  const headers = path.join(root, '.studio/release-headers');
+  await mkdir(headers, { recursive: true });
+  await run(toolchainTar, ['-xzf', archive, '-C', headers, '--strip-components=3', `${archiveRoot}/include/node/`]);
+  await stat(path.join(headers, 'node_api.h'));
   const node = path.join(directory, 'bin/node');
   await writeFile(path.join(directory, 'node.sha256'), `${await hashFile(node)}\n`);
   await run(node, [fileURLToPath(import.meta.url), directory]);
+  return headers;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

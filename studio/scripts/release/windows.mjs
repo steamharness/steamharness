@@ -49,7 +49,10 @@ export async function stageWindowsSqliteRuntime(app) {
 // Run the pinned JavaScript entry points directly so cmd.exe cannot split Windows paths.
 export async function windowsReleasePackageManagers(toolchain) {
   const { node, npm, pnpm } = await readJSON(path.join(toolchain, 'runtime.json'));
-  const launch = (entry, args, cwd, env) => run(path.join(toolchain, node), [path.join(toolchain, entry), ...args], cwd, env);
+  // npm lifecycle scripts invoke node by name, even when the parent used an absolute path.
+  const launch = (entry, args, cwd, env) => run(path.join(toolchain, node), [path.join(toolchain, entry), ...args], cwd, {
+    ...env, PATH: toolchain + path.delimiter + (env?.PATH ?? process.env.PATH ?? ''),
+  });
   return {
     npm: (args, cwd, env) => launch(npm, args, cwd, env),
     pnpm: (args, cwd, env) => launch(pnpm, args, cwd, env),
@@ -100,7 +103,7 @@ async function packageWindows() {
   await npm(['run', 'setup'], ROOT, { ...env, NODE_OPTIONS: `${env.NODE_OPTIONS} --require="${path.join(ROOT, 'scripts/ci/limit-install.cjs').replaceAll('\\', '/')}"` });
   const destination = path.join(kernel, 'extensions/studio-workstation');
   await stageWindowsWorkbench(workbench, destination);
-  const gulp = task => run(process.execPath, [path.join(import.meta.dirname, 'desktop-gulp.mjs'), task], kernel, env);
+  const gulp = task => run(path.join(toolchain, 'node.exe'), [path.join(import.meta.dirname, 'desktop-gulp.mjs'), task], kernel, env);
   const innoSetup = await stageInnoCompiler(kernel, path.join(ROOT, '.studio/downloads/inno'));
   await gulp('vscode-win32-x64-min');
   const components = await finalizeDesktopWorkbench(packagedApp);

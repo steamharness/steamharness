@@ -89,6 +89,22 @@ test('Windows SQLite editor ships the VC runtime beside its backend', async t =>
 });
 
 
+test('Windows release scripts resolve the pinned Node first in child processes', async t => {
+  const root = await fixture(t);
+  const toolchain = path.join(root, 'tools');
+  const node = process.platform === 'win32' ? 'node.exe' : 'node';
+  await write(toolchain, 'runtime.json', JSON.stringify({ node, npm: 'npm.cjs', pnpm: 'pnpm.cjs' }));
+  await copyFile(process.execPath, path.join(toolchain, node));
+  const program = `const path = require('node:path');
+    const first = process.env.PATH.split(path.delimiter)[0];
+    require('node:assert/strict').equal(require('node:fs').realpathSync(first), __dirname);
+    require('node:assert/strict').equal(process.env.PATH.split(path.delimiter)[1], 'remaining-path');`;
+  await write(toolchain, 'npm.cjs', program);
+  await write(toolchain, 'pnpm.cjs', program);
+  const managers = await windowsReleasePackageManagers(toolchain);
+  for (const run of [managers.npm, managers.pnpm]) await run([], root, { PATH: 'remaining-path' });
+});
+
 test('the Windows release package managers preserve archive paths with spaces and parentheses', { skip: process.platform !== 'win32' }, async t => {
   const root = await fixture(t);
   const toolchain = path.join(root, 'release tools (x64)');
