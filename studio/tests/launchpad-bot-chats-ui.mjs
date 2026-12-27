@@ -574,6 +574,66 @@ async function checkSidebarScroll(page) {
   await scroll.evaluate(node => { node.scrollTop = 0; });
 }
 
+async function checkHomeOrderMotion(page, home) {
+  const boxes = () => home.evaluateAll(rows => rows.map(row => {
+    const { x, y } = row.getBoundingClientRect();
+    return { x, y };
+  }));
+  const initial = await boxes();
+  const source = initial.at(-1), target = initial[2];
+  const move = async (box, dx, dy) => {
+    await page.mouse.move(box.x + 24 + dx, box.y + 28 + dy, { steps: 4 });
+    await page.waitForFunction(({x,y}) => {
+      const row = document.querySelector('.lp-workbench-projects .lp-order-source')?.getBoundingClientRect();
+      return row && Math.abs(row.x - x) < 1 && Math.abs(row.y - y) < 1;
+    }, { x: box.x + dx, y: box.y + dy });
+  };
+  const start = async () => {
+    await page.mouse.move(source.x + 24, source.y + 28);
+    await page.mouse.down();
+  };
+  const settled = () => page.waitForFunction(() => !document.querySelector('.lp-order-slot,.lp-order-source,.lp-order-slide'));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await start();
+  const half = (source.y - initial[4].y) / 2;
+  await move(source, 5, -half - 6);
+  await move(source, 5, -half + 1);
+  assert.deepEqual((await boxes())[4], source, 'crossing the midpoint opens a slot without jitter at the boundary');
+  await move(target, 16, -8);
+  assert.equal(await home.nth(2).evaluate(row => getComputedStyle(row).transitionDuration), '0s');
+  assert.deepEqual((await boxes()).slice(2,5), initial.slice(3), 'reduced motion still previews the insertion immediately');
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await settled();
+  assert.deepEqual(await boxes(), initial);
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.locator('.lp-titlebar .lp-current-page').click();
+  await home.first().waitFor();
+  const motion = await page.evaluateHandle(() => {
+    const seen = new Set();
+    const list = document.querySelector('.lp-workbench-projects');
+    const record = event => {
+      if (event.propertyName === 'translate') { seen.add(event.target.classList.contains('lp-order-landing') ? 'drop' : 'shift'); }
+    };
+    list.addEventListener('transitionrun', record);
+    return () => { list.removeEventListener('transitionrun', record); return [...seen]; };
+  });
+  await start();
+  await move(source, 10, -1);
+  await move(target, 22, -9);
+  await move(initial[4], 12, 4);
+  await move(target, 18, -7);
+  await home.evaluateAll(rows => Promise.all(rows.flatMap(row => row.getAnimations().map(animation => animation.finished))));
+  assert.deepEqual((await boxes()).slice(0,5), [...initial.slice(0,2), ...initial.slice(3)], 'only intervening projects make room before release');
+  await page.mouse.up();
+  await settled();
+  assert.deepEqual(await motion.evaluate(read => read()), ['shift', 'drop']);
+  await motion.dispose();
+  assert.deepEqual(await boxes(), initial, 'the list settles back on its grid');
+  assert.equal(await home.nth(2).locator('.lp-workbench-project-name').innerText(), 'Notes');
+}
+
 async function checkWorkbenchOrder(page) {
   assert.deepEqual(inventory.launchpadWorkbench.manualOrder,['projects','pinned','pinned-chats']);
   assert.equal(inventory.launchpadWorkbench.interactiveHover,true);
@@ -599,7 +659,16 @@ async function checkWorkbenchOrder(page) {
     await page.mouse.move(a.x+offset,a.y+a.height/2);
     await page.mouse.down();
     await page.mouse.move(b.x+offset,b.y+b.height/2,{steps:10});
-    if(mode==='cancel'){await page.keyboard.press('Escape');}
+    if(mode==='cancel'){
+      await marker.waitFor();
+      const previous=await from.elementHandle();
+      await page.evaluate(()=>refreshOrder());
+      await page.waitForFunction(row=>!row.isConnected,previous);
+      await marker.waitFor();
+      assert.ok(Math.abs((await from.boundingBox()).y-b.y-(b.height-a.height)/2)<1,'refresh keeps the grabbed project under the pointer');
+      assert.ok(await active.evaluate(row=>!!row.closest('.lp-order-source')),'expanded history travels with its project');
+      await page.keyboard.press('Escape');
+    }
     else if(mode==='outside') await marker.waitFor({state:'detached'});
     else {
       await marker.waitFor();
@@ -607,6 +676,7 @@ async function checkWorkbenchOrder(page) {
     }
     await page.mouse.up();
     await marker.waitFor({state:'detached'});
+    await page.waitForFunction(()=>!document.querySelector('.lp-order-source,.lp-order-slot,.lp-order-slide'));
   };
   const active=tree.locator('.lp-chat-history [aria-current=true]').filter({hasText:'Active chat'});
   await active.waitFor();
@@ -652,7 +722,7 @@ async function checkWorkbenchOrder(page) {
   await home.first().waitFor();
   assert.deepEqual(await home.locator('.lp-workbench-project-name > .lp-ellipsis').allTextContents(),
     ['Research · Board','Research','Reviewer','Research','Research · Build','Notes']);
-  await drag(home.last(),home.nth(2));
+  await checkHomeOrderMotion(page,home);
   assert.deepEqual(await names(projects),['Notes','Reviewer','Research','Build']);
   const tip=page.locator('.lp-workbench-tip:popover-open');
   const instance=projects.filter({hasText:'Reviewer'});
@@ -705,6 +775,7 @@ async function checkWorkbenchOrder(page) {
   await page.mouse.move(start.x+14,start.y+12);await page.mouse.down();
   await page.mouse.move(start.x+14,bounds.y+bounds.height-8,{steps:8});
   await page.waitForFunction(()=>document.querySelector('.lp-sidebar-scroll').scrollTop>150);
+  assert.ok(Math.abs((await first.boundingBox()).y-(bounds.y+bounds.height-20))<1,'auto-scroll preserves the pointer offset');
   await page.keyboard.press('Escape');await page.mouse.up();
   assert.equal(await projects.first().getAttribute('data-uri'),'file:///scroll0');
   assert.equal(await marker.count(),0);
