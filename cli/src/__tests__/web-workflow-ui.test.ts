@@ -61,6 +61,7 @@ class Element {
   removeAttribute(name: string) { this.attributes.delete(name); }
   addEventListener(type: string, callback: (event: { preventDefault(): void }) => void) { this.events.set(type, callback); }
   querySelector(selector: string) {
+    if (selector === '.run-subtitle') return this.children.find(child => child.className === 'run-subtitle');
     return selector === ':scope > .sh-history-result' ? this.children.find(child => child.className === 'sh-history-result') : undefined;
   }
   querySelectorAll(selector: string) {
@@ -328,6 +329,23 @@ describe('Workflow request alerts', () => {
 });
 
 describe('Workflow history indicators', () => {
+  it('opens completed history at the top and pauses live following when the user inspects parameters', async () => {
+    const { element, emit } = await fixture();
+    const failed = { ...record('failed'), args: ['--input', '{}'], params: { input: 'new draft' } };
+    emit(state(failed));
+    expect(follow.setScope).toHaveBeenLastCalledWith(failed.id, false);
+    expect(element('run-list').firstElementChild.firstElementChild.querySelector('.run-subtitle')?.firstElementChild.textContent).toBe('input={}');
+    const live = record('running');
+    emit(state(live));
+    expect(follow.setScope).toHaveBeenLastCalledWith(live.id, true);
+    element('run-input').open = true;
+    emit(state({ ...live, logs: 'New output' }));
+    expect(follow.setScope).toHaveBeenLastCalledWith(live.id, false);
+    expect(element('run-input').open).toBe(true);
+    emit(state(record('success')));
+    expect(element('run-input').open).toBe(false);
+  });
+
   it('keeps the running icon stable during streaming and reordering, then shows the failure', async () => {
     const { element, emit, request } = await fixture();
     const running = record('running'), completed = record('success');

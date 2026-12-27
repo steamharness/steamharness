@@ -57,6 +57,23 @@ it('persists pinned runs and sorts them before applying the page limit and searc
   expect((await f.history.read()).runs.find(run => run.id === 'run-0')?.pinnedAt).toBeUndefined();
 });
 
+it('keeps the original argument mode and rerun source after reload, masking host values before truncation', async () => {
+  const f = await fixture(async () => ({ status: 'failed' }));
+  const text = 'original-value-'.repeat(15);
+  const first = await f.controller.start({ entrypointId: 'main', params: { stale: 'ignored' }, inputMode: 'raw', rawArgs: JSON.stringify(['--input', text]) });
+  await f.controller.idle();
+  const again = await f.controller.rerun(first.id);
+  await f.controller.idle();
+  f.controller.replace(await f.history.read());
+  let revision = 0;
+  const actions = createProjectActions(f.controller, f.runtime, project, () => revision, () => {}, false,
+    args => args.map(arg => revision && arg === text ? '[redacted]' : arg));
+  expect(actions.state().run).toMatchObject({ id: again.id, inputMode: 'raw', rerunOf: first.id, args: ['--input', text] });
+  expect(actions.state().runs[0].argumentPreview).toHaveLength(120);
+  revision++;
+  expect(actions.state().runs.map(row => row.argumentPreview)).toEqual(['input=[redacted]', 'input=[redacted]']);
+});
+
 it('persists the renamed Workflow record and rolls back a failed title save before processing the next edit', async () => {
   const f = await fixture(async () => ({ status: 'success' }));
   const record = await f.controller.start({ entrypointId: 'main', params: {} });

@@ -14,6 +14,7 @@ export type ProjectKind = 'bot' | 'workflow' | 'kanban';
 export interface Field {
   name: string;
   flag?: string;
+  shortFlag?: string;
   type: string;
   control?: string;
   panel?: string;

@@ -1,3 +1,4 @@
+import { maskDiagnostic } from '../diagnostic-mask';
 import { t } from '../localization';
 import { persistentRejection } from '@steamharness/project-configuration';
 
@@ -105,35 +106,6 @@ export function modelNotice(raw: string): ModelNotice | undefined {
     return notice(t('Cannot connect to the model service'), t('Check the network, proxy and service address.'));
   }
   if (failed || api?.[1]) return notice(t('Model request failed'), t('Open the technical details to check the cause before retrying.'));
-}
-
-const sensitiveKey = /^(?:x[-_])?(?:api[-_]?key|(?:access|refresh|id)?[-_]?token|password|(?:client[-_]?)?secret|(?:set-)?cookie|(?:proxy-)?authorization)$/i;
-
-function maskText(text: string): string {
-  return text.replace(/(https?:\/\/)[^\s/@]+@/gi, '$1[redacted]@')
-    .replace(/(\b(?:set-)?cookie\s*:\s*)[^\r\n]+/gi, '$1[redacted]')
-    .replace(/\b(Bearer|Basic)\s+[^\s"'<>;,]+/gi, '$1 [redacted]')
-    .replace(/(\b(?:api[_-]?key|(?:access|refresh|id)?[_-]?token|password|(?:client[_-]?)?secret|cookie|authorization)["']?\s*[:=]\s*)(?:"[^"\n]*"?|'[^'\n]*'?|[^\s"'&;,<>]+)/gi,'$1[redacted]')
-    .replace(/\bsk-[\w-]{10,}/g, '[redacted]');
-}
-
-// A diagnostic can contain an SDK object whose message is itself a JSON string.
-// Parse complete values before masking; never mutate the conversation record.
-function maskDiagnostic(text: string, depth = 0): string {
-  const start = text.indexOf('{'), end = text.lastIndexOf('}');
-  if (depth < 3 && start >= 0 && end > start) {
-    try {
-      let changed = false;
-      const body = JSON.parse(text.slice(start, end + 1), (key, value) => {
-        const safe = sensitiveKey.test(key) ? '[redacted]' : typeof value === 'string' ? maskDiagnostic(value, depth + 1) : value;
-        if (safe !== value) changed = true;
-        return safe;
-      });
-      const middle = changed ? JSON.stringify(body) : text.slice(start, end + 1);
-      return maskText(text.slice(0, start)) + middle + maskText(text.slice(end + 1));
-    } catch { /* Truncated JSON still needs text redaction. */ }
-  }
-  return maskText(text);
 }
 
 export function diagnosticText(raw: string): string {

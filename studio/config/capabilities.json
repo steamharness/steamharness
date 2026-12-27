@@ -89,6 +89,7 @@
   "botRuns": { "actions": ["call", "start", "list", "open", "tools"], "presentation": "ui.present" },
   "botBot": { "actions": ["ask", "list", "open", "send", "reconnect", "subscribe", "wait", "stop", "tools"], "presentation": "ui.present" },
   "workflowRuns": { "actions": ["operations", "call", "start", "list", "open", "subscribe", "wait", "stop"], "presentation": "ui.present" },
+  "workflowRunHistory": { "argumentPreview": true, "argumentArray": true, "rerunSource": true },
   "workflowBot": { "actions": ["ask", "list", "open", "send", "reconnect", "subscribe", "wait", "stop"], "presentation": "ui.present" },
   "workflowKanban": { "actions": ["call", "instances", "invoke"], "presentation": "ui.present" },
   "services": [

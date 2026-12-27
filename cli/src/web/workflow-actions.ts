@@ -1,14 +1,16 @@
 import { Controller } from './workflow-controller';
 import { compareHistoryPins } from './history-pins';
 import { t } from './localization';
-import { parseProjectArgs, type Draft } from './workflow-workspace';
+import { parseProjectArgs, type Draft, type RunRecord } from './workflow-workspace';
+import { describeRunArguments } from './workflow-arguments';
 import {
   projectParameters, projectParamArgs, projectParamValue, redactProjectData,
   type Runtime, type Project, type ParamState, type ParamValues,
 } from './workflow-types';
 
 type Message = Record<string, any>;
-export function createProjectActions(controller: Controller, runtime: Runtime, project: Project, revision: () => number, changed: () => void, localSelection = false) {
+export function createProjectActions(controller: Controller, runtime: Runtime, project: Project, revision: () => number, changed: () => void,
+  localSelection = false, publicArgs: (args: string[]) => string[] = args => args) {
   const states = new Map<string, Record<string, ParamState>>();
   const epochs = new Map<string, number>();
   let limit = 30, query = '';
@@ -45,17 +47,32 @@ export function createProjectActions(controller: Controller, runtime: Runtime, p
     await controller.updateDraft(id, { values: params, rawArgs: String(message.rawArgs ?? controller.draft(id).rawArgs).slice(0, 100_000), inputMode: mode });
     return { params, states: next };
   };
-  const publicRun = (record: import('./workflow-workspace').RunRecord | undefined) => record && ({ ...record,
+  const publicRun = (record: RunRecord | undefined) => record && ({ ...record,
     outputSummary: record.outputSummary ?? { total: record.items.length, revision: record.updatedAt }, items: [], events: [],
     files: record.files.slice(-100), report: record.report && { ...record.report, output: undefined, result: undefined, files: [] },
   });
+  // The arguments are immutable. Streaming updates only need the short preview.
+  let previews = new WeakMap<RunRecord, string>(), previewRevision = revision();
+  const describe = (record: RunRecord) => {
+    // Mask host credentials before shortening a value, so a preview cannot leak a prefix.
+    const details = describeRunArguments(publicArgs(record.args), projectParameters(project, record.entrypointId).fields);
+    previews.set(record, details.preview);
+    return details;
+  };
   const state = (selection?: { id?: string }) => {
+    if (previewRevision !== revision()) { previews = new WeakMap(); previewRevision = revision(); }
     const selectedId = selection ? selection.id : controller.workspace.selectedId;
     const normalizedQuery = query.toLocaleLowerCase();
-    const filtered = controller.runs.filter(record => !normalizedQuery || `${record.title} ${record.entrypointId ?? ''} ${record.args.join(' ')}`.toLocaleLowerCase().includes(normalizedQuery));
-    const runs = filtered.sort(compareHistoryPins).slice(0, limit).map(({ id, title, pinnedAt, entrypointId, status, createdAt, updatedAt, durationMs, schedule }) => ({
-      id, title, pinnedAt, entrypointId, status, createdAt, updatedAt, durationMs, schedule,
-    }));
+    const filtered = controller.runs.filter(record => {
+      if (!normalizedQuery) return true;
+      const { args, preview } = describe(record);
+      return [record.title, record.entrypointId, record.id, preview, args.join(' ')].join(' ').toLocaleLowerCase().includes(normalizedQuery);
+    });
+    const runs = filtered.sort(compareHistoryPins).slice(0, limit).map(record => {
+      const { id, title, pinnedAt, entrypointId, status, createdAt, updatedAt, durationMs, schedule } = record;
+      return { id, title, pinnedAt, entrypointId, status, createdAt, updatedAt, durationMs, schedule,
+        argumentPreview: previews.get(record) ?? describe(record).preview };
+    });
     const occupiedRuns = controller.occupiedRuns.map(record => publicRun(record)!);
     return { runs, selectedId, run: publicRun(controller.runs.find(item => item.id === selectedId)),
       occupiedId: controller.workspace.occupiedId, occupiedIds: controller.occupiedIds,
@@ -65,7 +82,7 @@ export function createProjectActions(controller: Controller, runtime: Runtime, p
   };
   return {
     state,
-    invalidate: () => { states.clear(); for (const [key, value] of epochs) { epochs.set(key, value + 1); } },
+    invalidate: () => { previews = new WeakMap(); states.clear(); for (const [key, value] of epochs) { epochs.set(key, value + 1); } },
     async handle(message: Message): Promise<Message[]> {
       const replies: Message[] = [];
       const id = entry(message.entrypointId);

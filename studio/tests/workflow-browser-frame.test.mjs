@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
+import capabilities from '../config/capabilities.json' with { type: 'json' };
 
 const compiled = await build({ entryPoints: ['extensions/studio-workstation/src/workflow-webview.ts'], bundle: true,
   platform: 'node', format: 'cjs', write: false });
@@ -11,6 +12,7 @@ const module = { exports: {} };
 runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, URL, globalThis: { crypto: webcrypto } });
 
 test('only a Workflow Workbench frame may publish its own run, idle form and flush receipts', () => {
+  assert.equal(capabilities.workflowRunHistory.argumentPreview, true);
   const id = webcrypto.randomUUID(), flushed = webcrypto.randomUUID(), origin = 'http://127.0.0.1:3000';
   for (const workflowWorkbench of [true, false]) {
     const html = module.exports.projectFrameHtml(`${origin}/entries/build/`, 'Workflow', 'file:///project', 'light', 'nonce', 'en',
@@ -24,7 +26,8 @@ test('only a Workflow Workbench frame may publish its own run, idle form and flu
       assert.equal(url.searchParams.has('studioProjectWorkbench'), workflowWorkbench);
       assert.equal(url.searchParams.has('studioBotChats'), false);
       const send = (target, from = origin, source = frame.contentWindow) => dom.window.dispatchEvent(new dom.window.MessageEvent('message', { source, origin: from,
-        data: { type: 'workflow-workbench', version: 1, id: target, busy: !!target, flushed, logs: 'private' } }));
+        data: { type: 'workflow-workbench', version: 1, id: target, busy: !!target, flushed, logs: 'private',
+          args: ['--name', 'private'], argumentPreview: 'name=private' } }));
       send(id, 'https://other.test'); send(id, origin, dom.window); send('invalid'); send(undefined); send(id);
       assert.deepEqual(posted.filter(m => m.type === 'workflow-workbench').map(m => ({ ...m })), workflowWorkbench ? [
         { type: 'workflow-workbench', id: undefined, busy: false, flushed }, { type: 'workflow-workbench', id, busy: true, flushed },

@@ -25,7 +25,7 @@ export function createRunView(options: {
 }): WorkflowView {
   const { project, controller, runtime, target, access } = options;
   // A settings update invalidates pending parameter resolutions, not the selected run.
-  const actions = createProjectActions(controller, runtime, project, () => options.revision() + options.parameters(), options.changed, true);
+  const actions = createProjectActions(controller, runtime, project, () => options.revision() + options.parameters(), options.changed, true, options.publicState);
   let parameters = options.parameters();
   const pinned = target.mode === 'run';
   let selected = target.runId ?? controller.workspace.selectedId, revision = 0;

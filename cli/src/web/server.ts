@@ -810,7 +810,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   }) : undefined;
   workflowAccess = (hostKind === 'studio' || options.cliBackground || options.sharedCliHistory) && projectController && workflowHistory
     ? new StudioHistoryAccess(workflowHistory, projectController, () => storageReady && !closing, broadcast,!!options.cliBackground) : undefined;
-  const projectActions = projectController ? createProjectActions(projectController, runtime, project, () => authRevision, broadcast, !!workflowAccess) : undefined;
+  const projectActions = projectController ? createProjectActions(projectController, runtime, project, () => authRevision, broadcast, !!workflowAccess, publicState) : undefined;
   const entryWorkflows = projectController ? new EntryWorkflows(projectController, project, runtime, options.cliBackground ? historyCopy : undefined) : undefined;
   const scheduleKey = hostKind === 'studio' && !options.host?.assistant && !folderBot ? options.host?.workflowScheduleKey : undefined;
   const schedule = scheduleKey && projectController && workflowHistory ? workflowScheduleHandler(project, projectController, workflowHistory,

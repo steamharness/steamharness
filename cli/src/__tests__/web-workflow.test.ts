@@ -429,6 +429,9 @@ describe('SteamHarness Web routing and history', () => {
     expect((await state()).drafts.main.values.apiKey).toBe('project-key');
     await post({ type: 'workflow-run', params: { subject: 'Custom', apiKey: 'project-key' } }); await app.projectController!.idle();
     const id = app.projectController!.runs[0].id;
+    expect((await state()).runs[0].argumentPreview).toBe('subject=Custom · api-key=[redacted]');
+    await post({ type: 'workflow-history', query: 'project-key' });
+    expect((await state()).runs).toEqual([]);
     const exported = await post({ type: 'workflow-export', id }).then(response => response.json());
     expect(JSON.parse(exported.messages[0].content).params.apiKey).toBe('project-key');
   });
@@ -494,6 +497,27 @@ describe('SteamHarness Web routing and history', () => {
     expect(await state()).toMatchObject({ runs: [], runningCount: 1 });
     c.runs.at(-1)!.status = 'waiting_for_input'; expect((await state()).runningCount).toBe(0);
     c.runs.at(-1)!.status = 'success'; expect((await state()).runningCount).toBe(0);
+  });
+
+  it('distinguishes same-title runs by the submitted arguments and run ID without broadcasting full inputs in the list', async () => {
+    const { app, post, state, runtime: r } = await service();
+    vi.mocked(r.resolveParams).mockResolvedValueOnce({ params: { subject: { value: 'Resolved' } } });
+    await post({ type: 'workflow-run', params: { subject: 'Draft' } }); await app.projectController!.idle();
+    const first = (await state()).run;
+    expect(first).toMatchObject({ inputMode: 'form', args: ['--subject', 'Resolved'] });
+    const input = ['--subject', 'Second', '--input', '{"storage":"local"}'];
+    await post({ type: 'workflow-run', params: { subject: 'Stale form' }, inputMode: 'raw', rawArgs: JSON.stringify(input) });
+    await app.projectController!.idle();
+    const { runs, run } = await state();
+    expect(run).toMatchObject({ inputMode: 'raw', args: input });
+    expect(runs.map((row: any) => row.argumentPreview)).toEqual(['subject=Second · input={"storage":"local"}', 'subject=Resolved']);
+    for (const row of runs) { expect(row).not.toHaveProperty('args'); expect(row).not.toHaveProperty('params'); }
+    await post({ type: 'workflow-history', query: 'subject=second' });
+    expect((await state()).runs).toEqual([runs[0]]);
+    await post({ type: 'workflow-history', query: first.id });
+    expect((await state()).runs).toEqual([runs[1]]);
+    await post({ type: 'workflow-rerun', id: run.id }); await app.projectController!.idle();
+    expect((await state()).run).toMatchObject({ rerunOf: run.id, inputMode: 'raw', args: input });
   });
 
   it('rejects stale resolver results, keeping drafts isolated per entrypoint and respecting the input mode', async () => {

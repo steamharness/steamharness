@@ -11,6 +11,7 @@ import { requestAction } from './action-dialog';
 import { fileSelectionOptions } from './image-cropper';
 import { renderRequestError } from './request-error';
 import { Fields } from './workflow-fields';
+import { renderRunInput, renderRunSubtitle, type HistoryRun } from './workflow-run-input';
 import { WorkflowOutputPager, type WorkflowOutputPage } from './workflow-output-pager';
 import { ConversationOutput } from './conversation-output';
 import { runResourceItems } from '../resource-cards';
@@ -33,7 +34,7 @@ import { extractLocalUrls, formatRunDuration, stripAnsi } from './process-log';
 
 interface State { parameterRevision?: number;
   project: Project;
-  runs: Pick<RunRecord, 'id' | 'title' | 'status' | 'createdAt' | 'entrypointId' | 'pinnedAt'>[];
+  runs: HistoryRun[];
   run?: RunRecord;
   occupiedRun?: RunRecord;
   occupiedId?: string;
@@ -58,6 +59,16 @@ app.innerHTML = `
   <main><div id="error" class="error" role="alert" hidden></div><div id="active-run" class="workflow-active" hidden><div id="active-run-list" class="workflow-active-list"></div></div>
     <div id="workspace-scroll" class="workspace-scroll"><section id="entrypoints" class="workflow-entrypoints" aria-label="${t("Workflow entrypoint")}"></section>
       <section id="run-detail" class="workflow-run" hidden><header class="run-heading"><div><h2 id="run-title"></h2><div id="run-meta"></div></div><div class="run-heading-actions"><button id="stop-run" class="workflow-stop-button" title="${t("Stop run")}" aria-label="${t("Stop run")}" hidden>${iconHtml('debug-stop')}<span>${t("Stop")}</span></button><button id="rerun" class="icon-button" title="${t("Rerun")}" aria-label="${t("Rerun")}">${iconHtml('debug-restart')}</button><button id="export-run" class="icon-button" title="${t("Export record")}" aria-label="${t("Export record")}">${iconHtml('export')}</button><button id="delete-run" class="icon-button" title="${t("Delete record")}" aria-label="${t("Delete record")}">${iconHtml('trash')}</button></div></header>
+      <details id="run-input">
+        <summary>${iconHtml('chevron-right')}<span>${t('Run parameters')}</span><span id="run-input-preview"></span></summary>
+        <dl id="run-arguments"></dl>
+        <div id="run-input-masked" hidden>${t('Sensitive values are masked.')}</div>
+        <details id="run-args-json">
+          <summary>${iconHtml('chevron-right')}${t('JSON argument array')}</summary>
+          <div><pre id="run-args-text"></pre><button type="button" id="copy-run-args" class="icon-button" aria-label="${t('Copy JSON argument array')}" title="${t('Copy JSON argument array')}">${iconHtml('copy')}</button></div>
+        </details>
+        <dl id="run-identity"></dl>
+      </details>
       <nav class="workflow-tabs" role="tablist"><button id="tab-result" role="tab" aria-controls="result-view" aria-selected="true">${t("Result")}</button><button id="tab-flow" role="tab" aria-controls="flow-view" aria-selected="false">${t("Graph")}</button><button id="tab-logs" role="tab" aria-controls="logs-view" aria-selected="false">${t("Logs")}</button></nav><div id="run-error" class="error" hidden></div>
       <div id="result-view" role="tabpanel" aria-labelledby="tab-result"><nav id="output-pagination" hidden></nav><div id="run-output" class="message-content"></div><section id="run-live-logs" class="process-log-card workflow-live-logs" hidden><header class="process-log-header"><span class="process-log-caption"><span id="live-logs-icon" class="process-log-icon"></span><span id="live-logs-title" class="process-log-title">${t("Live logs")}</span></span><span id="live-logs-status" class="process-log-status"></span><button id="copy-live-logs" class="icon-button" title="${t("Copy logs")}" aria-label="${t("Copy logs")}">${iconHtml('copy')}</button></header><div id="live-logs-urls" class="process-log-urls" hidden></div><pre id="live-logs-output" class="process-log-output"></pre></section><div id="run-files" class="attachments"></div><div id="run-prompt"></div></div>
       <div id="flow-view" role="tabpanel" aria-labelledby="tab-flow" hidden><div class="graph-toolbar"><button id="zoom-out" class="icon-button" title="${t("Zoom out")}" aria-label="${t("Zoom out")}">${iconHtml('zoom-out')}</button><span id="graph-scale">100%</span><button id="zoom-in" class="icon-button" title="${t("Zoom in")}" aria-label="${t("Zoom in")}">${iconHtml('zoom-in')}</button><button id="fit-graph" class="icon-button" title="${t("Fit graph")}" aria-label="${t("Fit graph")}">${iconHtml('screen-full')}</button></div><div id="graph-viewport"><div id="graph-size"><div id="graph-surface"></div></div></div><div id="graph-diagnostics"></div></div>
@@ -77,7 +88,7 @@ const entryWindows = mountAggregateToolbar();
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const traceButton = iconButton('history', t("Trace"), () => post({ type: 'trace', runId: state?.run?.id }));
 traceButton.id = 'open-trace'; document.querySelector('.run-heading-actions')!.prepend(traceButton);
-let state: State | undefined, entrypointId: string | undefined, entrySignature = '', renderedRun = '';
+let state: State | undefined, entrypointId: string | undefined, entrySignature = '', renderedRun = '', selectedArgumentPreview = '';
 function activeRuns(current: State | undefined = state): RunRecord[] {
   if (!current) return [];
   if (Array.isArray(current.occupiedRuns)) return current.occupiedRuns;
@@ -97,6 +108,8 @@ const histories = new HistoryList<State['runs'][number]>({
   kind: 'workflow',
   select: id => { fields.close(); post({ type: 'workflow-select', id }); element<HTMLDialogElement>('history-dialog').close(); },
   status: run => run.status,
+  // Older hosts only include the arguments of the selected run.
+  extra: (button, run) => renderRunSubtitle(button, run, run.id === state?.run?.id ? selectedArgumentPreview : undefined),
   protectedReason: run => isRunOccupied(run.id) || historyBusy(run.status) ? t('Only finished runs can be archived.') : undefined,
   refresh: () => renderHistory(false),
   action: (action, id, run) => {
@@ -153,10 +166,13 @@ const output = new ConversationOutput(element('run-output'), {
 });
 let outputPage: WorkflowOutputPage | undefined;
 const outputFollow = new OutputFollow(element('workspace-scroll'), element('run-detail'), element<HTMLButtonElement>('follow-output'));
+const inputPanel = element<HTMLDetailsElement>('run-input');
 const syncOutputFollow = (): void => {
   const runId = state?.run?.id ?? '';
-  outputFollow.setScope(runId, !!runId && (tab === 'logs' || (outputPager.followingLatest && tab === 'result')));
+  const live = historyBusy(state?.run?.status) || isRunOccupied(runId);
+  outputFollow.setScope(runId, !!runId && !inputPanel.open && (tab === 'logs' || (live && outputPager.followingLatest && tab === 'result')));
 };
+inputPanel.addEventListener('toggle', syncOutputFollow);
 const outputPager = new WorkflowOutputPager(element('output-pagination'), {
   request: input => post({ type: 'workflow-output-page', ...input }),
   render: page => { outputPage = page; renderRun(); },
@@ -418,7 +434,12 @@ function renderRun(): void {
     }
     renderedRun = ''; renderedLogsText = ''; renderedLiveLogsText = ''; renderedLiveLogsUrls = ''; controls(); return;
   }
-  if (renderedRun !== run.id) { outputPage = undefined; renderedRun = run.id; tab = 'result'; graphSignature = ''; prompt = undefined; promptKey = ''; renderedLogsText = ''; renderedLiveLogsText = ''; renderedLiveLogsIcon = ''; renderedLiveLogsUrls = ''; element('run-prompt').replaceChildren(); }
+  if (renderedRun !== run.id) {
+    outputPage = undefined; renderedRun = run.id; tab = 'result'; graphSignature = ''; prompt = undefined; promptKey = '';
+    renderedLogsText = ''; renderedLiveLogsText = ''; renderedLiveLogsIcon = ''; renderedLiveLogsUrls = '';
+    element('run-prompt').replaceChildren();
+    element('workspace-scroll').scrollTop = 0;
+  }
   element('run-title').textContent = run.title;
   renderRunMeta(run);
   renderRequestError(element('run-error'), run.error);
@@ -504,6 +525,10 @@ function applyState(next: State): void {
   const active = activeRuns(next);
   const runningCount = next.runningCount ?? active.filter(run => run.status === 'running').length;
   updateRunningCount(element('running-count'), runningCount, t('Running workflows: {0}', runningCount));
+  const run = next.run;
+  if (run && (parametersChanged || previous?.run?.id !== run.id || previous.project.uri !== next.project.uri)) {
+    selectedArgumentPreview = renderRunInput(run, projectParameters(next.project, run.entrypointId).fields);
+  }
   renderHistory(previous?.run?.id !== next.run?.id || (!!previous?.history.query && !next.history.query));
   renderActiveRuns(next);
   // Draft writes can broadcast state before the submitted run even exists.
@@ -529,6 +554,7 @@ function newRun(): void {
 }
 element('new').onclick = newRun;
 element('stop-run').onclick = () => post({ type: 'workflow-stop', id: state?.run?.id });
+element('copy-run-args').onclick = () => host.postMessage({ type: 'copy', text: element('run-args-text').textContent });
 element('copy-live-logs').onclick = () => { if (renderedLiveLogsText) host.postMessage({ type: 'copy', text: renderedLiveLogsText }); };
 element('search-more').onclick = () => post({ type: 'workflow-history', query: state?.history.query, more: true });
 element('history-toggle').onclick = () => { element<HTMLDialogElement>('history-dialog').showModal(); element<HTMLInputElement>('search-history').focus(); };

@@ -187,7 +187,8 @@ export class Controller {
       ...(this.options.historyCopy && {historyCopy:this.options.historyCopy}),
       id, scopeId: id, entrypointId: input.entrypointId, entryRequest: input.entryRequest,
       title: input.title ?? this.project.entrypoints.find(entry => entry.id === input.entrypointId)?.title ?? this.project.name,
-      createdAt: now, updatedAt: now, status: 'running', args: [...args], params: { ...input.params }, policies: structuredClone(policies),
+      createdAt: now, updatedAt: now, status: 'running', inputMode: input.inputMode,
+      args: [...args], params: structuredClone(input.params), policies: structuredClone(policies),
       ...(input.schedule && { schedule: input.schedule }),
       items: [], events: [], files, nodes: [], logs: '', resolvedInputs: [],
     };
@@ -206,7 +207,8 @@ export class Controller {
     this.assertAvailable();
     const id = globalThis.crypto.randomUUID(), now = Date.now();
     const record: RunRecord = { id, scopeId: id, title: previous.title, entrypointId: previous.entrypointId, createdAt: now, updatedAt: now,
-      status: 'running', args: [...previous.args], params: structuredClone(previous.params), policies: structuredClone(previous.policies),
+      status: 'running', rerunOf: previous.id, inputMode: previous.inputMode,
+      args: [...previous.args], params: structuredClone(previous.params), policies: structuredClone(previous.policies),
       items: [], events: [], files, nodes: [], logs: '', resolvedInputs: [] };
     this.runs.unshift(record); this.workspace.selectedId = id; await this.launch(record); return record;
   }

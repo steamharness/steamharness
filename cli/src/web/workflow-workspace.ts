@@ -24,6 +24,8 @@ export interface RunRecord {
   createdAt: number;
   updatedAt: number;
   status: RunStatus;
+  inputMode?: Draft['inputMode'];
+  rerunOf?: string;
   args: string[];
   params: ParamValues;
   policies: ToolPolicies;

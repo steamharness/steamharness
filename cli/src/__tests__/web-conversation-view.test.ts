@@ -311,7 +311,7 @@ it.each(['bot', 'workflow'] as const)('protects busy %s rows and restores local 
   const button = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!;
   render('one');
   expect(rows()).toHaveLength(bot ? 13 : 6);
-  expect(document.querySelector(list + ' time')).toBeNull();
+  expect(document.querySelectorAll(list + ' time')).toHaveLength(bot ? 0 : 6);
   expect(rows()[0].querySelector('.sh-history-result')).toBeNull();
   const activity = rows()[1].querySelector<HTMLElement>('.sh-history-result[data-status=running]')!;
   expect(activity.title).toBe('正在运行');
@@ -351,6 +351,48 @@ it.each(['bot', 'workflow'] as const)('protects busy %s rows and restores local 
   expect(rows()[2].querySelector<HTMLButtonElement>('.history-archive-action')!.disabled).toBe(true);
   expect(host.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'delete' }));
   expect(host.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-delete' }));
+});
+
+it.each([
+  ['zh-CN', '运行参数', '未传入参数', '复制 JSON 参数数组'],
+  ['en', 'Run parameters', 'No arguments passed', 'Copy JSON argument array'],
+])('shows saved arguments alongside a failed Workflow result, keeps them open during updates and clears them on selection in %s', async (language, title, empty, copy) => {
+  const f = await fixture('?projectLocale=' + language, undefined, 'workflow');
+  const failed = { id: 'failed', scopeId: 'failed', title: 'Configure', status: 'failed', createdAt: 10, updatedAt: 10, entrypointId: 'configure',
+    args: ['--input', '{}', '--token', 'private-value', '--name', '<img src=x>'], params: { input: 'unrelated draft' },
+    items: [], files: [], events: [], logs: '', error: 'Missing storage', argumentPreview: 'input={} · token=[redacted] · name=<img src=x>' };
+  const other = { ...failed, id: 'other', status: 'success', args: [], error: undefined, argumentPreview: '' };
+  const render = (run: object) => f.emit({ type: 'state', project: { ...project, projectType: 'workflow' }, drafts: {}, running: false,
+    authenticationRevision: 0, runs: [failed, other], run, history: { total: 2, hasMore: false, query: '' } });
+  render(failed);
+  const panel = document.querySelector<HTMLDetailsElement>('#run-input')!;
+  expect(panel.querySelector('summary')!.textContent).toContain(title);
+  expect(panel.querySelector('summary')!.textContent).toContain('input={}');
+  expect(document.querySelector('#run-error')?.textContent).toBe('Missing storage');
+  for (const id of ['run-list', 'search-results']) {
+    const row = document.querySelector<HTMLElement>(`#${id} [data-run-id=failed]`)!;
+    expect(row.querySelector('.run-subtitle')?.textContent).toContain('input={}');
+    expect(row.ariaLabel).toContain('input={}');
+    expect(row.querySelector('img')).toBeNull();
+  }
+  panel.open = true;
+  const json = document.querySelector<HTMLDetailsElement>('#run-args-json')!;
+  json.open = true;
+  render({ ...failed, title: 'Renamed', updatedAt: 22 });
+  expect(panel.open && json.open).toBe(true);
+  expect(panel.textContent).not.toMatch(/private-value|unrelated draft/);
+  expect(panel.querySelector('img')).toBeNull();
+  expect(panel.querySelector('#run-arguments dd')?.textContent).toBe('{}');
+  expect(panel.querySelector('#run-identity')?.textContent).toContain('configure');
+  const button = document.querySelector<HTMLButtonElement>('#copy-run-args')!;
+  expect(button.ariaLabel).toBe(copy);
+  button.click();
+  expect(host.postMessage).toHaveBeenCalledWith({ type: 'copy', text: JSON.stringify(['--input', '{}', '--token', '[redacted]', '--name', '<img src=x>'], null, 2) });
+  render(other);
+  expect(panel.open || json.open).toBe(false);
+  expect(panel.textContent).not.toContain('--input');
+  expect(panel.querySelector('summary')!.textContent).toContain(empty);
+  expect(json.hidden).toBe(true);
 });
 
 it('renames, exports and confirms deletion for the right-clicked Workflow record', async () => {
