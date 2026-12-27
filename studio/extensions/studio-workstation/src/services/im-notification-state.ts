@@ -18,6 +18,7 @@ export async function reconcileImNotifications({ directory, key, sample, current
   try {
     db.exec('PRAGMA busy_timeout = 50; BEGIN IMMEDIATE');
     db.exec('CREATE TABLE IF NOT EXISTS unread (account TEXT PRIMARY KEY, observed INTEGER NOT NULL, data TEXT NOT NULL)');
+    db.exec('CREATE TABLE IF NOT EXISTS alert_times (account TEXT PRIMARY KEY, posted INTEGER NOT NULL)');
     const saved = db.prepare('SELECT observed, data FROM unread WHERE account = ?').get(key);
     if (saved && Number(saved.observed) > sample.at) return;
     const previous: Unread = saved ? JSON.parse(String(saved.data)) : {};
@@ -31,7 +32,16 @@ export async function reconcileImNotifications({ directory, key, sample, current
       return [id, { count: row.count, ...(latest ? { latest } : {}) }];
     }));
     const encoded = JSON.stringify(next);
-    if (!await deliver(count, encoded !== saved?.data) || !current()) return;
+    // Record every unread watermark, including muted messages. Reopening a second window or
+    // polling the same conversation must not replay a burst when the cooldown expires.
+    const last = db.prepare('SELECT posted FROM alert_times WHERE account=?').get(key);
+    const recent = last && sample.at >= Number(last.posted) && sample.at - Number(last.posted) < 30_000;
+    if (!count || !recent) {
+      if (!await deliver(count, encoded !== saved?.data) || !current()) return;
+      if (count) db.prepare('INSERT OR REPLACE INTO alert_times VALUES (?,?)').run(key, sample.at);
+      else if (!keys.length) db.prepare('DELETE FROM alert_times WHERE account=?').run(key);
+    }
+    if (!current()) return;
     db.prepare('INSERT OR REPLACE INTO unread (account, observed, data) VALUES (?, ?, ?)').run(key, sample.at, encoded);
     db.exec('COMMIT');
   } catch (error) {

@@ -145,13 +145,18 @@ for (const type of ['workflow', 'bot', 'kanban']) {
     }
     assert.equal(history.length, 2);
     const notices = new LocalNotifications(inbox.runs);
-    assert.equal(notices.summary().unread, 2);
-    assert.deepEqual(notices.page({ filter: 'unread' }).items.map(n => n.kind), ['install', 'install']);
+    // Both copies exist in history. The repeated callbacks for each transfer contribute only once.
+    assert.equal(notices.summary().unread, 1);
+    const installs = notices.page({ filter: 'unread' }).items;
+    assert.deepEqual(installs.map(n => n.kind), ['install']);
+    assert.equal(installs[0].title, 'Installation completed × 2');
+    assert.deepEqual(installs[0].target, { type: 'download' });
     corrupt = true;
     await assert.rejects(install(), error => error.code === 'integrityFailed');
     assert.equal((await readdir(parentDir)).length, 2);
-    assert.equal(notices.summary().unread, 3);
+    assert.equal(notices.summary().unread, 2);
     assert.equal(notices.summary().latest.kind, 'transferFailed');
+    assert.equal(notices.summary().latest.title, 'Download or installation failed');
     assert.equal(notices.summary().latest.target.type, 'download');
     assert.ok(!JSON.stringify(notices.page({})).includes(accountToken));
     assert.ok(requests.every(([,url,auth]) => url.startsWith('/api/store/') && auth === 'Bearer ' + accountToken));

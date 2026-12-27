@@ -113,11 +113,13 @@ export class WorkflowScheduleStore {
     return this.db.prepare('SELECT *, rowid AS cursor FROM fires WHERE plan=? AND rowid<? ORDER BY rowid DESC LIMIT 30')
       .all(id, before ?? Number.MAX_SAFE_INTEGER).map(row => ({ ...this.fire(row), cursor: Number(row.cursor) }));
   }
-  private insert(plan: string, at: number, manual: boolean, status: ScheduleFireStatus, reason?: string): void {
+  private insert(plan: string, at: number, manual: boolean, status: ScheduleFireStatus, reason?: string): string | undefined {
     const id=randomUUID();
     const result=this.db.prepare('INSERT OR IGNORE INTO fires (id,plan,at,manual,status,reason) VALUES (?,?,?,?,?,?)')
       .run(id, plan, at, Number(manual), status, reason ?? null);
-    if(result.changes && !fireActive(status)) this.notify(id,plan,status);
+    if (!result.changes) return;
+    if (manual && !fireActive(status)) this.notify(id, plan, status);
+    return id;
   }
   manual(id: string, now: number, expected?: LocalSchedule): void {
     this.transaction(() => {
@@ -134,15 +136,19 @@ export class WorkflowScheduleStore {
         const first = plan.nextFireAt!;
         const next = listNextProjectScheduleOccurrences({ ...plan, after: first, count: Math.min(100, Math.floor((now - first) / 60_000) + 1) });
         let at = first;
+        const skipped = new Map<ScheduleFireStatus, { id: string; count: number }>();
         for (const occurrence of next) {
           const missed = at <= missedThrough || now - at >= tolerance;
           const overlap = !missed && this.active(plan.id);
           const status = missed ? 'skipped_missed' : overlap ? 'skipped_overlap' : 'pending';
-          this.insert(plan.id, at, false, status, missed ? 'studio-offline' : overlap ? 'previous-active' : undefined);
+          const id = this.insert(plan.id, at, false, status, missed ? 'studio-offline' : overlap ? 'previous-active' : undefined);
+          if (id && !fireActive(status)) skipped.set(status, { id, count: (skipped.get(status)?.count ?? 0) + 1 });
           at = occurrence.getTime();
           if (at > now) break;
         }
         this.db.prepare('UPDATE plans SET next=? WHERE id=?').run(at, plan.id);
+        // Keep every fire in schedule history, but write one notification per reason per scan.
+        for (const [status, batch] of skipped) this.notify(batch.id, plan.id, status, undefined, batch.count);
       }
     });
   }
@@ -156,16 +162,17 @@ export class WorkflowScheduleStore {
     if(changed) this.notify(fire.id,fire.scheduleId,status,runId);
     return changed;
   }
-  private notify(id:string, planId:string,status:ScheduleFireStatus,runId?:string) {
+  private notify(id:string, planId:string,status:ScheduleFireStatus,runId?:string, quantity=1) {
     const plan=this.get(planId);
     if(!plan)return;
     try{
       const {directory,projectId,entryId}=plan.target, store=new LocalNotifications(path.dirname(this.directory));
       const topic=JSON.stringify([projectId,directory,entryId,runId||id]);
-      if(status!=='waiting_for_input')store.resolve(topic);
+      if (status !== 'waiting_for_input' && !status.startsWith('skipped_')) store.resolve(topic);
       if(status==='pending'||status==='running')return;
       const kind=status==='waiting_for_input'?'waiting_for_input':status==='success'?'schedule':status==='failed'?'failed':'missed';
       store.add({kind,key:status==='waiting_for_input'?randomUUID():topic+status,topic:kind==='waiting_for_input'?topic:undefined,
+        group: JSON.stringify([planId,status]), quantity,
         detail:plan.name+' · '+entryId,uri:pathToFileURL(directory).href,target:{type:'run',ref:projectId,id:runId,entry:entryId}});
     }catch{ /* A notification must not invalidate a scheduled run. */ }
   }

@@ -39,6 +39,9 @@ export interface LocalEvent {
   target?: Destination;
   topic?: string;
   uri?: string;
+  // Set only by the host. Distinct approvals and unrelated runs are never merged.
+  group?: string;
+  quantity?: number;
 }
 export type LocalNotice = Notice & { uri?: string };
 type Row = Record<string, unknown>;
@@ -60,7 +63,12 @@ const schema = `
     seen INTEGER DEFAULT 0,archived INTEGER DEFAULT 0,resolved INTEGER DEFAULT 0,alerted INTEGER DEFAULT 0);
   CREATE INDEX IF NOT EXISTS recent_notices ON inbox(archived,created DESC,id DESC);
   CREATE UNIQUE INDEX IF NOT EXISTS open_notice ON inbox(topic) WHERE topic IS NOT NULL AND resolved=0;
+  CREATE TABLE IF NOT EXISTS inbox_groups(notice TEXT PRIMARY KEY REFERENCES inbox(id),bucket TEXT NOT NULL,
+    started INTEGER NOT NULL,total INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS inbox_group_lookup ON inbox_groups(bucket,started DESC);
+  CREATE TABLE IF NOT EXISTS inbox_group_keys(dedup TEXT PRIMARY KEY);
 `;
+const fields = '*, (SELECT total FROM inbox_groups WHERE notice=inbox.id) AS quantity';
 
 /** All writable state is owned by the current host workspace. No project-supplied paths are opened here. */
 export class LocalNotifications {
@@ -78,7 +86,7 @@ export class LocalNotifications {
     if (current && !current.isFile()) throw new Error('Unsafe notification file');
     const db = new DatabaseSync(sqliteFilename(file), { timeout: 500 });
     try {
-      if (!current || !db.prepare("SELECT 1 FROM sqlite_master WHERE name='inbox'").get()) db.exec(schema);
+      if (!current || !db.prepare("SELECT 1 FROM sqlite_master WHERE name='inbox_group_keys'").get()) db.exec(schema);
       db.exec(write ? 'BEGIN IMMEDIATE' : 'BEGIN');
       const result = run(db);
       db.exec('COMMIT');
@@ -96,6 +104,9 @@ export class LocalNotifications {
   }
   private notice(r: Row): LocalNotice {
     const kind = r.kind as LocalKind;
+    const quantity = Number(r.quantity);
+    const target: Destination | undefined = r.target ? JSON.parse(String(r.target)) : undefined;
+    const latestRun = quantity > 1 && target?.type === 'run' && target.id;
     return {
       id: String(r.id),
       kind,
@@ -104,17 +115,56 @@ export class LocalNotifications {
       origin: 'local',
       version: Number(r.revision),
       time: Number(r.created),
-      title: titles[kind][this.zh ? 1 : 0],
-      detail: String(r.detail),
+      title: titles[kind][this.zh ? 1 : 0] + (quantity > 1 ? ' × ' + quantity : ''),
+      detail: String(r.detail) + (latestRun ? (this.zh ? ' · 查看最近一次运行' : ' · View the latest run') : ''),
       archived: !!r.archived,
       read: !!r.seen,
       ...(r.topic ? { task: r.resolved ? ('done' as const) : ('open' as const) } : {}),
       ...(r.uri ? { uri: String(r.uri) } : {}),
-      ...(r.target ? { target: JSON.parse(String(r.target)) } : {}),
+      ...(target ? { target } : {}),
     };
   }
   add(event: LocalEvent, now = Date.now()) {
     return this.use(true, (db) => {
+      const bucket = !event.topic && event.group ? JSON.stringify([event.kind, event.group]) : undefined;
+      const quantity = event.quantity ?? 1;
+      if (bucket) {
+        // Preserve idempotency for every contributing event, even after its summary is read.
+        if (
+          db
+            .prepare('SELECT 1 FROM inbox WHERE dedup=? UNION ALL SELECT 1 FROM inbox_group_keys WHERE dedup=?')
+            .get(event.key, event.key)
+        )
+          return;
+        const windowMs = event.kind === 'missed' ? 300_000 : 30_000;
+        const previous = db
+          .prepare(
+            `SELECT i.id,i.detail FROM inbox_groups g JOIN inbox i ON i.id=g.notice
+          WHERE g.bucket=? AND g.started BETWEEN ? AND ? AND i.seen=0 AND i.archived=0
+          ORDER BY g.started DESC,i.revision DESC LIMIT 1`,
+          )
+          .get(bucket, now - windowMs, now);
+        if (previous) {
+          const id = String(previous.id);
+          db.prepare('INSERT INTO inbox_group_keys(dedup) VALUES(?)').run(event.key);
+          db.prepare('UPDATE inbox_groups SET total=total+? WHERE notice=?').run(quantity, id);
+          const transfer = event.target?.type === 'download' || event.target?.type === 'update';
+          const detail = transfer
+            ? [...new Set([event.detail, ...String(previous.detail).split('\n')])].join('\n').slice(0, 1600)
+            : event.detail.slice(0, 400);
+          // A batch opens Downloads or the Library updates list. A run summary opens the newest run.
+          const target = transfer ? { type: event.target?.type } : event.target;
+          db.prepare('UPDATE inbox SET detail=?,created=?,revision=?,target=?,uri=? WHERE id=?').run(
+            detail,
+            now,
+            this.bump(db),
+            target ? JSON.stringify(target) : null,
+            transfer ? null : (event.uri ?? null),
+            id,
+          );
+          return id;
+        }
+      }
       const id = 'local-' + randomUUID();
       const result = db
         .prepare(
@@ -133,6 +183,13 @@ export class LocalNotifications {
           event.uri ?? null,
         );
       if (!result.changes) return;
+      if (bucket)
+        db.prepare('INSERT INTO inbox_groups(notice,bucket,started,total) VALUES(?,?,?,?)').run(
+          id,
+          bucket,
+          now,
+          quantity,
+        );
       this.bump(db);
       return id;
     });
@@ -145,13 +202,15 @@ export class LocalNotifications {
   }
   get(id: string) {
     return this.use(false, (db) => {
-      const row = db.prepare('SELECT * FROM inbox WHERE id=?').get(id);
+      const row = db.prepare(`SELECT ${fields} FROM inbox WHERE id=?`).get(id);
       return row ? this.notice(row) : undefined;
     });
   }
   summary(): Summary {
     return this.use(false, (db) => {
-      const latest = db.prepare('SELECT * FROM inbox WHERE archived=0 ORDER BY created DESC,id DESC LIMIT 1').get();
+      const latest = db
+        .prepare(`SELECT ${fields} FROM inbox WHERE archived=0 ORDER BY created DESC,id DESC LIMIT 1`)
+        .get();
       const unread = Number(db.prepare('SELECT count(*) n FROM inbox WHERE seen=0 AND archived=0').get()?.n);
       return { version: this.value(db), unread, counts: { library: unread }, latest: latest && this.notice(latest) };
     });
@@ -178,7 +237,7 @@ export class LocalNotifications {
         args.push(Date.parse(date), id);
       }
       const rows = db
-        .prepare(`SELECT * FROM inbox WHERE ${where.join(' AND ')} ORDER BY created DESC,id DESC LIMIT ?`)
+        .prepare(`SELECT ${fields} FROM inbox WHERE ${where.join(' AND ')} ORDER BY created DESC,id DESC LIMIT ?`)
         .all(...args, limit + 1);
       const items = rows.slice(0, limit).map((r) => this.notice(r));
       const last = items.at(-1);
@@ -212,7 +271,9 @@ export class LocalNotifications {
   claim(now = Date.now()) {
     return this.use(true, (db) => {
       const rows = db
-        .prepare(`UPDATE inbox SET alerted=1 WHERE alerted=0 AND seen=0 AND archived=0 AND created>=? RETURNING *`)
+        .prepare(
+          `UPDATE inbox SET alerted=1 WHERE alerted=0 AND seen=0 AND archived=0 AND created>=? RETURNING ${fields}`,
+        )
         .all(now - 120_000);
       return rows.map((r) => this.notice(r)).sort((a, b) => b.time - a.time);
     });
@@ -245,6 +306,9 @@ export function recordRun(
     kind: status as LocalKind,
     key: wait ? randomUUID() : topic + status,
     topic: wait ? topic : undefined,
+    group: wait
+      ? undefined
+      : JSON.stringify([projectId, projectDirectory, entryId, valid(sessionId) ? sessionId : null]),
     detail: path.basename(projectDirectory) + ' · ' + entryId,
     uri: pathToFileURL(projectDirectory).href,
     target: { type: 'run', ref: projectId, id, entry: entryId, session: valid(sessionId) ? sessionId : undefined },

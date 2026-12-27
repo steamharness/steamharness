@@ -193,3 +193,26 @@ test('scheduled Workflow uses the private desktop capability and resumes the sam
   assert.deepEqual(failures, []);
   await retire(afterRestart);
 });
+
+test('an offline gap produces one counted reminder per plan, across repeated collection passes', async t => {
+  const { LocalNotifications } = await import('../extensions/studio-workstation/src/notification-store.ts');
+  const root = await dir(t), store = new WorkflowScheduleStore(path.join(root, 'schedules'));
+  const inbox = new LocalNotifications(root);
+  const target = { directory: root, projectId: randomUUID(), entryId: 'main', version: '1.0.0' };
+  const start = Date.parse('2026-11-24T12:00:00Z');
+  try {
+    const plan = store.save(target, cron(), start);
+    const later = start + 138 * 60000;
+    store.collect(later, later, 3000);
+    store.collect(later, later, 3000);
+    store.collect(later, later, 3000);
+    assert.equal(inbox.summary().unread,1);
+    assert.equal(inbox.summary().latest.title,'Scheduled run missed × 138');
+    let before, count = 0, page;
+    while ((page = store.history(plan.id, before)).length) {
+      count += page.length;
+      before = page.at(-1).cursor;
+    }
+    assert.equal(count,138);
+  } finally { store.close(); }
+});

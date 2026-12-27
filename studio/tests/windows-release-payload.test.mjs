@@ -130,6 +130,8 @@ test('desktop packages must include both inboxes and a matching, sandboxed tray 
   const ipc = 'vscode:studioTray:preview vscode:studioTray:open vscode:studioTray:center vscode:studioTray:readAll';
   assert.equal(capabilities.notifications.trayLinks, true);
   assert.equal(capabilities.notifications.trayCenter, true);
+  assert.equal(capabilities.notifications.groupedLocalResults, true);
+  assert.equal(capabilities.notifications.chatAlertCooldown, true);
   await write(root, `${tray}/studioTrayPreview.html`, "Content-Security-Policy default-src 'none' #open-center");
   await write(root, `${tray}/preload-studioTrayPreview.js`, ipc);
   await write(root, 'out/mainImpl.js', ipc + ' studioTrayPreview.html');

@@ -152,3 +152,40 @@ export async function refreshOnline(
   }
   return (await api<Page>('?filter=unread&limit=' + size)).items;
 }
+
+/** Limit interruptions across successive syncs, independently of inbox rows and unread counts. */
+export class DesktopAlertGate {
+  private readonly last = new Map<Notice['category'], number>();
+
+  reset() {
+    this.last.clear();
+  }
+
+  groups(rows: Notice[], now: number): Notice[][] {
+    const groups: Notice[][] = [];
+    const ordinary = new Map<Notice['category'], Notice[]>();
+    for (const row of rows) {
+      if (
+        row.level === 'urgent' ||
+        row.category === 'billing' ||
+        row.category === 'security' ||
+        row.kind === 'announcement' ||
+        row.kind === 'permission' ||
+        row.kind === 'waiting_for_input'
+      ) {
+        groups.push([row]);
+        continue;
+      }
+      const batch = ordinary.get(row.category);
+      if (batch) {
+        batch.push(row);
+        continue;
+      }
+      const last = this.last.get(row.category);
+      if (last !== undefined && now >= last && now - last < 15_000) continue;
+      this.last.set(row.category, now);
+      ordinary.set(row.category, [row]);
+    }
+    return [...ordinary.values(), ...groups];
+  }
+}

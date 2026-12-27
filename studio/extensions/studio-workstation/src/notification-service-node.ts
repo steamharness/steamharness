@@ -14,7 +14,15 @@ import {
 } from '../../../../shared/notifications/index';
 import { accountRequest, responseData } from './service-request.mts';
 import { LocalNotifications, type LocalKind } from './notification-store';
-import { conversations, mergePage, refreshOnline, snapshot, type Heads, type ChatCount } from './notification-hub';
+import {
+  conversations,
+  DesktopAlertGate,
+  mergePage,
+  refreshOnline,
+  snapshot,
+  type Heads,
+  type ChatCount,
+} from './notification-hub';
 import type { AccountController } from './workflow-auth';
 import type { SettingsState } from './settings-types';
 
@@ -52,6 +60,7 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
   let dirty = 0;
   const browser = vscode.env.uiKind === vscode.UIKind.Web;
   const live = new Set<string>();
+  const alertGate = new DesktopAlertGate();
   const retired = context.globalState?.keys?.().filter((key) => key.startsWith('studio.store.reminders.')) ?? [];
   for (const key of retired) void context.globalState.update(key, undefined).then(undefined, () => undefined);
   if (context.globalStorageUri?.fsPath) {
@@ -77,6 +86,7 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
         .executeCommand('studio.internalDismissDesktopNotification', id)
         .then(undefined, () => undefined);
     live.clear();
+    alertGate.reset();
   }
   function select() {
     const next = account.workspace()?.owner ?? account.getAccountScopeKey() ?? 'local';
@@ -162,7 +172,15 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
     const visible = rows.filter(
       (n) => n.level !== 'info' && (!preferences || allowsAlert(n, preferences, 'desktop', Date.now())),
     );
-    if (!visible.length) return;
+    for (const group of alertGate.groups(
+      visible.filter((n) => !live.has(n.id)),
+      Date.now(),
+    )) {
+      if (signal.aborted) return;
+      await post(group, signal);
+    }
+  }
+  async function post(visible: Notice[], signal: AbortSignal) {
     const first = visible[0];
     const id = first.id;
     if (live.has(id)) return;
@@ -410,6 +428,7 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
             local.add({
               kind,
               key,
+              group: request.kind === 'update' ? 'available' : (operation ?? 'transfer'),
               detail: [request.title, request.version].filter(Boolean).join(' · '),
               uri: request.uri,
               target: { type: request.kind === 'update' ? 'update' : 'download', id },
