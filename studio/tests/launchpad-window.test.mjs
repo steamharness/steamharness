@@ -334,6 +334,42 @@ for (const kind of ['folder', 'workspace']) {
   });
 }
 
+test('tray previews pass only bounded display metadata and open the center in the correct account', async () => {
+  const { WindowsMainService, electron } = loadKernel('linux');
+  const sent = [], snapshots = [], badges = [];
+  electron.app = { setBadgeCount: count => badges.push(count) };
+  const launchpad = Object.assign(mockWindow(true), { isReady: true, send: (...args) => sent.push(args) });
+  const project = mockWindow(false);
+  const windows = Object.assign(Object.create(WindowsMainService.prototype), {
+    getWindows: () => [project, launchpad], getWindowById: id => id === launchpad.id ? launchpad : project,
+    studioTray: { setNotifications: value => snapshots.push(value) },
+  });
+  const data = { count: 4, canMarkRead: true, items: [
+    { id: 'chat-1', icon: 'chat', title: 'Team', chatCount: 3, time: 125000, target: { id: 'private' }, uri: 'private' },
+    { id: 'bad', icon: 'url(https://example.invalid)', title: 'A'.repeat(550), time: Infinity, chatCount: 5 },
+  ] };
+  windows.setStudioTrayNotifications(project.id, data, 'untrusted');
+  assert.equal(snapshots.length, 0);
+  windows.setStudioTrayNotifications(launchpad.id, data, 'account-a');
+  assert.deepEqual(badges, [4]);
+  const [chat, invalid] = snapshots[0].items;
+  assert.deepEqual(JSON.parse(JSON.stringify(chat)), { id: 'chat-1', title: 'Team', icon: 'chat', time: 125000, chatCount: 3 });
+  assert.equal(invalid.title.length, 500);
+  assert.equal(invalid.icon, 'system');
+  assert.equal(invalid.time, undefined);
+  assert.equal(invalid.chatCount, undefined);
+  const first = windows.runStudioTrayNotificationAction('openCenter');
+  assert.deepEqual(sent[0].slice(2), ['account-a', 'openCenter']);
+  windows.setStudioTrayNotifications(launchpad.id, data, 'account-b');
+  assert.equal(await first, false);
+  assert.deepEqual(launchpad.calls, []);
+  const second = windows.runStudioTrayNotificationAction('openCenter');
+  windows.finishStudioTrayNotificationAction(launchpad.id, sent[1][1], true);
+  assert.equal(await second, true);
+  assert.deepEqual(launchpad.calls, ['show', 'focus']);
+  assert.deepEqual(project.calls, []);
+});
+
 test('tray clear-read is scoped to the resident Launchpad, and cancels on account change', async () => {
   const { WindowsMainService } = loadKernel('linux');
   const sent = [], warnings = [];

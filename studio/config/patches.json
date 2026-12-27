@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "152dfa8515712b97427a3582b7cfde649e69f763",
+  "commit": "ad8c821037cc0094fc775e1a928ab521f2f18907",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -307,6 +307,7 @@
     "0307-studio-notification-center.patch": "75e64d1562d4676a172659e2688d39dd6e18ed886c07eb2511aae8f898ec0a24",
     "0308-studio-launchpad-window.patch": "8bc6fa9ae0cbdd3a182d746a9d14da54a02162ee30456f889a83525ab57a8c1a",
     "0309-studio-tray-navigation.patch": "a803d6d6a304bab0fd437b8921876d8a07466b354836f280f8741e05305b024f",
-    "0310-studio-notification-reading.patch": "3b01aa6e34077beb68712843095d3d0faf93909e678652f8777ddc5fd8e52566"
+    "0310-studio-notification-reading.patch": "3b01aa6e34077beb68712843095d3d0faf93909e678652f8777ddc5fd8e52566",
+    "0311-studio-tray-preview.patch": "6883f8fa37e20e96345aaa7e1805bc37cae2d82e2e9a1d4de3e3781802051fab"
   }
 }

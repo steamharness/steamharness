@@ -4,82 +4,11 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
-import { runInNewContext, Script } from 'node:vm';
+import { Script } from 'node:vm';
 import { inflateSync } from 'node:zlib';
-import { build, transform } from 'esbuild';
+import { transform } from 'esbuild';
 import { JSDOM } from 'jsdom';
-
-const source = new URL('../upstream/vscode/src/vs/platform/windows/', import.meta.url);
-const { text: code } = (await build({ entryPoints: [fileURLToPath(new URL('electron-main/studioTray.ts', source))], write: false, bundle: true,
-  format: 'cjs', platform: 'node', external: ['electron'], plugins: [{ name: 'mock-host', setup(builder) {
-    builder.onResolve({ filter: /\/(platform|network|nls|lifecycle)\.js$/ }, ({ path }) => ({ path, external: true }));
-  } }],
-})).outputFiles[0];
-const snapshot = (count, ...items) => ({ count, canMarkRead: count > 0, items });
-
-function fixture(platform, language, markAll = async () => true) {
-  const icons = [], titles = [], tooltips = [];
-  const panels = [], actions = [], errors = [];
-  const workArea = { x: -1440, y: 25, width: 1440, height: 875 };
-  const original = {
-    getSize: () => ({ width: 16, height: 16 }),
-    toBitmap: () => Buffer.alloc(32 * 32 * 4),
-    setTemplateImage() {},
-  };
-  let icon;
-  class Tray extends EventEmitter {
-    destroyed = false;
-    constructor() { super(); icon = this; }
-    isDestroyed() { return this.destroyed; }
-    destroy() { this.destroyed = true; }
-    setImage(image) { icons.push(image); }
-    setTitle(title) { titles.push(title); }
-    setToolTip(tip) { tooltips.push(tip); }
-    setContextMenu(menu) { this.menu = menu; }
-    popUpContextMenu(menu) { this.menu = menu; }
-  }
-  class BrowserWindow extends EventEmitter {
-    constructor(options) {
-      super();
-      this.options = options;
-      this.webContents = Object.assign(new EventEmitter(), {
-        mainFrame: {},
-        setWindowOpenHandler: () => {},
-        send: (_channel, data) => { this.state = data; },
-        ipc: { handle: (channel, handler) => { if(channel.endsWith(':open')) this.open = handler; else this.mark = handler; } },
-      });
-      panels.push(this);
-    }
-    loadURL(url) {
-      // The installed workbench rejects all file:// navigations on the default session.
-      if (!url.startsWith('vscode-file://vscode-app/')) return Promise.reject(new Error('Blocked local file navigation'));
-      this.webContents.mainFrame.url = new URL(url).href;
-      return Promise.resolve();
-    }
-    setBounds(bounds) { this.bounds = bounds; }
-    isVisible() { return !!this.visible && !this.destroyed; }
-    isDestroyed() { return !!this.destroyed; }
-    show() { this.visible = true; }
-    destroy() { this.destroyed = true; this.emit('closed'); }
-  }
-  const modules = {
-    electron: { Tray, BrowserWindow, screen: { getCursorScreenPoint: () => ({ x: -20, y: 900 }), getDisplayNearestPoint: () => ({ workArea }) },
-      nativeImage: { createFromBuffer: () => original, createFromBitmap: (pixels, options) => ({ pixels, options }) }, Menu: { buildFromTemplate: items => items } },
-    'platform.js': { isLinux: platform === 'linux', isMacintosh: platform === 'mac' },
-    'nls.js': { getNLSLanguage: () => language },
-    'network.js': { FileAccess: {
-      asFileUri: file => ({ fsPath: path.join(path.parse(process.cwd()).root, 'Studio Dev', file) }),
-      asBrowserUri: file => new URL(file, 'vscode-file://vscode-app/Studio%20Dev/'),
-    } },
-    'lifecycle.js': { toDisposable: dispose => ({ dispose }) },
-  };
-  const module = { exports: {} };
-  runInNewContext(code, { module, Buffer, require: filename => modules[path.basename(filename)] });
-  const tray = module.exports.createStudioTray(() => actions.push('launchpad'), () => actions.push('quit'), markAll,
-    async id => { actions.push(['open', id]); return true; }, () => actions.push('clear-read'), error => { errors.push(error); });
-  return { tray, icon, panels, actions, icons, titles, tooltips, original, errors };
-}
+import { fixture, snapshot, source } from './helpers/studio-tray-fixture.mjs';
 
 test('the tray uses the embedded 2x Vortex Core artwork for both platform families', async () => {
   const source = await readFile(new URL('../upstream/vscode/src/vs/platform/windows/electron-main/studioTray.ts', import.meta.url), 'utf8');
@@ -129,12 +58,40 @@ test('the macOS menu bar template matches the six-blade Vortex Core silhouette a
   assert.equal(alpha.compare(expected), 0, 'menu bar artwork is the selected Vortex Core, with six curved blades and a solid hub');
 });
 
-test('the macOS menu bar shows a localized tooltip and clears its title at zero unread', () => {
-  const { tray, icons, titles, tooltips } = fixture('mac', 'zh-cn');
-  for (const unread of [12, 102, 103, 0]) tray.setNotifications(snapshot(unread));
-  assert.deepEqual(titles, [' 12', ' 99+', '']);
-  assert.equal(icons.length, 0);
-  assert.deepEqual(tooltips.slice(2), ['SteamHarness Studio · 102 条未读消息', 'SteamHarness Studio · 103 条未读消息', 'SteamHarness Studio']);
+test('macOS composes a tintable count next to the unmodified mark and clears it at zero', async () => {
+  const { tray, icons, tooltips, original } = fixture('mac', 'zh-cn');
+  const code = await readFile(new URL('electron-main/studioTray.ts', source), 'utf8');
+  const rgba = decodeAlpha(Buffer.from(/const templatePng = '([^']+)'/.exec(code)[1], 'base64'));
+  original.toBitmap = () => Buffer.from(rgba);
+  for (const count of [1, 8, 12, 102, 103, 0]) tray.setNotifications(snapshot(count));
+  assert.deepEqual(icons.map(image => image.options?.width), [68, 68, 76, 88, undefined]);
+  assert.equal(icons.at(-1), original);
+  assert.notDeepEqual(icons[0].pixels, icons[1].pixels);
+  for (const { pixels, options, isTemplate } of icons.slice(0, -1)) {
+    assert.ok(isTemplate);
+    assert.equal(options.height, 36);
+    assert.equal(options.scaleFactor, 2);
+    assert.ok(pixels.every((value, i) => i % 4 === 3 || value === 0), 'template uses alpha ink only');
+    for (let y = 0; y < 36; y++) {
+      const start = y * options.width * 4;
+      assert.ok(pixels.subarray(start, start + 144).equals(rgba.subarray(y * 144, (y + 1) * 144)));
+    }
+    const middle = pixels.subarray((18 * options.width + 41) * 4, (19 * options.width - 5) * 4);
+    const alpha = middle.filter((_, i) => i % 4 === 3);
+    assert.ok(alpha.includes(0) && alpha.includes(255), 'numerals are cut out of the badge');
+  }
+  assert.deepEqual(tooltips.slice(-3), ['SteamHarness Studio · 102 条未读消息', 'SteamHarness Studio · 103 条未读消息', 'SteamHarness Studio']);
+});
+
+test('macOS falls back to a native digit label if its bitmap dimensions are unavailable', () => {
+  const { tray, icon, original, titles } = fixture('mac', 'en');
+  const bitmap = original.toBitmap;
+  original.toBitmap = () => Buffer.alloc(0);
+  for (const unread of [12, 102, 103]) tray.setNotifications(snapshot(unread));
+  original.toBitmap = bitmap;
+  tray.setNotifications(snapshot(1));
+  assert.deepEqual(titles, ['12', '99+', '']);
+  assert.equal(icon.titleOptions.fontType, 'monospacedDigit');
 });
 
 for (const platform of ['win', 'linux']) {
@@ -145,8 +102,14 @@ for (const platform of ['win', 'linux']) {
     assert.equal(titles.length, 0);
     assert.equal(icons[2], original);
     assert.equal(JSON.stringify(icons[1].options), JSON.stringify({ width: 32, height: 32, scaleFactor: 2 }));
-    assert.deepEqual([...icons[1].pixels.subarray(0, 32 * 18 * 4)], new Array(32 * 18 * 4).fill(0), 'the brand mark above the badge is untouched');
-    assert.ok(icons[1].pixels.includes(0xff), 'the badge occupies actual bitmap pixels');
+    for (const { pixels } of icons.slice(0, 2)) {
+      assert.ok(pixels.subarray(0, 32 * 14 * 4).every(channel => channel === 0), 'the mark above the badge is untouched');
+      const alpha = pixels.filter((_, i) => i % 4 === 3);
+      assert.ok(alpha.includes(255));
+      assert.ok(alpha.some(value => value > 0 && value < 255), 'the capsule has an antialiased edge');
+      assert.equal(alpha.at(-1), 0, 'a square corner must not cover the original icon');
+      assert.ok(pixels.some((value, i) => i % 4 === 0 && value > 80 && value < 240 && pixels[i+3] === 255), 'smoothed digit strokes');
+    }
     assert.notDeepEqual(icons[0].pixels, icons[1].pixels, '12 and 99+ have different visible labels');
   });
 }
@@ -157,12 +120,15 @@ test('left click opens the Launchpad at zero, otherwise opens an anchored previe
   icon.emit('click', {}, bounds);
   assert.deepEqual(actions, ['launchpad']);
   assert.equal(panels.length, 0);
-  const message = { title: 'Bot', detail: '实际消息预览' };
+  const message = { id: 'local-bot', icon: 'library', title: 'Bot', detail: '实际消息预览' };
   tray.setNotifications(snapshot(3, message));
   icon.emit('click', {}, bounds);
   await setImmediate();
   const [panel] = panels;
-  assert.deepEqual(JSON.parse(JSON.stringify(panel.bounds)), { x: -366, y: 31, width: 360, height: 122 });
+  assert.deepEqual(JSON.parse(JSON.stringify(panel.bounds)), { x: -374, y: 31, width: 368, height: 170 });
+  assert.equal(panel.options.type, 'panel');
+  assert.equal(panel.options.vibrancy, 'popover');
+  assert.equal(panel.options.visualEffectState, 'active');
   assert.equal(panel.options.webPreferences.sandbox, true);
   assert.equal(panel.options.webPreferences.nodeIntegration, false);
   assert.equal(panel.webContents.mainFrame.url, 'vscode-file://vscode-app/Studio%20Dev/vs/platform/windows/electron-browser/studioTrayPreview.html');
@@ -205,6 +171,9 @@ test('mark all waits for acknowledgement and keeps failed notifications retryabl
   await setImmediate();
   const [panel] = panels;
   assert.ok(panel.bounds.y + panel.bounds.height < 900, 'bottom tray opens above the taskbar');
+  assert.equal(panel.options.transparent, true);
+  assert.equal(panel.options.hasShadow, false);
+  assert.equal(panel.state.platform, 'win');
   assert.equal(await panel.mark({ senderFrame: { url: panel.webContents.mainFrame.url } }), false);
   assert.equal(attempts, 0, 'a foreign frame cannot mark notifications read');
   const event = { senderFrame: panel.webContents.mainFrame };
@@ -299,9 +268,13 @@ test('the sandboxed preview renders literal text and provides a localized retry 
     if (document.readyState === 'loading') await new Promise(resolve => dom.window.addEventListener('DOMContentLoaded', resolve, { once: true }));
     else document.dispatchEvent(new dom.window.Event('DOMContentLoaded'));
     const message = '<img src=x onerror=alert(1)>';
-    events.emit('vscode:studioTray:preview', {}, { ...snapshot(1, { id: 'local-example', title: 'Bot', detail: message }), language: 'en',
-      labels: { title: 'Unread notifications', readAll: 'Mark all as read', reading: 'Marking…', failed: 'Try again', openFailed: 'No longer available', noPreview: 'No preview available.' } });
-    assert.equal(document.querySelector('li span').textContent, message);
+    const { tray, icon, panels } = fixture('win', 'en');
+    tray.setNotifications(snapshot(1, { id: 'local-example', icon: 'download', title: 'Bot', detail: message }));
+    icon.emit('click', {});
+    await setImmediate();
+    const { state } = panels[0];
+    events.emit('vscode:studioTray:preview', {}, state);
+    assert.equal(document.querySelector('li .detail').textContent, message);
     assert.equal(document.querySelectorAll('img').length, 0);
     const button = document.querySelector('button');
     button.click(); button.click();
@@ -311,10 +284,72 @@ test('the sandboxed preview renders literal text and provides a localized retry 
     result.resolve(false); await setImmediate();
     assert.equal(button.disabled, false);
     assert.equal(button.textContent, 'Mark all as read');
-    assert.equal(document.querySelector('[role=alert]').textContent, 'Try again');
+    assert.equal(document.querySelector('[role=alert]').textContent, state.labels.failed);
     document.querySelector('li button').click();
     await setImmediate();
     assert.deepEqual(requests[1], ['vscode:studioTray:open', 'local-example']);
-    assert.equal(document.querySelector('[role=alert]').textContent, 'No longer available');
+    assert.equal(document.querySelector('[role=alert]').textContent, state.labels.openFailed);
   } finally { dom.window.close(); }
+});
+
+
+test('small counts form a circle and every two-digit tray label is distinct', () => {
+  const { tray, icons } = fixture('win', 'en');
+  for (let n = 1; n <= 101; n++) tray.setNotifications(snapshot(n));
+  assert.equal(icons.length, 100, '100 and 101 share the 99+ image');
+  assert.equal(new Set(icons.map(icon => icon.pixels.toString('base64'))).size, 100);
+  const circle = icons[0].pixels;
+  for (let y = 14; y < 32; y++) {
+    assert.ok(circle.subarray(y * 128, y * 128 + 14 * 4).every(channel => channel === 0));
+  }
+  const alpha = (x, y) => circle[(y * 32 + x) * 4 + 3];
+  assert.equal(alpha(14, 14), 0);
+  assert.equal(alpha(31, 14), 0);
+  assert.ok(alpha(14, 23) > 240 && alpha(14, 23) < 255);
+  assert.equal(alpha(14, 23), alpha(22, 14), 'both axes get the same edge smoothing');
+  assert.equal(alpha(15, 23), 255);
+});
+
+test('the center shortcut is scoped to the live preview and navigates without acknowledging an item', async () => {
+  const { tray, icon, panels, actions } = fixture('win', 'zh-cn');
+  tray.setNotifications({ count: 2, items: [{ id: 'chat', title: 'Team', icon: 'chat' }], canMarkRead: false });
+  icon.emit('click', {});
+  await setImmediate();
+  const [panel] = panels;
+  assert.equal(panel.state.labels.center, '打开通知中心');
+  const event = { senderFrame: panel.webContents.mainFrame };
+  assert.equal(await panel.center({ senderFrame: { ...event.senderFrame } }), false);
+  assert.equal(await panel.open(event), false);
+  assert.deepEqual(actions, []);
+  assert.equal(await panel.center(event), true);
+  assert.deepEqual(actions, ['center']);
+  assert.ok(panel.isDestroyed());
+  assert.equal(await panel.center(event), false);
+});
+
+test('the preview fits each monitor and caps the list at five rows as unread counts change', async () => {
+  for (const platform of ['mac', 'win']) {
+    for (const area of [{ x: -1440, y: 25, width: 1440, height: 875 }, { x: 200, y: -600, width: 320, height: 325 }]) {
+      for (const x of [area.x - 20, area.x + area.width]) for (const y of [area.y - 22, area.y + area.height]) {
+        const { tray, icon, panels } = fixture(platform, 'en', undefined, area);
+        const messages = Array.from({ length: 12 }, (_, i) => ({ id: String(i), icon: 'store', title: 'Item ' + i }));
+        tray.setNotifications(snapshot(1, messages[0]));
+        icon.emit('click', {}, { x, y, width: 20, height: 22 });
+        await setImmediate();
+        const [panel] = panels;
+        const single = panel.bounds.height;
+        tray.setNotifications(snapshot(5, ...messages.slice(0, 5)));
+        const full = panel.bounds;
+        assert.ok(full.height > single);
+        assert.ok(full.x >= area.x && full.y >= area.y);
+        assert.ok(full.x + full.width <= area.x + area.width && full.y + full.height <= area.y + area.height);
+        tray.setNotifications(snapshot(12, ...messages));
+        assert.deepEqual(panel.bounds, full);
+        assert.equal(panel.state.items.length, 12);
+        tray.setNotifications(snapshot(1, messages[1]));
+        assert.equal(panel.bounds.height, single);
+        tray.dispose();
+      }
+    }
+  }
 });

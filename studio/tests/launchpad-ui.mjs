@@ -150,7 +150,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.notify=(title,latest=false)=>{
     const time=latest?Date.now()+1000:Date.now()-600000;
     feed.unshift({id:'local-'+crypto.randomUUID(),origin:'local',owner:account.scopeKey||'local',category:'library',title,detail:'Workflow',
-      time,version:heads.local,level:'important',read:false,archived:false});
+      time,version:heads.local,kind:'failed',level:'important',read:false,archived:false});
     heads.local++;window.refreshSocial();
   };
   const favorites = [{id:'saved',title:'Saved message',conversation:'group-team'}];
@@ -2160,7 +2160,12 @@ try {
       }
       await page.waitForFunction(()=>window.trayState?.items.some(item=>item.title==='Local error'));
       await page.evaluate(async()=>{
-        const {id}=window.trayState.items.find(n=>n.title==='Local error');
+        const {id,icon,time}=window.trayState.items.find(n=>n.title==='Local error');
+        if(icon!=='failure'||!time) throw new Error('Missing task metadata in tray preview');
+        const chat=window.trayState.items.find(n=>n.icon==='chat');
+        if(window.hasAccountService && chat?.chatCount!==2) throw new Error('Missing tray conversation count');
+        await window.trayAction('center','openCenter');
+        if(!window.trayActionResult.success) throw new Error('Could not open the notification center from the tray');
         await window.trayAction('wrong-scope',{open:id},'stale');
         if(window.trayActionResult.success) throw new Error('A stale tray preview was accepted');
         await window.trayAction('open',{open:id});

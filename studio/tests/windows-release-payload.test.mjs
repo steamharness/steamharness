@@ -127,9 +127,10 @@ test('desktop packages must include both inboxes and a matching, sandboxed tray 
   const root = await fixture(t);
   const tray = 'out/vs/platform/windows/electron-browser';
   const center = 'lp-tab-notifications studio.internalNotifications';
-  const ipc = 'vscode:studioTray:preview vscode:studioTray:open vscode:studioTray:readAll';
+  const ipc = 'vscode:studioTray:preview vscode:studioTray:open vscode:studioTray:center vscode:studioTray:readAll';
   assert.equal(capabilities.notifications.trayLinks, true);
-  await write(root, `${tray}/studioTrayPreview.html`, "Content-Security-Policy default-src 'none'");
+  assert.equal(capabilities.notifications.trayCenter, true);
+  await write(root, `${tray}/studioTrayPreview.html`, "Content-Security-Policy default-src 'none' #open-center");
   await write(root, `${tray}/preload-studioTrayPreview.js`, ipc);
   await write(root, 'out/mainImpl.js', ipc + ' studioTrayPreview.html');
   await write(root, 'out/vs/workbench/workbench.desktop.main.js', center);

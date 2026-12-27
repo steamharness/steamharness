@@ -114,10 +114,10 @@ export async function verifyDesktopWorkbench(app) {
 // while only the native shell and its sandboxed preload handle tray actions.
 export async function verifyNotificationPayload(app) {
   const tray = 'out/vs/platform/windows/electron-browser';
-  const channels = ['vscode:studioTray:preview', 'vscode:studioTray:open', 'vscode:studioTray:readAll'];
+  const channels = ['vscode:studioTray:preview', 'vscode:studioTray:open', 'vscode:studioTray:center', 'vscode:studioTray:readAll'];
   const center = ['lp-tab-notifications', 'studio.internalNotifications'];
   for (const [name, required] of [
-    [`${tray}/studioTrayPreview.html`, ['Content-Security-Policy', "default-src 'none'"]],
+    [`${tray}/studioTrayPreview.html`, ['Content-Security-Policy', "default-src 'none'", '#open-center']],
     [`${tray}/preload-studioTrayPreview.js`, channels],
     ['out/mainImpl.js', [...channels, 'studioTrayPreview.html']],
     ['out/vs/workbench/workbench.desktop.main.js', center],

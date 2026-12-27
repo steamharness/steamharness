@@ -1,0 +1,811 @@
+diff --git a/src/vs/platform/windows/common/studioTrayNotifications.ts b/src/vs/platform/windows/common/studioTrayNotifications.ts
+index 9310ce90dc082ba1182e9403b9022cc0e16d7883..da871d39e9d4a99d5e85926ab7b4f7262a0b610d 100644
+--- a/src/vs/platform/windows/common/studioTrayNotifications.ts
++++ b/src/vs/platform/windows/common/studioTrayNotifications.ts
+@@ -3,10 +3,16 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
++export const studioTrayIcons = ['library', 'store', 'collaboration', 'system', 'security', 'billing', 'models', 'chat', 'download', 'update', 'success', 'failure', 'attention'] as const;
++export type StudioTrayIcon = typeof studioTrayIcons[number];
++
+ export interface IStudioTrayNotification {
+ 	readonly id: string;
+ 	readonly title: string;
+ 	readonly detail?: string;
++	readonly icon: StudioTrayIcon;
++	readonly time?: number;
++	readonly chatCount?: number;
+ }
+ 
+ export interface IStudioTrayNotifications {
+@@ -19,12 +25,24 @@ export const studioTrayPreviewLimit = 12;
+ 
+ export const emptyStudioTrayNotifications: IStudioTrayNotifications = { count: 0, canMarkRead: false, items: [] };
+ 
+-export type StudioTrayNotificationAction = 'markAllRead' | 'clearRead' | { readonly open: string };
++export type StudioTrayNotificationAction = 'markAllRead' | 'clearRead' | 'openCenter' | { readonly open: string };
+ 
+ export interface IStudioTrayPreview extends IStudioTrayNotifications {
+ 	readonly language: string;
++	readonly platform: 'mac' | 'win' | 'linux';
++	readonly layout: {
++		readonly header: number;
++		readonly row: number;
++		readonly footer: number;
++		readonly inset: number;
++		readonly padding: number;
++	};
+ 	readonly labels: {
+ 		readonly title: string;
++		readonly center: string;
++		readonly chatOnly: string;
++		readonly now: string;
++		readonly yesterday: string;
+ 		readonly readAll: string;
+ 		readonly reading: string;
+ 		readonly noPreview: string;
+diff --git a/src/vs/platform/windows/electron-browser/preload-studioTrayPreview.ts b/src/vs/platform/windows/electron-browser/preload-studioTrayPreview.ts
+index 609ff02b626f04a87c70b6531d4decdb1dc3f468..14d2d19eb8d9d4f56d83aa64d3d8b6d2b7a59017 100644
+--- a/src/vs/platform/windows/electron-browser/preload-studioTrayPreview.ts
++++ b/src/vs/platform/windows/electron-browser/preload-studioTrayPreview.ts
+@@ -3,83 +3,205 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
+-// This sandboxed preload uses the DOM without exposing any IPC bridge to the page.
++// Standalone sandbox preload. No bridge, remote artwork or notification HTML reaches the page.
+ (() => {
+-	type IStudioTrayPreview = import('../common/studioTrayNotifications.js').IStudioTrayPreview;
++	type Preview = import('../common/studioTrayNotifications.js').IStudioTrayPreview;
++	type Icon = import('../common/studioTrayNotifications.js').StudioTrayIcon;
+ 	const { ipcRenderer } = require('electron') as typeof import('electron');
+ 	const doc = globalThis.document;
++	const create = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') => {
++		const node = doc.createElement(tag);
++		node.className = className;
++		node.textContent = text;
++		return node;
++	};
++	const paths: Record<Icon | 'read' | 'next', string> = {
++		read: 'M2 12l5 5L17 7m-5 9 2 2 9-10',
++		next: 'm9 6 6 6-6 6',
++		library: 'M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5M12 12v10M7.5 4.5l9 5',
++		store: 'M4 7h16l1 13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1L4 7ZM8 10V6a4 4 0 0 1 8 0v4',
++		collaboration: 'M15 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M12 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0ZM18.5 8v7M15 11.5h7',
++		system: 'M5 10a7 7 0 0 1 14 0c0 4 2 5 2 7H3c0-2 2-3 2-7Zm4.5 10a3 3 0 0 0 5 0',
++		security: 'M12 2 4 5v6c0 5 4 9 8 11 4-2 8-6 8-11V5zM8.5 11.5l2.5 2.5 4.5-5',
++		billing: 'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM3 9h18M7 15h4',
++		models: 'M10 4c1.3 6.5 2.5 7.7 9 9-6.5 1.3-7.7 2.5-9 9-1.3-6.5-2.5-7.7-9-9 6.5-1.3 7.7-2.5 9-9ZM19 2v6m-3-3h6',
++		chat: 'M7 4h10a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4h-7l-6 4v-5a4 4 0 0 1-1-3V8a4 4 0 0 1 4-4ZM7.5 9h9m-9 4h5',
++		download: 'M12 3v12m-5-5 5 5 5-5M3 15v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3',
++		update: 'M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 14-3l3 4M20 15a8.5 8.5 0 0 1-14 3l-3-4',
++		success: 'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0ZM7.5 12l3 3 6-6',
++		failure: 'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0ZM9 9l6 6m0-6-6 6',
++		attention: 'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0ZM12 7v6m0 3.5v.1',
++	};
++	const glyph = (name: keyof typeof paths) => {
++		const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
++		const path = doc.createElementNS(svg.namespaceURI, 'path');
++		path.setAttribute('d', paths[name]);
++		svg.setAttribute('viewBox', '0 0 24 24');
++		svg.setAttribute('aria-hidden', 'true');
++		svg.append(path);
++		return svg;
++	};
++	const badge = (count: number) => count > 99 ? '99+' : String(count);
++
+ 	doc.addEventListener('DOMContentLoaded', () => {
+-		const header = doc.createElement('header');
+-		const heading = doc.createElement('h1');
++		const main = create('main');
++		const header = create('header');
++		const heading = create('h1');
+ 		heading.id = 'heading';
+-		const list = doc.createElement('ul');
++		const total = create('span', 'badge');
++		const list = create('ul');
+ 		list.id = 'notices';
+-		list.tabIndex = 0;
+ 		list.setAttribute('aria-labelledby', heading.id);
+-		const button = doc.createElement('button');
+-		button.id = 'read-all';
+-		button.type = 'button';
+-		button.disabled = true;
+-		const status = doc.createElement('p');
++		const read = create('button');
++		read.id = 'read-all';
++		read.type = 'button';
++		const readLabel = create('span');
++		read.append(glyph('read'), readLabel);
++		const status = create('p');
+ 		status.id = 'status';
+ 		status.setAttribute('role', 'alert');
+ 		status.hidden = true;
+-		header.append(heading, button);
+-		doc.body.replaceChildren(header, list, status);
+-		let preview: IStudioTrayPreview | undefined;
+-		let pending: 'read' | 'open' | undefined;
+-		let failed: 'read' | 'open' | undefined;
+-		let actions: HTMLButtonElement[] = [];
++		const footer = create('footer');
++		const center = create('button');
++		center.id = 'open-center';
++		center.type = 'button';
++		const centerLabel = create('span');
++		center.append(centerLabel, glyph('next'));
++		read.disabled = center.disabled = true;
++		header.append(heading, read);
++		footer.append(center);
++		main.append(header, list, status, footer);
++		doc.body.replaceChildren(main);
++
++		let preview: Preview | undefined;
++		let pending: HTMLButtonElement | undefined;
++		let failure: 'read' | 'open' | undefined;
++		const actions = new Map<string, HTMLButtonElement>();
++		const dates = new Map<HTMLTimeElement, Date>();
++
++		const updateDates = () => {
++			if (!preview || !dates.size) { return; }
++			const now = new Date();
++			const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
++			const locale = preview.language;
++			const clock = (date: Date) => [date.getHours(), date.getMinutes()].map(value => String(value).padStart(2, '0')).join(':');
++			for (const [node, date] of dates) {
++				const age = now.getTime() - date.getTime();
++				const text = age >= 0 && age < 60_000 ? preview.labels.now
++					: date.toDateString() === now.toDateString() ? clock(date)
++						: date.toDateString() === yesterday.toDateString() ? preview.labels.yesterday : date.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
++				if (node.textContent !== text) { node.textContent = text; }
++			}
++		};
++		globalThis.setInterval(updateDates, 30_000);
++
+ 		const renderActions = () => {
+ 			if (!preview) { return; }
+-			button.disabled = !!pending || !preview.canMarkRead;
+-			for (const action of actions) { action.disabled = !!pending; }
+-			button.textContent = pending === 'read' ? preview.labels.reading : preview.labels.readAll;
+-			status.hidden = !failed;
+-			status.textContent = failed === 'open' ? preview.labels.openFailed : failed ? preview.labels.failed : '';
++			for (const button of [read, center, ...actions.values()]) {
++				button.disabled = !!pending || (button === read && !preview.canMarkRead);
++				if (pending === button) { button.setAttribute('aria-busy', 'true'); }
++				else { button.removeAttribute('aria-busy'); }
++			}
++			readLabel.textContent = pending === read ? preview.labels.reading : preview.labels.readAll;
++			read.title = preview.canMarkRead ? '' : preview.labels.chatOnly;
++			status.hidden = !failure;
++			status.textContent = failure === 'open' ? preview.labels.openFailed : failure ? preview.labels.failed : '';
+ 		};
+-		const submit = async (id?: string) => {
+-			if (pending || !preview || (!id && !preview.canMarkRead)) { return; }
+-			const operation = id ? 'open' : 'read';
+-			pending = operation;
+-			failed = undefined;
++		const submit = async (button: HTMLButtonElement, id?: string) => {
++			if (pending || !preview || button.disabled) { return; }
++			const restore = doc.activeElement === button;
++			pending = button;
++			failure = undefined;
+ 			renderActions();
+ 			try {
+-				const done = id ? await ipcRenderer.invoke('vscode:studioTray:open', id) : await ipcRenderer.invoke('vscode:studioTray:readAll');
+-				if (!done) { failed = operation; }
+-			} catch { failed = operation; }
+-			finally { pending = undefined; renderActions(); }
++				const done = button === read ? await ipcRenderer.invoke('vscode:studioTray:readAll')
++					: button === center ? await ipcRenderer.invoke('vscode:studioTray:center')
++						: await ipcRenderer.invoke('vscode:studioTray:open', id);
++				if (!done) { failure = button === read ? 'read' : 'open'; }
++			} catch { failure = button === read ? 'read' : 'open'; }
++			finally {
++				pending = undefined;
++				renderActions();
++				if (restore && doc.activeElement === doc.body) {
++					(button.isConnected && !button.disabled ? button : center).focus({ preventScroll: true });
++				}
++			}
+ 		};
+-		ipcRenderer.on('vscode:studioTray:preview', (_event, state: IStudioTrayPreview) => {
+-			doc.documentElement.lang = state.language;
+-			heading.textContent = state.labels.title;
+-			// Keep the current selection and scroll position if only the badge changed.
+-			if (!preview || JSON.stringify(preview.items) !== JSON.stringify(state.items)) {
+-				actions = [];
+-				const rows = (state.items.length ? state.items : [{ id: '', title: state.labels.noPreview, detail: undefined }]).map(item => {
+-					const row = doc.createElement('li');
+-					const target = item.id ? doc.createElement('button') : undefined;
+-					if (target) {
+-						target.type = 'button';
+-						target.addEventListener('click', () => void submit(item.id));
+-						actions.push(target);
+-						row.append(target);
+-					}
+-					const title = doc.createElement('strong');
+-					title.textContent = item.title;
+-					(target ?? row).append(title);
+-					if (item.detail) {
+-						const detail = doc.createElement('span');
+-						detail.textContent = item.detail;
+-						(target ?? row).append(detail);
+-					}
+-					return row;
++		const renderRows = (state: Preview) => {
++			const scroll = list.scrollTop;
++			const focus = [...actions].find(([, button]) => doc.activeElement === button)?.[0];
++			actions.clear();
++			dates.clear();
++			const rows = state.items.map(item => {
++				const row = create('li');
++				const button = create('button', 'item');
++				button.type = 'button';
++				button.title = [item.title, item.detail].filter(Boolean).join('\n');
++				button.addEventListener('click', event => {
++					if (event.detail && !doc.getSelection()?.isCollapsed) { return; }
++					void submit(button, item.id);
+ 				});
+-				list.replaceChildren(...rows);
++				actions.set(item.id, button);
++				const symbol = create('span', 'glyph');
++				symbol.dataset.icon = item.icon;
++				symbol.append(glyph(item.icon));
++				const copy = create('span', 'copy');
++				const first = create('span', 'line');
++				first.append(create('strong', '', item.title));
++				if (item.time) {
++					const time = create('time');
++					const date = new Date(item.time);
++					time.dateTime = date.toISOString();
++					time.title = date.toLocaleString(state.language);
++					dates.set(time, date);
++					first.append(time);
++				}
++				copy.append(first);
++				if (item.detail || item.chatCount) {
++					const second = create('span', 'line');
++					second.append(create('span', 'detail', item.detail));
++					if (item.chatCount) { second.append(create('span', 'badge', badge(item.chatCount))); }
++					copy.append(second);
++				}
++				button.append(symbol, copy);
++				row.append(button);
++				return row;
++			});
++			list.replaceChildren(...(rows.length ? rows : [create('li', 'empty', state.labels.noPreview)]));
++			list.scrollTop = scroll;
++			if (focus && !pending) { (actions.get(focus) ?? actions.values().next().value ?? center).focus({ preventScroll: true }); }
++		};
++
++		list.addEventListener('keydown', event => {
++			if (pending || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) { return; }
++			const rows = [...actions.values()];
++			const index = rows.findIndex(row => row === doc.activeElement);
++			if (index < 0) { return; }
++			const next = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1
++				: event.key === 'ArrowDown' ? index + 1 : event.key === 'ArrowUp' ? index - 1 : undefined;
++			if (next !== undefined) { event.preventDefault(); rows[next]?.focus(); }
++		});
++		ipcRenderer.on('vscode:studioTray:preview', (_event, state: Preview) => {
++			const root = doc.documentElement;
++			if (!preview) {
++				root.lang = state.language;
++				root.dataset.platform = state.platform;
++				for (const [key, value] of Object.entries(state.layout)) { root.style.setProperty(`--${key}`, `${value}px`); }
++				heading.append(state.labels.title, total);
++				centerLabel.textContent = state.labels.center;
++			}
++			total.textContent = badge(state.count);
++			total.title = String(state.count);
++			// Preserve focus, selection and scroll for count-only updates.
++			if (!preview || JSON.stringify(preview.items) !== JSON.stringify(state.items)) {
++				renderRows(state);
++				failure = undefined;
+ 			}
+ 			preview = state;
++			updateDates();
+ 			renderActions();
+ 		});
+-		button.addEventListener('click', () => void submit());
++		read.addEventListener('click', () => void submit(read));
++		center.addEventListener('click', () => void submit(center));
+ 	});
+ })();
+diff --git a/src/vs/platform/windows/electron-browser/studioTrayPreview.html b/src/vs/platform/windows/electron-browser/studioTrayPreview.html
+index 52d18fabe227b6723e80b271516ad21c18dac840..8a78d4a57d3fa39388aa3d0a4f020ecce775f16c 100644
+--- a/src/vs/platform/windows/electron-browser/studioTrayPreview.html
++++ b/src/vs/platform/windows/electron-browser/studioTrayPreview.html
+@@ -5,24 +5,121 @@
+ 	<meta name="viewport" content="width=device-width,initial-scale=1">
+ 	<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+ 	<style>
+-		:root { color-scheme: light dark; font: 13px system-ui, sans-serif; color: CanvasText; background: Canvas; }
++		:root {
++			color-scheme: light dark;
++			--surface: light-dark(#fff, #252528);
++			--bar: light-dark(#f7f8fa, #202023);
++			--ink: light-dark(#191a1e, #f5f5f7);
++			--secondary: light-dark(#5c6270, #bdc1cb);
++			--subtle: light-dark(#666c78, #a9aeb9);
++			--edge: light-dark(#12182026, #ffffff2b);
++			--divider: light-dark(#11182714, #ffffff17);
++			--hover: light-dark(#1726450c, #ffffff10);
++			--pressed: light-dark(#17264518, #ffffff1c);
++			--accent: light-dark(#125fc9, #84baff);
++			--radius: 12px;
++			font: 13px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
++			color: var(--ink);
++			background: transparent;
++			-webkit-font-smoothing: antialiased;
++		}
++		:root[data-platform=mac] {
++			--radius: 15px;
++			--surface: light-dark(#fafafbf2, #262628f2);
++			--bar: transparent;
++			--accent: light-dark(#0064d1, #7db8ff);
++			font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
++		}
+ 		* { box-sizing: border-box; }
+-		body { margin: 0; height: 100vh; display: flex; flex-direction: column; }
+-		header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 49px; padding: 7px 14px; border-bottom: 1px solid color-mix(in srgb, CanvasText 16%, transparent); }
+-		h1 { font-size: 13px; font-weight: 650; margin: 0; overflow-wrap: anywhere; }
+-		button { font: inherit; min-width: 126px; min-height: 30px; padding: 4px 9px; border: 1px solid color-mix(in srgb, CanvasText 22%, transparent); border-radius: 6px; color: CanvasText; background: Canvas; cursor: pointer; }
+-		button:hover:enabled { background: color-mix(in srgb, CanvasText 7%, Canvas); }
+-		button:focus-visible, ul:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+-		button:disabled { color: GrayText; cursor: default; }
+-		ul { flex: 1; list-style: none; overflow: auto; min-height: 0; margin: 0; padding: 0 14px; scrollbar-width: thin; scrollbar-color: transparent transparent; }
+-		ul:hover, ul:focus-visible { scrollbar-color: GrayText transparent; }
+-		li { overflow-wrap: anywhere; }
+-		li button { display: block; text-align: start; width: 100%; border: 0; padding: 9px 4px; }
+-		li:has(> strong) { padding: 9px 4px; }
+-		li + li { border-top: 1px solid color-mix(in srgb, CanvasText 12%, transparent); }
+-		li strong { display: block; font-weight: 600; }
+-		li span { display: block; margin: 3px 0 0; color: color-mix(in srgb, CanvasText 76%, Canvas); white-space: pre-wrap; }
+-		#status { margin: 0; padding: 8px 14px; border-top: 1px solid color-mix(in srgb, CanvasText 16%, transparent); }
++		body { margin: 0; height: 100vh; padding: var(--inset); overflow: hidden; user-select: text; }
++		main {
++			height: 100%; display: flex; flex-direction: column; overflow: hidden;
++			border: 1px solid var(--edge); border-radius: var(--radius); background: var(--surface);
++		}
++		[data-platform=win] main { box-shadow: 0 3px 9px #0003, 0 1px 3px #0001; }
++		header, footer { display: flex; align-items: center; flex: none; background: var(--bar); }
++		header { height: var(--header); padding: 0 10px 0 18px; gap: 8px; border-bottom: 1px solid var(--divider); }
++		h1 { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -.015em; }
++		[data-platform=win] h1 { font-size: 16px; }
++		.badge {
++			min-width: 20px; padding: 0 6px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
++			letter-spacing: 0; line-height: 20px; font-variant-numeric: tabular-nums; text-align: center;
++			color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent);
++		}
++		button {
++			border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit;
++			user-select: text; min-width: 0; padding: 0; border-radius: 8px;
++			display: flex; align-items: center; gap: 6px; text-align: start;
++		}
++		[data-platform=win] button { border-radius: 6px; }
++		button:hover:enabled { background: var(--hover); }
++		button:active:enabled { background: var(--pressed); }
++		button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
++		button:disabled { cursor: default; }
++		svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
++		#read-all { margin-inline-start: auto; padding: 6px 8px; color: var(--accent); font-weight: 500; white-space: nowrap; }
++		#read-all:disabled { color: var(--subtle); }
++		#read-all svg { stroke-width: 2; }
++		ul {
++			flex: 1; min-height: 0; list-style: none; overflow: hidden auto; overscroll-behavior: contain;
++			margin: 0; padding: var(--padding) 8px; scrollbar-width: thin; scrollbar-color: transparent transparent;
++		}
++		ul:hover { scrollbar-color: color-mix(in srgb, var(--ink) 24%, transparent) transparent; }
++		li { position: relative; height: var(--row); }
++		li + li::before {
++			content: ''; position: absolute; inset: 0 10px auto 58px; height: 1px; background: var(--divider);
++		}
++		li:is(:hover,:focus-within)::before, li:is(:hover,:focus-within) + li::before { visibility: hidden; }
++		li button { width: 100%; height: 100%; gap: 12px; padding: 0 10px; }
++		.glyph {
++			display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 10px;
++			color: var(--accent); background: color-mix(in srgb, currentColor 11%, transparent);
++		}
++		.glyph svg { width: 20px; height: 20px; }
++		[data-platform=mac] .glyph { border-radius: 50%; }
++		[data-icon=chat], [data-icon=collaboration] { color: light-dark(#6450c6, #b9a6ff); }
++		[data-icon=success] { color: light-dark(#087951, #65d8a5); }
++		[data-icon=failure], [data-icon=security] { color: light-dark(#c1343b, #ff8e93); }
++		[data-icon=attention] { color: light-dark(#ae5b00, #ffbe66); }
++		[data-icon=billing], [data-icon=models] { color: light-dark(#007577, #5dd5d5); }
++		.copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
++		.line { display: flex; align-items: center; gap: 8px; }
++		strong, .detail { flex: 1; min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; unicode-bidi: plaintext; }
++		strong { font-size: 14px; font-weight: 600; line-height: 20px; }
++		.detail { color: var(--secondary); font-size: 13px; line-height: 19px; }
++		time { color: var(--subtle); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
++		li .badge { min-width: 18px; line-height: 18px; padding-inline: 5px; }
++		.empty { display: grid; place-items: center; color: var(--secondary); text-align: center; }
++		footer { height: var(--footer); padding: 4px 8px; border-top: 1px solid var(--divider); }
++		#open-center { width: 100%; height: 100%; justify-content: center; font-weight: 500; color: var(--accent); }
++		#open-center svg { width: 14px; height: 14px; stroke-width: 2; }
++		#status { margin: 0; padding: 6px 18px; font-size: 12px; color: light-dark(#ad2129, #ff9c9c); }
++		button[aria-busy=true] { cursor: progress; }
++		button[aria-busy=true] svg { display: none; }
++		button[aria-busy=true]:not(.item)::before, .item[aria-busy=true] .glyph::before {
++			content: ''; width: 12px; height: 12px; border: 2px solid currentColor; border-inline-end-color: transparent; border-radius: 50%;
++		}
++		@media (prefers-reduced-motion: no-preference) {
++			button { transition: background-color 100ms ease-out; }
++			button[aria-busy=true]::before, .item[aria-busy=true] .glyph::before { animation: spin .8s linear infinite; }
++			@keyframes spin { to { transform: rotate(1turn); } }
++		}
++		@media (prefers-reduced-transparency: reduce) {
++			:root[data-platform=mac] { --surface: light-dark(#fafafb, #262628); }
++		}
++		@media (max-width: 340px) {
++			header { padding-inline: 10px 4px; gap: 4px; }
++			h1 { font-size: 14px; gap: 4px; }
++			#read-all { font-size: 12px; padding-inline: 5px; }
++			#read-all svg { display: none; }
++			li button { gap: 8px; padding-inline: 6px; }
++		}
++		@media (forced-colors: active) {
++			main, header, footer, .glyph, .badge { border-color: CanvasText; }
++			.badge { outline: 1px solid CanvasText; }
++			button:hover:enabled { outline: 1px solid Highlight; outline-offset: -1px; }
++			button:focus-visible { outline: 2px solid Highlight; }
++		}
+ 	</style>
+ </head>
+ <body></body>
+diff --git a/src/vs/platform/windows/electron-main/studioTray.ts b/src/vs/platform/windows/electron-main/studioTray.ts
+index 172b75ab698f0eb996c77dda73f420eded196fb5..a4969609d2a5a6af731a8a71877c7047b750e30a 100644
+--- a/src/vs/platform/windows/electron-main/studioTray.ts
++++ b/src/vs/platform/windows/electron-main/studioTray.ts
+@@ -15,46 +15,89 @@ import { StudioTrayPreview } from './studioTrayPreview.js';
+ const templatePng = 'iVBORw0KGgoAAAANSUhEUgAAACQAAAAkCAYAAADhAJiYAAACiElEQVR42u3XW4iNURQH8J+7cWfw4FZCQowk1+SSFImSe3JNPJBJeBlyK+VBUR4kD0JEypuSKOFdIfIgJhkGT+TO8bKmvk7fd+acY8yDzqrd115r7bX+39p7rb02FarQf0Zt/nL9UPRDD7zFM3xr7Z8YgX14hVze+IkbWNSagNrGtwq7IiK5lHEqdqAavf4FkC5Ygc0YmOCvyACUw+rQOYjRLQlmLT4kHH3C4oT8boEowXTUY3BLgKnLcPYVY0Nnf4bOoZAPifndv02kJfhdYEsuht6ODPnEkM9K8DaWC6Y7GguAyUWqw8kU2ZmErXMJ/pNyo7S/GTBNowpvUsB0CDtbUtZMLadgvohacwRrUJtyeD9hOB7gJa5gNvpgDq5m/MT2UgFNwE30TJFtwJcwfCt442PAiSKierRUQAvjL0Xop2B+opZsxS/Mw4WEo/Oh1xyg2lIB9Y3vqpSD/TiuhjERlXxnNVEIs8B8x8hyDvUY/Chg+EABQGMD9MOUrFwW9vuVCmhXEaGfH9vUND+HBVG7toSdUbG1k9A+eNVxLEqiY0UAOh66NTHgTsi+RALkU2/cTiRB0VSbAeIyZsYNPhfXojw8itbkc57+fezEusiu13hezhmalmf4NzaFrGNe9c2hAd2KLKZ15XaTTxNGziZkZ1OcnAjZ+2bANKBruffZpoShGcGbnOFoW8gvFQDzq5zDnB+le2FsUPAOZzjbG/Jx0ZrkUrZ8T0v0Q4OjuZoW89MZgO4k1iyOe65J1oiVLdkxjo7qKy7arC1ZnlgzAOuxFJ3/RU/dKwpam2hN0wB9w+7ov6Fda74+FuJ6PH3ygdXHU2lEaz8UoROGoT8+4l0AqlCFKgR/AAflTxdC/ID4AAAAAElFTkSuQmCC';
+ const colorPng = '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';
+ 
+-// Windows and Linux trays do not support a separate title. Render the count at
+-// the icon's native 2x resolution without depending on installed font metrics.
+-const badgeGlyphs = ['111101101101111', '010110010010111', '111001111100111', '111001111001111', '101101111001001', '111100111001111', '111100111101111', '111001010010010', '111101111101111', '111101111001111', '000010111010000'];
++// Stroke centre lines on an 8 × 12 physical pixel grid. The tray image is drawn in
++// the main process, without loading fonts or starting a renderer just for a count.
++const badgeGlyphs = [
++	[4, 1, 2.3, 1.6, 1.3, 3.4, 1, 6, 1.3, 8.6, 2.3, 10.4, 4, 11, 5.7, 10.4, 6.7, 8.6, 7, 6, 6.7, 3.4, 5.7, 1.6, 4, 1],
++	[1.8, 3.2, 4.6, 1.2, 4.6, 10.8],
++	[1.2, 3.5, 2, 1.9, 3.5, 1.1, 5.1, 1.2, 6.4, 2.1, 6.9, 3.6, 6.3, 5.4, 1.1, 10.8, 7, 10.8],
++	[1.3, 2.7, 2.4, 1.5, 4.1, 1.1, 5.8, 1.5, 6.7, 2.7, 6.6, 4.2, 5.4, 5.5, 3.5, 5.8, 5.6, 6.1, 6.9, 7.4, 6.9, 9, 5.8, 10.5, 4, 11, 2.2, 10.5, 1, 9.2],
++	[5.7, 10.9, 5.7, 1.1, 5.1, 1.1, 1, 7.5, 1, 8, 7.1, 8],
++	[6.5, 1.2, 1.8, 1.2, 1.4, 5.9, 3, 5.1, 4.8, 5, 6.3, 5.9, 7, 7.6, 6.6, 9.5, 5.5, 10.5, 3.9, 11, 2.2, 10.6, 1.1, 9.3],
++	[6.4, 2.3, 5.2, 1.3, 3.5, 1.2, 2, 2.3, 1.2, 4.4, 1, 7.5, 1.8, 9.8, 3.3, 10.9, 5.2, 10.8, 6.7, 9.4, 7, 7.4, 6.1, 5.8, 4.5, 5, 2.5, 5.4, 1.1, 7],
++	[1, 1.3, 7, 1.3, 3, 10.8],
++	[4, 5.7, 2.2, 5.1, 1.4, 3.5, 2, 1.9, 4, 1, 6, 1.9, 6.6, 3.5, 5.8, 5.1, 4, 5.7, 2, 6.4, 1, 8.4, 1.9, 10.2, 4, 11, 6.1, 10.2, 7, 8.4, 6, 6.4, 4, 5.7],
++	[1.6, 9.7, 2.8, 10.7, 4.5, 10.8, 6, 9.7, 6.8, 7.6, 7, 4.5, 6.2, 2.2, 4.7, 1.1, 2.8, 1.2, 1.3, 2.6, 1, 4.6, 1.9, 6.2, 3.5, 7, 5.5, 6.6, 6.9, 5],
++	[1, 6, 7, 6, 4, 6, 4, 3, 4, 9],
++];
++
++function strokeCoverage(points: number[], x: number, y: number, scale: number): number {
++	let distance = Infinity;
++	for (let i = 2; i < points.length; i += 2) {
++		const dx = points[i] - points[i - 2], dy = points[i + 1] - points[i - 1];
++		const px = x - points[i - 2], py = y - points[i - 1];
++		const t = Math.max(0, Math.min(1, (px * dx + py * dy) / (dx * dx + dy * dy)));
++		distance = Math.min(distance, (px - dx * t) ** 2 + (py - dy * t) ** 2);
++	}
++	return Math.max(0, Math.min(1, 0.5 + (1.05 - Math.sqrt(distance)) * scale));
++}
+ 
+ function withBadge(image: NativeImage, label: string): NativeImage {
+ 	const scaleFactor = 2;
+-	const size = image.getSize(scaleFactor); // Logical size; the bitmap is in physical pixels.
+-	const width = size.width * scaleFactor;
+-	const height = size.height * scaleFactor;
+-	const pixels = image.toBitmap({ scaleFactor });
+-	const left = width - label.length * 8 - 2;
+-	const top = height - 14;
+-	if (left < 0 || top < 0 || pixels.length !== width * height * 4) { return image; }
+-	const put = (x: number, y: number, rgb: number) => pixels.writeUInt32LE(0xff000000 + rgb, (y * width + x) * 4);
+-	for (let y = top; y < height; y++) {
+-		for (let x = left; x < width; x++) {
+-			// Bitmap bytes are BGRA; paint fully opaque pixels over the original icon.
+-			const dx = Math.max(left + 3 - x, x - (width - 4), 0);
+-			const dy = Math.max(top + 3 - y, y - (height - 4), 0);
+-			if (dx * dx + dy * dy <= 9) { put(x, y, 0xb42332); }
++	const height = isMacintosh ? 36 : 32;
++	const original = image.toBitmap({ scaleFactor });
++	if (original.length !== height * height * 4) { return image; }
++
++	// macOS tints a single template, including the negative space inside the count.
++	// Extend its canvas, leaving the entire brand mark intact. A taskbar icon has a
++	// fixed canvas, so the colored badge sits in its bottom-right corner instead.
++	const diameter = isMacintosh ? 28 : 18;
++	const badgeWidth = (isMacintosh ? [0, 28, 36, 48] : [0, 18, 24, 32])[label.length];
++	const start = isMacintosh ? height + 2 : height - badgeWidth;
++	const top = isMacintosh ? (height - diameter) / 2 : height - diameter;
++	const width = isMacintosh ? start + badgeWidth + 2 : height;
++	const pixels = isMacintosh ? Buffer.alloc(width * height * 4) : original;
++	if (isMacintosh) {
++		for (let y = 0; y < height; y++) {
++			original.copy(pixels, y * width * 4, y * height * 4, (y + 1) * height * 4);
+ 		}
+ 	}
+-	for (let i = 0; i < label.length; i++) {
+-		const glyph = badgeGlyphs[label[i] === '+' ? 10 : Number(label[i])];
+-		for (let cell = 0; cell < glyph.length; cell++) {
+-			if (glyph[cell] === '0') { continue; }
+-			const x = left + 2 + i * 8 + (cell % 3) * 2;
+-			const y = top + 2 + Math.floor(cell / 3) * 2;
+-			put(x, y, 0xffffff); put(x + 1, y, 0xffffff);
+-			put(x, y + 1, 0xffffff); put(x + 1, y + 1, 0xffffff);
++
++	const scale = isMacintosh ? 1.45 : 1;
++	const radius = diameter / 2;
++	const ink = [0x3b, 0x29, 0xe0, 0xff]; // premultiplied BGRA
++	const digits = [...label].map(char => badgeGlyphs[char === '+' ? 10 : Number(char)]);
++	const textLeft = start + (badgeWidth - (digits.length * 9 - 1) * scale) / 2;
++	for (let y = top; y < top + diameter; y++) {
++		for (let x = start; x < start + badgeWidth; x++) {
++			const dx = Math.max(start + radius - x - 0.5, x + 0.5 - (start + badgeWidth - radius), 0);
++			const dy = y + 0.5 - (top + radius);
++			const alpha = Math.max(0, Math.min(1, radius + 0.5 - Math.sqrt(dx * dx + dy * dy)));
++			if (!alpha) { continue; }
++			const offset = (y * width + x) * 4;
++			const u = (x + 0.5 - textLeft) / scale;
++			const index = Math.floor(u / 9);
++			const coverage = digits[index] ? strokeCoverage(digits[index], u - index * 9, dy / scale + 6, scale) : 0;
++			if (isMacintosh) {
++				pixels[offset + 3] = Math.round(255 * alpha * (1 - coverage));
++			} else {
++				for (let c = 0; c < 4; c++) {
++					const color = ink[c] + (255 - ink[c]) * coverage;
++					pixels[offset + c] = Math.round(pixels[offset + c] * (1 - alpha) + color * alpha);
++				}
++			}
+ 		}
+ 	}
+-	return nativeImage.createFromBitmap(pixels, { width, height, scaleFactor });
++	const result = nativeImage.createFromBitmap(pixels, { width, height, scaleFactor });
++	if (isMacintosh) { result.setTemplateImage(true); }
++	return result;
+ }
+ 
+ export interface IStudioTray extends IDisposable {
+ 	setNotifications(notices: IStudioTrayNotifications, reset?: boolean): void;
+ }
+ 
+-export function createStudioTray(show: () => void, quit: () => void, markAll: () => Promise<boolean>, open: (id: string) => Promise<boolean>, clearRead: () => void, onError: (error: unknown) => void): IStudioTray {
++export function createStudioTray(show: () => void, quit: () => void, markAll: () => Promise<boolean>, open: (id?: string) => Promise<boolean>, clearRead: () => void, onError: (error: unknown) => void): IStudioTray {
+ 	const zh = getNLSLanguage()?.toLowerCase().startsWith('zh');
+ 	const image = nativeImage.createFromBuffer(Buffer.from(isMacintosh ? templatePng : colorPng, 'base64'), { scaleFactor: 2 });
+ 	if (isMacintosh) { image.setTemplateImage(true); }
+@@ -68,6 +111,7 @@ export function createStudioTray(show: () => void, quit: () => void, markAll: ()
+ 	tray.setToolTip('SteamHarness Studio');
+ 	let notices = emptyStudioTrayNotifications;
+ 	let preview: StudioTrayPreview | undefined;
++	let nativeLabel = '';
+ 	const openLaunchpadInstead = (error: unknown) => { onError(error); show(); };
+ 	tray.on('click', (_event, bounds) => {
+ 		if (preview) { preview.close(); return; }
+@@ -95,8 +139,14 @@ export function createStudioTray(show: () => void, quit: () => void, markAll: ()
+ 			const label = count > 99 ? '99+' : count ? String(count) : '';
+ 			const previous = previousCount > 99 ? '99+' : previousCount ? String(previousCount) : '';
+ 			if (label !== previous) {
+-				if (isMacintosh) { tray.setTitle(label ? ` ${label}` : ''); }
+-				else { tray.setImage(label ? withBadge(image, label) : image); }
++				const nextImage = label ? withBadge(image, label) : image;
++				tray.setImage(nextImage);
++				// If the platform returned a different bitmap representation, retain a native count.
++				const fallback = isMacintosh && nextImage === image ? label : '';
++				if (nativeLabel !== fallback) {
++					tray.setTitle(fallback, { fontType: 'monospacedDigit' });
++					nativeLabel = fallback;
++				}
+ 			}
+ 			tray.setToolTip(count ? zh ? `SteamHarness Studio · ${count} 条未读消息` : `SteamHarness Studio · ${count} unread` : 'SteamHarness Studio');
+ 		},
+diff --git a/src/vs/platform/windows/electron-main/studioTrayPreview.ts b/src/vs/platform/windows/electron-main/studioTrayPreview.ts
+index ac8d483b7d6cba8e035d0242251e114fb41b98ce..5360a950fdbd8ce9dcb686abdc056ce5ba228f3d 100644
+--- a/src/vs/platform/windows/electron-main/studioTrayPreview.ts
++++ b/src/vs/platform/windows/electron-main/studioTrayPreview.ts
+@@ -5,20 +5,27 @@
+ 
+ import { BrowserWindow, Rectangle, screen } from 'electron';
+ import { FileAccess } from '../../../base/common/network.js';
+-import { isMacintosh } from '../../../base/common/platform.js';
++import { isLinux, isMacintosh } from '../../../base/common/platform.js';
+ import { getNLSLanguage } from '../../../nls.js';
+ import type { IStudioTrayNotifications, IStudioTrayPreview } from '../common/studioTrayNotifications.js';
+ 
++// Keep the native frame and its sandboxed document on the same pixel grid. Windows
++// needs a transparent gutter for the shadow, macOS draws its own outside the panel.
++const platform = isMacintosh ? 'mac' : isLinux ? 'linux' : 'win';
++const layout = { header: 52, footer: 44, row: isMacintosh ? 64 : 66, padding: 4, inset: platform === 'win' ? 10 : 0 };
++
+ function previewBounds(anchor: Rectangle, workArea: Rectangle, rows: number): Rectangle {
+-	const gap = 6;
+-	const width = Math.min(360, workArea.width - gap * 2);
+-	const height = Math.min(49 + Math.min(5, Math.max(rows, 1)) * 73, workArea.height - gap * 2);
++	const gap = layout.inset ? 2 : 6;
++	const width = Math.min((isMacintosh ? 368 : 380) + 2 * layout.inset, workArea.width - gap * 2);
++	const chrome = layout.header + layout.footer + 2 * (layout.padding + layout.inset + 1);
++	const height = Math.min(chrome + Math.min(5, Math.max(rows, 1)) * layout.row, workArea.height - gap * 2);
+ 	const bottom = workArea.y + workArea.height;
+ 	const below = anchor.y + anchor.height + gap;
+ 	const above = anchor.y - height - gap;
+ 	const preferBelow = below + height <= bottom || bottom - below > anchor.y - workArea.y;
++	const left = isMacintosh ? anchor.x + Math.round((anchor.width - width) / 2) : anchor.x + anchor.width - width + layout.inset;
+ 	return {
+-		x: Math.max(workArea.x + gap, Math.min(anchor.x + Math.round((anchor.width - width) / 2), workArea.x + workArea.width - width - gap)),
++		x: Math.max(workArea.x + gap, Math.min(left, workArea.x + workArea.width - width - gap)),
+ 		y: Math.max(workArea.y + gap, Math.min(preferBelow ? below : above, bottom - height - gap)),
+ 		width,
+ 		height,
+@@ -29,24 +36,30 @@ export class StudioTrayPreview {
+ 	private readonly window: BrowserWindow;
+ 	private readonly anchor: Rectangle;
+ 	private readonly labels: IStudioTrayPreview['labels'];
+-	private readonly language = getNLSLanguage() ?? 'en';
++	private readonly language = getNLSLanguage()?.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
+ 	private ready = false;
+ 	private busy = false;
+ 
+-	constructor(anchor: Rectangle | undefined, private notices: IStudioTrayNotifications, markAll: () => Promise<boolean>, open: (id: string) => Promise<boolean>, onClose: () => void, onError: (error: unknown) => void) {
++	constructor(anchor: Rectangle | undefined, private notices: IStudioTrayNotifications, markAll: () => Promise<boolean>, open: (id?: string) => Promise<boolean>, onClose: () => void, onError: (error: unknown) => void) {
+ 		// The default session only serves trusted app resources over the workbench protocol.
+ 		// Keep the escaped URL for the exact main-frame sender check below.
+ 		const url = FileAccess.asBrowserUri('vs/platform/windows/electron-browser/studioTrayPreview.html').toString();
+ 		this.anchor = anchor && anchor.width > 0 && anchor.height > 0 ? anchor : { ...screen.getCursorScreenPoint(), width: 0, height: 0 };
+-		this.labels = this.language.toLowerCase().startsWith('zh') ? {
+-			title: '未读通知', readAll: '全部已读', reading: '正在标记…', noPreview: '暂时没有可预览的内容。', failed: '未能将全部通知标为已读，请重试。', openFailed: '未能打开这条通知，请重试。',
++		this.labels = this.language === 'zh-CN' ? {
++			title: '未读通知', readAll: '全部已读', reading: '正在标记…', center: '打开通知中心',
++			now: '刚刚', yesterday: '昨天', chatOnly: '请打开会话阅读聊天消息',
++			noPreview: '请在通知中心查看未读消息。', failed: '未能将全部通知标为已读，请重试。', openFailed: '无法打开，请重试。',
+ 		} : {
+-			title: 'Unread notifications', readAll: 'Mark all as read', reading: 'Marking…', noPreview: 'No preview available.', failed: 'Could not mark all notifications as read. Try again.', openFailed: 'Could not open this notification. Try again.',
++			title: 'Unread notifications', readAll: 'Mark all as read', reading: 'Marking…', center: 'Open notification center',
++			now: 'Just now', yesterday: 'Yesterday', chatOnly: 'Open conversations to read chat messages',
++			noPreview: 'View unread items in the notification center.', failed: 'Could not mark all notifications as read. Try again.', openFailed: 'Could not open. Try again.',
+ 		};
+ 		const win = this.window = new BrowserWindow({
+ 			...this.bounds(),
+ 			title: this.labels.title, show: false, frame: false, resizable: false, maximizable: false, minimizable: false, fullscreenable: false,
+-			skipTaskbar: true, alwaysOnTop: true, type: isMacintosh ? 'panel' : undefined,
++			skipTaskbar: true, alwaysOnTop: true, backgroundColor: '#00000000',
++			...(isMacintosh ? { type: 'panel', vibrancy: 'popover', visualEffectState: 'active', roundedCorners: true, hasShadow: true }
++				: { transparent: true, hasShadow: platform !== 'win' }),
+ 			webPreferences: {
+ 				preload: FileAccess.asFileUri('vs/platform/windows/electron-browser/preload-studioTrayPreview.js').fsPath,
+ 				sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: false,
+@@ -75,8 +88,8 @@ export class StudioTrayPreview {
+ 		});
+ 		const allowed = (event: Electron.IpcMainInvokeEvent) => this.ready && !this.busy && !win.isDestroyed() && win.isVisible() &&
+ 			!!event.senderFrame && event.senderFrame === win.webContents.mainFrame && event.senderFrame.url === url;
+-		win.webContents.ipc.handle('vscode:studioTray:open', async (event, id: unknown) => {
+-			if (!allowed(event) || typeof id !== 'string' || !this.notices.items.some(item => item.id === id)) { return false; }
++		const navigate = async (event: Electron.IpcMainInvokeEvent, id?: string) => {
++			if (!allowed(event)) { return false; }
+ 			this.busy = true;
+ 			try {
+ 				const opened = await open(id);
+@@ -86,7 +99,12 @@ export class StudioTrayPreview {
+ 				this.busy = false;
+ 				if (!this.notices.count) { this.close(); }
+ 			}
++		};
++		win.webContents.ipc.handle('vscode:studioTray:open', (event, id: unknown) => {
++			if (typeof id !== 'string' || !this.notices.items.some(item => item.id === id)) { return false; }
++			return navigate(event, id);
+ 		});
++		win.webContents.ipc.handle('vscode:studioTray:center', event => navigate(event));
+ 		win.webContents.ipc.handle('vscode:studioTray:readAll', async event => {
+ 			if (!allowed(event) || !this.notices.count || !this.notices.canMarkRead) { return false; }
+ 			this.busy = true;
+@@ -113,7 +131,7 @@ export class StudioTrayPreview {
+ 	}
+ 
+ 	private render(): void {
+-		const state: IStudioTrayPreview = { ...this.notices, language: this.language, labels: this.labels };
++		const state: IStudioTrayPreview = { ...this.notices, platform, layout, language: this.language, labels: this.labels };
+ 		this.window.setBounds(this.bounds());
+ 		this.window.webContents.send('vscode:studioTray:preview', state);
+ 	}
+diff --git a/src/vs/platform/windows/electron-main/windowsMainService.ts b/src/vs/platform/windows/electron-main/windowsMainService.ts
+index 7aa59a999828859ca3bcece0b1fd6e8e71b2195d..648f4384cef9347a72bbc7e884d97fc7cb3d9d34 100644
+--- a/src/vs/platform/windows/electron-main/windowsMainService.ts
++++ b/src/vs/platform/windows/electron-main/windowsMainService.ts
+@@ -64,7 +64,7 @@ import { ResourceSet } from '../../../base/common/map.js';
+ import { VSBuffer } from '../../../base/common/buffer.js';
+ import { resolveAgentsWindowFolder, sendAgentsWindowOpenIntent } from './agentsWindow.js';
+ import { createStudioTray, IStudioTray } from './studioTray.js';
+-import { emptyStudioTrayNotifications, IStudioTrayNotifications, StudioTrayNotificationAction, studioTrayPreviewLimit } from '../common/studioTrayNotifications.js';
++import { emptyStudioTrayNotifications, IStudioTrayNotifications, StudioTrayNotificationAction, studioTrayIcons, studioTrayPreviewLimit } from '../common/studioTrayNotifications.js';
+ import { readStudioReleaseProject } from '../node/studioReleaseProject.js';
+ import { studioEntryForWorkspace, type IStudioProjectEntry } from '../../window/common/studioProjectWindow.js';
+ 
+@@ -310,6 +310,9 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
+ 			!Number.isSafeInteger(notices?.count) || notices.count < 0 || notices.count > 1e9 || !Array.isArray(notices.items)) { return; }
+ 		const items = notices.items.slice(0, studioTrayPreviewLimit).flatMap(item => typeof item?.title === 'string' && typeof item.id === 'string' && item.id.length > 0 && item.id.length <= 256 ? [{
+ 			id: item.id, title: item.title.slice(0, 500), detail: typeof item.detail === 'string' ? item.detail.slice(0, 500) : undefined,
++			icon: studioTrayIcons.includes(item.icon) ? item.icon : 'system',
++			time: Number.isSafeInteger(item.time) && item.time > 0 && item.time <= 8.64e15 ? item.time : undefined,
++			chatCount: item.icon === 'chat' && Number.isSafeInteger(item.chatCount) && item.chatCount > 0 && item.chatCount <= 1e9 ? item.chatCount : undefined,
+ 		}] : []);
+ 		this.updateStudioTrayNotifications({ count: notices.count, canMarkRead: notices.canMarkRead === true, items }, scope);
+ 	}
+@@ -331,7 +334,7 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
+ 		try {
+ 			window.send('vscode:studioTrayNotificationAction', request.requestId, this.studioTrayScope, action);
+ 			const success = await raceTimeout(request.result.p, 60_000) === true;
+-			if (success && typeof action === 'object' && window.win && !window.win.isDestroyed()) {
++			if (success && (typeof action === 'object' || action === 'openCenter') && window.win && !window.win.isDestroyed()) {
+ 				window.showStudioLaunchpad();
+ 			}
+ 			return success;
+@@ -363,7 +366,7 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
+ 				() => { void this.openStudioLaunchpad().catch(error => this.logService.error(error)); },
+ 				() => { void this.lifecycleMainService.quit(); },
+ 				() => this.runStudioTrayNotificationAction('markAllRead'),
+-				id => this.runStudioTrayNotificationAction({ open: id }),
++				id => this.runStudioTrayNotificationAction(id === undefined ? 'openCenter' : { open: id }),
+ 				() => { void this.clearReadStudioTrayNotifications().catch(error => this.logService.error(error)); },
+ 				error => this.logService.warn('Studio could not show its tray notification preview', error),
+ 			));
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index 2977dcc85e8bf3835f11d94d29126850fad5b7c6..21311618ec8a5500c58e8178b8dcacdc83503a1e 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -42,13 +42,13 @@ import { IUserDataProfilesService } from '../../platform/userDataProfile/common/
+ import { isSingleFolderWorkspaceIdentifier, isWorkspaceIdentifier } from '../../platform/workspace/common/workspace.js';
+ import { IWorkspaceTrustManagementService } from '../../platform/workspace/common/workspaceTrust.js';
+ import { parseStudioReleaseProject } from '../../platform/window/common/studioReleaseProject.js';
+-import { studioTrayPreviewLimit } from '../../platform/windows/common/studioTrayNotifications.js';
++import { studioTrayPreviewLimit, type StudioTrayIcon } from '../../platform/windows/common/studioTrayNotifications.js';
+ import { IWorkspacesService, isRecentFolder } from '../../platform/workspaces/common/workspaces.js';
+ import { IStudioStartService, isStudioProjectScopeReady } from '../browser/parts/editor/studioStart.js';
+ import { INativeWorkbenchEnvironmentService } from '../services/environment/electron-browser/environmentService.js';
+ import { projectUsageBridge } from '../browser/studioProjectUsage.js';
+ import { projectHistoryFields, projectRuntimeDependencyReader } from '../browser/studioProjectDetails.js';
+-import type { StudioNotificationInbox } from '../browser/studioNotificationInbox.js';
++import type { StudioNotice, StudioNotificationInbox } from '../browser/studioNotificationInbox.js';
+ import { ITitleService } from '../services/title/browser/titleService.js';
+ import { IWorkbenchLayoutService, Parts } from '../services/layout/browser/layoutService.js';
+ import { IAuxiliaryWindowService } from '../services/auxiliaryWindow/browser/auxiliaryWindowService.js';
+@@ -380,6 +380,10 @@ export class StudioLaunchpad extends Disposable {
+ 					if (action === 'markAllRead' || action === 'clearRead') {
+ 						await this.notices.change(action === 'markAllRead' ? 'read' : 'archive');
+ 						success = scope === this.trayScope && !this._store.isDisposed;
++					} else if (action === 'openCenter') {
++						this.showHome();
++						this.view.showNotifications();
++						success = true;
+ 					} else if (action && typeof action === 'object') {
+ 						const id = (action as { open?: unknown }).open;
+ 						const row = typeof id === 'string' && this.notices.summary?.previews.find(item => item.id === id);
+@@ -926,10 +930,27 @@ export class StudioLaunchpad extends Disposable {
+ 			}
+ 		}
+ 	}
++	private trayIcon({ category, origin, level, kind, task }: StudioNotice): StudioTrayIcon {
++		if (origin === 'chat') { return 'chat'; }
++		if (level === 'urgent') { return 'attention'; }
++		if (origin !== 'local') { return category; }
++		if (task === 'open') { return 'attention'; }
++		switch (kind) {
++			case 'failed': case 'transferFailed': case 'interrupted': case 'timed_out': case 'missed': return 'failure';
++			case 'download': case 'install': return 'download';
++			case 'update': return 'update';
++			case 'success': case 'schedule': case 'installed': return 'success';
++			default: return category;
++		}
++	}
++
+ 	private async publishTrayNotifications(): Promise<void> {
+ 		const scope = this.trayScope;
+ 		const summary = this.notices.summary;
+-		const items = (summary?.previews ?? []).slice(0, studioTrayPreviewLimit).map(({ id, title, detail }) => ({ id, title, detail }));
++		const items = (summary?.previews ?? []).slice(0, studioTrayPreviewLimit).map(item => ({
++			id: item.id, title: item.title, detail: item.detail, time: item.time,
++			icon: this.trayIcon(item), chatCount: item.origin === 'chat' ? item.count : undefined,
++		}));
+ 		const count = summary?.unread ?? 0;
+ 		const canMarkRead = count > (summary?.chatUnread ?? 0);
+ 		const snapshot = JSON.stringify([scope, count, canMarkRead, items]);
