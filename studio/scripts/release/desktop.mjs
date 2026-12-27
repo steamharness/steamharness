@@ -110,6 +110,26 @@ export async function verifyDesktopWorkbench(app) {
   return { im: {version:im.version,protocol:im.protocol,sha256:im.sha256}, capabilities: digest(JSON.stringify(inventory)) };
 }
 
+// Check the actual packaged resources: the notification center runs in both renderers,
+// while only the native shell and its sandboxed preload handle tray actions.
+export async function verifyNotificationPayload(app) {
+  const tray = 'out/vs/platform/windows/electron-browser';
+  const channels = ['vscode:studioTray:preview', 'vscode:studioTray:open', 'vscode:studioTray:readAll'];
+  const center = ['lp-tab-notifications', 'studio.internalNotifications'];
+  for (const [name, required] of [
+    [`${tray}/studioTrayPreview.html`, ['Content-Security-Policy', "default-src 'none'"]],
+    [`${tray}/preload-studioTrayPreview.js`, channels],
+    ['out/mainImpl.js', [...channels, 'studioTrayPreview.html']],
+    ['out/vs/workbench/workbench.desktop.main.js', center],
+    ['vendor/studio-web/out/vs/code/browser/workbench/workbench.js', center],
+  ]) {
+    const file = path.join(app, name);
+    if (!(await lstat(file)).isFile()) throw new Error(`Invalid Studio notification resource: ${name}`);
+    const text = await readFile(file, 'utf8');
+    if (!required.every(marker => text.includes(marker))) throw new Error(`Incomplete Studio notification resource: ${name}`);
+  }
+}
+
 export async function stageWebRuntime(app, platform) {
   const web = path.join(app,'vendor/studio-web');
   const source = path.join(ROOT,'upstream',`vscode-reh-web-${platform}`);
@@ -124,6 +144,7 @@ export async function stageWebRuntime(app, platform) {
   await verifyDesktopWorkbench(web);
   await bundleWebLauncher(app);
   await verifyWebRuntime(app);
+  await verifyNotificationPayload(app);
 }
 
 export async function bundleWebLauncher(app) {

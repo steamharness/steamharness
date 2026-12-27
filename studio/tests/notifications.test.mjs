@@ -104,6 +104,7 @@ test('merged cursors preserve interleaved and same-time records across online, l
   assert.equal(seen.size, 25);
   const state = snapshot(cloud.summary(), local.summary(), chats, [], false);
   assert.equal(state.unread, 33);
+  assert.equal(state.chatUnread, 9);
   assert.equal(state.counts.collaboration, 9);
   assert.equal(state.latest.title, 'Room');
   assert.equal(

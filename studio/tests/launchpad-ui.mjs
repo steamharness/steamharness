@@ -271,7 +271,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       if(op.kind==='summary') {
         const previews=rows.filter(r=>!r.read&&!r.archived),counts={};
         for(const n of previews)counts[n.category]=(counts[n.category]??0)+(n.count??1);
-        return structuredClone({heads,counts,unread:previews.reduce((n,r)=>n+(r.count??1),0),latest:rows.find(r=>!r.archived),previews,offline:false});
+        return structuredClone({heads,counts,chatUnread:previews.filter(r=>r.origin==='chat').reduce((n,r)=>n+(r.count??1),0),unread:previews.reduce((n,r)=>n+(r.count??1),0),latest:rows.find(r=>!r.archived),previews,offline:false});
       }
       if(op.kind==='page'){
         const q=op.query;
@@ -2127,7 +2127,14 @@ try {
         await page.screenshot({path:fileURLToPath(new URL(stem+'-inbox-doc.png',proof))});
         await page.evaluate(()=>window.cleanup());assert.deepEqual(errors,[]);await page.close();continue;
       }
-      await rows.filter({hasText:'Local error'}).locator('.lp-notice-main').click();
+      await page.waitForFunction(()=>window.trayState?.items.some(item=>item.title==='Local error'));
+      await page.evaluate(async()=>{
+        const {id}=window.trayState.items.find(n=>n.title==='Local error');
+        await window.trayAction('wrong-scope',{open:id},'stale');
+        if(window.trayActionResult.success) throw new Error('A stale tray preview was accepted');
+        await window.trayAction('open',{open:id});
+      });
+      assert.equal(await page.evaluate(()=>window.trayActionResult.success),true);
       await center.locator('.lp-notice-detail').getByText('Local error').waitFor();
       await page.keyboard.press('Escape');
       await rows.filter({hasText:'Local error'}).getByRole('button',{name:t('Archive','归档')}).click();
@@ -2140,7 +2147,8 @@ try {
       if(!hasAccountService)assert.ok(await allRead.isDisabled());
       if(hasAccountService) {
         await allRead.click();
-        await page.waitForFunction(()=>window.trayState?.count===2);
+        await page.waitForFunction(()=>window.trayState?.count===2&&!window.trayState.canMarkRead);
+        await page.waitForFunction(()=>document.querySelector('.lp-notice-head .lp-notice-actions button')?.disabled);
         await center.getByRole('button',{name:t('Pending','待处理'),exact:true}).click();
         await rows.filter({hasText:'Erin'}).locator('.lp-notice-main').click();
         await center.locator('.lp-notice-detail').getByRole('button',{name:t('Accept','同意')}).click();

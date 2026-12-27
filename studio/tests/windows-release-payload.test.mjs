@@ -5,7 +5,7 @@ import { buildProjectTemplateBundle } from '../scripts/project-template-bundle.m
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { finalizeDesktopWorkbench } from '../scripts/release/desktop.mjs';
+import { finalizeDesktopWorkbench, verifyNotificationPayload } from '../scripts/release/desktop.mjs';
 import { stageWindowsSqliteRuntime, stageWindowsWorkbench, verifyWindowsProduct, verifyWindowsWorkbench, windowsReleasePackageManagers } from '../scripts/release/windows.mjs';
 import capabilities from '../config/capabilities.json' with { type: 'json' };
 
@@ -121,4 +121,20 @@ test('the Windows release package managers preserve archive paths with spaces an
     await managers[manager](args, root);
     assert.deepEqual(JSON.parse(await readFile(path.join(root, 'argv.json'), 'utf8')), args);
   }
+});
+
+test('desktop packages must include both inboxes and a matching, sandboxed tray preview', async t => {
+  const root = await fixture(t);
+  const tray = 'out/vs/platform/windows/electron-browser';
+  const center = 'lp-tab-notifications studio.internalNotifications';
+  const ipc = 'vscode:studioTray:preview vscode:studioTray:open vscode:studioTray:readAll';
+  assert.equal(capabilities.notifications.trayLinks, true);
+  await write(root, `${tray}/studioTrayPreview.html`, "Content-Security-Policy default-src 'none'");
+  await write(root, `${tray}/preload-studioTrayPreview.js`, ipc);
+  await write(root, 'out/mainImpl.js', ipc + ' studioTrayPreview.html');
+  await write(root, 'out/vs/workbench/workbench.desktop.main.js', center);
+  await write(root, 'vendor/studio-web/out/vs/code/browser/workbench/workbench.js', center);
+  await verifyNotificationPayload(root);
+  await write(root, `${tray}/preload-studioTrayPreview.js`, 'vscode:studioTray:readAll');
+  await assert.rejects(verifyNotificationPayload(root), /Incomplete Studio notification resource: .*preload/);
 });

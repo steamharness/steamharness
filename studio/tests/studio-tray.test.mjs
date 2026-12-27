@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { runInNewContext, Script } from 'node:vm';
 import { inflateSync } from 'node:zlib';
 import { build, transform } from 'esbuild';
@@ -16,7 +16,7 @@ const { text: code } = (await build({ entryPoints: [fileURLToPath(new URL('elect
     builder.onResolve({ filter: /\/(platform|network|nls|lifecycle)\.js$/ }, ({ path }) => ({ path, external: true }));
   } }],
 })).outputFiles[0];
-const snapshot = (count, ...items) => ({ count, items });
+const snapshot = (count, ...items) => ({ count, canMarkRead: count > 0, items });
 
 function fixture(platform, language, markAll = async () => true) {
   const icons = [], titles = [], tooltips = [];
@@ -47,11 +47,16 @@ function fixture(platform, language, markAll = async () => true) {
         mainFrame: {},
         setWindowOpenHandler: () => {},
         send: (_channel, data) => { this.state = data; },
-        ipc: { handle: (_channel, handler) => { this.mark = handler; } },
+        ipc: { handle: (channel, handler) => { if(channel.endsWith(':open')) this.open = handler; else this.mark = handler; } },
       });
       panels.push(this);
     }
-    loadURL(url) { this.webContents.mainFrame.url = url; return Promise.resolve(); }
+    loadURL(url) {
+      // The installed workbench rejects all file:// navigations on the default session.
+      if (!url.startsWith('vscode-file://vscode-app/')) return Promise.reject(new Error('Blocked local file navigation'));
+      this.webContents.mainFrame.url = new URL(url).href;
+      return Promise.resolve();
+    }
     setBounds(bounds) { this.bounds = bounds; }
     isVisible() { return !!this.visible && !this.destroyed; }
     isDestroyed() { return !!this.destroyed; }
@@ -63,14 +68,16 @@ function fixture(platform, language, markAll = async () => true) {
       nativeImage: { createFromBuffer: () => original, createFromBitmap: (pixels, options) => ({ pixels, options }) }, Menu: { buildFromTemplate: items => items } },
     'platform.js': { isLinux: platform === 'linux', isMacintosh: platform === 'mac' },
     'nls.js': { getNLSLanguage: () => language },
-    'network.js': { FileAccess: { asFileUri: file => ({ fsPath: path.join(path.parse(process.cwd()).root, 'Studio Dev', file) }) } },
+    'network.js': { FileAccess: {
+      asFileUri: file => ({ fsPath: path.join(path.parse(process.cwd()).root, 'Studio Dev', file) }),
+      asBrowserUri: file => new URL(file, 'vscode-file://vscode-app/Studio%20Dev/'),
+    } },
     'lifecycle.js': { toDisposable: dispose => ({ dispose }) },
-    url: { pathToFileURL },
   };
   const module = { exports: {} };
   runInNewContext(code, { module, Buffer, require: filename => modules[path.basename(filename)] });
   const tray = module.exports.createStudioTray(() => actions.push('launchpad'), () => actions.push('quit'), markAll,
-    () => actions.push('clear-read'), error => { errors.push(error); });
+    async id => { actions.push(['open', id]); return true; }, () => actions.push('clear-read'), error => { errors.push(error); });
   return { tray, icon, panels, actions, icons, titles, tooltips, original, errors };
 }
 
@@ -158,13 +165,31 @@ test('left click opens the Launchpad at zero, otherwise opens an anchored previe
   assert.deepEqual(JSON.parse(JSON.stringify(panel.bounds)), { x: -366, y: 31, width: 360, height: 122 });
   assert.equal(panel.options.webPreferences.sandbox, true);
   assert.equal(panel.options.webPreferences.nodeIntegration, false);
-  assert.match(panel.webContents.mainFrame.url, /\/Studio%20Dev\//);
+  assert.equal(panel.webContents.mainFrame.url, 'vscode-file://vscode-app/Studio%20Dev/vs/platform/windows/electron-browser/studioTrayPreview.html');
+  assert.ok(path.isAbsolute(panel.options.webPreferences.preload));
+  assert.equal(panel.options.webPreferences.contextIsolation, true);
   assert.deepEqual(panel.state.items, [message]);
   assert.equal(panel.state.labels.readAll, '全部已读');
   assert.deepEqual(actions, ['launchpad']);
   tray.setNotifications(snapshot(3, { title: 'Another sender' }));
   assert.equal(panel.state.items[0].title, 'Another sender', 'same count does not mean the preview is unchanged');
   tray.setNotifications(snapshot(3, { title: 'New account' }), true);
+  assert.equal(panel.isDestroyed(), true);
+});
+
+test('tray opens only a current preview from its own frame and leaves chat-only counts alone', async () => {
+  const { tray, icon, panels, actions } = fixture('mac', 'zh-cn');
+  tray.setNotifications({count: 3, canMarkRead: false, items: [{ id: 'chat-3', title: 'Room' }]});
+  icon.emit('click', {});
+  await setImmediate();
+  const [panel] = panels;
+  const event = { senderFrame: panel.webContents.mainFrame };
+  assert.equal(await panel.mark(event), false);
+  assert.equal(await panel.open({ senderFrame: { ...event.senderFrame } }, 'chat-3'), false);
+  assert.equal(await panel.open(event, 'gone'), false);
+  assert.deepEqual(actions, []);
+  assert.equal(await panel.open(event, 'chat-3'), true);
+  assert.deepEqual(actions, [['open', 'chat-3']]);
   assert.equal(panel.isDestroyed(), true);
 });
 
@@ -268,24 +293,28 @@ test('the sandboxed preview renders literal text and provides a localized retry 
   try {
     const result = Promise.withResolvers();
     const events = new EventEmitter(), { document } = dom.window;
-    let requests = 0;
-    dom.window.require = () => ({ ipcRenderer: { on: (name, listener) => events.on(name, listener), invoke: () => { requests++; return result.promise; } } });
+    const requests = [];
+    dom.window.require = () => ({ ipcRenderer: { on: (name, listener) => events.on(name, listener), invoke: (...args) => { requests.push(args); return result.promise; } } });
     new Script(preload).runInContext(dom.getInternalVMContext());
     if (document.readyState === 'loading') await new Promise(resolve => dom.window.addEventListener('DOMContentLoaded', resolve, { once: true }));
-    else dom.window.dispatchEvent(new dom.window.Event('DOMContentLoaded'));
+    else document.dispatchEvent(new dom.window.Event('DOMContentLoaded'));
     const message = '<img src=x onerror=alert(1)>';
-    events.emit('vscode:studioTray:preview', {}, { ...snapshot(1, { title: 'Bot', detail: message }), language: 'en',
-      labels: { title: 'Unread notifications', readAll: 'Mark all as read', reading: 'Marking…', failed: 'Try again', noPreview: 'No preview available.' } });
-    assert.equal(document.querySelector('li p').textContent, message);
+    events.emit('vscode:studioTray:preview', {}, { ...snapshot(1, { id: 'local-example', title: 'Bot', detail: message }), language: 'en',
+      labels: { title: 'Unread notifications', readAll: 'Mark all as read', reading: 'Marking…', failed: 'Try again', openFailed: 'No longer available', noPreview: 'No preview available.' } });
+    assert.equal(document.querySelector('li span').textContent, message);
     assert.equal(document.querySelectorAll('img').length, 0);
     const button = document.querySelector('button');
     button.click(); button.click();
-    assert.equal(requests, 1);
+    assert.deepEqual(requests, [['vscode:studioTray:readAll']]);
     assert.equal(button.disabled, true);
     assert.equal(button.textContent, 'Marking…');
     result.resolve(false); await setImmediate();
     assert.equal(button.disabled, false);
     assert.equal(button.textContent, 'Mark all as read');
     assert.equal(document.querySelector('[role=alert]').textContent, 'Try again');
+    document.querySelector('li button').click();
+    await setImmediate();
+    assert.deepEqual(requests[1], ['vscode:studioTray:open', 'local-example']);
+    assert.equal(document.querySelector('[role=alert]').textContent, 'No longer available');
   } finally { dom.window.close(); }
 });

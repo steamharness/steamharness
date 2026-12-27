@@ -9,7 +9,7 @@ import {
 } from '../../../../shared/notifications/index';
 export type Source = Notice['origin'];
 export type Heads = Record<Source, number>;
-export type Snapshot = Summary & { heads: Heads; previews: Notice[]; offline: boolean };
+export type Snapshot = Summary & { chatUnread: number; heads: Heads; previews: Notice[]; offline: boolean };
 export interface ChatCount {
   id: string;
   title: string;
@@ -49,6 +49,7 @@ export function snapshot(
   const chat = summarize(chats);
   const result: Snapshot = {
     unread: 0,
+    chatUnread: chat.unread,
     counts: {},
     version: online.version,
     heads: { online: online.version, local: local.version, chat: chat.latest?.time ?? 0 },

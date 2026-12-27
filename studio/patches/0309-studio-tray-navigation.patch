@@ -1,0 +1,414 @@
+diff --git a/src/vs/platform/windows/common/studioTrayNotifications.ts b/src/vs/platform/windows/common/studioTrayNotifications.ts
+index b40dee1c35ff78883660436ec08ed2d18133654f..9310ce90dc082ba1182e9403b9022cc0e16d7883 100644
+--- a/src/vs/platform/windows/common/studioTrayNotifications.ts
++++ b/src/vs/platform/windows/common/studioTrayNotifications.ts
+@@ -4,20 +4,22 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
+ export interface IStudioTrayNotification {
++	readonly id: string;
+ 	readonly title: string;
+ 	readonly detail?: string;
+ }
+ 
+ export interface IStudioTrayNotifications {
+ 	readonly count: number;
++	readonly canMarkRead: boolean;
+ 	readonly items: readonly IStudioTrayNotification[];
+ }
+ 
+ export const studioTrayPreviewLimit = 12;
+ 
+-export const emptyStudioTrayNotifications: IStudioTrayNotifications = { count: 0, items: [] };
++export const emptyStudioTrayNotifications: IStudioTrayNotifications = { count: 0, canMarkRead: false, items: [] };
+ 
+-export type StudioTrayNotificationAction = 'markAllRead' | 'clearRead';
++export type StudioTrayNotificationAction = 'markAllRead' | 'clearRead' | { readonly open: string };
+ 
+ export interface IStudioTrayPreview extends IStudioTrayNotifications {
+ 	readonly language: string;
+@@ -26,6 +28,7 @@ export interface IStudioTrayPreview extends IStudioTrayNotifications {
+ 		readonly readAll: string;
+ 		readonly reading: string;
+ 		readonly noPreview: string;
++		readonly openFailed: string;
+ 		readonly failed: string;
+ 	};
+ }
+diff --git a/src/vs/platform/windows/electron-browser/preload-studioTrayPreview.ts b/src/vs/platform/windows/electron-browser/preload-studioTrayPreview.ts
+index 8febefcfd221a72b9380dc753833128adbfd3e5e..609ff02b626f04a87c70b6531d4decdb1dc3f468 100644
+--- a/src/vs/platform/windows/electron-browser/preload-studioTrayPreview.ts
++++ b/src/vs/platform/windows/electron-browser/preload-studioTrayPreview.ts
+@@ -7,51 +7,79 @@
+ (() => {
+ 	type IStudioTrayPreview = import('../common/studioTrayNotifications.js').IStudioTrayPreview;
+ 	const { ipcRenderer } = require('electron') as typeof import('electron');
+-	window.addEventListener('DOMContentLoaded', () => {
+-		const heading = document.getElementById('heading')!;
+-		const list = document.getElementById('notices')!;
+-		const button = document.getElementById('read-all') as HTMLButtonElement;
+-		const status = document.getElementById('status')!;
++	const doc = globalThis.document;
++	doc.addEventListener('DOMContentLoaded', () => {
++		const header = doc.createElement('header');
++		const heading = doc.createElement('h1');
++		heading.id = 'heading';
++		const list = doc.createElement('ul');
++		list.id = 'notices';
++		list.tabIndex = 0;
++		list.setAttribute('aria-labelledby', heading.id);
++		const button = doc.createElement('button');
++		button.id = 'read-all';
++		button.type = 'button';
++		button.disabled = true;
++		const status = doc.createElement('p');
++		status.id = 'status';
++		status.setAttribute('role', 'alert');
++		status.hidden = true;
++		header.append(heading, button);
++		doc.body.replaceChildren(header, list, status);
+ 		let preview: IStudioTrayPreview | undefined;
+-		let pending = false;
+-		let failed = false;
+-		const renderButton = () => {
++		let pending: 'read' | 'open' | undefined;
++		let failed: 'read' | 'open' | undefined;
++		let actions: HTMLButtonElement[] = [];
++		const renderActions = () => {
+ 			if (!preview) { return; }
+-			button.disabled = pending || !preview.count;
+-			button.textContent = pending ? preview.labels.reading : preview.labels.readAll;
++			button.disabled = !!pending || !preview.canMarkRead;
++			for (const action of actions) { action.disabled = !!pending; }
++			button.textContent = pending === 'read' ? preview.labels.reading : preview.labels.readAll;
+ 			status.hidden = !failed;
+-			status.textContent = failed ? preview.labels.failed : '';
++			status.textContent = failed === 'open' ? preview.labels.openFailed : failed ? preview.labels.failed : '';
++		};
++		const submit = async (id?: string) => {
++			if (pending || !preview || (!id && !preview.canMarkRead)) { return; }
++			const operation = id ? 'open' : 'read';
++			pending = operation;
++			failed = undefined;
++			renderActions();
++			try {
++				const done = id ? await ipcRenderer.invoke('vscode:studioTray:open', id) : await ipcRenderer.invoke('vscode:studioTray:readAll');
++				if (!done) { failed = operation; }
++			} catch { failed = operation; }
++			finally { pending = undefined; renderActions(); }
+ 		};
+ 		ipcRenderer.on('vscode:studioTray:preview', (_event, state: IStudioTrayPreview) => {
+-			document.documentElement.lang = state.language;
++			doc.documentElement.lang = state.language;
+ 			heading.textContent = state.labels.title;
+ 			// Keep the current selection and scroll position if only the badge changed.
+ 			if (!preview || JSON.stringify(preview.items) !== JSON.stringify(state.items)) {
+-				const rows = (state.items.length ? state.items : [{ title: state.labels.noPreview }]).map(item => {
+-					const row = document.createElement('li');
+-					const title = document.createElement('strong');
++				actions = [];
++				const rows = (state.items.length ? state.items : [{ id: '', title: state.labels.noPreview, detail: undefined }]).map(item => {
++					const row = doc.createElement('li');
++					const target = item.id ? doc.createElement('button') : undefined;
++					if (target) {
++						target.type = 'button';
++						target.addEventListener('click', () => void submit(item.id));
++						actions.push(target);
++						row.append(target);
++					}
++					const title = doc.createElement('strong');
+ 					title.textContent = item.title;
+-					row.append(title);
++					(target ?? row).append(title);
+ 					if (item.detail) {
+-						const detail = document.createElement('p');
++						const detail = doc.createElement('span');
+ 						detail.textContent = item.detail;
+-						row.append(detail);
++						(target ?? row).append(detail);
+ 					}
+ 					return row;
+ 				});
+ 				list.replaceChildren(...rows);
+ 			}
+ 			preview = state;
+-			renderButton();
+-		});
+-		button.addEventListener('click', async () => {
+-			if (pending || !preview?.count) { return; }
+-			pending = true;
+-			failed = false;
+-			renderButton();
+-			try { failed = !await ipcRenderer.invoke('vscode:studioTray:readAll'); }
+-			catch { failed = true; }
+-			finally { pending = false; renderButton(); }
++			renderActions();
+ 		});
++		button.addEventListener('click', () => void submit());
+ 	});
+ })();
+diff --git a/src/vs/platform/windows/electron-browser/studioTrayPreview.html b/src/vs/platform/windows/electron-browser/studioTrayPreview.html
+index d4d789eaaee76340a6005dd6702392dfbfad1140..52d18fabe227b6723e80b271516ad21c18dac840 100644
+--- a/src/vs/platform/windows/electron-browser/studioTrayPreview.html
++++ b/src/vs/platform/windows/electron-browser/studioTrayPreview.html
+@@ -16,16 +16,14 @@
+ 		button:disabled { color: GrayText; cursor: default; }
+ 		ul { flex: 1; list-style: none; overflow: auto; min-height: 0; margin: 0; padding: 0 14px; scrollbar-width: thin; scrollbar-color: transparent transparent; }
+ 		ul:hover, ul:focus-visible { scrollbar-color: GrayText transparent; }
+-		li { padding: 9px 0; overflow-wrap: anywhere; }
++		li { overflow-wrap: anywhere; }
++		li button { display: block; text-align: start; width: 100%; border: 0; padding: 9px 4px; }
++		li:has(> strong) { padding: 9px 4px; }
+ 		li + li { border-top: 1px solid color-mix(in srgb, CanvasText 12%, transparent); }
+ 		li strong { display: block; font-weight: 600; }
+-		li p { margin: 3px 0 0; color: color-mix(in srgb, CanvasText 76%, Canvas); white-space: pre-wrap; }
++		li span { display: block; margin: 3px 0 0; color: color-mix(in srgb, CanvasText 76%, Canvas); white-space: pre-wrap; }
+ 		#status { margin: 0; padding: 8px 14px; border-top: 1px solid color-mix(in srgb, CanvasText 16%, transparent); }
+ 	</style>
+ </head>
+-<body>
+-	<header><h1 id="heading"></h1><button id="read-all" type="button" disabled></button></header>
+-	<ul id="notices" aria-labelledby="heading" tabindex="0"></ul>
+-	<p id="status" role="alert" hidden></p>
+-</body>
++<body></body>
+ </html>
+diff --git a/src/vs/platform/windows/electron-main/studioTray.ts b/src/vs/platform/windows/electron-main/studioTray.ts
+index f0a6b837113f7967c068efe756b4a654792db23a..172b75ab698f0eb996c77dda73f420eded196fb5 100644
+--- a/src/vs/platform/windows/electron-main/studioTray.ts
++++ b/src/vs/platform/windows/electron-main/studioTray.ts
+@@ -54,7 +54,7 @@ export interface IStudioTray extends IDisposable {
+ 	setNotifications(notices: IStudioTrayNotifications, reset?: boolean): void;
+ }
+ 
+-export function createStudioTray(show: () => void, quit: () => void, markAll: () => Promise<boolean>, clearRead: () => void, onError: (error: unknown) => void): IStudioTray {
++export function createStudioTray(show: () => void, quit: () => void, markAll: () => Promise<boolean>, open: (id: string) => Promise<boolean>, clearRead: () => void, onError: (error: unknown) => void): IStudioTray {
+ 	const zh = getNLSLanguage()?.toLowerCase().startsWith('zh');
+ 	const image = nativeImage.createFromBuffer(Buffer.from(isMacintosh ? templatePng : colorPng, 'base64'), { scaleFactor: 2 });
+ 	if (isMacintosh) { image.setTemplateImage(true); }
+@@ -73,7 +73,7 @@ export function createStudioTray(show: () => void, quit: () => void, markAll: ()
+ 		if (preview) { preview.close(); return; }
+ 		if (!notices.count) { show(); return; }
+ 		try {
+-			preview = new StudioTrayPreview(bounds, notices, markAll, () => { preview = undefined; }, openLaunchpadInstead);
++			preview = new StudioTrayPreview(bounds, notices, markAll, open, () => { preview = undefined; }, openLaunchpadInstead);
+ 		} catch (error) { openLaunchpadInstead(error); }
+ 	});
+ 	if (isLinux) {
+diff --git a/src/vs/platform/windows/electron-main/studioTrayPreview.ts b/src/vs/platform/windows/electron-main/studioTrayPreview.ts
+index ea3c144b36fc29f4c8c5ea4a949382bb9856f84a..ac8d483b7d6cba8e035d0242251e114fb41b98ce 100644
+--- a/src/vs/platform/windows/electron-main/studioTrayPreview.ts
++++ b/src/vs/platform/windows/electron-main/studioTrayPreview.ts
+@@ -4,7 +4,6 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
+ import { BrowserWindow, Rectangle, screen } from 'electron';
+-import { pathToFileURL } from 'url';
+ import { FileAccess } from '../../../base/common/network.js';
+ import { isMacintosh } from '../../../base/common/platform.js';
+ import { getNLSLanguage } from '../../../nls.js';
+@@ -32,15 +31,17 @@ export class StudioTrayPreview {
+ 	private readonly labels: IStudioTrayPreview['labels'];
+ 	private readonly language = getNLSLanguage() ?? 'en';
+ 	private ready = false;
+-	private marking = false;
++	private busy = false;
+ 
+-	constructor(anchor: Rectangle | undefined, private notices: IStudioTrayNotifications, markAll: () => Promise<boolean>, onClose: () => void, onError: (error: unknown) => void) {
+-		const url = pathToFileURL(FileAccess.asFileUri('vs/platform/windows/electron-browser/studioTrayPreview.html').fsPath).href;
++	constructor(anchor: Rectangle | undefined, private notices: IStudioTrayNotifications, markAll: () => Promise<boolean>, open: (id: string) => Promise<boolean>, onClose: () => void, onError: (error: unknown) => void) {
++		// The default session only serves trusted app resources over the workbench protocol.
++		// Keep the escaped URL for the exact main-frame sender check below.
++		const url = FileAccess.asBrowserUri('vs/platform/windows/electron-browser/studioTrayPreview.html').toString();
+ 		this.anchor = anchor && anchor.width > 0 && anchor.height > 0 ? anchor : { ...screen.getCursorScreenPoint(), width: 0, height: 0 };
+ 		this.labels = this.language.toLowerCase().startsWith('zh') ? {
+-			title: '未读通知', readAll: '全部已读', reading: '正在标记…', noPreview: '暂时没有可预览的内容。', failed: '未能将全部通知标为已读，请重试。',
++			title: '未读通知', readAll: '全部已读', reading: '正在标记…', noPreview: '暂时没有可预览的内容。', failed: '未能将全部通知标为已读，请重试。', openFailed: '未能打开这条通知，请重试。',
+ 		} : {
+-			title: 'Unread notifications', readAll: 'Mark all as read', reading: 'Marking…', noPreview: 'No preview available.', failed: 'Could not mark all notifications as read. Try again.',
++			title: 'Unread notifications', readAll: 'Mark all as read', reading: 'Marking…', noPreview: 'No preview available.', failed: 'Could not mark all notifications as read. Try again.', openFailed: 'Could not open this notification. Try again.',
+ 		};
+ 		const win = this.window = new BrowserWindow({
+ 			...this.bounds(),
+@@ -72,15 +73,27 @@ export class StudioTrayPreview {
+ 				win.webContents.copy();
+ 			}
+ 		});
+-		win.webContents.ipc.handle('vscode:studioTray:readAll', async event => {
+-			if (!this.ready || !win.isVisible() || !event.senderFrame || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== url || this.marking || !this.notices.count) {
+-				return false;
++		const allowed = (event: Electron.IpcMainInvokeEvent) => this.ready && !this.busy && !win.isDestroyed() && win.isVisible() &&
++			!!event.senderFrame && event.senderFrame === win.webContents.mainFrame && event.senderFrame.url === url;
++		win.webContents.ipc.handle('vscode:studioTray:open', async (event, id: unknown) => {
++			if (!allowed(event) || typeof id !== 'string' || !this.notices.items.some(item => item.id === id)) { return false; }
++			this.busy = true;
++			try {
++				const opened = await open(id);
++				if (opened) { this.close(); }
++				return opened;
++			} finally {
++				this.busy = false;
++				if (!this.notices.count) { this.close(); }
+ 			}
+-			this.marking = true;
++		});
++		win.webContents.ipc.handle('vscode:studioTray:readAll', async event => {
++			if (!allowed(event) || !this.notices.count || !this.notices.canMarkRead) { return false; }
++			this.busy = true;
+ 			try {
+ 				return await markAll();
+ 			} finally {
+-				this.marking = false;
++				this.busy = false;
+ 				if (!this.notices.count) { this.close(); }
+ 			}
+ 		});
+@@ -107,7 +120,7 @@ export class StudioTrayPreview {
+ 
+ 	update(notices: IStudioTrayNotifications): void {
+ 		this.notices = notices;
+-		if (!notices.count && !this.marking) { this.close(); }
++		if (!notices.count && !this.busy) { this.close(); }
+ 		else if (this.ready && !this.window.isDestroyed()) { this.render(); }
+ 	}
+ 
+diff --git a/src/vs/platform/windows/electron-main/windowsMainService.ts b/src/vs/platform/windows/electron-main/windowsMainService.ts
+index 8b845eda6dcecda55196560557fc265c75ec6c6b..7aa59a999828859ca3bcece0b1fd6e8e71b2195d 100644
+--- a/src/vs/platform/windows/electron-main/windowsMainService.ts
++++ b/src/vs/platform/windows/electron-main/windowsMainService.ts
+@@ -308,10 +308,10 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
+ 	setStudioTrayNotifications(windowId: number, notices: IStudioTrayNotifications, scope: string): void {
+ 		if (!this.getWindowById(windowId)?.isStudioLaunchpad || typeof scope !== 'string' || scope.length > 36 ||
+ 			!Number.isSafeInteger(notices?.count) || notices.count < 0 || notices.count > 1e9 || !Array.isArray(notices.items)) { return; }
+-		const items = notices.items.slice(0, studioTrayPreviewLimit).flatMap(item => typeof item?.title === 'string' ? [{
+-			title: item.title.slice(0, 500), detail: typeof item.detail === 'string' ? item.detail.slice(0, 500) : undefined,
++		const items = notices.items.slice(0, studioTrayPreviewLimit).flatMap(item => typeof item?.title === 'string' && typeof item.id === 'string' && item.id.length > 0 && item.id.length <= 256 ? [{
++			id: item.id, title: item.title.slice(0, 500), detail: typeof item.detail === 'string' ? item.detail.slice(0, 500) : undefined,
+ 		}] : []);
+-		this.updateStudioTrayNotifications({ count: notices.count, items }, scope);
++		this.updateStudioTrayNotifications({ count: notices.count, canMarkRead: notices.canMarkRead === true, items }, scope);
+ 	}
+ 
+ 	private updateStudioTrayNotifications(notices: IStudioTrayNotifications, scope?: string): void {
+@@ -330,7 +330,11 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
+ 		const request = this.studioTrayAction = { windowId: window.id, requestId: generateUuid(), result: new DeferredPromise<boolean>() };
+ 		try {
+ 			window.send('vscode:studioTrayNotificationAction', request.requestId, this.studioTrayScope, action);
+-			return await raceTimeout(request.result.p, 60_000) === true;
++			const success = await raceTimeout(request.result.p, 60_000) === true;
++			if (success && typeof action === 'object' && window.win && !window.win.isDestroyed()) {
++				window.showStudioLaunchpad();
++			}
++			return success;
+ 		} finally { this.studioTrayAction = undefined; }
+ 	}
+ 
+@@ -359,6 +363,7 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
+ 				() => { void this.openStudioLaunchpad().catch(error => this.logService.error(error)); },
+ 				() => { void this.lifecycleMainService.quit(); },
+ 				() => this.runStudioTrayNotificationAction('markAllRead'),
++				id => this.runStudioTrayNotificationAction({ open: id }),
+ 				() => { void this.clearReadStudioTrayNotifications().catch(error => this.logService.error(error)); },
+ 				error => this.logService.warn('Studio could not show its tray notification preview', error),
+ 			));
+diff --git a/src/vs/workbench/browser/studioLaunchpadNotifications.ts b/src/vs/workbench/browser/studioLaunchpadNotifications.ts
+index 78a56a45fcb3777524c65a58a2d094c802d830c9..76bc2fd3b903ea1729d56b26d9a68cee9dca3c4f 100644
+--- a/src/vs/workbench/browser/studioLaunchpadNotifications.ts
++++ b/src/vs/workbench/browser/studioLaunchpadNotifications.ts
+@@ -205,7 +205,11 @@ export class LaunchpadNotifications extends Disposable {
+ 			const readAll = this.control(t('Mark all as read', '全部已读'), 'check-all', 'read');
+ 			const summary = this.inbox.summary;
+ 			const category = this.query().category;
+-			if (summary && !(category ? summary.counts[category] : summary.unread)) { readAll.disabled = true; }
++			if (summary) {
++				const count = category ? summary.counts[category] ?? 0 : summary.unread;
++				const chat = !category || category === 'collaboration' ? summary.chatUnread : 0;
++				readAll.disabled = count <= chat;
++			}
+ 			this.toolbar.append(readAll);
+ 		}
+ 		this.batchControls();
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index 842b6a32dc5e1b1c31b253a60a685309163c8f14..ad663f967fd203417a5d2ead6ebca928ec8c1c9d 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -394,8 +394,7 @@ export class StudioLaunchpadView extends Disposable {
+ 		const foot = element('footer', 'lp-sidebar-footer');
+ 		this.latestNotice = button('', 'bell', () => {
+ 			const latest = this.actions.center?.summary?.latest;
+-			if (latest?.origin === 'chat') { this.openNotification(latest); }
+-			else if (latest) { this.showNotifications(undefined, latest.id); }
++			if (latest) { this.showNotificationPreview(latest); }
+ 		}, 'lp-latest-notice');
+ 		this.latestNotice.hidden = true;
+ 		this.latestNotice.append(this.noticeContent);
+@@ -516,6 +515,11 @@ export class StudioLaunchpadView extends Disposable {
+ 		if (id) { void this.center.show(id); }
+ 	}
+ 
++	showNotificationPreview(row: StudioNotice): void {
++		if (row.origin === 'chat') { this.openNotification(row); }
++		else { this.showNotifications(undefined, row.id); }
++	}
++
+ 	private openNotification(row: StudioNotice): void {
+ 		const target = row.target;
+ 		if (!target) { return; }
+diff --git a/src/vs/workbench/browser/studioNotificationInbox.ts b/src/vs/workbench/browser/studioNotificationInbox.ts
+index dd741e94be3ba409339f3040d03b830b73c01d47..6017358429bc878cd4825b0bd914e0b51798c17e 100644
+--- a/src/vs/workbench/browser/studioNotificationInbox.ts
++++ b/src/vs/workbench/browser/studioNotificationInbox.ts
+@@ -28,7 +28,7 @@ export interface StudioNotice {
+ }
+ export interface NotificationHeads { online: number; local: number; chat: number }
+ export interface NotificationSummary {
+-	unread: number; counts: Partial<Record<NoticeCategory, number>>;
++	unread: number; chatUnread: number; counts: Partial<Record<NoticeCategory, number>>;
+ 	latest?: StudioNotice; heads: NotificationHeads; previews: StudioNotice[]; offline: boolean;
+ }
+ export interface NotificationPage { items: StudioNotice[]; heads: NotificationHeads; next?: string; offline: boolean }
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index 0dd0a9db47c8027429778ca523baed0975ad5b78..2977dcc85e8bf3835f11d94d29126850fad5b7c6 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -376,10 +376,19 @@ export class StudioLaunchpad extends Disposable {
+ 			if (typeof requestId !== 'string') { return; }
+ 			let success = false;
+ 			try {
+-				if (scope === this.trayScope && !this._store.isDisposed && (action === 'markAllRead' || action === 'clearRead')) {
+-					if (action === 'markAllRead') { await this.notices.change('read'); }
+-					else { await this.notices.change('archive'); }
+-					success = scope === this.trayScope && !this._store.isDisposed;
++				if (scope === this.trayScope && !this._store.isDisposed) {
++					if (action === 'markAllRead' || action === 'clearRead') {
++						await this.notices.change(action === 'markAllRead' ? 'read' : 'archive');
++						success = scope === this.trayScope && !this._store.isDisposed;
++					} else if (action && typeof action === 'object') {
++						const id = (action as { open?: unknown }).open;
++						const row = typeof id === 'string' && this.notices.summary?.previews.find(item => item.id === id);
++						if (row) {
++							this.showHome();
++							this.view.showNotificationPreview(row);
++							success = true;
++						}
++					}
+ 				}
+ 			} catch { /* The tray reports a retryable error without generating another notification. */ }
+ 			await native.finishStudioTrayNotificationAction(requestId, success).catch(() => undefined);
+@@ -920,12 +929,13 @@ export class StudioLaunchpad extends Disposable {
+ 	private async publishTrayNotifications(): Promise<void> {
+ 		const scope = this.trayScope;
+ 		const summary = this.notices.summary;
+-		const items = (summary?.previews ?? []).slice(0, studioTrayPreviewLimit).map(({ title, detail }) => ({ title, detail }));
++		const items = (summary?.previews ?? []).slice(0, studioTrayPreviewLimit).map(({ id, title, detail }) => ({ id, title, detail }));
+ 		const count = summary?.unread ?? 0;
+-		const snapshot = JSON.stringify([scope, count, items]);
++		const canMarkRead = count > (summary?.chatUnread ?? 0);
++		const snapshot = JSON.stringify([scope, count, canMarkRead, items]);
+ 		if (snapshot === this.trayPublished) { return; }
+ 		this.trayPublished = snapshot;
+-		await this.native.setStudioTrayNotifications({ count, items }, scope).catch(() => {
++		await this.native.setStudioTrayNotifications({ count, canMarkRead, items }, scope).catch(() => {
+ 			if (this.trayPublished === snapshot) { this.trayPublished = undefined; }
+ 		});
+ 	}
