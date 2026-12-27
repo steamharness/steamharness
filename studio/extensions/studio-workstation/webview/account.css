@@ -145,6 +145,14 @@ td:first-child { font-family: var(--vscode-editor-font-family, monospace); }
 #billing-sections .billing-wallet .metrics { margin: 4px 0 0; }
 #billing-sections .billing-wallet .metric-value { font-size: 26px; font-weight: 600; margin: 0; }
 #billing-sections .billing-note { margin-top: 5px; }
+#billing-sections [aria-busy="true"].extension-section .section-heading { min-height: 30px; }
+#billing-sections .billing-placeholder { display: grid; align-content: center; gap: 10px; min-height: 72px; margin-top: 4px; }
+#billing-sections .billing-placeholder span { height: 11px; border-radius: 4px; width: 68%; background: var(--vscode-toolbar-hoverBackground); }
+#billing-sections .billing-placeholder span + span { width: 40%; }
+#billing-sections .billing-wallet .billing-placeholder span:first-child { height: 24px; width: 38%; }
+#billing-sections :is([data-section="plans"],[data-section="orders"]) .billing-placeholder {
+  min-height: 62px; padding: 0 16px; border: 1px solid var(--vscode-panel-border); border-radius: 8px;
+}
 #billing-sections [data-section-action="balance"] {
   padding-inline: 12px; background: var(--vscode-button-background); color: var(--vscode-button-foreground); border-radius: 6px;
 }

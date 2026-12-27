@@ -476,7 +476,12 @@ export class AccountController implements vscode.Disposable {
     const target = settingsViewState(options ?? { section: this.platform ? 'account' : 'general' });
     const online = target.section === 'account' || target.section?.startsWith('provider:');
     this.viewState = online && !this.platform ? { section: 'general', target: 'user' } : target;
-    if (target.section === 'account' && this.platform && verifyAccount) void this.connect().catch(() => undefined);
+    if (target.section === 'account' && this.platform) {
+      if (verifyAccount) void this.connect().catch(() => undefined);
+      // Start with an already verified session while the settings webview mounts.
+      // Its ready handshake joins the same read or reuses the completed result.
+      if (this.getAiConnection()) void this.sections.refresh('auto', 'system-ai');
+    }
     const existing = this.panel;
     if (this.launchpad) {
       return vscode.commands.executeCommand('studio.internalShowLaunchpadSettings', t('Settings')).then(() => {
@@ -775,8 +780,8 @@ export class AccountController implements vscode.Disposable {
         if (this.panel !== panel || pageGeneration !== generation) { return; }
         this.loadSettingsAi();
         this.publishSettings();
-        await panel.webview.postMessage({ type: 'account', state: this.getState() });
         await panel.webview.postMessage({ type: 'account-sections', states: this.sections.getStates() });
+        await panel.webview.postMessage({ type: 'account', state: this.getState() });
         await panel.webview.postMessage({ type: 'settings-navigate', state: this.viewState });
         return;
       }

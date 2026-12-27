@@ -20,6 +20,19 @@ function button(label: string, icon: string, action: () => void, iconOnly = fals
 }
 
 type PostMessage = (message: unknown) => void;
+type DisplaySection = AccountSection & { placeholder?: boolean };
+
+function displaySections(state: AccountSectionState): DisplaySection[] {
+  if (state.id !== 'system-ai' || state.updatedAt || state.failed || (!state.loading && state.sections.length)) return state.sections;
+  const slot = (id: string, title: string) => state.sections.find(item => item.id === id) ?? { id, title, placeholder: true };
+  return [
+    slot('overview', t('Account balance')),
+    slot('usage', t('Usage · last 30 days')),
+    slot('plans', t('My plans')),
+    ...state.sections.filter(item => item.plan),
+    slot('orders', t('Recent orders')),
+  ];
+}
 
 export function renderAccountSections(root: HTMLElement, states: AccountSectionState[], postMessage: PostMessage): void {
   const ids = new Set(states.map(state => state.id));
@@ -48,9 +61,10 @@ export function renderAccountSections(root: HTMLElement, states: AccountSectionS
     message.hidden = !message.textContent;
     message.classList.toggle('warning', state.failed);
     const content = provider.querySelector<HTMLElement>('.section-content')!;
-    const sectionIds = new Set(state.sections.map(section => section.id));
+    const visible = displaySections(state);
+    const sectionIds = new Set(visible.map(section => section.id));
     for (const child of [...content.children] as HTMLElement[]) { if (!sectionIds.has(child.dataset.section!)) { child.remove(); } }
-    for (const [index, section] of state.sections.entries()) {
+    for (const [index, section] of visible.entries()) {
       let node = [...content.children].find(child => (child as HTMLElement).dataset.section === section.id) as HTMLElement | undefined;
       const signature = JSON.stringify(section);
       if (node && content.children[index] !== node) content.insertBefore(node, content.children[index] ?? null);
@@ -73,13 +87,21 @@ export function renderAccountSections(root: HTMLElement, states: AccountSectionS
   }
 }
 
-function renderSection(section: AccountSection, billing: boolean, onAction: (id: string) => void, filter: string): HTMLElement {
+function renderSection(section: DisplaySection, billing: boolean, onAction: (id: string) => void, filter: string): HTMLElement {
   const node = element('section', 'extension-section');
   const heading = element('div', 'section-heading');
   const title = element('h3', '', section.title);
-  const wallet = billing && section.id === 'overview' && section.actions?.some(action => action.id === 'balance');
+  const wallet = billing && section.id === 'overview' && (section.placeholder || section.actions?.some(action => action.id === 'balance'));
   if (wallet) node.classList.add('billing-wallet');
   heading.append(title);
+  if (section.placeholder) {
+    node.setAttribute('aria-busy', 'true');
+    const lines = element('div', 'billing-placeholder');
+    lines.setAttribute('aria-hidden', 'true');
+    lines.append(element('span'), element('span'));
+    node.append(heading, lines);
+    return node;
+  }
   if (section.summary) title.append(element('span', 'billing-summary muted', section.summary));
   if (section.plan) {
     const { kind, label, expiry, status } = section.plan;

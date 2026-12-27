@@ -219,12 +219,13 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
   function restorePosition(): void {
     if (restoredScroll === undefined || !snapshot) { return; }
     if (view.section === 'models' && models.awaitingContent) return;
+    if (view.section === 'account' && account?.status === 'checking' && !account.aiConfigured) return;
     const id = view.section === 'account' && account?.aiConfigured && snapshot.providers.some(item => item.id === 'system-ai')
       ? 'system-ai' : view.section?.startsWith('provider:') ? view.section.slice('provider:'.length) : undefined;
     if (id) {
       const provider = providers.find(provider => provider.id === id);
       if (!snapshot.providers.some(provider => provider.id === id) || !provider ||
-        !provider.sections.length && !provider.updatedAt && !provider.failed) { return; }
+        !provider.updatedAt && !provider.failed && (provider.loading || !provider.sections.length)) { return; }
     }
     main.scrollTop = restoredScroll;
     restoredScroll = undefined;
@@ -457,7 +458,13 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     // Registration and data arrive separately. Mount the final header and
     // refresh control once instead of replacing a temporary loading card.
     const states: AccountSectionState[] = [];
-    if (account?.aiConfigured) for (const { id, title } of snapshot?.providers ?? []) {
+    for (const { id, title } of snapshot?.providers ?? []) {
+      if (!account?.aiConfigured) {
+        if (id === 'system-ai' && account?.user && account.status === 'checking') {
+          states.push({ id, title, loading: true, failed: false, sections: [] });
+        }
+        continue;
+      }
       const current = providers.find(provider => provider.id === id);
       if (current) states.push(current);
       else if (account.status !== 'error') states.push({ id, title, loading: true, failed: false, sections: [] });
@@ -556,7 +563,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     sections.hidden = !hasProvider;
     const billingEnabled = platform && snapshot?.providers.some(provider => provider.id === 'system-ai');
     find('settings-account-billing').hidden = !billingEnabled || !(connected || account?.user || failed || verifying);
-    billing.hidden = !connected || !billing.childElementCount;
+    billing.hidden = !billing.childElementCount;
     const status = find('billing-status');
     // The account header already reports verification. Only mount a prompt
     // when the user can act, not while waiting for the first billing snapshot.

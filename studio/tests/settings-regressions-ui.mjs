@@ -296,6 +296,10 @@ try {
     await setup(language, 'account', [billing]);
     await send('settings-navigate', { state: { section: 'account', scroll: 400 } });
     assert.equal(await page.evaluate(() => window.savedState.scroll), 400);
+    await send('account-sections', { states: [{ ...billing, loading: true, failed: false, sections: [
+      { id: 'overview', title: 'Balance', metrics: [{ label: 'Balance', value: '$1.00' }] },
+    ] }] });
+    assert.equal(await page.evaluate(() => window.savedState.scroll), 400, 'Partial data does not consume the pending scroll position');
     await send('account-sections', { states: [{ ...loaded, ...billing }] });
     assert.equal(await main.evaluate(node => node.scrollTop), 400, 'Wait for the balance and plans before restoring account scroll');
     checks.push(`${language}: account scroll after initial billing read`);

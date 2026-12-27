@@ -64,10 +64,12 @@ function render(next: AccountState): void {
   signIn.hidden = signedIn;
   document.querySelector<HTMLElement>('#profile')!.hidden = !signedIn;
   document.querySelectorAll<HTMLButtonElement>('#open-login, #verify-login, #logout, #edit-profile, #manage-sessions').forEach((button) => { button.disabled = pending; });
-  status.textContent = pending ? t("Verifying account...") : next.status === 'expired' ? t("Sign-in expired")
+  status.textContent = pending && !signedIn ? t("Verifying account...") : next.status === 'expired' ? t("Sign-in expired")
     : next.status === 'error' && !next.error ? t("Connection not verified") : '';
   status.hidden = !status.textContent;
   verify.classList.toggle('refreshing', pending);
+  verify.setAttribute('aria-busy', String(pending));
+  verify.title = pending ? t('Verifying account...') : t('Refresh account');
   error.textContent = next.error ?? '';
   error.hidden = !next.error;
   if (next.user) {

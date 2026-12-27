@@ -518,8 +518,15 @@ try {
         await fits();
         const billing = { id: 'system-ai', title: language === 'en' ? 'System AI' : '系统 AI', icon: 'sparkle' };
         await send('settings', {state: {...state, providers: [billing]}});
-        await send('account', {state: account});
+        await send('account', {state: { ...account, status: 'checking', aiConfigured: false }});
         await send('settings-navigate', {state:{ section: 'provider:system-ai' }});
+        const placeholders = page.locator('#billing-sections .billing-placeholder');
+        assert.equal(await placeholders.count(), 4, 'Reserve the whole account layout while verifying the saved profile');
+        assert.equal(await page.locator('#billing-sections [data-section-action]').count(), 0);
+        assert.ok(await page.locator('#account-status').isHidden());
+        const profileTop = await page.locator('#profile').evaluate(node => node.offsetTop);
+        await send('account', {state: account});
+        assert.equal(await page.locator('#profile').evaluate(node => node.offsetTop), profileTop);
         assert.equal(await page.locator('#billing-status').isVisible(), false, 'Connected accounts never show a temporary loading card');
         const billingRefresh = page.locator('#billing-sections .section-heading .icon-button');
         assert.ok(await billingRefresh.isVisible(), 'Show the real billing header even before the first section snapshot');
@@ -527,12 +534,23 @@ try {
         assert.equal(await billingRefresh.isDisabled(), true);
         assert.equal(await billingRefresh.getAttribute('aria-busy'), 'true');
         assert.doesNotMatch(await page.locator('#settings-account').innerText(), /Loading|加载中/);
+        assert.equal(await placeholders.count(), 4);
+        assert.equal(await page.locator('#billing-sections .metric-value').count(), 0, 'Never invent a zero balance');
+        await fits();
+        if (language === 'zh-cn' && theme === 'dark' && width === 1440) {
+          await page.screenshot({ path: path.join(output, 'account-pending.png') });
+        }
         const headingTop = await billingRefresh.evaluate(button => button.offsetTop);
         const currentBilling = { ...billing, updatedAt: '2026-12-23T09:00:00Z', loading: false, failed: false, sections: [
           { id: 'overview', title: 'Balance', metrics: [{ label: 'Balance', value: '$12.45' }] },
           { id: 'orders', title: 'Orders', actions: [{ id: 'orders', label: 'Browse orders' }] },
         ] };
+        await send('account-sections', { states: [{ ...billing, loading: true, failed: false, sections: [currentBilling.sections[0]] }] });
+        assert.equal(await placeholders.count(), 3, 'A balance can be shown before order history');
+        const earlyBalance = await page.locator('#billing-sections .metric-value').elementHandle();
         await send('account-sections', { states: [currentBilling] });
+        assert.ok(await earlyBalance.evaluate(node => node.isConnected), 'Do not redraw a settled balance');
+        assert.equal(await placeholders.count(), 0);
         assert.equal(await billingRefresh.evaluate(button => button.offsetTop), headingTop);
         assert.equal(await category('provider:system-ai').count(), 0);
         assert.equal(await category('account').getAttribute('aria-current'), 'page');
@@ -545,7 +563,12 @@ try {
         const accountScroll = await page.locator('#settings-main').evaluate(el => el.scrollTop);
         const previousMetric = await page.locator('#settings-account .metric-value').elementHandle();
         const beforeBilling = await previousMetric.evaluate(el => el.getBoundingClientRect().top);
+        await send('account', { state: { ...account, status: 'checking' } });
+        assert.equal(await page.locator('#verify-login').getAttribute('aria-busy'), 'true');
+        assert.equal(await previousMetric.evaluate(el => el.getBoundingClientRect().top), beforeBilling);
+        await send('account', { state: account });
         await send('account-sections', { states: [{ ...currentBilling, loading: true }] });
+        assert.equal(await placeholders.count(), 0);
         assert.ok(await previousMetric.evaluate(el => el.isConnected));
         assert.equal(await previousMetric.evaluate(el => el.getBoundingClientRect().top), beforeBilling);
         assert.ok(await ordersButton.evaluate(el => el === document.activeElement));

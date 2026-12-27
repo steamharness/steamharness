@@ -46,23 +46,66 @@ export function createSystemAiAccountProvider(vscode: { env: VscodeLike["env"]; 
     payments: { id: "payments", label: zh ? "支付记录" : "Payment history", icon: "link-external" },
   };
   let cached: { key: string; orders?: OrderOverview; catalog?: SystemAiCatalog; summary?: UsagePage["summary"]; models?: ModelCatalog } | undefined;
+  const accountKey = (connection: AccountSectionConnection) =>
+    createHash("sha256").update(connection.serverUrl).update("\0").update(connection.accessToken).digest("hex");
+  let preview: { key: string; at: number; signal: AbortSignal; catalog: Promise<SystemAiCatalog> } | undefined;
   return {
     id: "system-ai",
     title: copy.title,
     icon: "sparkle",
     async loadBillingPreview(connection, signal) {
-      const catalog = await request<SystemAiCatalog>(connection, '/api/ai/usage', signal, language, fetcher);
-      signal.throwIfAborted();
-      return accountBillingPreview(catalog, zh);
+      const read = {
+        key: accountKey(connection), at: Date.now(), signal,
+        catalog: request<SystemAiCatalog>(connection, '/api/ai/usage', signal, language, fetcher),
+      };
+      preview = read;
+      try {
+        const catalog = await read.catalog;
+        signal.throwIfAborted();
+        read.at = Date.now();
+        return accountBillingPreview(catalog, zh);
+      } catch (error) {
+        if (preview === read) preview = undefined;
+        throw error;
+      }
     },
-    async load(connection, signal) {
+    async load(connection, signal, showInitial) {
       const base = serverUrl(connection.serverUrl);
-      const key = createHash("sha256").update(connection.serverUrl).update("\0").update(connection.accessToken).digest("hex");
+      const key = accountKey(connection);
       const previous = cached?.key === key ? cached : undefined;
+      // Reuse a fresh avatar read only on first open. Focus changes and account
+      // switches invalidate its signal, and explicit refreshes always go online.
+      const shared = showInitial && preview?.key === key && !preview.signal.aborted && Date.now() - preview.at < 30_000
+        ? preview : undefined;
+      preview = undefined;
+      const readCatalog = async () => {
+        if (shared) {
+          try {
+            const catalog = await shared.catalog;
+            if (!shared.signal.aborted) return catalog;
+          } catch (error) {
+            if (!shared.signal.aborted) throw error;
+          }
+          // Leaving the window can cancel a hover without closing settings.
+          signal.throwIfAborted();
+        }
+        return request<SystemAiCatalog>(connection, '/api/ai/usage', signal, language, fetcher);
+      };
+      const initial: { catalog?: SystemAiCatalog; summary?: UsagePage['summary']; orders?: OrderOverview } = {};
+      const publish = () => {
+        if (!showInitial || signal.aborted || (initial.catalog && initial.summary && initial.orders)) return;
+        const modern = Array.isArray(initial.catalog?.entitlements);
+        if (!modern && !initial.orders && !initial.summary) return;
+        const sections = accountBillingSections({ ...initial, failures: [], stale: false }, zh);
+        showInitial(sections.filter(section =>
+          section.id === 'usage' ? !!initial.summary : section.id === 'orders' ? !!initial.orders : modern));
+      };
       const [catalogResult, usageResult, orderResult] = await Promise.allSettled([
-        request<SystemAiCatalog>(connection, "/api/ai/usage", signal, language, fetcher),
-        request<UsagePage>(connection, "/api/ai/summary", signal, language, fetcher),
-        request<OrderOverview>(connection, "/api/ai/account-overview", signal, language, fetcher),
+        readCatalog().then(catalog => { initial.catalog = catalog; publish(); return catalog; }),
+        request<UsagePage>(connection, "/api/ai/summary", signal, language, fetcher)
+          .then(page => { initial.summary = page.summary; publish(); return page; }),
+        request<OrderOverview>(connection, "/api/ai/account-overview", signal, language, fetcher)
+          .then(orders => { if (Array.isArray(orders.recent)) { initial.orders = orders; publish(); } return orders; }),
       ]);
       const currentOrders = orderResult.status === 'fulfilled' && Array.isArray(orderResult.value.recent)
         ? orderResult.value : undefined;

@@ -1,4 +1,4 @@
-import type { AccountSectionConnection, AccountSectionProvider, AccountSectionState, BillingPreview } from './account-section-types';
+import type { AccountSection, AccountSectionConnection, AccountSectionProvider, AccountSectionState, BillingPreview } from './account-section-types';
 
 export type AccountRefresh = 'auto' | 'focus' | 'manual';
 
@@ -111,8 +111,15 @@ export class AccountSections {
       if (entry.pending) return entry.pending;
       const request = new AbortController();
       entry.request = request;
-      const current = (): boolean => !request.signal.aborted && this.connection === connection && this.entries.get(entry.provider.id) === entry;
-      entry.pending = Promise.resolve().then(() => entry.provider.load({ ...connection }, request.signal)).then(sections => {
+      const current = (): boolean => entry.request === request && !request.signal.aborted && this.connection === connection && this.entries.get(entry.provider.id) === entry;
+      // On first paint, slow order history must not hold up the balance. A refresh
+      // keeps the previous complete snapshot until its replacement is ready.
+      const showInitial = mode !== 'auto' || entry.state.updatedAt || entry.state.failed ? undefined : (sections: AccountSection[]) => {
+        if (!current()) return;
+        entry.state = { ...entry.state, sections };
+        this.emit();
+      };
+      entry.pending = Promise.resolve().then(() => entry.provider.load({ ...connection }, request.signal, showInitial)).then(sections => {
         if (!current()) { return; }
         if (entry.provider.id === 'system-ai' && this.billing) this.billing.cached = undefined;
         entry.state = { ...entry.state, sections, failed: false, updatedAt: new Date().toISOString() };

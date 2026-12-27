@@ -1332,8 +1332,9 @@ test('the account tab loads billing without sending a session to unrelated setti
     f.controller.registerSectionProvider({ id, title: id, load: async () => { reads.push(id); return []; } });
   }
   f.controller.open({ section: 'account' });
-  await f.message({ type: 'ready' });
   await until(() => reads.length);
+  assert.deepEqual(reads, ['system-ai'], 'Start billing for the verified account while the webview is mounting');
+  await f.message({ type: 'ready' });
   assert.deepEqual(reads, ['system-ai']);
   await f.message({ type: 'refresh-sections', providerId: 'system-ai' });
   assert.deepEqual(reads, ['system-ai', 'system-ai']);

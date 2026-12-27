@@ -4,9 +4,110 @@ import { register } from 'tsx/esm/api';
 
 register();
 const { AccountSections } = await import('../extensions/studio-workstation/src/account-sections.ts');
+const { createSystemAiAccountProvider } = await import('../extensions/studio-workstation/src/services/system-ai-account.ts');
 const connection = { serverUrl: 'https://server.example', accessToken: 'account-token' };
 const data = [{ id: 'details', title: 'Details', rows: [{ label: 'Value', value: 'Current' }], actions: [{ id: 'manage', label: 'Manage' }] }];
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
+
+test('the first account paint can reuse an avatar balance without waiting for the usage summary or orders', async t => {
+  const orders = deferred(), summary = deferred(), balanceShown = deferred(), summaryShown = deferred();
+  let reads = 0;
+  const manager = new AccountSections(([state]) => {
+    if (state?.sections.some(s => s.id === 'overview')) balanceShown.resolve(state);
+    if (state?.sections.some(s => s.id === 'usage')) summaryShown.resolve(state);
+  });
+  t.after(() => manager.dispose());
+  const ok = data => Response.json({ errCode: 0, data });
+  manager.register(createSystemAiAccountProvider({ env: { language: 'en' } }, async url => {
+    if (url.endsWith('/usage')) return ok({ balance: ++reads, entitlements: [], sources: [] });
+    if (url.endsWith('/summary')) return ok(await summary.promise);
+    if (url.endsWith('/account-overview')) return ok(await orders.promise);
+    assert.fail('Unexpected model catalogue read');
+  }));
+  manager.setConnection(connection);
+  assert.equal((await manager.billingPreview(manager.billingScope(connection), false)).balance, '$1.00');
+  const pending = manager.refresh();
+  const first = await balanceShown.promise;
+  assert.equal(first.loading, true);
+  assert.deepEqual(first.sections.map(section => section.id), ['overview', 'plans']);
+  assert.equal(first.sections[0].metrics[0].value, '$1.00');
+  assert.equal(first.updatedAt, undefined);
+  summary.resolve({ summary: { totalRequests: 4, totalTokens: 12, totalActualCostUsd: 2 } });
+  assert.deepEqual((await summaryShown.promise).sections.map(s => s.id), ['overview', 'usage', 'plans']);
+  orders.resolve({ orderCount: 0, paymentCount: 0, recent: [] });
+  await pending;
+  assert.equal(reads, 1);
+  assert.equal(manager.getStates()[0].loading, false);
+  assert.equal(manager.getStates()[0].sections.at(-1).id, 'orders');
+  await manager.refresh('manual');
+  assert.equal(manager.getStates()[0].sections[0].metrics[0].value, '$2.00');
+});
+
+test('a slow balance cannot block recent orders, and a late first paint cannot follow the user to a different account', async t => {
+  const balance = deferred(), first = deferred(), events = [];
+  const manager = new AccountSections(states => {
+    events.push(states);
+    if (states[0]?.sections.some(s => s.id === 'orders')) first.resolve(states[0]);
+  });
+  t.after(() => manager.dispose());
+  const ok = data => Response.json({ errCode: 0, data });
+  manager.register(createSystemAiAccountProvider({ env: { language: 'zh-cn' } }, async url => {
+    if (url.endsWith('/usage')) return ok(await balance.promise);
+    if (url.endsWith('/summary')) return ok({ summary: { totalRequests: 0, totalTokens: 0, totalActualCostUsd: 0 } });
+    return ok({ orderCount: 0, paymentCount: 0, recent: [] });
+  }));
+  manager.setConnection(connection);
+  const pending = manager.refresh();
+  assert.ok(!(await first.promise).sections.some(s => s.id === 'overview'));
+  manager.setConnection({ ...connection, accessToken: 'second-account' });
+  const before = events.length;
+  balance.resolve({ balance: 99, entitlements: [], sources: [] });
+  await pending;
+  assert.equal(events.length, before);
+  assert.deepEqual(manager.getStates()[0].sections, []);
+});
+
+test('discarding the avatar preview on blur forces a new balance read on account open', async t => {
+  const manager = new AccountSections(() => {});
+  t.after(() => manager.dispose());
+  let reads = 0;
+  manager.register(createSystemAiAccountProvider({ env: { language: 'en' } }, async url => Response.json({
+    errCode: 0, data: url.endsWith('/usage') ? { balance: ++reads, entitlements: [] } : { recent: [] },
+  })));
+  manager.setConnection(connection);
+  await manager.billingPreview(manager.billingScope(connection), false);
+  manager.invalidateBillingPreview();
+  await manager.refresh();
+  assert.equal(manager.getStates()[0].sections[0].metrics[0].value, '$2.00');
+});
+
+test('opening account while the avatar is loading joins that read and survives an interrupted hover', async () => {
+  for (const blur of [false, true]) {
+    const manager = new AccountSections(() => {});
+    const hover = deferred(), ordersStarted = deferred();
+    let reads = 0;
+    manager.register(createSystemAiAccountProvider({ env: { language: 'en' } }, async url => {
+      if (url.endsWith('/usage')) {
+        const balance = ++reads;
+        if (balance === 1) await hover.promise;
+        return Response.json({ errCode: 0, data: { balance, entitlements: [] } });
+      }
+      if (url.endsWith('/account-overview')) ordersStarted.resolve();
+      return Response.json({ errCode: 0, data: { recent: [], orderCount: 0, paymentCount: 0 } });
+    }));
+    manager.setConnection(connection);
+    const preview = manager.billingPreview(manager.billingScope(connection), false);
+    const pending = manager.refresh();
+    await ordersStarted.promise;
+    assert.equal(reads, 1);
+    if (blur) manager.invalidateBillingPreview();
+    hover.resolve();
+    await Promise.all([pending, preview]);
+    assert.equal(reads, blur ? 2 : 1);
+    assert.equal(manager.getStates()[0].sections[0].metrics[0].value, blur ? '$2.00' : '$1.00');
+    manager.dispose();
+  }
+});
 
 test('billing previews match the verified connection and never leak into account section events', async t => {
   const snapshots = [], requests = [];

@@ -42,7 +42,7 @@ export interface AccountSectionProvider {
   id: string;
   title: string;
   icon?: string;
-  load(connection: AccountSectionConnection, signal: AbortSignal): Promise<AccountSection[]>;
+  load(connection: AccountSectionConnection, signal: AbortSignal, showInitial?: (sections: AccountSection[]) => void): Promise<AccountSection[]>;
   loadBillingPreview?(connection: AccountSectionConnection, signal: AbortSignal): Promise<BillingPreview>;
   onAction?(action: string, connection: AccountSectionConnection): PromiseLike<unknown> | void;
 }
