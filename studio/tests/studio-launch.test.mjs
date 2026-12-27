@@ -13,14 +13,19 @@ const functions = ['build', 'main'].map(name => {
   return declaration.getText(source);
 }).join('\n');
 
-function launch(command, failure, args = [], product = {}, attached = false) {
+function launch(command, failure, args = [], product = {}, attached = false, platform = 'linux') {
   const events = [], launches = [];
   const upstream = { directory: '/source/upstream/vscode', commit: 'same-kernel-commit' };
   let output = 'old workbench without the newly applied patch';
   const context = {
     command, args, path, ROOT: '/source', productHome: '/home/test/.steamharness', corepack: 'corepack',
-    process: { platform: 'linux', pid: 1, execPath: '/node', env: {} },
-    console: { log() {} },
+    process: { platform, pid: 1, execPath: '/node', env: {} },
+    console: { log() {}, warn() {} },
+    prepareDesktopWorkbench: async directory => {
+      assert.equal(directory, upstream.directory);
+      events.push('bundle');
+      return 'f'.repeat(64);
+    },
     hasDesktopTerminal: () => attached,
     runDesktopSession: async () => { events.push('session'); return 130; },
     prepare: async () => { events.push('prepare'); return { upstream, product: { nameShort: 'Studio', applicationName: 'studio', ...product } }; },
@@ -53,14 +58,35 @@ function launch(command, failure, args = [], product = {}, attached = false) {
       if (failure) throw failure;
       output = 'workbench with the applied patch';
     },
-    launch: async (_upstream, script, args) => {
-      launches.push({ script, args });
+    launch: async (_upstream, script, args, env) => {
+      launches.push({ script, args, env });
       events.push('launch');
       assert.equal(output, 'workbench with the applied patch');
     },
   };
-  return { run: () => vm.runInNewContext(`${functions}\nmain()`, context), events, launches };
+  return { run: () => vm.runInNewContext(`${functions}\nmain()`, context), events, launches, context };
 }
+
+test('Windows desktop builds the current workbench before bundling and supports source debugging', async () => {
+  const bundled = launch('dev', undefined, ['/my-project'], {}, false, 'win32');
+  await bundled.run();
+  assert.deepEqual(bundled.events, ['prepare', 'build-fast', 'bundle', 'launch']);
+  assert.equal(bundled.launches[0].env.STEAMHARNESS_STUDIO_DEV_WORKBENCH, 'f'.repeat(64));
+  assert.equal(bundled.launches[0].args.at(-1), '/my-project');
+  const raw = launch('workflow', undefined, ['--unbundled'], {}, false, 'win32');
+  await raw.run();
+  assert.deepEqual(raw.events, ['prepare', 'build-fast', 'launch']);
+  assert.equal(raw.launches[0].args.at(-1), '/monorepo');
+  assert.equal(raw.launches[0].env.STEAMHARNESS_STUDIO_DEV_WORKBENCH, '');
+  const fallback = launch('dev', undefined, [], {}, false, 'win32');
+  fallback.context.prepareDesktopWorkbench = async () => { throw new Error('bundle is locked'); };
+  await fallback.run();
+  assert.equal(fallback.launches[0].env.STEAMHARNESS_STUDIO_DEV_WORKBENCH, '');
+  const vite = launch('dev', undefined, [], {}, false, 'win32');
+  vite.context.process.env.VSCODE_DEV_SERVER_URL = 'http://localhost:5173';
+  await vite.run();
+  assert.deepEqual(vite.events, ['prepare', 'build-fast', 'launch']);
+});
 
 test('interactive desktop launches start their own session before building', async () => {
   for (const command of ['dev', 'workflow']) {

@@ -10,6 +10,7 @@ import { electronEnvironment, electronVersion, ensureElectronTypes } from './dow
 import { devElectronIsSigned } from './electron-cache.mjs';
 import { ensureDefaultExtensions } from './default-extensions.mjs';
 import { hasDesktopTerminal, runDesktopSession } from './desktop-session.mjs';
+import { prepareDesktopWorkbench } from './desktop-workbench.mjs';
 import { desktopWebControl, runManagedWeb, webBuiltins, workspaceArgs } from './web/launcher.mjs';
 import { webConfig } from './web/config.mjs';
 
@@ -213,11 +214,17 @@ async function main() {
       ];
       await ensureDefaultExtensions(extensionsDirectory, (extension) =>
         launch(upstream, 'code-cli', [...directoryArgs, '--install-extension', extension], testEnv));
+      const targets = testing ? args : args.filter(argument => argument !== '--unbundled');
+      let workbench = '';
+      if (!testing && process.platform === 'win32' && !process.env.VSCODE_DEV_SERVER_URL && targets.length === args.length) {
+        try { workbench = await prepareDesktopWorkbench(upstream.directory); }
+        catch (error) { console.warn(`[Studio] Using unbundled desktop modules: ${error.message}`); }
+      }
       const desktopArgs = testing ? [
         `--extensionDevelopmentPath=${path.join(upstream.directory, 'extensions/vscode-api-tests')}`,
         `--extensionTestsPath=${path.join(ROOT, 'tests/extension-host.cjs')}`,
         ...args, ROOT,
-      ] : command === 'workflow' && !args.length ? [await resolveMonorepoRoot()] : args;
+      ] : command === 'workflow' && !targets.length ? [await resolveMonorepoRoot()] : targets;
       const assistantFixture = testing ? await (await import('../tests/assistant-dependency-fixture.mjs')).createAssistantDependencyFixture(
         (await readJSON(path.join(ROOT, 'extensions/studio-workstation/dist/developer-assistant/project/package.json'))).devDependencies) : undefined;
       const remote = testing ? undefined : await desktopWebControl({ directory: webDirectory() });
@@ -227,7 +234,8 @@ async function main() {
           '--disable-telemetry',
           ...(testing || product.workspaceTrustEnabledByDefault === undefined ? ['--disable-workspace-trust'] : []),
           ...desktopArgs,
-        ], { ...remote?.env, ...testEnv, ...(assistantFixture ? { STUDIO_STEAMHARNESS_SOURCE: assistantFixture.root } : {}) });
+        ], { ...remote?.env, ...testEnv, STEAMHARNESS_STUDIO_DEV_WORKBENCH: workbench,
+          ...(assistantFixture ? { STUDIO_STEAMHARNESS_SOURCE: assistantFixture.root } : {}) });
       } finally { await remote?.close(); await assistantFixture?.dispose(); }
       break;
     }

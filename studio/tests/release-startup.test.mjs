@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { build } from 'esbuild';
@@ -13,10 +14,10 @@ import { downloadedStudioProject, hasStudioDownloadRecord } from '../upstream/vs
 const kernel = new URL('../upstream/vscode/', import.meta.url);
 const read = relative => readFile(new URL(relative, kernel), 'utf8');
 const require = createRequire(import.meta.url);
-const code = await build({ entryPoints: [new URL('src/vs/platform/windows/node/studioReleaseProject.ts', kernel).pathname], bundle: true, platform: 'node', format: 'cjs', write: false });
+const code = await build({ entryPoints: [fileURLToPath(new URL('src/vs/platform/windows/node/studioReleaseProject.ts', kernel))], bundle: true, platform: 'node', format: 'cjs', write: false });
 const metadata = { exports: {} };
 runInNewContext(code.outputFiles[0].text, { exports: metadata.exports, module: metadata, require, process, performance, Buffer, URL, TextEncoder, TextDecoder });
-const uri = await build({ entryPoints: [new URL('src/vs/base/common/uri.ts', kernel).pathname], bundle: true, platform: 'node', format: 'cjs', write: false });
+const uri = await build({ entryPoints: [fileURLToPath(new URL('src/vs/base/common/uri.ts', kernel))], bundle: true, platform: 'node', format: 'cjs', write: false });
 const uriModule = { exports: {} };
 runInNewContext(uri.outputFiles[0].text, { exports: uriModule.exports, module: uriModule, require, process, performance, Buffer });
 

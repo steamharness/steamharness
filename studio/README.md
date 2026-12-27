@@ -160,7 +160,9 @@ npm run test:offline-ui  # 构建 Studio 与本地 Core/CLI 后，无头验证�
 
 Studio 内置 PDF、DOCX、PPTX、XLSX、图片（含 HEIC / HEIF）及 LaTeX 的只读预览。完整的单文件 LaTeX 文档会在本地编译成 PDF，公式片段可单独预览。源文件保存后自动更新。使用方式和验证入口见 [文件预览](docs/document-preview.md) / [File Previews](docs/document-preview.en.md)。
 
-`watch` 使用上游 `watch-transpile` 和 Studio 扩展监听；需要检查上游内核类型时，单独执行 `npm --prefix upstream/vscode run typecheck-client`。修改内核后重新运行 `npm run dev` 或 `npm run dev:web` 会自动检查并构建；也可先使用 `npm run build` 或 `watch`，再重启桌面应用或 Web 服务。仅在应用内重载窗口不会运行启动脚本。
+`watch` 使用上游 `watch-transpile` 和 Studio 扩展监听。需要检查上游内核类型时，单独执行 `npm --prefix upstream/vscode run typecheck-client`。修改内核后，重新运行 `npm run dev` 或 `npm run dev:web` 会自动检查并构建。也可先使用 `npm run build` 或 `watch`，再重启桌面应用或 Web 服务。
+
+Windows 桌面开发版首次启动时会把工作台脚本和样式分别打包。再次启动时，启动器会检查源码变动并校验缓存。打包失败或加载时缺少文件，工作台会改用原始模块。要配合 `watch` 逐文件调试，请用 `npm run dev -- --unbundled` 启动。仅重载窗口不会重新打包。
 
 正常启动跳过上游的内部 API 测试扩展，测试命令再将它作为独立开发宿主加载。
 

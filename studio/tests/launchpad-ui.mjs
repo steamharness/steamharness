@@ -785,6 +785,50 @@ async function startWorkbench(page, options, loadWorkbench) {
   await page.addScriptTag({ type: 'module', url: `${workbenchPath}/workbench.js` });
 }
 
+async function checkDesktopBundle(browser, failure) {
+  const page = await browser.newPage();
+  const key = 'a'.repeat(64);
+  const bundleRoot = `${origin}/out/studio-desktop/${key}`;
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.addInitScript(({ config, key, origin }) => {
+      // Chromium has no Electron vscode-file protocol handler. Map just the fixture app root.
+      window.URL = class extends URL {
+        constructor(url, base) { super(String(url).replace('vscode-file://vscode-app/C:/studio/', origin + '/'), base); }
+      };
+      window.modules = [];
+      window.vscode = {
+        process: { platform: 'win32', env: { VSCODE_DEV: '1', STEAMHARNESS_STUDIO_DEV_WORKBENCH: key } },
+        context: { resolveConfiguration: async () => config }, ipcRenderer: { send() {} },
+      };
+      document.addEventListener('securitypolicyviolation', event => window.modules.push(event.violatedDirective));
+    }, { config: { ...workbenchConfig({ isStudioLaunchpad: true, language: 'zh-cn', light: true }),
+      appRoot: 'C:/studio', cssModules: ['vs/workbench/source.css'] }, key, origin });
+    const html = await readFile(new URL('../upstream/vscode/src/vs/code/electron-browser/workbench/workbench-dev.html', import.meta.url), 'utf8');
+    await page.route(`${workbenchPath}/workbench-dev.html`, route => route.fulfill({ contentType: 'text/html', body: html }));
+    await routeBootstrap(page);
+    const entry = label => `window.modules.push('${label}'); export function main() {
+      window.atStartup = getComputedStyle(document.body).getPropertyValue('--bundle-loaded');
+      document.getElementById('studio-launchpad-splash').remove();
+    }`;
+    await page.route(`${bundleRoot}/workbench.css`, route => failure === 'styles' ? route.abort()
+      : route.fulfill({ contentType: 'text/css', body: 'body{--bundle-loaded:yes}' }));
+    await page.route(`${bundleRoot}/workbench.js`, route => failure === 'script' ? route.abort()
+      : route.fulfill({ contentType: 'text/javascript', body: entry('bundle') }));
+    await page.route(workbenchMain, route => route.fulfill({ contentType: 'text/javascript', body: "import './source.css';" + entry('source') }));
+    await page.route(`${origin}/out/vs/workbench/source.css`, route => route.fulfill({ contentType: 'text/css', body: 'body{--source-loaded:yes}' }));
+    await page.goto(`${workbenchPath}/workbench-dev.html`);
+    await page.waitForFunction(() => window.atStartup !== undefined, undefined, { timeout: 10_000 });
+    assert.deepEqual(await page.evaluate(() => window.modules), [failure ? 'source' : 'bundle']);
+    assert.equal(await page.evaluate(() => window.atStartup), failure ? '' : 'yes');
+    if (failure) await page.waitForFunction(() => getComputedStyle(document.body).getPropertyValue('--source-loaded') === 'yes');
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkStartupRecovery(browser, cause, language) {
   const page = await browser.newPage({ reducedMotion: 'reduce' });
   try {
@@ -794,17 +838,19 @@ async function checkStartupRecovery(browser, cause, language) {
       window.cspViolations = [];
       document.addEventListener('securitypolicyviolation', event => window.cspViolations.push(event.violatedDirective));
     });
+    const slow = cause === 'slow' || cause === 'late-failure';
     await page.addInitScript(installBootstrapFixture, workbenchConfig({
-      isStudioLaunchpad: true, language, light: true, reduceMotion: false, highContrast: cause === 'slow',
+      isStudioLaunchpad: true, language, light: true, reduceMotion: false, highContrast: slow,
     }));
-    if (cause === 'slow') await page.clock.install();
+    if (slow) await page.clock.install();
     const html = await readFile(new URL('../upstream/vscode/src/vs/code/electron-browser/workbench/workbench.html', import.meta.url), 'utf8');
     await page.route(`${workbenchPath}/workbench.html`, route => route.fulfill({ contentType: 'text/html', body: html }));
     await page.route(`${origin}/out/vs/workbench/workbench.desktop.main.css`, route => route.fulfill({ contentType: 'text/css', body: '' }));
     await routeBootstrap(page);
     await page.route(workbenchMain, route => cause === 'import' ? route.abort() : route.fulfill({ contentType: 'text/javascript', body: `
       export async function main() {
-        ${cause === 'slow' ? 'await new Promise(() => {});' : `
+        ${slow ? 'await new Promise(resolve => { window.finishStartup = resolve; });' : ''}
+        ${cause === 'slow' ? "document.getElementById('studio-launchpad-splash').remove();" : `
           const workbench = document.createElement('div'); workbench.className = 'monaco-workbench studio-launchpad-window';
           document.body.append(workbench);
           throw new Error('workbench initialization failed');`}
@@ -813,16 +859,30 @@ async function checkStartupRecovery(browser, cause, language) {
     await page.waitForFunction(() => window.startupIpc.includes('vscode:studioLaunchpadPainted'));
     const splash = page.locator('#studio-launchpad-splash');
     await splash.locator('img').evaluate(img => img.decode());
-    if (cause === 'slow') {
+    if (slow) {
       assert.equal(await splash.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)', 'stale cache is ignored for a high contrast switch');
       assert.equal(await splash.locator('.studio-splash-progress').evaluate(el => getComputedStyle(el, '::after').animationName),
         'studio-splash-progress', 'explicit Studio motion setting overrides the OS preference');
+      await page.waitForFunction(() => typeof window.finishStartup === 'function');
       await page.clock.fastForward(30000);
     }
     const retry = splash.getByRole('button', { name: language === 'zh-cn' ? '重试' : 'Retry' });
     await retry.waitFor();
-    assert.equal(await splash.getByRole('alert').textContent(), cause === 'slow' ? 'Launchpad is taking longer than expected' :
-      (language === 'zh-cn' ? '无法打开启动台' : 'Could not open Launchpad'));
+    if (slow) {
+      assert.equal(await splash.getByRole('status').textContent(), language === 'zh-cn' ? '启动台仍在加载，请稍候…' : 'Launchpad is still loading. Please wait…');
+      assert.equal(await splash.locator('.studio-splash-progress').isVisible(), true);
+      assert.equal(await retry.evaluate(el => el === document.activeElement), false);
+      await page.keyboard.press('Enter');
+      assert.deepEqual(await page.evaluate(() => window.startupIpc), ['vscode:studioLaunchpadPainted']);
+      await page.evaluate(() => window.finishStartup());
+      if (cause === 'slow') {
+        await splash.waitFor({ state: 'detached' });
+        assert.deepEqual(errors, []);
+        assert.deepEqual(await page.evaluate(() => window.cspViolations), []);
+        return;
+      }
+    }
+    assert.equal(await splash.getByRole('alert').textContent(), language === 'zh-cn' ? '无法打开启动台' : 'Could not open Launchpad');
     assert.equal(await splash.locator('.studio-splash-progress').isVisible(), false);
     assert.equal(await page.locator('.monaco-workbench:not([inert]), #monaco-parts-splash').count(), 0);
     assert.equal(await retry.evaluate(el => el === document.activeElement), true);
@@ -1328,9 +1388,11 @@ try {
   assert.deepEqual(await project.evaluate(() => window.startupIpc), []);
   await project.close();
 
+  for (const failure of [undefined, 'styles', 'script']) await checkDesktopBundle(browser, failure);
   await checkStartupRecovery(browser, 'import', 'en');
   await checkStartupRecovery(browser, 'initialization', 'zh-cn');
   await checkStartupRecovery(browser, 'slow', 'en');
+  await checkStartupRecovery(browser, 'late-failure', 'zh-cn');
   console.log('launchpad import rejection, initialization rejection and stalled startup recovery passed');
 
   for (const [language, hasAccountService, light] of [['zh-cn',true,true],['en',true,false],['en',false,true]]) {
