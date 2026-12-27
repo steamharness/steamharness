@@ -16,6 +16,7 @@ import { accountRequest, responseData } from './service-request.mts';
 import { LocalNotifications, type LocalKind } from './notification-store';
 import { conversations, mergePage, refreshOnline, snapshot, type Heads, type ChatCount } from './notification-hub';
 import type { AccountController } from './workflow-auth';
+import type { SettingsState } from './settings-types';
 
 const empty = (): Summary => ({ version: 0, unread: 0, counts: {} });
 const root = '/api/notifications';
@@ -221,7 +222,27 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
             // A visible Console/Studio window gets first refusal before a resident tray alerts.
             if (background && alerts.length)
               void delay(1800, undefined, { signal, ref: false })
-                .then(() => claim(alerts.map((n) => n.id)))
+                .then(async () => {
+                  signal.throwIfAborted();
+                  if (!vscode.window.state.focused) {
+                    if (!vscode.workspace.getConfiguration('studio').get('notifications.desktop', true)) return;
+                    const status = await vscode.commands.executeCommand<SettingsState['desktopNotificationStatus']>(
+                      'studio.internalGetDesktopNotificationStatus',
+                    );
+                    // A hidden workbench cannot show an in-app alert. Keep the browser fallback
+                    // when macOS has no grant or the desktop session cannot display notifications.
+                    if (
+                      !status ||
+                      !(
+                        status.permission === 'granted' ||
+                        (status.permission === 'unknown' && status.platform !== 'macos')
+                      )
+                    )
+                      return;
+                  }
+                  signal.throwIfAborted();
+                  await claim(alerts.map((n) => n.id));
+                })
                 .catch(() => undefined);
           }
         }
