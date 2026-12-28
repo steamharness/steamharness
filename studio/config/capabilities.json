@@ -4,7 +4,7 @@
   "notifications": {
     "locations": ["online", "local"], "categories": ["store", "library", "collaboration", "models", "billing", "security", "system"],
     "actions": ["read", "archive", "restore", "respond"], "sectionCounts": true, "latestPreview": true, "chatReadIndependent": true, "readChatSummaries": true,
-    "readOnOpen": true, "markAllRead": true, "groupedLocalResults": true, "chatAlertCooldown": true,
+    "readOnOpen": true, "markAllRead": true, "groupedLocalResults": true, "localProjectRunHistory": true, "foregroundRunsReadSilently": true, "chatAlertCooldown": true,
     "directNavigation": true, "assistantConversationLinks": true, "contextDetails": true,
     "studioDestinations": ["account", "overview", "plans", "orders", "models"], "webAlternative": true,
     "runTitles": true, "projectAvatars": true, "categoryIcons": true,

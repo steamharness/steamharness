@@ -1,7 +1,6 @@
-import { ActiveRuns, recordRun } from './notification-store';
-import { localProjectDirectory } from '@steamharness/project-manifest/node';
+import { ActiveRuns, recordRun, runNoticeScope } from './notification-store';
 import { openWebApp, type WebAppSession } from "./web-app-providers";
-import { PROJECT_CALL_PROTOCOL, PROJECT_UUID_PATTERN, isProjectEntryId, projectChannel, projectError, type ProjectInvocation, type ProjectRoute } from '@steamharness/project-manifest';
+import { PROJECT_CALL_PROTOCOL, projectChannel, projectError, type ProjectInvocation, type ProjectRoute } from '@steamharness/project-manifest';
 import { webAppFailureReason, type WebAppFailureReason } from "./web-app-errors";
 import { t, locale as currentLocale } from './localization';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
@@ -127,7 +126,6 @@ export async function inspectProjectCli(projectDir: string, nodePath: string, si
 
 export async function startProjectCli(options: {
   followRuntimeChanges?: boolean;
-  background?: boolean;
   projectDir: string; dataDir: string; nodePath: string; theme: 'dark' | 'light'; locale?: string; port?: number;
   surface: 'editor' | 'assistant'; platform?: boolean; assistant?: Project['assistant']; signal?: AbortSignal;
   authRoot?: string;
@@ -161,13 +159,10 @@ export async function startProjectCli(options: {
   const entryData = (entryId: string) => runtimeDataDirectory(options.dataDir,
     { id: options.expectedProjectId!, entryId, assistant: options.assistant }, options.folderBot?.id);
   // Drop the trailing entries/<id>. Retain only the instance ID or workspace hash, never the working directory.
-  const scoped = options.folderBot || (options.assistant && options.assistant.storageScope !== 'managed-project');
   const noticeSource = options.noticeProject && options.expectedProjectId ? {
     ...options.noticeProject,
-    scope: scoped && PROJECT_UUID_PATTERN.test(options.expectedProjectId) && isProjectEntryId(options.entryId)
-      ? path.relative(localProjectDirectory(options.dataDir, options.expectedProjectId), entryData(options.entryId))
-        .split(path.sep).slice(0, -2).join('/')
-      : '',
+    scope: runNoticeScope(options.dataDir, options.expectedProjectId, options.entryId, options.folderBot ? { instanceId: options.folderBot.id }
+      : options.assistant && options.assistant.storageScope !== 'managed-project' ? { workdir: options.assistant.workdir } : undefined),
   } : undefined;
   const activityRoots = !managed ? [] : managed.entries.map(({ entryId }) => path.join(entryData(entryId), 'activity'));
   const transport = managed && await managed.manager.launch({ key: digest(JSON.stringify([managed.key, entry, version, ...(revision ? [revision] : [])])), command: options.nodePath,
@@ -340,8 +335,7 @@ export async function startProjectCli(options: {
           if (reply.type==='studio-run-state' && ready.studioNotificationProtocolVersion===1) {
             if (!options.workflowScheduleKey && !finished && !options.signal?.aborted) {
               activeRuns?.observe(reply);
-              recordRun(options.dataDir, options.expectedProjectId ?? ready.project.id, options.projectDir, reply,
-                options.background === true || options.folderBot?.background === true || options.windowFocus?.focused() === false, noticeSource);
+              recordRun(options.dataDir, options.expectedProjectId ?? ready.project.id, options.projectDir, reply, noticeSource);
             }
             return;
           }

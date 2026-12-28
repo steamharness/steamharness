@@ -33,7 +33,7 @@ const root = '/api/notifications';
 const signalCommand = 'studio.internalNotificationChanged';
 const simpleId = /^[\w.-]{1,180}$/;
 interface Request {
-  kind: 'summary' | 'page' | 'change' | 'open' | 'respond' | 'transfer' | 'update' | 'settings' | 'studio';
+  kind: 'summary' | 'page' | 'change' | 'open' | 'runHistory' | 'respond' | 'transfer' | 'update' | 'settings' | 'studio';
   destination?: string;
   query?: NotificationQuery;
   action?: NotificationAction['action'];
@@ -409,6 +409,12 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
             return item;
           }
           return api?.<Notice>('/' + encodeURIComponent(id));
+        case 'runHistory': {
+          const history = local?.history(id, query.before) ?? { items: [] };
+          await display?.present(history.items);
+          signal.throwIfAborted();
+          return history;
+        }
         case 'respond': {
           if (!simpleId.test(id) || !api || typeof request.accept !== 'boolean') return false;
           const n = await api<Notice>('/' + id);

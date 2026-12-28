@@ -154,6 +154,16 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       time,version:heads.local,kind:'failed',level:'important',read:false,archived:false});
     heads.local++;window.refreshSocial();
   };
+  const runHistory = new Map();
+  window.seedProjectNotices = () => {
+    window.notify('Grouped project', true);
+    const row = activeRows().find(item => item.title === 'Grouped project');
+    row.projectGroup = true;
+    row.detail = 'Latest run · Run failed';
+    runHistory.set(row.id, ['Latest run', 'Earlier run', 'Oldest run'].map((title, index) => ({
+      ...row, id: row.id + '-' + index, projectGroup: undefined, title, detail: 'Run failed', time: row.time - index * 1000,
+    })));
+  };
   window.addOnlineNotices = rows => {
     heads.online++;
     for (const [index, row] of rows.entries()) {
@@ -298,6 +308,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
         return structuredClone({heads,items:items.slice(start,end),next:end<items.length?String(end):undefined});
       }
       if(op.kind==='open')return structuredClone(rows.find(n=>n.id===op.id));
+      if(op.kind==='runHistory'){
+        const items=runHistory.get(op.id)??[];
+        return structuredClone(op.query.before ? {items:items.slice(2)} : {items:items.slice(0,2),next:'older'});
+      }
       if (op.kind === 'studio') {
         const modelSettings = op.destination === 'models', profile = op.destination === 'account';
         await commands.executeCommand('studio.openSettings', {
@@ -2459,6 +2473,19 @@ try {
         await page.waitForFunction(()=>window.trayState?.count===0);
         assert.equal(await center.getByText('Local error').count(),0);
       }
+      await page.evaluate(() => window.seedProjectNotices());
+      const grouped = rows.filter({ hasText: 'Grouped project' });
+      await unreadDot(grouped).waitFor();
+      assert.equal(await grouped.count(), 1);
+      await grouped.locator('.lp-notice-main').click();
+      const history = center.locator('.lp-notice-history');
+      await history.getByRole('heading', { name: t('Notification history', '通知历史'), exact: true }).waitFor();
+      await history.getByText('Latest run', { exact: true }).waitFor();
+      await unreadDot(grouped).waitFor({ state: 'detached' });
+      assert.deepEqual(await history.locator('h4').allTextContents(), ['Latest run', 'Earlier run']);
+      await history.getByRole('button', { name: t('Load older notifications', '加载更早的通知'), exact: true }).click();
+      await history.getByText('Oldest run', { exact: true }).waitFor();
+      assert.deepEqual(await history.locator('h4').allTextContents(), ['Latest run', 'Earlier run', 'Oldest run']);
       await page.evaluate(()=>window.cleanup());assert.deepEqual(errors,[]);await page.close();
       console.log(stem+': unified inbox, actions, badges, scope isolation and chat independence passed');
       continue;

@@ -474,7 +474,7 @@ class ProjectProcess {
           activeRuns.observe(message);
           const owner=this.preferredClient();
           if (!owner || !send(owner,{type:'stdout',line:text})) {
-            recordRun(dataDirectory, launch.projectId, launch.sources[0], message, true, launch.noticeSource);
+            recordRun(dataDirectory, launch.projectId, launch.sources[0], message, launch.noticeSource);
           }
         } else if (message.type === 'web-app-configuration' && this.ready) {
           this.ready.webAppConfigurations = { ...this.ready.webAppConfigurations, [message.entryId]: message.configuration };

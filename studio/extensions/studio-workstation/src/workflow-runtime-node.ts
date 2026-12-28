@@ -1,4 +1,4 @@
-import { LocalNotifications } from './notification-store';
+import { LocalNotifications, runNoticeScope, runProjectNoticeId } from './notification-store';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createProjectCliEnvironment, prepareProjectDistributionCli } from './workflow-cli-process';
@@ -666,6 +666,8 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         project.defaultEntry, project.entries.map(({ entryId, type, root, entry }) => [entryId, type, root, entry]),
         runtime.identity, account.platform, options?.embedded === true, options?.background === true, embeddedAccount, project.folderBot ?? null, localArtifacts,
         backgroundCredentialHost ? randomUUID() : null, ...(webCredentialHost ? ['web-credentials'] : [])]);
+      const managedWorkspace = (assistant: Project['assistant']) => assistant?.standalone === true && !project.folderBot && project.distribution === 'release'
+        && isBuiltinProjectDirectory(project.folderPath) && assistant.workdir === project.folderPath && assistant.roots.length === 1;
       const previewKey = webCredentialHost && /^[a-f\d]{64}$/.test(browserCredentialKey) ? createHmac('sha256', browserCredentialKey).update(key).digest('hex') : undefined;
       const lease = await hosts.acquire(
       key, project,
@@ -679,9 +681,8 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         && isBuiltinProjectDirectory(project.folderPath) && (roots.find(root => root.folderPath === project.folderPath)
           ?? (!roots.length && !project.folderBot && options?.embedded ? { uri: project.uri, folderPath: project.folderPath, name: project.name } : undefined));
       const workspaceAssistant = project.assistant ?? (ownFolder ? { standalone: true, workdir: ownFolder.folderPath, roots: [ownFolder] } : undefined);
-      const managedWorkspace = workspaceAssistant?.standalone === true && !project.folderBot && project.distribution === 'release'
-        && isBuiltinProjectDirectory(project.folderPath) && workspaceAssistant.workdir === project.folderPath && workspaceAssistant.roots.length === 1;
-      const projectHome = managedWorkspace ? prepareLocalDirectory(localProjectDirectory(scope.data, project.id)) : undefined;
+      const managed = managedWorkspace(workspaceAssistant);
+      const projectHome = managed ? prepareLocalDirectory(localProjectDirectory(scope.data, project.id)) : undefined;
       const assistant = workspaceAssistant && {
         ...workspaceAssistant,
         ...(roots.some(root => root.folderPath === workspaceAssistant.workdir) && { workspaceBound: true as const }),
@@ -710,8 +711,8 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         const resources = trustedAssistant ? assistantResourceProjects(options?.resourceProjects) : undefined;
         if (trustedAssistant && (project.assistant || assistantAggregate)) {
           const directory = project.assistant ? await assistantDirectory() : project.folderPath;
-          const assistantScope = (managedWorkspace ? workspaceAssistant : assistant) ?? { workdir: directory, roots };
-          const launchpad = managedWorkspace && !!options?.embedded && !vscode.workspace.workspaceFolders?.length;
+          const assistantScope = (managed ? workspaceAssistant : assistant) ?? { workdir: directory, roots };
+          const launchpad = managed && !!options?.embedded && !vscode.workspace.workspaceFolders?.length;
           if (!launchpad && !studioControlWorkspaceAvailable(assistantScope, roots)) { throw new Error(t('Studio Control workspace is no longer available.')); }
           bridge = await startStudioControlBridge(createStudioControlHandler(assistantScope, runSignal, context, {
             ...configurationService, projectCreation: {
@@ -741,7 +742,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
             && !!await vscode.commands.executeCommand<boolean>('studio.internalSidebarProjectTrust',vscode.Uri.file(directory).toString(),false),
             scope.lifetime.signal,scope.processes?.dispatchMountedBoard.bind(scope.processes))
           : undefined;
-        const session = await startProjectCli({ projectDir: projectDirectory, nodePath: runtime.nodePath, runtime, followRuntimeChanges: true, background:options?.background,
+        const session = await startProjectCli({ projectDir: projectDirectory, nodePath: runtime.nodePath, runtime, followRuntimeChanges: true,
           noticeProject: {
             project: project.folderBot ? project.name : project.aggregateName || project.name,
             entries: project.entries.map(({ entryId, name }) => ({ entryId, name: entryId === project.entryId ? project.name : name })),
@@ -921,6 +922,35 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         return session;
       } catch (error) { await bridge?.close(); throw error; }
     }, scopeSignal);
+      if (options?.watchForeground) {
+        const storageScope = runNoticeScope(scope.data, project.id, project.entryId, project.folderBot ? { instanceId: project.folderBot.id }
+          : project.assistant && !managedWorkspace(project.assistant) ? { workdir: project.assistant.workdir } : undefined);
+        const id = runProjectNoticeId(project.id, pathToFileURL(projectDirectory).href, storageScope);
+        const notices = new LocalNotifications(scope.data);
+        const presence = randomUUID();
+        let foreground = false;
+        let heartbeat: ReturnType<typeof setInterval> | undefined;
+        const publish = () => {
+          try { notices.setForeground(id, presence, foreground); }
+          catch { /* Retry while focused, or let the lease expire on disconnect. */ }
+        };
+        const update = (active: boolean) => {
+          if (foreground === active) return;
+          foreground = active;
+          publish();
+          clearInterval(heartbeat);
+          if (active) heartbeat = setInterval(publish, 5000).unref();
+        };
+        const watcher = options.watchForeground(update);
+        const stop = () => {
+          scopeSignal.removeEventListener('abort', stop);
+          watcher.dispose();
+          update(false);
+        };
+        if (scopeSignal.aborted) stop();
+        else scopeSignal.addEventListener('abort', stop, { once: true });
+        void lease.closed.then(stop);
+      }
       if (windowFocus.focused()) lease.focus?.();
       // Opening or recovering a tab only checks its scope; sign-in needs a click.
       if (account.platform && project.entries.some(entry => entry.entryId === project.entryId && entry.webApp)) {

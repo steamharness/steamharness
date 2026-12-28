@@ -104,8 +104,16 @@ export class RunNoticePresenter {
       const name = labels?.scope?.startsWith('instances/') ? labels.project ?? project : project ?? labels?.project;
       const task = labels?.schedule ?? previousSchedule(row) ?? title ?? entry ?? labels?.entry ?? name;
       const latest = row.latestRun && (this.language.startsWith('zh') ? '查看最近一次运行' : 'View the latest run');
+      const status = row.title;
       row.detail = [name !== task && name, row.assistant && 'IDE', folder, task && row.title, latest].filter(Boolean).join(' · ');
       if (task) row.title = task;
+      if (row.projectGroup) {
+        let directory: string | undefined;
+        try { if (row.uri) directory = path.basename(fileURLToPath(row.uri)); }
+        catch { /* The status can still be displayed when a legacy path is unavailable. */ }
+        row.title = name ?? directory ?? status;
+        row.detail = [folder, task !== row.title && task, status].filter(Boolean).join(' · ');
+      }
       if (avatarUrl) row.avatarUrl = avatarUrl;
       row.target = target;
       delete row.latestRun;

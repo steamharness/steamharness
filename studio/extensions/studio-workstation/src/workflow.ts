@@ -300,7 +300,16 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       assertNotUpgrading(sources);
       startingSources.set(controller, sources);
       // steamharness assistant protocol and host sharing follow the project scope, including editor tabs.
-      const start = () => launcher.start(project, project.assistant ? 'assistant' : 'editor', controller.signal, { resourceProjects, embedded: true });
+      const start = () => launcher.start(project, project.assistant ? 'assistant' : 'editor', controller.signal, {
+        resourceProjects, embedded: true,
+        watchForeground: update => {
+          const panelForeground = () => update(vscode.window?.state?.focused === true && panel.visible && (!('reveal' in panel) || panel.active));
+          const windowState = vscode.window?.onDidChangeWindowState?.(panelForeground);
+          const panelState = 'reveal' in panel ? panel.onDidChangeViewState(panelForeground) : panel.onDidChangeVisibility?.(panelForeground);
+          panelForeground();
+          return { dispose: () => { panelState?.dispose(); windowState?.dispose(); } };
+        },
+      });
       session = await (sidebar && !sidebar.viewType.startsWith('studio.launchpad') ? vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: t("Starting SteamHarness Web") }, start) : start());
       if (controller.signal.aborted || !projectAvailable(project)) {
         await session.close(); controller.signal.throwIfAborted(); throw new Error('Workflow workspace has closed.');

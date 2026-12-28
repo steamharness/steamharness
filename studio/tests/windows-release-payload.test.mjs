@@ -140,6 +140,8 @@ test('desktop packages must include library filters, inboxes and welcome packs i
   assert.equal(capabilities.notifications.trayLinks, true);
   assert.equal(capabilities.notifications.trayCenter, true);
   assert.equal(capabilities.notifications.groupedLocalResults, true);
+  assert.equal(capabilities.notifications.localProjectRunHistory, true);
+  assert.equal(capabilities.notifications.foregroundRunsReadSilently, true);
   assert.equal(capabilities.notifications.chatAlertCooldown, true);
   assert.equal(capabilities.notifications.readChatSummaries, true);
   assert.equal(capabilities.notifications.directNavigation, true);

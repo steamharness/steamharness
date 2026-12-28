@@ -141,7 +141,7 @@ try {
   await message('workflow-run', { entrypointId: 'echo', params: { subject: 'From desktop' } });
   const first = await until(async () => (await message('ready'))[0].runs.find(run => run.status === 'success'), 'Desktop Workflow did not persist its output.');
   await message('workflow-rename', { id: first.id, title: 'Desktop run receipt' });
-  recordRun(store.runs, manifest.id, project, { id: first.id, projectId: manifest.id, entryId: 'main', status: 'success' }, true,
+  recordRun(store.runs, manifest.id, project, { id: first.id, projectId: manifest.id, entryId: 'main', status: 'success' },
     { project: manifest.name, entries: manifest.entries, scope: '' });
   const noticeId = inbox.summary().latest.id;
   const listener = http.createServer(), port = await listen(listener, '127.0.0.1'); await close(listener);
@@ -179,18 +179,17 @@ try {
   await preview.waitFor({ state: 'detached', timeout: 2500 });
   assert.deepEqual(billingReads, ['A']);
   await launchpad(page).locator('#lp-tab-notifications').click();
-  const row = launchpad(page).locator('.lp-notice-main').filter({ hasText: 'Desktop run receipt' });
+  const row = launchpad(page).locator('.lp-notice-main').filter({ has: page.locator('.lp-notice-title').getByText('Shared Workflow', { exact: true }) });
   await launchpad(page).locator('.lp-notice-main').first().waitFor();
   assert.match(await launchpad(page).locator('.lp-notice-list').textContent(), /Desktop run receipt/);
   await row.getByRole('img', { name: 'Unread' }).waitFor();
-  await row.getByText('Shared Workflow · Background task completed', { exact: true }).waitFor();
+  await row.getByText('Desktop run receipt · Run completed', { exact: true }).waitFor();
   await row.locator('.lp-notice-mark[data-icon=success] img').evaluate(img => img.decode());
   assert.equal(await launchpad(page).locator('#lp-page-notifications').getByRole('checkbox').count(), 0);
-  await row.click({button:'right'});
-  await page.getByRole('menuitem', { name: 'View details', exact: true }).click({delay:150});
+  await row.click();
   await until(()=>inbox.get(noticeId)?.read,'Web did not persist the desktop notice acknowledgement.');
   await row.getByRole('img', { name: 'Unread' }).waitFor({ state: 'detached' });
-  await launchpad(page).locator('.lp-notice-detail').getByText('Desktop run receipt').waitFor();
+  await launchpad(page).locator('.lp-notice-history').getByText('Desktop run receipt', { exact: true }).waitFor();
   inbox.change({action:'archive',ids:[noticeId]});
   await row.waitFor({ state: 'detached', timeout: 20_000 });
   console.log('[OK] The Web inbox reads, acknowledges and observes archival of a desktop notice.');
@@ -236,6 +235,10 @@ try {
     return runs.length === 2 && runs.every(run => run.status === 'success') && runs;
   }, 'The desktop runner did not see the completed Web run.');
   assert.equal(runs[1].id, first.id);
+  const foreground = await until(() => inbox.history(noticeId).items.find(item => item.target?.id === runs[0].id),
+    'The foreground run was not recorded in notification history.');
+  assert.equal(foreground.read, true);
+  assert.equal(inbox.summary().unread, 0);
   console.log('[OK] Both Studio CLI hosts stayed open and saw completed runs written from Web and desktop.');
   if (await frame.locator('#menu-toggle').isVisible()) await frame.locator('#menu-toggle').click();
   await frame.locator('#new').click();
@@ -270,13 +273,14 @@ try {
     await lease.write(record);
   } finally { await persistence.close(); }
   recordRun(store.runs, assistantId, path.join(buildRoot, stamp, 'project'),
-    { id: messageId, projectId: assistantId, sessionId, entryId: 'main', status: 'success' }, true,
+    { id: messageId, projectId: assistantId, sessionId, entryId: 'main', status: 'success' },
     { project: 'Assistant', entries: [{ entryId: 'main', name: 'Assistant' }], scope, assistant: { folder: pathToFileURL(project).href } });
   await launchpad(page).locator('#lp-tab-notifications').click();
   const receipt = launchpad(page).locator('.lp-notice-main').filter({hasText:'Exact assistant task'});
-  await receipt.getByText(/IDE · workflow/).waitFor();
-  const ide = await popup(page, () => receipt.click());
-  assert.equal(await launchpad(page).locator('.lp-notice-detail:visible').count(), 0);
+  await receipt.getByText(/workflow · Exact assistant task/).waitFor();
+  await receipt.click();
+  const history = launchpad(page).locator('.lp-notice-history');
+  const ide = await popup(page, () => history.getByRole('button', { name: 'Open run' }).click());
   await ide.locator('.part.auxiliarybar[data-active-composite="studio-assistant"]').waitFor({timeout:45000});
   await until(async () => {
     for (const candidate of ide.frames()) {
@@ -284,10 +288,11 @@ try {
     }
   }, 'Notification did not reveal its assistant turn');
   await ide.close();
-  console.log('[OK] One click reopens the IDE folder with the exact assistant turn visible in its sidebar.');
-  assert.equal(inbox.change({ action: 'restore', ids: [noticeId] }), 1);
+  console.log('[OK] Notification history reopens the exact assistant turn in the IDE sidebar.');
+  assert.equal(inbox.change({ action: 'restore', ids: [noticeId + '-archived'] }), 1);
   await row.waitFor();
   await row.click();
+  await history.locator('li').filter({ hasText: 'Desktop run receipt' }).getByRole('button', { name: 'Open run' }).click();
   await until(async () => {
     for (const candidate of page.frames()) {
       if (await candidate.getByRole('heading', { name: 'From desktop', exact: true }).isVisible().catch(() => false)) return true;

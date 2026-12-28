@@ -1,9 +1,11 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
+import { localEntryDirectory, localProjectDirectory } from '@steamharness/project-manifest/node';
+import { isProjectEntryId, PROJECT_UUID_PATTERN } from '@steamharness/project-manifest';
 import type {
   Notice,
   NotificationQuery,
@@ -15,7 +17,7 @@ import type {
 
 export const titles = {
   waiting_for_input: ['Input required', '等待输入'],
-  success: ['Background task completed', '后台任务已完成'],
+  success: ['Run completed', '运行已完成'],
   failed: ['Run failed', '运行失败'],
   interrupted: ['Run interrupted', '运行中断'],
   timed_out: ['Run timed out', '运行超时'],
@@ -66,7 +68,7 @@ export interface LocalEvent {
 }
 export type LocalNotice = Notice & {
   uri?: string; target?: LocalTarget; avatarUrl?: string; latestRun?: boolean;
-  assistant?: AssistantLocation; turnId?: string;
+  assistant?: AssistantLocation; turnId?: string; projectGroup?: true;
 };
 type Row = Record<string, unknown>;
 const important = new Set<LocalKind>([
@@ -93,6 +95,38 @@ const schema = `
   CREATE TABLE IF NOT EXISTS inbox_group_keys(dedup TEXT PRIMARY KEY);
 `;
 const fields = '*, (SELECT total FROM inbox_groups WHERE notice=inbox.id) AS quantity';
+const groupId = "CASE WHEN project IS NULL THEN id WHEN archived=1 THEN project || '-archived' ELSE project END";
+const partition = `PARTITION BY ${groupId}`;
+const pending = 'topic IS NOT NULL AND resolved=0';
+const projectSchema = `
+  ALTER TABLE inbox ADD COLUMN project TEXT;
+  CREATE INDEX project_history ON inbox(project,created DESC,revision DESC) WHERE project IS NOT NULL;
+  CREATE TABLE project_foreground(lease TEXT PRIMARY KEY,project TEXT NOT NULL,expires INTEGER NOT NULL);
+  CREATE INDEX foreground_expiry ON project_foreground(project,expires);
+  CREATE VIEW inbox_feed AS
+    SELECT ${fields}, ${groupId} AS notice_id,
+      row_number() OVER (${partition} ORDER BY created DESC, revision DESC) AS position,
+      min(seen) OVER (${partition}) AS notice_seen,
+      max(${pending}) OVER (${partition}) AS notice_pending,
+      max(revision) OVER (${partition}) AS notice_revision
+    FROM inbox;
+`;
+const projectIdPattern = /^(local-project-[a-f0-9]{64})(-archived)?$/;
+
+export function runProjectNoticeId(ref: string, uri: string, scope = ''): string {
+  const location = process.platform === 'win32' ? uri.toLowerCase() : uri;
+  return 'local-project-' + createHash('sha256').update(JSON.stringify([ref, location, scope])).digest('hex');
+}
+
+export function runNoticeScope(storage: string, project: string, entry: string, scope?: { instanceId: string } | { workdir: string }): string {
+  if (!scope || !PROJECT_UUID_PATTERN.test(project) || !isProjectEntryId(entry)) return '';
+  return path.relative(localProjectDirectory(storage, project), localEntryDirectory(storage, project, entry, scope))
+    .split(path.sep).slice(0, -2).join('/');
+}
+
+function runProject(target: LocalTarget | undefined, uri: string | undefined): string | undefined {
+  if (target?.type === 'run' && target.ref && uri) return runProjectNoticeId(target.ref, uri, target.labels?.scope);
+}
 
 /** All writable state is owned by the current host workspace. No project-supplied paths are opened here. */
 export class LocalNotifications {
@@ -110,7 +144,20 @@ export class LocalNotifications {
     if (current && !current.isFile()) throw new Error('Unsafe notification file');
     const db = new DatabaseSync(sqliteFilename(file), { timeout: 500 });
     try {
-      if (!current || !db.prepare("SELECT 1 FROM sqlite_master WHERE name='inbox_group_keys'").get()) db.exec(schema);
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='inbox_feed'").get()) {
+        db.exec('BEGIN IMMEDIATE');
+        db.exec(schema);
+        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='inbox_feed'").get()) {
+          db.exec(projectSchema);
+          const setProject = db.prepare('UPDATE inbox SET project=? WHERE id=?');
+          for (const row of db.prepare("SELECT id,target,uri FROM inbox WHERE uri IS NOT NULL AND json_extract(target,'$.type')='run'").iterate()) {
+            const project = runProject(JSON.parse(String(row.target)), String(row.uri));
+            if (project) setProject.run(project, row.id);
+          }
+          this.bump(db);
+        }
+        db.exec('COMMIT');
+      }
       db.exec(write ? 'BEGIN IMMEDIATE' : 'BEGIN');
       const result = run(db);
       db.exec('COMMIT');
@@ -149,18 +196,31 @@ export class LocalNotifications {
       ...(latestRun ? { latestRun: true } : {}),
     };
   }
+  private feedNotice(r: Row): LocalNotice {
+    const row = this.notice(r);
+    if (!r.project) return row;
+    return { ...row, id: String(r.notice_id), read: !!r.notice_seen, version: Number(r.notice_revision),
+      task: r.notice_pending ? 'open' : row.task, projectGroup: true };
+  }
+  setForeground(project: string, lease: string, active: boolean, now = Date.now()) {
+    this.use(true, db => {
+      db.prepare('DELETE FROM project_foreground WHERE expires<=?').run(now);
+      if (active) db.prepare('INSERT OR REPLACE INTO project_foreground VALUES(?,?,?)').run(lease, project, now + 15_000);
+      else db.prepare('DELETE FROM project_foreground WHERE lease=?').run(lease);
+    });
+  }
   add(event: LocalEvent, now = Date.now()) {
     return this.use(true, (db) => {
-      const bucket = !event.topic && event.group ? JSON.stringify([event.kind, event.group]) : undefined;
+      const project = runProject(event.target, event.uri);
+      const seen = project && db.prepare('SELECT 1 FROM project_foreground WHERE project=? AND expires>?').get(project, now);
+      // The scheduler already has one history entry per missed occurrence. Keep its reminder batched.
+      const bucket = !seen && !event.topic && event.group && (!project || event.kind === 'missed')
+        ? JSON.stringify([event.kind, event.group]) : undefined;
       const quantity = event.quantity ?? 1;
+      // Older batches retained the keys of runs whose individual rows are unavailable.
+      if (db.prepare('SELECT 1 FROM inbox_group_keys WHERE dedup=?').get(event.key)) return;
       if (bucket) {
-        // Preserve idempotency for every contributing event, even after its summary is read.
-        if (
-          db
-            .prepare('SELECT 1 FROM inbox WHERE dedup=? UNION ALL SELECT 1 FROM inbox_group_keys WHERE dedup=?')
-            .get(event.key, event.key)
-        )
-          return;
+        if (db.prepare('SELECT 1 FROM inbox WHERE dedup=?').get(event.key)) return;
         const windowMs = event.kind === 'missed' ? 300_000 : 30_000;
         const previous = db
           .prepare(
@@ -193,8 +253,8 @@ export class LocalNotifications {
       const id = 'local-' + randomUUID();
       const result = db
         .prepare(
-          `INSERT OR IGNORE INTO inbox(id,dedup,kind,detail,created,revision,topic,target,uri)
-        VALUES(?,?,?,?,?,?,?,?,?)`,
+          `INSERT OR IGNORE INTO inbox(id,dedup,kind,detail,created,revision,topic,target,uri,project,seen)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
         )
         .run(
           id,
@@ -206,12 +266,14 @@ export class LocalNotifications {
           event.topic ?? null,
           event.target ? JSON.stringify(event.target) : null,
           event.uri ?? null,
+          project ?? null,
+          Number(!!seen),
         );
       if (!result.changes) return;
-      if (bucket)
+      if (bucket || quantity > 1)
         db.prepare('INSERT INTO inbox_groups(notice,bucket,started,total) VALUES(?,?,?,?)').run(
           id,
-          bucket,
+          bucket ?? id,
           now,
           quantity,
         );
@@ -221,55 +283,72 @@ export class LocalNotifications {
   }
   resolve(topic: string) {
     this.use(true, (db) => {
-      if (db.prepare('UPDATE inbox SET resolved=1,seen=1 WHERE topic=? AND resolved=0').run(topic).changes)
+      if (db.prepare('UPDATE inbox SET resolved=1,seen=1,revision=? WHERE topic=? AND resolved=0').run(this.value(db) + 1, topic).changes)
         this.bump(db);
     });
   }
   get(id: string) {
     return this.use(false, (db) => {
+      if (projectIdPattern.test(id)) {
+        const row = db.prepare('SELECT * FROM inbox_feed WHERE position=1 AND notice_id=?').get(id);
+        return row && this.feedNotice(row);
+      }
       const row = db.prepare(`SELECT ${fields} FROM inbox WHERE id=?`).get(id);
       return row ? this.notice(row) : undefined;
+    });
+  }
+  history(id: string, before?: string): { items: LocalNotice[]; next?: string } {
+    const match = projectIdPattern.exec(id);
+    if (!match) return { items: [] };
+    return this.use(false, db => {
+      const [time, revision] = cursor(before);
+      const rows = db.prepare(`SELECT ${fields} FROM inbox WHERE project=? AND (?=0 OR archived=1)
+        AND (created,revision)<(?,?) ORDER BY created DESC,revision DESC LIMIT 26`)
+        .all(match[1], Number(!!match[2]), time, Number(revision));
+      const items = rows.slice(0, 25).map(row => this.notice(row));
+      const last = items.at(-1);
+      return { items, next: rows.length > items.length && last ? position(last, String(last.version)) : undefined };
     });
   }
   summary(): Summary {
     return this.use(false, (db) => {
       const latest = db
-        .prepare(`SELECT ${fields} FROM inbox WHERE archived=0 ORDER BY created DESC,id DESC LIMIT 1`)
+        .prepare('SELECT * FROM inbox_feed WHERE position=1 AND archived=0 ORDER BY created DESC,notice_id DESC LIMIT 1')
         .get();
-      const unread = Number(db.prepare('SELECT count(*) n FROM inbox WHERE seen=0 AND archived=0').get()?.n);
-      return { version: this.value(db), unread, counts: { library: unread }, latest: latest && this.notice(latest) };
+      const unread = Number(db.prepare('SELECT count(DISTINCT coalesce(project,id)) n FROM inbox WHERE seen=0 AND archived=0').get()?.n);
+      return { version: this.value(db), unread, counts: { library: unread }, latest: latest && this.feedNotice(latest) };
     });
   }
   page(query: NotificationQuery = {}): Page {
     return this.use(false, (db) => {
       const limit = Math.min(100, Math.max(1, query.limit ?? 40));
       const args: SQLInputValue[] = [Number(query.filter === 'archived')];
-      const where = ['archived=?'];
-      if (query.filter === 'unread') where.push('seen=0');
-      if (query.filter === 'pending') where.push('topic IS NOT NULL AND resolved=0');
+      const where = ['position=1', 'archived=?'];
+      if (query.filter === 'unread') where.push('notice_seen=0');
+      if (query.filter === 'pending') where.push('notice_pending=1');
       if (query.category && query.category !== 'library') where.push('0');
       const q = query.q?.trim().toLowerCase();
       if (q) {
         const kinds = Object.entries(titles)
           .filter(([, copy]) => copy.some((text) => text.toLowerCase().includes(q)))
           .map(([id]) => id);
-        where.push('(instr(lower(detail),?)>0 OR kind IN (select value from json_each(?)))');
+        where.push(`EXISTS (SELECT 1 FROM inbox h WHERE (h.id=f.id OR (h.project=f.project AND h.archived=f.archived))
+          AND (instr(lower(h.detail),?)>0 OR h.kind IN (SELECT value FROM json_each(?))))`);
         args.push(q, JSON.stringify(kinds));
       }
       if (query.before) {
-        const [date, id] = query.before.split('_');
-        where.push('(created,id)<(?,?)');
-        args.push(Date.parse(date), id);
+        where.push('(created,notice_id)<(?,?)');
+        args.push(...cursor(query.before));
       }
       const rows = db
-        .prepare(`SELECT ${fields} FROM inbox WHERE ${where.join(' AND ')} ORDER BY created DESC,id DESC LIMIT ?`)
+        .prepare(`SELECT * FROM inbox_feed f WHERE ${where.join(' AND ')} ORDER BY created DESC,notice_id DESC LIMIT ?`)
         .all(...args, limit + 1);
-      const items = rows.slice(0, limit).map((r) => this.notice(r));
+      const items = rows.slice(0, limit).map((r) => this.feedNotice(r));
       const last = items.at(-1);
       return {
         items,
         version: this.value(db),
-        next: rows.length > limit && last ? new Date(last.time).toISOString() + '_' + last.id : undefined,
+        next: rows.length > limit && last ? position(last) : undefined,
       };
     });
   }
@@ -279,16 +358,17 @@ export class LocalNotifications {
       const set = op.action === 'read' ? 'seen=1' : op.action === 'archive' ? 'archived=1' : 'archived=0';
       const where =
         op.action === 'read'
-          ? 'seen=0'
+          ? 'seen=0 AND archived=0'
           : op.action === 'archive'
-            ? 'seen=1 AND archived=0 AND (topic IS NULL OR resolved=1)'
+            ? `seen=1 AND archived=0 AND (topic IS NULL OR resolved=1)
+              AND (project IS NULL OR project NOT IN (SELECT project FROM inbox WHERE project IS NOT NULL AND archived=0 AND (seen=0 OR (${pending}))))`
             : 'archived=1';
       const changed = db
         .prepare(
           `UPDATE inbox SET ${set} WHERE ${where} AND revision<=?
-        AND (? IS NULL OR id IN (select value FROM json_each(?)))`,
+        AND (? IS NULL OR id IN (SELECT value FROM json_each(?)) OR ${groupId} IN (SELECT value FROM json_each(?)))`,
         )
-        .run(op.through ?? this.value(db), op.ids ? 1 : null, JSON.stringify(op.ids ?? [])).changes;
+        .run(op.through ?? this.value(db), op.ids ? 1 : null, JSON.stringify(op.ids ?? []), JSON.stringify(op.ids ?? [])).changes;
       if (changed) this.bump(db);
       return Number(changed);
     });
@@ -296,21 +376,44 @@ export class LocalNotifications {
   unreadIds(ids: string[]): Set<string> {
     return this.use(false, (db) => {
       const rows = db.prepare(
-        'SELECT id FROM inbox WHERE id IN (SELECT value FROM json_each(?)) AND seen=0 AND archived=0',
+        `SELECT DISTINCT ${groupId} AS id FROM inbox WHERE ${groupId} IN (SELECT value FROM json_each(?)) AND seen=0 AND archived=0`,
       ).all(JSON.stringify(ids));
       return new Set(rows.map((row) => String(row.id)));
     });
   }
   claim(now = Date.now()) {
     return this.use(true, (db) => {
+      const blocked = new Set(db.prepare('SELECT DISTINCT project FROM inbox WHERE project IS NOT NULL AND alerted=1 AND seen=0 AND archived=0')
+        .all().map(row => row.project));
       const rows = db
         .prepare(
-          `UPDATE inbox SET alerted=1 WHERE alerted=0 AND seen=0 AND archived=0 AND created>=? RETURNING ${fields}`,
+          `UPDATE inbox SET alerted=1 WHERE alerted=0 AND seen=0 AND archived=0 AND created>=?
+            AND (project IS NULL OR kind IN (SELECT value FROM json_each(?))) RETURNING ${fields}`,
         )
-        .all(now - 120_000);
-      return rows.map((r) => this.notice(r)).sort((a, b) => b.time - a.time);
+        .all(now - 120_000, JSON.stringify([...important]));
+      const notices: LocalNotice[] = [];
+      for (const row of rows.sort((a, b) => Number(b.created) - Number(a.created) || Number(b.revision) - Number(a.revision))) {
+        if (row.project) {
+          // Prefer an actionable result for the alert even if a newer informational run is in the feed.
+          if (blocked.has(row.project) || !important.has(row.kind as LocalKind)) continue;
+          blocked.add(row.project);
+          notices.push({ ...this.notice(row), id: String(row.project), projectGroup: true });
+        } else notices.push(this.notice(row));
+      }
+      return notices;
     });
   }
+}
+
+function position(notice: LocalNotice, id = notice.id): string {
+  return new Date(notice.time).toISOString() + '_' + id;
+}
+
+function cursor(before: string | undefined): [number, string] {
+  if (!before) return [Number.MAX_SAFE_INTEGER, ''];
+  const [date, id] = before.split('_');
+  const time = Date.parse(date);
+  return id && Number.isFinite(time) ? [time, id] : [0, ''];
 }
 export function noticeLabel(value: unknown): string | undefined {
   if (typeof value !== 'string') return;
@@ -322,7 +425,6 @@ export function recordRun(
   projectId: string | undefined,
   projectDirectory: string,
   raw: Record<string, unknown>,
-  background: boolean,
   source?: RunSource,
 ) {
   const { status, id, entryId, sessionId } = raw;
@@ -340,7 +442,7 @@ export function recordRun(
   const topic = JSON.stringify([projectId, projectDirectory, entryId, id, ...(source?.scope ? [source.scope] : [])]);
   const wait = status === 'waiting_for_input';
   if (!wait) store.resolve(topic);
-  if (status === 'running' || (status === 'success' && !background)) return;
+  if (status === 'running') return;
   const labels = source && {
     project: noticeLabel(source.project),
     entry: noticeLabel(source.entries.find(entry => entry.entryId === entryId)?.name),
@@ -352,9 +454,6 @@ export function recordRun(
     kind: status as LocalKind,
     key: wait ? randomUUID() : topic + status,
     topic: wait ? topic : undefined,
-    group: wait
-      ? undefined
-      : JSON.stringify([projectId, projectDirectory, entryId, valid(sessionId) ? sessionId : null, source?.scope]),
     detail: [...new Set([labels?.project, labels?.entry].filter(Boolean))].join(' · '),
     uri: pathToFileURL(projectDirectory).href,
     target: { type: 'run', ref: projectId, id, entry: entryId, session: valid(sessionId) ? sessionId : undefined, labels },
@@ -400,7 +499,6 @@ export class ActiveRuns {
           this.projectId,
           this.projectDirectory,
           { ...row, projectId: this.projectId, status: 'interrupted' },
-          true,
           this.source,
         );
       } catch {

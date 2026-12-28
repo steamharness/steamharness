@@ -56,20 +56,25 @@ test('old project · main receipts recover the exact workspace turn and card wit
   await write('conversation', session, '  修复\n登录问题  ', id, { workdir: directory });
   const target = { type: 'run', entry: 'main', ref: projectId, session, id };
   const key = store.add({ key: id, kind: 'success', detail: 'project · main', uri: pathToFileURL(directory).href, target });
-  const items = [store.get(key), store.page().items[0], store.summary().latest];
-  await Promise.all([presenter.present(items.slice(0, 2)), presenter.present([items[2]])]);
+  const group = store.page().items[0];
+  const items = [store.get(key), store.history(group.id).items[0]];
+  await Promise.all(items.map(item => presenter.present([item])));
   for (const item of items) {
     assert.equal(item.title, '修复 登录问题');
-    assert.equal(item.detail, '开发助手 · 后台任务已完成');
+    assert.equal(item.detail, '开发助手 · 运行已完成');
     assert.equal(item.avatarUrl, projectAvatarDataUrl(card, 'bot'));
     assert.deepEqual(item.target, target);
     assert.doesNotMatch(JSON.stringify(item), /private-|Other turn|example.invalid|project · main/);
   }
+  const summary = store.summary().latest;
+  await presenter.present([summary]);
+  assert.equal(summary.title, '开发助手');
+  assert.equal(summary.detail, '修复 登录问题 · 运行已完成');
   assert.equal(store.summary().unread, 1);
   assert.equal(store.get(key).detail, 'project · main');
   const english = new LocalNotifications(storage).get(key);
   await new RunNoticePresenter(worker, storage, 'en', controller.signal).present([english]);
-  assert.equal(english.detail, 'Project helper · Background task completed');
+  assert.equal(english.detail, 'Project helper · Run completed');
 });
 
 test('separate instances, interrupted runs and schedules retain their own labels and do not accept stdout artwork or titles', async t => {
@@ -79,18 +84,20 @@ test('separate instances, interrupted runs and schedules retain their own labels
   const frame = { entryId: 'main', projectId, sessionId, status: 'success', title: 'forged', avatarUrl: 'file:///private' };
   await write('conversation', sessionId, 'Task A', 'first', { instanceId: a });
   await write('conversation', sessionId, 'Task B', 'second', { instanceId: b });
-  recordRun(store.directory, projectId, directory, { ...frame, id: 'first' }, true, source(a));
-  recordRun(store.directory, projectId, directory, { ...frame, id: 'second' }, true, source(b));
+  recordRun(store.directory, projectId, directory, { ...frame, id: 'first' }, source(a));
+  recordRun(store.directory, projectId, directory, { ...frame, id: 'second' }, source(b));
   const active = new ActiveRuns(store.directory, projectId, directory, source(a));
   active.observe({ ...frame, id: 'second', status: 'running' });
   active.interrupted();
   store.add({ key: 'plan', kind: 'schedule', detail: '每周统计', uri: pathToFileURL(directory).href,
     target: { type: 'run', ref: projectId, entry: 'main', labels: { schedule: '每周统计', scope: '' } } });
-  const items = store.page().items;
+  const groups = store.page().items;
+  assert.equal(groups.length, 3);
+  const items = groups.flatMap(group => store.history(group.id).items);
   await presenter.present(items);
   assert.equal(items.length, 4);
-  assert.equal(items.find(n => n.title === 'Task A').detail, 'Folder Bot · 后台任务已完成');
-  assert.equal(items.find(n => n.title === 'Task B').detail, 'Folder Bot · 后台任务已完成');
+  assert.equal(items.find(n => n.title === 'Task A').detail, 'Folder Bot · 运行已完成');
+  assert.equal(items.find(n => n.title === 'Task B').detail, 'Folder Bot · 运行已完成');
   assert.equal(items.find(n => n.kind === 'interrupted').title, 'Review changes');
   assert.equal(items.find(n => n.kind === 'schedule').title, '每周统计');
   assert.doesNotMatch(JSON.stringify(items), /instances\/|private|forged|labels/);
@@ -103,20 +110,21 @@ test('a grouped Workflow result uses the latest title, and a moved project canno
   const source = { project: 'Reports', entries, scope: '' };
   for (const id of ['one', 'two']) {
     await write('run', id, 'Report ' + id);
-    recordRun(store.directory, projectId, directory, { projectId, entryId: 'main', id, status: 'failed' }, true, source);
+    recordRun(store.directory, projectId, directory, { projectId, entryId: 'main', id, status: 'failed' }, source);
     const rows = store.page().items;
     await presenter.present(rows);
     assert.equal(rows.length, 1);
-    assert.equal(rows[0].title, 'Report ' + id);
-    if (id === 'two') assert.equal(rows[0].detail, '开发助手 · 运行失败 × 2 · 查看最近一次运行');
+    assert.equal(rows[0].title, '开发助手');
+    assert.equal(rows[0].detail, 'Report ' + id + ' · 运行失败');
   }
   const other = randomUUID();
-  recordRun(store.directory, other, directory, { projectId: other, entryId: 'main', id: 'other', status: 'failed' }, true, source);
+  recordRun(store.directory, other, directory, { projectId: other, entryId: 'main', id: 'other', status: 'failed' }, source);
   const rows = store.page().items;
   await presenter.present(rows);
   const foreign = rows.find(row => row.target.ref === other);
   assert.equal(foreign.avatarUrl, undefined);
-  assert.equal(foreign.detail, 'Reports · 运行失败');
+  assert.equal(foreign.title, 'Reports');
+  assert.equal(foreign.detail, 'Review changes · 运行失败');
 });
 
 test('old IDE notices bind only to the matching folder and turn, not another copy with the same folder name', async t => {

@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
 const bundle = await build({
@@ -27,7 +28,7 @@ runInNewContext(bundle.outputFiles[0].text, {
   URL,
   console,
 });
-const { LocalNotifications, recordRun, mergePage, snapshot, conversations } = module.exports;
+const { LocalNotifications, recordRun, runProjectNoticeId, mergePage, snapshot, conversations } = module.exports;
 const dir = async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'studio-inbox-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -55,28 +56,42 @@ test('two windows share typed local notifications, never another account, includ
   assert.equal(web.claim().length, 0);
 });
 
-test('active foreground success is quiet, distinct waits stay actionable, finished events are deduplicated', async (t) => {
+test('foreground runs are recorded silently across processes and other projects still alert', async (t) => {
   const root = await dir(t);
   const store = new LocalNotifications(root);
-  const send = (status, background = false, id = 'id') =>
-    recordRun(root, 'p', root, { id, projectId: 'p', status, entryId: 'main', args: 'private' }, background);
-  send('success');
+  const window = new LocalNotifications(root);
+  const group = runProjectNoticeId('p', pathToFileURL(root).href);
+  const send = (id, status, projectId = 'p') => recordRun(root, projectId, root, { id, projectId, status, entryId: 'main', args: 'private' });
+  window.setForeground(group, 'window-a', true);
+  window.setForeground(group, 'window-b', true);
+  window.setForeground(group, 'window-a', false);
+  send('first', 'success');
+  send('wait', 'waiting_for_input');
+  send('wait', 'waiting_for_input');
   assert.equal(store.summary().unread, 0);
-  send('waiting_for_input');
-  send('waiting_for_input');
-  const first = store.summary().latest;
+  assert.equal(store.claim().length, 0);
+  assert.equal(store.history(group).items.length, 2);
   assert.equal(store.page({ filter: 'pending' }).items.length, 1);
-  store.change({ action: 'read', ids: [first.id] });
-  assert.equal(store.change({ action: 'archive', ids: [first.id] }), 0);
-  send('running');
-  send('waiting_for_input');
-  assert.equal(store.get(first.id).task, 'done');
-  send('failed');
-  send('failed');
-  send('success', true, 'second');
+  assert.equal(store.change({ action: 'archive', ids: [group] }), 0);
+  const wait = store.history(group).items.find(item => item.task === 'open');
+  send('wait', 'running');
+  send('wait', 'waiting_for_input');
+  assert.equal(store.get(wait.id).task, 'done');
+  send('wait', 'failed');
+  send('wait', 'failed');
+  send('other', 'failed', 'another-project');
+  assert.equal(store.summary().unread, 1);
+  assert.equal(store.claim()[0].target.ref, 'another-project');
+  assert.equal(store.history(group).items.filter(item => item.kind === 'failed').length, 1);
   assert.equal(store.page({ filter: 'pending' }).items.length, 0);
+  window.setForeground(group, 'window-b', false);
+  send('second', 'success');
+  window.setForeground(group, 'window-c', true);
+  send('third', 'failed');
+  assert.equal(store.history(group).items.find(item => item.target.id === 'third').read, true);
+  assert.equal(store.get(group).read, false, 'a silent run leaves earlier background work unread');
   assert.equal(store.summary().unread, 2);
-  assert.doesNotMatch(JSON.stringify(store.page()), /private/);
+  assert.doesNotMatch(JSON.stringify(store.history(group)), /private/);
 });
 test('merged cursors preserve interleaved and same-time records across online, local and IM pages', async (t) => {
   const root = await dir(t);
@@ -182,27 +197,55 @@ test('local bursts refresh one unread summary while preserving individual action
   assert.equal(store.page({ filter: 'pending' }).items.length, 2);
 });
 
-test('repeated runs only combine for the same project copy, entry, session and outcome', async (t) => {
+test('all runs for a project share one unread row and retain paginated actions across entries and sessions', async (t) => {
   const root = await dir(t);
   const inbox = new LocalNotifications(root);
   const send = (id, entryId = 'run', status = 'failed', directory = root, sessionId = 'a') =>
-    recordRun(root, 'project', directory, { projectId: 'project', id, entryId, status, sessionId }, true);
+    recordRun(root, 'project', directory, { projectId: 'project', id, entryId, status, sessionId });
   send('one');
   send('two');
   send('two');
   assert.equal(inbox.summary().unread, 1);
-  assert.equal(inbox.summary().latest.title, 'Run failed × 2');
+  const id = inbox.summary().latest.id;
+  const before = inbox.get(id).version;
   assert.equal(inbox.summary().latest.target.id, 'two');
-  assert.match(inbox.summary().latest.detail, /View the latest run/);
-  assert.match(new LocalNotifications(root, true).summary().latest.detail, /查看最近一次运行/);
   send('three', 'other');
   send('four', 'run', 'interrupted');
   send('five', 'run', 'failed', root + '-copy');
   send('six', 'run', 'failed', root, 'b');
   send('seven', 'run', 'waiting_for_input');
   send('eight', 'run', 'waiting_for_input');
-  assert.equal(inbox.summary().unread, 7);
-  assert.equal(inbox.page({ filter: 'pending' }).items.length, 2);
+  assert.equal(inbox.summary().unread, 2);
+  assert.equal(inbox.page({ filter: 'pending' }).items.length, 1);
+  assert.equal(inbox.page({ q: 'interrupted' }).items[0].id, id);
+  const initial = inbox.history(id).items;
+  assert.equal(initial.length, 7);
+  assert.equal(initial.filter(item => item.task === 'open').length, 2);
+  assert.equal(inbox.change({ action: 'read', ids: [id], through: before }), 2);
+  assert.equal(inbox.get(id).read, false);
+  for (let i = 1; i <= 30; i++) send('run-' + i, 'other');
+  assert.equal(inbox.page({ filter: 'unread' }).items.length, 2);
+  const first = inbox.history(id);
+  const second = inbox.history(id, first.next);
+  assert.equal(first.items.length, 25);
+  assert.equal(second.items.length, 12);
+  assert.equal(new Set([...first.items, ...second.items].map(row => row.id)).size, 37);
+  assert.equal(first.items[0].target.id, 'run-30');
+  assert.equal(inbox.claim().length, 2);
+  send('nine');
+  assert.equal(inbox.claim().length, 0);
+  send('seven', 'run', 'success');
+  send('eight', 'run', 'success');
+  inbox.change({ action: 'read', ids: [id] });
+  assert.equal(inbox.get(id).read, true);
+  assert.equal(inbox.change({ action: 'archive', ids: [id] }), 40);
+  assert.equal(inbox.history(id + '-archived').items.length, 25);
+  send('new');
+  assert.equal(inbox.get(id).read, false);
+  assert.equal(inbox.history(id).items[1].target.id, 'eight');
+  assert.equal(inbox.history(id).items[1].archived, true);
+  assert.equal(inbox.change({ action: 'restore', ids: [id + '-archived'] }), 40);
+  assert.equal(inbox.history(id).items[0].target.id, 'new');
 });
 
 test('desktop alert cooldown is bounded, scoped and does not silence high-priority events', () => {
@@ -230,16 +273,25 @@ test('a pre-grouping local inbox retains its history and archived states after u
   const { DatabaseSync } = await import('node:sqlite');
   const before = new LocalNotifications(root);
   const old = before.add({ kind: 'update', key: 'old', detail: 'Existing' });
+  const uri = pathToFileURL(root).href;
+  before.add({ kind: 'failed', key: 'old-run', detail: 'Legacy failure', uri, target: { type: 'run', ref: 'p', id: 'old-run' } });
+  before.add({ kind: 'success', key: 'new-run', detail: 'Legacy success', uri, target: { type: 'run', ref: 'p', id: 'new-run' } });
   before.change({ action: 'read', ids: [old] });
   before.change({ action: 'archive', ids: [old] });
   const db = new DatabaseSync(path.join(root, 'notifications.sqlite'));
   try {
-    db.exec('DROP TABLE inbox_group_keys; DROP TABLE inbox_groups;');
+    db.exec(`DROP VIEW inbox_feed; DROP TABLE project_foreground; DROP INDEX project_history;
+      ALTER TABLE inbox DROP COLUMN project; DROP TABLE inbox_group_keys; DROP TABLE inbox_groups;`);
   } finally {
     db.close();
   }
   const after = new LocalNotifications(root);
   assert.equal(after.page({ filter: 'archived' }).items[0].detail, 'Existing');
+  const group = after.page({ filter: 'unread' }).items[0];
+  assert.equal(group.projectGroup, true);
+  assert.equal(after.summary().unread, 1);
+  assert.equal(after.history(group.id).items.length, 2);
+  after.change({ action: 'read', ids: [group.id] });
   for (const key of ['a', 'b'])
     after.add({ kind: 'download', key, group: 'batch', detail: key, target: { type: 'download', id: key } });
   const result = after.summary();
