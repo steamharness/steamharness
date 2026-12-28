@@ -239,7 +239,7 @@ try {
     'The foreground run was not recorded in notification history.');
   assert.equal(foreground.read, true);
   assert.equal(inbox.summary().unread, 0);
-  console.log('[OK] Both Studio CLI hosts stayed open and saw completed runs written from Web and desktop.');
+  console.log('[OK] Both CLI hosts saw the completed Web run, and its foreground notification was saved as read.');
   if (await frame.locator('#menu-toggle').isVisible()) await frame.locator('#menu-toggle').click();
   await frame.locator('#new').click();
   await echo.locator('input[type="text"]').fill('Survives refresh');
@@ -297,8 +297,8 @@ try {
     for (const candidate of page.frames()) {
       if (await candidate.getByRole('heading', { name: 'From desktop', exact: true }).isVisible().catch(() => false)) return true;
     }
-  }, 'The direct Workflow notification did not select its original run.');
-  console.log('[OK] Single click navigates to the original Workflow record, even with newer runs present.');
+  }, 'The notification history entry did not select its original Workflow run.');
+  console.log('[OK] Notification history opens the original Workflow record, even with newer runs present.');
   const other = await open(); const otherView = await login(other, 'B');
   await launchpad(other).locator('.lp-account').hover();
   const otherUsage = other.locator('.studio-account-usage');
@@ -324,5 +324,5 @@ try {
   await runner;
   if (processManager) await processManager.stop(AbortSignal.timeout(12_000));
   await close(issuer);
-  await rm(temp, { recursive: true, force: true });
+  await rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
