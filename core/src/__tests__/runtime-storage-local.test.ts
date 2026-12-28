@@ -96,7 +96,10 @@ test("process death releases local ownership and committed agent state remains r
     await p.acquire('thread');
     const opened = await p.agentStorage('thread','main').open();
     await opened.storage.commit([{type:'conversation',value:{id:1}}],{});
-    process.send('ready'); setInterval(()=>{},1000);
+    // Retain the owner until process death. An empty timer leaves both
+    // SQLite locks eligible for garbage collection before the parent checks.
+    process.once('disconnect', () => p.close());
+    process.send('ready');
   `, f.directory], { stdio: ["ignore", "ignore", "pipe", "ipc"] });
   let errors = ""; child.stderr!.on("data", chunk => { errors += chunk; });
   try {
