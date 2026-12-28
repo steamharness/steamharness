@@ -166,7 +166,9 @@ export class UserModels implements vscode.Disposable {
       })));
       if (controller.signal.aborted || this.disposed || this.catalogAbort !== controller) throw new Error(t('Model catalogue changed. Refresh and try again.'));
       const next = models.filter((model): model is NonNullable<typeof model> => !!model);
-      modelsChanged = JSON.stringify(this.systemModels) !== JSON.stringify(next);
+      // The Persistent transport affects running Bots even when ids stay the same.
+      modelsChanged = JSON.stringify(this.systemModels) !== JSON.stringify(next) ||
+        next.some(model => this.modelDetails[model.id]?.persistent !== details[model.id]?.persistent);
       this.systemModels = next;
       this.providerNames = providers;
       this.modelDetails = details;
@@ -238,10 +240,10 @@ export class UserModels implements vscode.Disposable {
   attributes(): Record<string, AgentModelAttributes> | undefined {
     const attributes: Record<string, AgentModelAttributes> = structuredClone(this.stored.modelAttributes ?? {});
     for (const model of this.systemModels) {
-      const available = this.modelDetails[model.id]?.persistent;
-      if (available === undefined) continue;
+      const persistent = this.modelDetails[model.id]?.persistent;
+      if (persistent === undefined) continue;
       const saved = this.stored.models.find(entry => entry.source === 'system' && entry.credentialId === model.credentialId && entry.model === model.model);
-      attributes[saved?.id ?? model.id] = { thinkingLevelMap: { persistent: available ? 'persistent' : null } };
+      attributes[saved?.id ?? model.id] = { thinkingLevelMap: { persistent } };
     }
     return Object.keys(attributes).length ? attributes : undefined;
   }

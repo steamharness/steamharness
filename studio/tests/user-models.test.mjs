@@ -214,8 +214,9 @@ test('Windows and macOS workbench verification requires the Persistent option wi
 test('the system catalogue never infers hosted clock support from a model name or fixed efforts', async () => {
   const id = 'gpt-6.3-astra';
   for (const [persistent, expected, providerType = 'openai-responses', reasoning = true] of [
-    [undefined, false], [null, false], ['persistent', true], ['invalid', false],
-    ['persistent', false, 'anthropic'], ['persistent', false, 'openai-responses', false],
+    [undefined, null], [null, null], ['persistent', 'persistent'], ['codex', 'codex'], ['invalid', null],
+    ['persistent', null, 'anthropic'], ['persistent', null, 'openai-responses', false],
+    ['codex', null, 'anthropic'], ['codex', null, 'openai-responses', false],
   ]) {
     const provider = createUserModelCatalogProvider({ getAiConnection: () => ({ serverUrl: 'https://example.test', accessToken: 'private' }) },
       'en', async () => Response.json({ errCode: 0, data: { credentials: [{ id: 'plan', name: 'Plan', providerType, models: [id],
@@ -228,16 +229,42 @@ test('the system catalogue never infers hosted clock support from a model name o
 
 test('admin Persistent hints follow the account catalogue without entering editable model attributes', async t => {
   const f = fixture(); t.after(() => f.store.dispose());
-  let persistent = false;
+  let persistent = null;
   f.store.registerCatalogProvider({ load: async () => catalog([{ id: system.model, name: 'Astra', details: { persistent } }]) });
   await f.store.refreshCatalog();
   const id = f.store.models()[0].id;
   assert.equal(f.store.attributes()[id].thinkingLevelMap.persistent, null);
-  persistent = true;
+  persistent = 'persistent';
   await f.store.refreshCatalog();
   assert.equal(f.store.attributes()[id].thinkingLevelMap.persistent, 'persistent');
   assert.equal(f.store.state().customModelAttributes, undefined);
   assert.equal(f.writes(), 0);
+});
+
+test('open Bots receive Persistent capability changes even when the model list stays the same', async t => {
+  const changes = [];
+  const store = new UserModels({ get: async () => undefined }, kind => changes.push(kind));
+  t.after(() => store.dispose());
+  let details = { persistent: null };
+  store.registerCatalogProvider({ load: async () => catalog([{ id: system.model, name: 'Astra', details }]) });
+  await store.refreshCatalog();
+  const id = store.models()[0].id;
+  for (const [next, expected] of [
+    [{ persistent: 'persistent' }, 'models'],
+    [{ persistent: 'codex' }, 'models'],
+    [{ persistent: 'codex', contextWindow: 128000 }, 'display'],
+    [{ persistent: null }, 'models'],
+    [{ persistent: 'codex' }, 'models'],
+    [{}, 'models'],
+    [{}, 'display'],
+  ]) {
+    changes.length = 0;
+    details = next;
+    await store.refreshCatalog();
+    assert.deepEqual(changes, [expected]);
+    assert.equal(store.models()[0].id, id);
+    assert.equal(store.attributes()?.[id]?.thinkingLevelMap.persistent, next.persistent);
+  }
 });
 
 test('refresh is deduplicated, keeps selected models and details on failure, and updates them from the catalogue', async () => {

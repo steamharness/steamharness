@@ -1,4 +1,4 @@
-import { parseModelAttributes } from "../../../../../shared/project-configuration/model-attributes.ts";
+import { isPersistentTarget, parseModelAttributes } from "../../../../../shared/project-configuration/model-attributes.ts";
 import type { UserModelPlanOffer } from '../user-model-plan-types.ts';
 import type { ListedModel, UserModelCapability, UserModelCatalogModel, UserModelCatalogProvider, UserModelDetails } from "../user-model-catalog-types.ts";
 import type { InternalAccount } from "./vscode-types.ts";
@@ -169,7 +169,7 @@ function readModel(id: string, record?: Record<string, unknown>): UserModelCatal
   const label = typeof record?.name === "string" ? record.name.trim() : "";
   const name = isValidModelText(label) ? label : id;
   const details: UserModelDetails = {};
-  if (typeof record?.persistent === "boolean") details.persistent = record.persistent;
+  if (record?.persistent === null || isPersistentTarget(record?.persistent)) details.persistent = record.persistent;
   const source = asRecord(record?.capabilities);
   const capabilities: NonNullable<UserModelDetails["capabilities"]> = {};
   for (const key of modelCapabilities) {

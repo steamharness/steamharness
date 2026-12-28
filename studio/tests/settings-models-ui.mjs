@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
+import inventory from '../config/capabilities.json' with { type: 'json' };
 import { settingsFixture, settingsThemeCss } from './settings-ui-fixture.mjs';
 
 const base = new URL('../extensions/studio-workstation/', import.meta.url);
@@ -523,6 +524,10 @@ try {
     assert.equal(await page.locator('#user-model-attribute-maxTokens').inputValue(), '16000');
     const persistent = page.locator('#user-model-attribute-thinking-persistent');
     assert.equal(await persistent.inputValue(), 'unsupported');
+    assert.deepEqual(await persistent.locator('option').evaluateAll(options => options.map(option => option.value)),
+      ['', ...inventory.botReasoning.persistentProtocols, 'unsupported']);
+    assert.equal(await persistent.locator('option[value="codex"]').textContent(), zh ? 'Codex 兼容' : 'Codex compatible');
+    await persistent.selectOption('codex');
     assert.ok((await dialog.innerText()).includes(zh ? '持续推理（24 小时）' : 'Persistent reasoning (24 h)'));
     await page.locator('#user-model-attribute-maxTokens').fill('8192');
     await screenshot('imported-attributes');
@@ -530,7 +535,7 @@ try {
     const customized = await last();
     assert.equal(customized.attributes.maxTokens, 8192);
     assert.equal(customized.attributes.toolCalling, false);
-    assert.deepEqual(customized.attributes.thinkingLevelMap, { high: 'high', max: null, persistent: null });
+    assert.deepEqual(customized.attributes.thinkingLevelMap, { high: 'high', max: null, persistent: 'codex' });
     assert.equal(customized.model.apiKey, '');
     await send({ type: 'settings-models-result', requestId: customized.requestId, state });
     await add.click(); await send({ type: 'settings-navigate', state: { section: 'general' } });

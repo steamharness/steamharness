@@ -32,7 +32,8 @@ export function modelNotice(raw: string): ModelNotice | undefined {
   if (persistent === 'PERSISTENT_CLOCK_UNSUPPORTED') {
     return notice(t('Persistent reasoning unavailable'), t('This endpoint rejected the hosted clock tool. Choose a fixed effort such as Max, or select a compatible endpoint.'));
   }
-  if (persistent || text.startsWith('Persistent reasoning requires GPT-6.3 Astra on an OpenAI Responses endpoint')) {
+  if (persistent || text.startsWith('Persistent reasoning unavailable:') ||
+    text.startsWith('Persistent reasoning requires GPT-6.3 Astra on an OpenAI Responses endpoint')) {
     return notice(t('Persistent reasoning unavailable'), t('Choose a fixed effort or switch to an OpenAI Responses endpoint that supports Persistent.'));
   }
   if (status === 403 && has('STUDIO_PROJECT_ACCESS_CANCELLED')) return { ...notice(t('Model authorization cancelled'), t('Send the message again and allow model access when prompted.')), projectAccess:'cancelled' };

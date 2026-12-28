@@ -9,7 +9,7 @@
   },
   "launchpadCollaboration": { "inlineChat": true, "imWindow": true, "search": ["users", "groups", "history", "favorites"], "scopedHistory": true, "modalActions": true, "resizableList": true, "restoreLastChat": true, "cachedStartup": true, "reuseChatView": true, "messageContextMenu": true, "contactInfo": true, "groupInfo": true, "favoritePreview": true },
   "systemModelProtocols": ["openai-responses", "openai-completion", "anthropic"],
-  "botReasoning": { "default": "high", "modes": ["max", "persistent"] },
+  "botReasoning": { "default": "high", "modes": ["max", "persistent"], "persistentProtocols": ["persistent", "codex"] },
   "launchpadLibrary": {
     "layouts": ["cards", "list"], "fullPathsInList": true, "groupJoinedOnce": true, "sidebarUpdateAction": true, "updateFilter": true, "updateAll": true,
     "filters": { "types": ["bot", "workflow", "kanban", "folder"], "copies": ["source", "installed", "instances"], "statuses": ["updates", "running", "product"], "updateMatchingOnly": true }

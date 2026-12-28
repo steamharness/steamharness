@@ -307,7 +307,8 @@ test('the model relay distinguishes an unsupported clock from generic 400 respon
   const [record] = (await (await request(ai.serverUrl + '/api/ai/catalog', ai.accessToken)).json()).data.credentials;
   const send = (persistent = true) => fetch(ai.serverUrl + record.proxyPath + '/responses', { method: 'POST',
     headers: { authorization: 'Bearer ' + record.credentialToken, 'content-type': 'application/json' },
-    body: JSON.stringify({ model, reasoning: persistent ? { experimental: { persistent: { deadline: '24h' } } } : { effort: 'max' } }),
+    body: JSON.stringify({ model, reasoning: persistent === 'codex' ? { effort: 'disabled' }
+      : persistent ? { experimental: { persistent: { deadline: '24h' } } } : { effort: 'max' } }),
   });
   t.after(() => mod.exports.configureLocalization({}, 'en'));
   for (const zh of [true, false]) {
@@ -320,6 +321,11 @@ test('the model relay distinguishes an unsupported clock from generic 400 respon
     assert.equal(result.error.code, 'PERSISTENT_CLOCK_UNSUPPORTED');
     assert.match(result.error.message, zh ? /托管 clock/ : /hosted clock/);
     assert.doesNotMatch(JSON.stringify(result), /private-|invalid_request_error/);
+    rejection = { error: { param: 'reasoning.effort', message: "Invalid value: 'disabled'.", details: 'private-endpoint' } };
+    const codex = await (await send('codex')).json();
+    assert.equal(codex.error.code, 'PERSISTENT_REASONING_UNSUPPORTED');
+    assert.match(codex.error.message, zh ? /持续推理/ : /Persistent reasoning/);
+    assert.doesNotMatch(JSON.stringify(codex), /private-|disabled/);
     assert.equal(await (await send(false)).text(), '');
   }
   for (const message of ['Unsupported tool type: read', 'invalid input', 'Unsupported tool type: clock (private)', 'private'.repeat(2048)]) {
@@ -331,7 +337,7 @@ test('the model relay distinguishes an unsupported clock from generic 400 respon
   const denied = await send();
   assert.equal(denied.status, 403);
   assert.equal((await denied.json()).error.code, 'PERSISTENT_REASONING_UNSUPPORTED');
-  assert.equal(posts, 9);
+  assert.equal(posts, 11);
 });
 
 test('model quota windows survive the relay in both languages without leaking provider text',async t=>{

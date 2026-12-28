@@ -42,9 +42,9 @@ export class ModelAttributesEditor {
       this.costs.set(key, this.number(`cost-${key}`, t(costLabels[key]), '0', 'any'));
     }
     this.persistent = this.select('thinking-persistent', t('Persistent reasoning (24 h)'), [
-      ['', t('Use default')], ['persistent', t('Supported')], ['unsupported', t('Unsupported')],
+      ['', t('Use default')], ['persistent', t('Hosted clock')], ['codex', t('Codex compatible')], ['unsupported', t('Unsupported')],
     ]);
-    this.persistent.title = t('Requires OpenAI Responses with the hosted clock tool.');
+    this.persistent.title = t('Choose the Persistent protocol supported by your OpenAI Responses endpoint.');
     this.heading(t('Thinking level mapping'));
     for (const level of MODEL_THINKING_LEVELS) {
       if (level === 'persistent') continue;
@@ -125,7 +125,7 @@ export class ModelAttributesEditor {
       attributes.cost = Object.fromEntries([...this.costs].map(([key, input]) => [key, input.valueAsNumber]));
     }
     const levels: Record<string, string | null> = {};
-    if (this.persistent.value) levels.persistent = this.persistent.value === 'persistent' ? 'persistent' : null;
+    if (this.persistent.value) levels.persistent = this.persistent.value === 'unsupported' ? null : this.persistent.value;
     for (const [level, { mode, value }] of this.thinking) {
       if (mode.value === 'unsupported') levels[level] = null;
       if (mode.value === 'custom') levels[level] = value.value;

@@ -276,7 +276,8 @@ export async function projectAccess(options: AccessOptions) {
       else headers.Authorization=`Bearer ${key}`;
       if (requestSignal.aborted) return forbidden();
       response=await modelFetch(targetUrl,{method:'POST',body:JSON.stringify(input),headers,redirect:'error',credentials:'omit',signal:requestSignal});
-      if ([400,403,422].includes(response.status) && input.reasoning?.experimental?.persistent) {
+      if ([400,403,422].includes(response.status) &&
+        (input.reasoning?.experimental?.persistent || input.reasoning?.effort === 'disabled')) {
         const code = persistentRejection(response.status, await readModelError(response, requestSignal));
         if (requestSignal.aborted) return forbidden();
         if (code) {

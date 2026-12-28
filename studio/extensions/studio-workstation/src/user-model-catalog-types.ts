@@ -1,11 +1,11 @@
 import type { UserModelPlans } from './user-model-plan-types.js';
-import type { AgentModelAttributes } from '../../../../shared/project-configuration/model-attributes.js';
+import type { AgentModelAttributes, PersistentTarget } from '../../../../shared/project-configuration/model-attributes.js';
 
 export type UserModelCapability = 'vision' | 'webSearch' | 'reasoning' | 'toolCalling';
 
 export interface UserModelDetails {
   capabilities?: Partial<Record<UserModelCapability, boolean>>;
-  persistent?: boolean;
+  persistent?: PersistentTarget | null;
   contextWindow?: number;
   maxTokens?: number;
 }

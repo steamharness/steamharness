@@ -147,6 +147,8 @@ it.each(['en', 'zh-CN'] as const)('explains a rejected hosted clock without blam
     expect(root.querySelector('.request-error-hint')?.textContent).toMatch(/clock.*Max/);
   }
   for (const failure of ['API error (400): {"code":"PERSISTENT_REASONING_UNSUPPORTED"}',
+    'Persistent reasoning unavailable: the endpoint returned a fixed effort.',
+    'API error (400): {"param":"reasoning.effort","message":"Invalid value: disabled."}',
     'Persistent reasoning requires GPT-6.3 Astra on an OpenAI Responses endpoint that supports the hosted clock.',
     'workflow-system-example:9 API error (403): {"code":"PERSISTENT_REASONING_UNSUPPORTED"}']) {
     renderRequestError(root, failure);
