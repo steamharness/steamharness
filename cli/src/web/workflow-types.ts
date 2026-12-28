@@ -119,7 +119,7 @@ export interface Project extends Parameters, ProjectDependencies {
   kanban?: KanbanArtifactConfig;
   projectInfo?: ProjectInfoContract;
   requiresLogin?: boolean;
-  assistant?: { workdir: string; roots: AssistantWorkspaceFolder[]; standalone?: boolean; storageScope?: 'managed-project' };
+  assistant?: { workdir: string; roots: AssistantWorkspaceFolder[]; standalone?: boolean; storageScope?: 'managed-project'; workspaceBound?: true };
   conversation?: {
     engine?: 'agent' | 'llm';
     collapseIntermediate?: boolean;

@@ -293,16 +293,18 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   const historyCopy = options.remoteViewer || folderBot || options.host?.assistant ? undefined : await readProjectDocument(projectDir)
     .then(document=>localProjectCopyKey(projectDir,project.id,document.storeInstall as {origin:string;entryId:string}|undefined)).catch(()=>undefined);
   const localWorkingFolders = project.projectType === 'bot' && !options.host && !options.remoteViewer;
+  const canChooseWorkdir = project.conversation?.folderSelection?.enabled === true && project.assistant?.workspaceBound !== true;
   const conversationWorkspaceOptions = (): ConversationWorkspaceOption[] => {
-    if (!project.conversation?.folderSelection?.enabled) return [];
     const paths = [...new Set([folderBot?.directory ?? project.folderPath, ...resourceProjects])].filter(value => typeof value === 'string' && path.isAbsolute(value));
     return paths.map(value => ({ id: value, name: path.basename(value) || value, path: value }));
   };
   let rememberedWorkdir: string | null | undefined;
   let resolvedRememberedWorkdir: string | undefined;
   let rememberedWorkdirEpoch = 0;
+  // Keep the declared capability on the controller so saved conversations retain their folders.
   const publicProject = () => project.conversation?.folderSelection?.enabled
-    ? { ...project, conversation: { ...project.conversation, folderSelection: { enabled: true as const, options: conversationWorkspaceOptions(), lastWorkdir: resolvedRememberedWorkdir ?? null } } }
+    ? { ...project, conversation: { ...project.conversation, folderSelection: canChooseWorkdir
+      ? { enabled: true as const, options: conversationWorkspaceOptions(), lastWorkdir: resolvedRememberedWorkdir ?? null } : undefined } }
     : project;
   const importedWorkspaceRoot = path.join(localProjectDirectory(storageDir, project.id), 'workspace-folders');
   const isManagedWorkspaceFolder = async (candidate: string): Promise<boolean> => {
@@ -321,7 +323,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     return undefined;
   };
   const resolveConversationWorkdir = async (value: unknown): Promise<string | undefined> => {
-    if (!project.conversation?.folderSelection?.enabled || value === undefined) return;
+    if (!canChooseWorkdir || value === undefined) return;
     if (typeof value !== 'string' || !path.isAbsolute(value) || value.length > 4096) throw new Error(t('Choose a valid folder.'));
     const candidate = await realpath(value);
     if (!(await stat(candidate)).isDirectory()) throw new Error(t('Choose a folder.'));
@@ -333,7 +335,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     return await realpath(destination);
   };
   const resolveRegisteredConversationWorkdir = async (value: unknown): Promise<string | undefined> => {
-    if (!project.conversation?.folderSelection?.enabled || typeof value !== 'string' || !path.isAbsolute(value) || value.length > 4096) return;
+    if (!canChooseWorkdir || typeof value !== 'string' || !path.isAbsolute(value) || value.length > 4096) return;
     const candidate = await realpath(value).catch(() => undefined);
     if (!candidate || !(await stat(candidate).catch(() => undefined))?.isDirectory()) return;
     if (await matchWorkspaceOption(value, candidate)) return candidate;
@@ -341,7 +343,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     return;
   };
   const resolveAllowedRememberedWorkdir = async (value: unknown): Promise<string | undefined> => {
-    if (!project.conversation?.folderSelection?.enabled || typeof value !== 'string' || !path.isAbsolute(value) || value.length > 4096) return;
+    if (typeof value !== 'string' || !path.isAbsolute(value) || value.length > 4096) return;
     const candidate = await realpath(value).catch(() => undefined);
     if (!candidate || !(await stat(candidate).catch(() => undefined))?.isDirectory()) return;
     const matched = await matchWorkspaceOption(value, candidate);
@@ -350,7 +352,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     return;
   };
   const computeRememberedWorkdir = async (value: string | null | undefined): Promise<string | undefined> => {
-    if (!project.conversation?.folderSelection?.enabled || value === null) return undefined;
+    if (!canChooseWorkdir || value === null) return undefined;
     if (typeof value === 'string') return resolveAllowedRememberedWorkdir(value);
     const sessions = [...(conversationController?.sessions ?? [])]
       .filter(session => !session.origin && typeof session.workdir === 'string' && session.workdir)
@@ -1164,7 +1166,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       return [{ type: 'project-ai-catalog-result', requestId: message.requestId, value }];
     }
     if (message.type === 'set-last-workdir') {
-      if (!project.conversation?.folderSelection?.enabled || options.remoteViewer || folderBot?.background || pinnedId) return [];
+      if (!canChooseWorkdir || options.remoteViewer || folderBot?.background || pinnedId) return [];
       if (message.workdir !== null && (typeof message.workdir !== 'string' || !path.isAbsolute(message.workdir) || message.workdir.length > 4096)) {
         throw new Error(t('Choose a valid folder.'));
       }
@@ -1482,7 +1484,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         if(revision!==authRevision)throw new Error('Workflow login changed. Send the message again.');
         await controller.send({ text, params, states, entrypointId, attachments, configurationSelection, ...(workdir && { workdir }), ...(allowDelivery && { allowBotArtifactPublish: true }),
           ...(allowCredentials && credentialInput && { allowBotCredentialInput: true }), ...(references.length ? { references } : {}) }, current, !!command || message.preserveDraft === true, message.requestId, message.mode, message.editingQueueId);
-        if (project.conversation?.folderSelection?.enabled && !hadMessages && !hadWorkdir && !options.remoteViewer && !folderBot?.background && !pinnedId) {
+        if (canChooseWorkdir && !hadMessages && !hadWorkdir && !options.remoteViewer && !folderBot?.background && !pinnedId) {
           if (workdir) await updateRememberedWorkdir(workdir);
           else if (rememberedWorkdir !== null && (rememberedWorkdir !== undefined || resolvedRememberedWorkdir !== undefined)) await updateRememberedWorkdir(null);
         }
