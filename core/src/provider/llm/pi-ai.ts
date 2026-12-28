@@ -106,7 +106,8 @@ export class PiAiLLMProvider implements LLMProvider {
     const observer = readModelRequestObserver(input);
     let recorded = false;
     let generation: LLMBotModelRequestSnapshot["generation"] = {};
-    const timestamp = Date.now();
+    // Tool rounds replay the same input before the existing assistant messages.
+    const timestamp = round?.transcript[0]?.timestamp ?? Date.now();
     const context: Context = { systemPrompt: input.system ?? this.options.system, messages: [] };
     for (const message of input.messages ?? [{ role: "user" as const, content: input.prompt }]) {
       if (message.role === "assistant") {

@@ -32,6 +32,28 @@ function context(id: string, signal?: AbortSignal): RunContext {
   };
 }
 
+test("LLM Bot tool continuations keep the provider-reported input as their budget baseline", async t => {
+  const bodies: { max_output_tokens: number }[] = [];
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now++);
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return bodies.length === 1 ? llmToolSSE("openai-responses", "lookup") : llmSSE("openai-responses", "Done");
+  });
+  const bot = defineBot({ engine: "llm", tools: [{ name: "lookup", autoApprove: true }], llm: {
+    createTools: () => [{
+      name: "lookup", label: "Lookup", description: "Look up data", parameters: { type: "object", properties: {} },
+      async execute() { return { content: [{ type: "text", text: "result ".repeat(2_100) }], details: {} }; },
+    }],
+  } });
+  await withUserSettings({ agent: { permissionPolicy: "auto", models: [endpoint],
+    modelAttributes: { third: { contextWindow: 64_000, maxTokens: 1_000 } } } }, async () => {
+    const result = await bot.workflow.run(input("budget", "detail ".repeat(28_000)), context("tool-budget"));
+    assert.equal(result.toolCallCount, 1);
+  });
+  assert.deepEqual(bodies.map(body => body.max_output_tokens), [1_000, 1_000]);
+});
+
 test("LLM Bot statically exposes shared tools and project declarations without loading the factory", () => {
   const bot = defineBot({ engine: "llm", llm: { systemPrompt: "Test" } });
   const report = analyzeProjectScriptSource(`export const executor = steamharness.defineBot({ engine: "llm", llm: { systemPrompt: "Test" } });`);
