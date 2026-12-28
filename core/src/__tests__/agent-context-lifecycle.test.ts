@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as ai from "@earendil-works/pi-ai";
+import { buildBaseOptions } from "@earendil-works/pi-ai/api/simple-options";
 import { createRegistry, defineExtension, GenerationTask, hook } from "@earendil-works/pi-durable";
 import { DurableAgent } from "../agent/durable-agent";
 import { DEFAULT_AGENT_COMPACTION_SETTINGS } from "../agent/compaction";
@@ -39,6 +40,36 @@ async function runtime(options: Partial<AgentRuntimeInternalOptions> = {}) {
   const instance = await createAgentRuntime({ models, provider: "faux", model: "lifecycle", retryDelayMs: 0, ...options });
   return { instance, faux };
 }
+
+test("request-only Bot guidance preserves measured context for the next tool round", async t => {
+  const { faux, models } = provider();
+  const model = models.getModel("faux", "lifecycle")!;
+  const stream = models.streamSimple.bind(models);
+  models.streamSimple = (selected, request, options) => stream(selected, request, { ...options, cacheRetention: "none" });
+  const agent = new DurableAgent({
+    models,
+    botMemoryRecall: async () => "A recalled project detail",
+    instanceGuidance: "Instance responsibilities",
+    compaction: { ...DEFAULT_AGENT_COMPACTION_SETTINGS, enabled: false },
+    initialState: {
+      model, systemPrompt: "Review the project.", thinkingLevel: "off", messages: [],
+      tools: [tool("bash", async () => output("Inspection result")), tool("memory_search", async () => output("Found"))],
+    },
+  });
+  t.after(() => agent.close());
+  let continuation: ai.TranscriptContext | undefined;
+  faux.setResponses([
+    () => call("bash"),
+    request => { continuation = request; return ai.fauxAssistantMessage("Finished"); },
+  ]);
+  await agent.prompt("Review this history: " + "detail ".repeat(50_000));
+  assert.ok(continuation);
+  const prompt = ai.getCurrentSystemPrompt(continuation.messages);
+  assert.match(prompt, /A recalled project detail/);
+  assert.match(prompt, /Instance responsibilities/);
+  assert.match(prompt, /Local execution host:/);
+  assert.equal(buildBaseOptions(model, continuation).maxTokens, model.maxTokens);
+});
 
 for (const partial of [false, true]) for (const revoked of [false, true]) test(`reopening after request-time compaction reuses its summary and authorized loadout (partial=${partial}, revoked=${revoked})`, { timeout: 8000 }, async t => {
   const key = `context-lifecycle:${crypto.randomUUID()}`;

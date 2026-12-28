@@ -30,7 +30,7 @@ import { createAgentStreamResumePrompt } from "./plan";
 import type { AgentStorageFactory } from "./storage";
 import { AgentExtensionResources, mergeAgentRegistries, type AgentToolCatalog } from "./extensions";
 import { DurableAgentSession } from "./session";
-import { durableContextMessages } from "./durable-context";
+import { durableContextMessages, insertRequestSystemMessage } from "./durable-context";
 import { createAssistantErrorMessage, normalizeAssistantError, observeProviderThrottle } from "./stream-error";
 import { AGENT_PROVIDER_MAX_RETRIES, providerRetryDelay, retryAgentConfigurationAccess } from "./provider-retry";
 import { agentSleepResult, agentSleepSeconds, waitForAgentSleep } from "./tools";
@@ -630,9 +630,7 @@ export class DurableAgent {
               if (memory) {
                 // Keep the real input and assistant/tool sequence intact. A trailing user
                 // message would look like another turn to providers and tool integrations.
-                const firstMessage = messages.findIndex(message => message.role !== "system");
-                const index = firstMessage < 0 ? messages.length : firstMessage;
-                messages = [...messages.slice(0, index), { role: "system", content: memory, timestamp: Date.now() }, ...messages.slice(index)];
+                messages = insertRequestSystemMessage(messages, { content: memory });
                 recalled = true;
               }
             }
@@ -642,10 +640,8 @@ export class DurableAgent {
           const shellGuidance = this.options.session?.environment ? undefined : localShellGuidance(current);
           const instanceGuidance = this.options.instanceGuidance;
           if (instanceGuidance || shellGuidance) {
-            const firstMessage = messages.findIndex(message => message.role !== "system");
-            const index = firstMessage < 0 ? messages.length : firstMessage;
-            messages = [...messages.slice(0, index), { role: "system", content: instanceGuidance ?? "", timestamp: Date.now(),
-              ...(shellGuidance && { sections: { "workflow-local-shell": shellGuidance } }) }, ...messages.slice(index)];
+            messages = insertRequestSystemMessage(messages, { content: instanceGuidance ?? "",
+              ...(shellGuidance && { sections: { "workflow-local-shell": shellGuidance } }) });
           }
           if (replaced || toolsChanged || recalled || instanceGuidance || shellGuidance) return { messages };
         },

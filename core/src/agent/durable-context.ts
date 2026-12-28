@@ -1,6 +1,14 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Message, SystemMessage } from "@earendil-works/pi-ai";
 import type { ContextView } from "@earendil-works/pi-durable";
+
+export function insertRequestSystemMessage(messages: readonly Message[], guidance: Pick<SystemMessage, "content" | "sections">): Message[] {
+  const firstHistoryMessage = messages.findIndex(message => message.role !== "system");
+  const index = firstHistoryMessage < 0 ? messages.length : firstHistoryMessage;
+  // Keep the leading timestamp so Pi can still use the model's measured context.
+  const timestamp = messages[0]?.timestamp ?? Date.now();
+  return [...messages.slice(0, index), { role: "system", ...guidance, timestamp }, ...messages.slice(index)];
+}
 
 /** Model-visible history, with obsolete pre-compaction measurements invalidated. */
 export function durableContextMessages(view: ContextView, streaming?: AssistantMessage): readonly AgentMessage[] {
