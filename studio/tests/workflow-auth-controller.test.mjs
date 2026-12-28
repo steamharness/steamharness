@@ -1343,6 +1343,35 @@ test('the account tab loads billing without sending a session to unrelated setti
   assert.deepEqual(reads, ['system-ai', 'system-ai', 'plugin']);
 });
 
+test('billing notifications refresh the current account before navigating to its billing section', async t => {
+  const f = await fixture(t);
+  let reads = 0, previousSignal;
+  const beforeReceipt = Promise.withResolvers();
+  f.controller.registerSectionProvider({ id: 'system-ai', title: 'System AI', load: async (_connection, signal) => {
+    if (++reads === 1) {
+      previousSignal = signal;
+      return beforeReceipt.promise;
+    }
+    return [{ id: 'overview', title: 'Updated balance' }];
+  } });
+  f.controller.open({ section: 'account' }, false);
+  await until(() => reads === 1);
+  await f.controller.openNotificationSettings('overview');
+  assert.equal(previousSignal.aborted, true);
+  await f.message({ type: 'ready' });
+  assert.equal(f.messages.filter(message => message.type === 'settings-navigate').at(-1).state.reveal, 'overview');
+  await until(() => f.messages.some(message => message.type === 'account-sections' &&
+    message.states.some(provider => provider.sections[0]?.title === 'Updated balance')));
+  beforeReceipt.resolve([{ id: 'overview', title: 'Old balance' }]);
+  await delay(0);
+  assert.equal(reads, 2, 'Opening the settings surface joins the new billing read');
+  assert.ok(!f.messages.some(message => message.type === 'account-sections' &&
+    message.states.some(provider => provider.sections[0]?.title === 'Old balance')));
+  // A normal settings open never reuses a transient billing destination.
+  await f.commands.get('studio.openSettings')({ section: 'account' });
+  assert.equal(f.messages.filter(message => message.type === 'settings-navigate').at(-1).state.reveal, undefined);
+});
+
 test('Manage AI account only opens settings when there is no saved login', async t => {
   const f = await fixture(t, { signedIn: false });
   const section = 'account';

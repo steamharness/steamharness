@@ -69,6 +69,17 @@ export class AccountSections {
       ? this.billing?.scope : undefined;
   }
 
+  invalidateBilling(): void {
+    this.invalidateBillingPreview();
+    const entry = this.entries.get('system-ai');
+    if (!entry) return;
+    // An in-flight read can predate the receipt. Keep its visible data until the replacement arrives.
+    entry.request?.abort();
+    entry.request = undefined;
+    entry.pending = undefined;
+    entry.refreshedAt = 0;
+  }
+
   invalidateBillingPreview(): void {
     // Returning from a purchase must not reuse a snapshot or a pending read from before it.
     if (!this.billing || (!this.billing.pending && !this.billing.cached)) return;

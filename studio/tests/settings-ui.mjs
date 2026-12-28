@@ -131,7 +131,31 @@ async function checkBilling(language, theme, width, provider) {
   const summary = { totalRequests: 352, totalTokens: 1234567, totalActualCostUsd: 6.53 };
   const update = async () => send('account-sections', { states: [{ ...provider, sections:
     accountBillingSections({ catalog, summary, orders, failures: [], stale: false }, zh) }] });
-  await update();
+  if (theme === 'light' && [360, 1440].includes(width)) {
+    const reveal = id => send('settings-navigate', { state: { section: 'account', reveal: id } });
+    const assertRevealed = async id => {
+      const offset = await root.locator('[data-section="' + id + '"]').evaluate(card => {
+        const pane = card.closest('#settings-main').getBoundingClientRect();
+        return (card.querySelector('h3').getBoundingClientRect().top - pane.top) / pane.height;
+      });
+      assert.ok(offset >= 0 && offset < 0.9, `The ${id} heading is in view after opening its notification`);
+    };
+    await send('account-sections', { states: [{ ...provider, loading: true, updatedAt: undefined, sections: [] }] });
+    await reveal('orders');
+    await update();
+    await assertRevealed('orders');
+    await reveal('plans');
+    await assertRevealed('plans');
+    await reveal('overview');
+    await assertRevealed('overview');
+    assert.equal(await page.evaluate(() => window.savedState.reveal), undefined);
+    const main = page.locator('#settings-main');
+    await main.evaluate(node => { node.scrollTop = 0; });
+    await update();
+    assert.equal(await main.evaluate(node => node.scrollTop), 0, 'A background refresh does not scroll back to the receipt');
+  } else {
+    await update();
+  }
   const topUp = root.getByRole('button', { name: zh ? '充值' : 'Top up', exact: true });
   assert.ok(await topUp.isVisible() && await topUp.isDisabled());
   assert.ok(await root.getByText(zh ? '当前服务暂未开放充值。' : 'Top-ups are unavailable on this server.').isVisible());

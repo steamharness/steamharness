@@ -33,7 +33,8 @@ const root = '/api/notifications';
 const signalCommand = 'studio.internalNotificationChanged';
 const simpleId = /^[\w.-]{1,180}$/;
 interface Request {
-  kind: 'summary' | 'page' | 'change' | 'open' | 'respond' | 'transfer' | 'update' | 'settings';
+  kind: 'summary' | 'page' | 'change' | 'open' | 'respond' | 'transfer' | 'update' | 'settings' | 'studio';
+  destination?: string;
   query?: NotificationQuery;
   action?: NotificationAction['action'];
   ids?: string[];
@@ -427,6 +428,14 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
           signal.throwIfAborted();
           invalidate();
           return true;
+        }
+        case 'studio': {
+          const { destination } = request;
+          if (!signed || owner !== account.getAccountScopeKey() || !account.getAiConnection()) return false;
+          if (destination !== 'account' && destination !== 'models' && destination !== 'overview' &&
+              destination !== 'plans' && destination !== 'orders') return false;
+          await account.openNotificationSettings(destination);
+          return !signal.aborted;
         }
         case 'settings': {
           const connection = account.getConnection();

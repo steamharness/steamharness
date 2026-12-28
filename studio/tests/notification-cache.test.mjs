@@ -8,7 +8,7 @@ import { build } from 'esbuild';
 const { outputFiles } = await build({
   stdin: {
     contents: `
-      export { StudioNotificationInbox } from './src/vs/workbench/browser/studioNotificationInbox.ts';
+      export { noticeDestinations, StudioNotificationInbox } from './src/vs/workbench/browser/studioNotificationInbox.ts';
       export { CommandsRegistry } from './src/vs/platform/commands/common/commands.ts';
     `,
     resolveDir: fileURLToPath(new URL('../upstream/vscode/', import.meta.url)),
@@ -17,6 +17,28 @@ const { outputFiles } = await build({
   platform: 'node',
   format: 'cjs',
   write: false,
+});
+
+test('online notices prefer the surface that can show or act on their result', () => {
+  const module = { exports: {} };
+  new Function('module', 'exports', 'require', outputFiles[0].text)(module, module.exports, createRequire(import.meta.url));
+  const { noticeDestinations } = module.exports;
+  const routes = (type, kind, ref) => noticeDestinations({ origin: 'online', target: { type, ref }, kind });
+  assert.deepEqual(routes('orders', 'order.completed', 'balance'), ['overview', 'web']);
+  assert.deepEqual(routes('orders', 'order.completed'), ['overview', 'web']);
+  assert.deepEqual(routes('orders', 'order.completed', 'plans'), ['plans', 'web']);
+  assert.deepEqual(routes('orders', 'order.failed'), ['web', 'orders']);
+  assert.deepEqual(routes('orders', 'order.cancelled'), ['orders', 'web']);
+  assert.deepEqual(routes('payments', 'order.refunded'), ['web', 'orders']);
+  assert.deepEqual(routes('payments', 'order.refund-failed'), ['web']);
+  assert.deepEqual(routes('plans', 'quota.low'), ['plans', 'web']);
+  assert.deepEqual(routes('plans', 'plan.expired'), ['web', 'plans']);
+  assert.deepEqual(routes('models', 'model.updated'), ['models', 'web']);
+  assert.deepEqual(routes('account', 'announcement'), ['account', 'web']);
+  assert.deepEqual(routes('account', 'security.admin'), ['web']);
+  assert.deepEqual(routes('account', 'permissions.project'), ['web']);
+  assert.deepEqual(routes('review', 'store.submitted'), ['web']);
+  assert.deepEqual(routes('join', 'im.join.requested'), ['native']);
 });
 
 const all = { filter: 'all' };

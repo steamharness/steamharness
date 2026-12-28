@@ -10,7 +10,7 @@ import { AccountSections, type AccountRefresh } from './account-sections';
 import type { AccountSectionProvider } from './account-section-types';
 import { accountMenuState, accountScopeKey } from './account-menu-state';
 import { readStudioRuntimeVersions, settingsState, settingsViewState, updateSetting } from './settings';
-import type { SettingsOpenOptions, SettingsState, SettingsStudioUpdate, SettingsTarget, SettingsViewState, StudioProductInfo, StudioRuntimeVersions } from './settings-types';
+import type { BillingSection, SettingsOpenOptions, SettingsState, SettingsStudioUpdate, SettingsTarget, SettingsViewState, StudioProductInfo, StudioRuntimeVersions } from './settings-types';
 import type { ProjectSidebar } from './project-sidebar';
 import type { DependencyManager } from './project-dependencies';
 import { UserModels, USER_MODELS_SECRET, type UserModelStorage } from './user-models';
@@ -472,11 +472,23 @@ export class AccountController implements vscode.Disposable {
     if (current?.serverUrl === connection.serverUrl && current.accessToken === connection.accessToken) { await this.account.verify(); }
   }
 
+  openNotificationSettings(destination: 'account' | 'models' | BillingSection): void | Thenable<void> {
+    if (destination === 'models') {
+      void this.modelBilling.refresh('focus');
+      void this.userModels.refreshCatalog(true).catch(() => undefined);
+      return this.open({ section: 'models' });
+    }
+    if (destination === 'account') return this.open({ section: 'account' }, false);
+    this.sections.invalidateBilling();
+    return this.open({ section: 'account', reveal: destination }, false);
+  }
+
   open(options?: SettingsOpenOptions, verifyAccount = true): void | Thenable<void> {
     const target = settingsViewState(options ?? { section: this.platform ? 'account' : 'general' });
     const online = target.section === 'account' || target.section?.startsWith('provider:');
     this.viewState = online && !this.platform ? { section: 'general', target: 'user' } : target;
     if (target.section === 'account' && this.platform) {
+      if (options?.reveal) this.viewState.reveal = options.reveal;
       if (verifyAccount) void this.connect().catch(() => undefined);
       // Start with an already verified session while the settings webview mounts.
       // Its ready handshake joins the same read or reuses the completed result.

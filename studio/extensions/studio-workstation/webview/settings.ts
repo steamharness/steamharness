@@ -12,7 +12,7 @@ import { SettingsDropdown } from './settings-dropdown';
 import { bindAvatar } from './avatar';
 import type { AccountState } from '../src/workflow-auth-client';
 import type { AccountSectionState } from '../src/account-section-types';
-import type { SettingState, SettingsState, SettingsStudioUpdate, SettingsTarget, SettingsViewState } from '../src/settings-types';
+import type { BillingSection, SettingState, SettingsState, SettingsStudioUpdate, SettingsTarget, SettingsViewState } from '../src/settings-types';
 import './settings.css';
 
 interface WebviewApi {
@@ -162,6 +162,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
   if (view.section === 'provider:system-ai') view.section = 'account';
   let scrollTimer: ReturnType<typeof setTimeout> | undefined;
   let restoredScroll: number | undefined;
+  let revealBilling: BillingSection | undefined;
   let languageSaving = false;
   let languageRestarting = false;
   let languageError = '';
@@ -202,12 +203,14 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     ];
   }
 
-  function navigate(section: string, query = '', scroll = 0): void {
+  function navigate(section: string, query = '', scroll = 0, reveal?: BillingSection): void {
+    clearTimeout(scrollTimer);
     closeDropdowns();
     models.closeEditor();
     if (section === 'permissions') grants.close();
     else if (view.section === 'permissions') grants.reset();
-    restoredScroll = scroll > 0 ? scroll : undefined;
+    revealBilling = section === 'account' && !query ? reveal : undefined;
+    restoredScroll = !revealBilling && scroll > 0 ? scroll : undefined;
     view.section = section === 'previews' ? 'editor' : section === 'provider:system-ai' ? 'account' : section;
     view.query = query;
     search.value = query;
@@ -217,6 +220,14 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
   }
 
   function restorePosition(): void {
+    if (revealBilling && account?.aiConfigured) {
+      // Earlier cards can grow as the balance, plans and orders arrive independently.
+      const provider = providers.find(item => item.id === 'system-ai');
+      const settled = provider && !provider.loading && (provider.updatedAt || provider.failed);
+      const card = [...billing.querySelectorAll('[data-section]')].find(node => node.getAttribute('data-section') === revealBilling);
+      (card ?? (settled ? billing.firstElementChild : undefined))?.scrollIntoView({ block: 'start' });
+      if (settled) revealBilling = undefined;
+    }
     if (restoredScroll === undefined || !snapshot) { return; }
     if (view.section === 'models' && models.awaitingContent) return;
     if (view.section === 'account' && account?.status === 'checking' && !account.aiConfigured) return;
@@ -588,7 +599,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
   }
 
   search.value = view.query ?? '';
-  search.addEventListener('input', () => { closeDropdowns(); restoredScroll = undefined; filter(); main.scrollTop = 0; persist(); });
+  search.addEventListener('input', () => { closeDropdowns(); restoredScroll = revealBilling = undefined; filter(); main.scrollTop = 0; persist(); });
   search.addEventListener('keydown', event => { if (event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) { search.value = ''; filter(); persist(); } });
   navigation.addEventListener('keydown', event => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -610,7 +621,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
   });
   main.addEventListener('scroll', () => { clearTimeout(scrollTimer); scrollTimer = setTimeout(persist, 100); }, { passive: true });
   for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
-    main.addEventListener(event, () => { restoredScroll = undefined; }, { passive: true });
+    main.addEventListener(event, () => { restoredScroll = revealBilling = undefined; }, { passive: true });
   }
   root.addEventListener('click', event => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-settings-action]');
@@ -681,7 +692,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
       grants.revokeFailed(message.id);
     } else if (message.type === 'settings-navigate') {
       const next = message.state as SettingsViewState;
-      navigate(next.section ?? 'general', next.query?.replace(/^@ext:studio\.studio-workstation\s*/, '') ?? '', next.scroll ?? 0);
+      navigate(next.section ?? 'general', next.query?.replace(/^@ext:studio\.studio-workstation\s*/, '') ?? '', next.scroll ?? 0, next.reveal);
     } else if (message.type === 'account-sections') {
       providers = message.states;
       renderProviders();
@@ -715,6 +726,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     accountRoot: find('settings-account-body'),
     setAccount(state) {
       if (account?.user?.userId !== state.user?.userId || account?.serverUrl !== state.serverUrl) {
+        if (account?.user) revealBilling = undefined;
         archive.setActive(!!snapshot?.archiveAvailable && !find('settings-archive').hidden, true);
       }
       account = state;

@@ -115,7 +115,7 @@ export async function verifyDesktopWorkbench(app) {
 export async function verifyLaunchpadPayload(app) {
   const tray = 'out/vs/platform/windows/electron-browser';
   const channels = ['vscode:studioTray:preview', 'vscode:studioTray:open', 'vscode:studioTray:center', 'vscode:studioTray:readAll'];
-  const renderer = ['lp-tab-notifications', 'studio.internalNotifications', 'lp-notice-mark',
+  const renderer = ['lp-tab-notifications', 'studio.internalNotifications', 'lp-notice-mark', 'Open in Studio', 'Open in Web',
     'lp-filter-types', 'lp-filter-copies', 'lp-filter-statuses', 'studio.library.filter.reset'];
   for (const [name, required] of [
     [`${tray}/studioTrayPreview.html`, ['Content-Security-Policy', "default-src 'none'", 'img-src data:', '#open-center']],

@@ -1,0 +1,140 @@
+diff --git a/src/vs/workbench/browser/studioLaunchpadNotifications.ts b/src/vs/workbench/browser/studioLaunchpadNotifications.ts
+index 6baac37f4fb01dc75b1ab5c6591c0da73cdcb564..4fb3b90e15ed96a904db690bea99efa471f41226 100644
+--- a/src/vs/workbench/browser/studioLaunchpadNotifications.ts
++++ b/src/vs/workbench/browser/studioLaunchpadNotifications.ts
+@@ -12,7 +12,7 @@ import { equals } from '../../base/common/objects.js';
+ import { button, element, icon, type LaunchpadLabel } from './studioLaunchpadPicker.js';
+ import { noticeMark } from './studioNotificationArtwork.js';
+ import { loadingStatus, setActionLoading } from './studioLoading.js';
+-import type { NotificationPage, NotificationQuery, NotificationSummary, NoticeCategory, StudioNotice, StudioNotificationInbox } from './studioNotificationInbox.js';
++import { noticeDestinations, type NoticeDestination, type NotificationPage, type NotificationQuery, type NotificationSummary, type NoticeCategory, type StudioNotice, type StudioNotificationInbox } from './studioNotificationInbox.js';
+ 
+ export class LaunchpadNotifications extends Disposable {
+ 	readonly element = element('section', 'lp-notifications');
+@@ -43,7 +43,7 @@ export class LaunchpadNotifications extends Disposable {
+ 	private selection = 0;
+ 	private saving = false;
+ 
+-	constructor(private readonly t: LaunchpadLabel, private readonly inbox: StudioNotificationInbox, private readonly open: (row: StudioNotice) => Promise<boolean>,
++	constructor(private readonly t: LaunchpadLabel, private readonly inbox: StudioNotificationInbox, private readonly open: (row: StudioNotice, destination: NoticeDestination) => Promise<boolean>,
+ 		private readonly contextMenu: IContextMenuService) {
+ 		super();
+ 		this.names = { store: t('Store', '商店'), library: t('Library', '仓库'), collaboration: t('Collaboration', '协作'), models: t('Models', '模型'), billing: t('Billing', '账单'), security: t('Security', '安全'), system: t('System', '系统') };
+@@ -327,7 +327,7 @@ export class LaunchpadNotifications extends Disposable {
+ 		if (this._store.isDisposed || this.scope !== this.inbox.scope) { return false; }
+ 		this.hideDetail();
+ 		if (item.origin !== 'chat' && !item.read) { void this.markRead(item); }
+-		return this.open(item);
++		return this.open(item, noticeDestinations(item)[0]);
+ 	}
+ 
+ 	expand(id: string): void {
+@@ -401,7 +401,15 @@ export class LaunchpadNotifications extends Disposable {
+ 					actions.append(b);
+ 				}
+ 			} else if (item.target && item.task !== 'done') {
+-				actions.append(button(t('Open', '前往查看'), 'arrow-right', () => void this.open(item), 'lp-primary'));
++				for (const [index, destination] of noticeDestinations(item).entries()) {
++					const web = destination === 'web';
++					const label = web ? t('Open in Web', '在 Web 中打开') : destination === 'native' ? t('Open', '前往查看') : t('Open in Studio', '在 Studio 中打开');
++					actions.append(button(label, web ? 'link-external' : 'arrow-right', () => {
++						if (!this._store.isDisposed && this.scope === this.inbox.scope && this.current?.id === id && actions.isConnected) {
++							void this.open(item, destination);
++						}
++					}, index === 0 ? 'lp-primary' : 'lp-outline'));
++				}
+ 			}
+ 			actions.append(close);
+ 			this.detail.hidden = false;
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index 55f20aed7bd228e0fe8d70724f1eb49589136606..3fa29d3524f229a024e80750ac3cdc03f0e86b7e 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -20,7 +20,7 @@ import { STEAMHARNESS_ICON_DATA_URI } from '../common/studioBranding.js';
+ import { glyph, LaunchpadProject, openProjectLabel, picture } from './studioLaunchpadCards.js';
+ import { noticeMark } from './studioNotificationArtwork.js';
+ import { LaunchpadNotifications } from './studioLaunchpadNotifications.js';
+-import type { NoticeCategory, StudioNotice, StudioNotificationInbox } from './studioNotificationInbox.js';
++import type { NoticeCategory, NoticeDestination, StudioNotice, StudioNotificationInbox } from './studioNotificationInbox.js';
+ import { LaunchpadHome } from './studioLaunchpadHome.js';
+ import { LaunchpadLibrary, LibraryActions, LibraryProjectCategory } from './studioLaunchpadLibrary.js';
+ import { LaunchpadEntryWorkbench } from './studioLaunchpadBotChats.js';
+@@ -195,7 +195,7 @@ export class StudioLaunchpadView extends Disposable {
+ 				section: t('Recently opened projects', '最近打开的项目'), avatarUrl: projectAvatarSource(p.avatarUrl, p.projectType),
+ 				description: p.path, run: () => this.select('library', p.uri) }))];
+ 		}, query => this.workbench?.searchMessages(query) ?? Promise.resolve([])));
+-		if (actions.center) { this.center = this._register(new LaunchpadNotifications(t, actions.center, notice => this.openNotification(notice), actions.contextMenu)); }
++		if (actions.center) { this.center = this._register(new LaunchpadNotifications(t, actions.center, (notice, destination) => this.openNotification(notice, destination), actions.contextMenu)); }
+ 		this.bell = tool(t('Studio notifications', 'Studio 通知'), 'bell', () => this.showNotifications());
+ 		this.bell.id = 'lp-tab-notifications';
+ 		this.bell.setAttribute('aria-controls', 'lp-page-notifications');
+@@ -545,7 +545,7 @@ export class StudioLaunchpadView extends Disposable {
+ 		this.showNotifications();
+ 	}
+ 
+-	private async openNotification(row: StudioNotice): Promise<boolean> {
++	private async openNotification(row: StudioNotice, destination: NoticeDestination): Promise<boolean> {
+ 		const target = row.target;
+ 		if (!target) {
+ 			if (this.active !== 'notifications') { this.showNotifications(); }
+@@ -557,10 +557,13 @@ export class StudioLaunchpadView extends Disposable {
+ 		if (target.type === 'friend') { this.showSocial('people'); return false; }
+ 		if (target.type === 'join' && target.ref) { void this.openChat({ conversation: 'group_' + target.ref, title: row.detail }); return false; }
+ 		if (row.origin === 'online') {
++			const web = destination === 'web' || destination === 'native';
++			const scope = this.actions.center?.scope;
+ 			try {
+-				if (await this.actions.center?.request({ kind: 'settings', id: row.id })) { return true; }
++				const request = web ? { kind: 'settings', id: row.id } : { kind: 'studio', destination };
++				if (await this.actions.center?.request(request)) { return web; }
+ 			} catch { /* The session can expire between a preview and its activation. */ }
+-			this.notifications.warn(this.t('Sign in to view this notification.', '请登录后查看通知。'));
++			if (scope === this.actions.center?.scope) { this.notifications.warn(this.t('Could not open this notification.', '无法打开这条通知。')); }
+ 			return false;
+ 		}
+ 		if (target.type === 'download') { this.select('downloads'); this.downloads.reveal(target.id); return false; }
+diff --git a/src/vs/workbench/browser/studioNotificationInbox.ts b/src/vs/workbench/browser/studioNotificationInbox.ts
+index 685ed10ddce8421e0dbfa48170202d161f6c86f2..8a8eb5e56ed37ceb41d7f05b08048f9511e87293 100644
+--- a/src/vs/workbench/browser/studioNotificationInbox.ts
++++ b/src/vs/workbench/browser/studioNotificationInbox.ts
+@@ -32,6 +32,40 @@ export interface StudioNotice {
+ 	turnId?: string;
+ 	target?: { type: string; id?: string; ref?: string; entry?: string; session?: string };
+ }
++export type NoticeDestination = 'native' | 'web' | 'account' | 'overview' | 'orders' | 'plans' | 'models';
++
++/** The first choice is shared by the list, preview, keyboard and tray. Only offer a second surface if it can help. */
++export function noticeDestinations(item: StudioNotice): readonly [NoticeDestination, ...NoticeDestination[]] {
++	const target = item.target;
++	if (!target || item.origin !== 'online') { return ['native']; }
++	switch (target.type) {
++		case 'chat':
++		case 'friend':
++		case 'join':
++		case 'im-group':
++			return ['native'];
++		case 'account':
++			return item.kind === 'security.admin' || item.kind === 'permissions.project' ? ['web'] : ['account', 'web'];
++		case 'plans':
++			return item.kind === 'plan.expired' ? ['web', 'plans'] : ['plans', 'web'];
++		case 'models':
++			return ['models', 'web'];
++		case 'payments':
++			return item.kind === 'order.refunded' ? ['web', 'orders'] : ['web'];
++		case 'orders':
++			// Studio can show the result, but only the console can resume an exact order.
++			switch (item.kind) {
++				case 'order.completed': return [target.ref === 'plans' ? 'plans' : 'overview', 'web'];
++				case 'order.cancelled':
++				case 'order.expired':
++				case 'announcement': return ['orders', 'web'];
++				case 'order.pending':
++				case 'order.failed': return ['web', 'orders'];
++			}
++	}
++	return ['web'];
++}
++
+ export interface NotificationHeads { online: number; local: number; chat: number }
+ export interface NotificationSummary {
+ 	unread: number; chatUnread: number; counts: Partial<Record<NoticeCategory, number>>;

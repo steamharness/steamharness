@@ -154,6 +154,14 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       time,version:heads.local,kind:'failed',level:'important',read:false,archived:false});
     heads.local++;window.refreshSocial();
   };
+  window.addOnlineNotices = rows => {
+    heads.online++;
+    for (const [index, row] of rows.entries()) {
+      feed.push({origin:'online',owner:account.scopeKey,category:'billing',version:heads.online,
+        time: Date.now() - 1000 - index,level:'important',read:false,archived:false,...row});
+    }
+    window.refreshSocial();
+  };
   const favorites = [{id:'saved',title:'Saved message',conversation:'group-team'}];
   window.seedProfileRowCases = time => {
     favorites[0].time = time;
@@ -290,6 +298,14 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
         return structuredClone({heads,items:items.slice(start,end),next:end<items.length?String(end):undefined});
       }
       if(op.kind==='open')return structuredClone(rows.find(n=>n.id===op.id));
+      if (op.kind === 'studio') {
+        const modelSettings = op.destination === 'models', profile = op.destination === 'account';
+        await commands.executeCommand('studio.openSettings', {
+          section: modelSettings ? 'models' : 'account',
+          ...(!modelSettings && !profile ? { reveal: op.destination } : {}),
+        });
+        return true;
+      }
       if(op.kind==='change'){
         if(window.markAllFails)throw new Error('Try again');
         for(const row of rows)if(row.origin!=='chat'&&(!op.ids||op.ids.includes(row.id))&&(!op.query?.category||op.query.category===row.category)&&(!op.query?.origin||op.query.origin===row.origin)){
@@ -2279,12 +2295,61 @@ try {
         assert.equal(await center.locator('.lp-notice-detail').isVisible(),false);
         assert.ok(await page.evaluate(()=>window.actions.some(([id,,op])=>id==='studio.internalNotifications'&&op.kind==='settings'&&op.id==='review')));
         await showDetails(review);
-        await center.locator('.lp-notice-detail').getByText('Review approved').waitFor();
+        const details = center.locator('.lp-notice-detail');
+        await details.getByText('Review approved').waitFor();
+        await details.getByRole('button', { name: t('Open in Web', '在 Web 中打开') }).waitFor();
+        assert.equal(await details.getByRole('button', { name: t('Open in Studio', '在 Studio 中打开') }).count(), 0);
         assert.equal(await openCalls(), beforeOpen, 'Fresh page data also supplies the notification detail');
         await page.locator('#lp-tab-store').locator('..').locator('.lp-notice-count:visible').waitFor({state:'detached'});
         await page.keyboard.press('Escape');
         assert.ok(await review.locator('.lp-notice-main').evaluate(el=>el.ownerDocument.activeElement===el));
         assert.equal(await page.locator('#lp-tab-profile').locator('..').locator('.lp-notice-count').textContent(),'3');
+
+        await page.evaluate(() => window.addOnlineNotices([
+          {id:'receipt',title:'Top-up completed',detail:'CNY 100',kind:'order.completed',target:{type:'orders'}},
+          {id:'plan',title:'Plan activated',detail:'Monthly plan',kind:'order.completed',target:{type:'orders',ref:'plans'}},
+          {id:'model',title:'Model prices updated',detail:'System model',kind:'model.updated',category:'models',target:{type:'models'}},
+          {id:'pending-order',title:'Payment is due',detail:'CNY 70',kind:'order.pending',target:{type:'orders'}},
+        ]));
+        const receipt = rows.filter({ hasText: 'Top-up completed' });
+        const inStudio = details.getByRole('button', { name: t('Open in Studio', '在 Studio 中打开') });
+        const inWeb = details.getByRole('button', { name: t('Open in Web', '在 Web 中打开') });
+        const settingsTitle = t('Settings', '设置');
+        const settings = page.frameLocator('iframe[title="' + settingsTitle + '"]');
+        const closeSettings = page.getByRole('button', { name: t('Close Settings', '关闭 设置'), exact: true });
+        const opened = () => page.evaluate(() => window.actions.filter(([id,,op]) =>
+          id === 'studio.internalNotifications' && ['settings', 'studio'].includes(op.kind)).at(-1)[2]);
+        const checkStudio = async (section, reveal) => {
+          await settings.locator('#settings-main[data-page="' + section + '"]').waitFor();
+          assert.deepEqual(await page.evaluate(() => window.settingsDestination), {section, ...(reveal && {reveal})});
+          await closeSettings.click();
+        };
+
+        await receipt.locator('.lp-notice-main').click();
+        await checkStudio('account', 'overview');
+        assert.equal(await details.isVisible(), false);
+        assert.deepEqual(await opened(), { kind: 'studio', destination: 'overview' });
+        await unreadDot(receipt).waitFor({state:'detached'});
+        await showDetails(receipt);
+        assert.ok(await inStudio.evaluate(button => button.classList.contains('lp-primary')));
+        await inWeb.click();
+        assert.deepEqual(await opened(), { kind: 'settings', id: 'receipt' });
+        await inStudio.click();
+        await checkStudio('account', 'overview');
+        await page.keyboard.press('Escape');
+
+        await rows.filter({hasText:'Plan activated'}).locator('.lp-notice-main').press('Enter');
+        await checkStudio('account', 'plans');
+        await rows.filter({hasText:'Model prices updated'}).locator('.lp-notice-main').click();
+        await checkStudio('models');
+        const pending = rows.filter({hasText:'Payment is due'});
+        await pending.locator('.lp-notice-main').click();
+        assert.deepEqual(await opened(), { kind: 'settings', id: 'pending-order' });
+        await showDetails(pending);
+        assert.ok(await inWeb.evaluate(button => button.classList.contains('lp-primary')));
+        await inStudio.click();
+        await checkStudio('account', 'orders');
+        await page.keyboard.press('Escape');
       }
       await page.waitForFunction(()=>window.trayState?.items.some(item=>item.title==='Local error'));
       await page.evaluate(async()=>{

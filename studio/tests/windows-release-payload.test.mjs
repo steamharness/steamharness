@@ -126,7 +126,7 @@ test('the Windows release package managers preserve archive paths with spaces an
 test('desktop packages must include library filters and inboxes in both renderers and a sandboxed tray preview', async t => {
   const root = await fixture(t);
   const tray = 'out/vs/platform/windows/electron-browser';
-  const center = 'lp-tab-notifications studio.internalNotifications lp-notice-mark';
+  const center = 'lp-tab-notifications studio.internalNotifications lp-notice-mark Open in Studio Open in Web';
   const library = 'lp-filter-types lp-filter-copies lp-filter-statuses studio.library.filter.reset';
   const ipc = 'vscode:studioTray:preview vscode:studioTray:open vscode:studioTray:center vscode:studioTray:readAll';
   assert.equal(capabilities.notifications.trayLinks, true);
@@ -137,6 +137,8 @@ test('desktop packages must include library filters and inboxes in both renderer
   assert.equal(capabilities.notifications.directNavigation, true);
   assert.equal(capabilities.notifications.assistantConversationLinks, true);
   assert.equal(capabilities.notifications.contextDetails, true);
+  assert.deepEqual(capabilities.notifications.studioDestinations, ['account', 'overview', 'plans', 'orders', 'models']);
+  assert.equal(capabilities.notifications.webAlternative, true);
   assert.equal(capabilities.notifications.runTitles, true);
   assert.equal(capabilities.notifications.projectAvatars, true);
   assert.equal(capabilities.notifications.categoryIcons, true);
@@ -149,6 +151,8 @@ test('desktop packages must include library filters and inboxes in both renderer
   for (const renderer of renderers) {
     await write(root, renderer, center);
     await assert.rejects(verifyLaunchpadPayload(root), /missing lp-filter-types/);
+    await write(root, renderer, center.replace('Open in Studio', '') + ' ' + library);
+    await assert.rejects(verifyLaunchpadPayload(root), /missing Open in Studio/);
     await write(root, renderer, center + ' ' + library);
   }
   await write(root, `${tray}/preload-studioTrayPreview.js`, 'vscode:studioTray:readAll');

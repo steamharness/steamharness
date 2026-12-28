@@ -22,7 +22,11 @@ export interface SettingsStudioUpdate {
   progress?: number | null;
 }
 
+export type BillingSection = 'overview' | 'plans' | 'orders';
+
 export interface SettingsOpenOptions {
+  /** One-shot navigation from the host, never restored from saved webview state. */
+  reveal?: BillingSection;
   section?: string;
   query?: string;
   target?: SettingsTarget;
