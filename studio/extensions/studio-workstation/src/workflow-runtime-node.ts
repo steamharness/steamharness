@@ -682,8 +682,12 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       const managedWorkspace = workspaceAssistant?.standalone === true && !project.folderBot && project.distribution === 'release'
         && isBuiltinProjectDirectory(project.folderPath) && workspaceAssistant.workdir === project.folderPath && workspaceAssistant.roots.length === 1;
       const projectHome = managedWorkspace ? prepareLocalDirectory(localProjectDirectory(scope.data, project.id)) : undefined;
-      const assistant = workspaceAssistant && (projectHome ? { ...workspaceAssistant, workdir: projectHome, storageScope: 'managed-project' as const,
-        roots: [{ uri: vscode.Uri.file(projectHome).toString(), folderPath: projectHome, name: project.name }] } : workspaceAssistant);
+      const assistant = workspaceAssistant && {
+        ...workspaceAssistant,
+        ...(roots.some(root => root.folderPath === workspaceAssistant.workdir) && { workspaceBound: true as const }),
+        ...(projectHome && { workdir: projectHome, storageScope: 'managed-project' as const,
+          roots: [{ uri: vscode.Uri.file(projectHome).toString(), folderPath: projectHome, name: project.name }] }),
+      };
       if (project.assistant?.standalone) {
         if (project.folderPath !== await assistantDirectory()) { throw new Error('Invalid standalone assistant scope.'); }
         assertAvailable(); assertAssistantWorkspace(project.assistant);

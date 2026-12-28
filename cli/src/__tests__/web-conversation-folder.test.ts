@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { writeProjectFixture } from '../../scripts/test-project-fixture.mjs';
+import { DEVELOPER_ASSISTANT_PROJECT_ID } from '../web/assistant-project';
+import { parseHostConfiguration } from '../web/host-config';
 import { seedTestSessions, startWebServer } from './web-test-storage';
 import type { Project, Runtime } from '../web/workflow-types';
 
@@ -158,6 +160,71 @@ it('remembers the last selected working folder per project across restarts and c
       method: 'POST', headers: { Authorization: `Bearer ${legacyToken}`, 'Content-Type': 'application/json', Origin: legacyUrl.origin }, body: JSON.stringify({ type: 'ready' }),
     })).json();
     expect(legacyReady.messages[0].project.conversation.folderSelection.lastWorkdir).toBe(folderA);
+  } finally {
+    await app?.close();
+    await rm(root, { recursive: true, force: true });
+    vi.unstubAllEnvs();
+  }
+});
+
+it('uses the editor workspace for new assistant conversations while retaining saved conversation folders', async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'steamharness-assistant-folder-')));
+  const projectDir = path.join(root, 'assistant');
+  const workdir = path.join(root, 'workspace');
+  const savedWorkdir = path.join(root, 'saved-folder');
+  const dataDir = path.join(root, 'data');
+  const entry = { entryId: 'main', type: 'bot' as const, root: '.', entry: 'index.ts', name: 'Assistant' };
+  const project: Project = { id: DEVELOPER_ASSISTANT_PROJECT_ID, entryId: entry.entryId, defaultEntry: entry.entryId, projectType: 'bot', uri: '',
+    folderPath: projectDir, entryRoot: projectDir, name: entry.name, aggregateName: entry.name, entries: [entry], fields: [], entrypoints: [],
+    conversation: { folderSelection: { enabled: true } } };
+  const runtime: Runtime = { available: true, inspect: async () => ({ projects: [project], errors: [] }),
+    resolveParams: vi.fn(), run: vi.fn(async () => ({ status: 'success' })), uploadFiles: vi.fn(), readFile: vi.fn(),
+    deleteFiles: vi.fn(), cancelConversation: vi.fn(), deleteConversation: vi.fn(), cancel: vi.fn(), dispose: vi.fn() };
+  let app: Awaited<ReturnType<typeof startWebServer>> | undefined;
+  vi.stubEnv('STEAMHARNESS_CLI_AUTH_DIR', path.join(root, 'auth'));
+  const start = async (workspaceBound?: true) => {
+    const assistant = { standalone: true, workdir, workspaceBound, roots: [{ uri: 'file:///workspace', folderPath: workdir, name: 'Workspace' }] };
+    const host = parseHostConfiguration({ type: 'configure', surface: 'assistant', assistant, assistantProjectDir: projectDir,
+      resourceProjects: [savedWorkdir] });
+    app = await startWebServer({ projectDir, dataDir, runtime, host });
+    const url = new URL(app.url);
+    return async (body: object) => {
+      const response = await fetch(new URL('api/message', url), { method: 'POST',
+        headers: { Authorization: `Bearer ${url.hash.slice('#session='.length)}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      expect(response.ok).toBe(true);
+      return response.json();
+    };
+  };
+  try {
+    await Promise.all([mkdir(projectDir), mkdir(workdir), mkdir(savedWorkdir)]);
+    await writeProjectFixture(path.join(projectDir, 'package.json'), JSON.stringify({ id: project.id, name: 'assistant-folder-test',
+      version: '0.1.0', defaultEntry: entry.entryId, entries: [entry] }));
+    await writeFile(path.join(projectDir, 'index.ts'), 'export {};');
+    const savedId = randomUUID();
+    await seedTestSessions(dataDir, [{ id: savedId, title: 'Saved conversation', workdir: savedWorkdir,
+      messages: [{ id: 'old-message', role: 'user', content: 'Inspect saved folder' }] }]);
+
+    const unbound = await start();
+    const ready = await unbound({ type: 'ready' });
+    expect(ready.messages[0].project.conversation.folderSelection).toMatchObject({ enabled: true, lastWorkdir: savedWorkdir });
+    await app!.close();
+
+    const bound = await start(true);
+    const boundReady = await bound({ type: 'ready' });
+    expect(boundReady.messages[0].project.conversation).not.toHaveProperty('folderSelection');
+    expect((await bound({ type: 'set-last-workdir', requestId: 'old-picker', workdir: savedWorkdir })).messages).toEqual([]);
+
+    await bound({ type: 'select', id: savedId });
+    await bound({ type: 'send', text: 'Continue', params: {}, attachments: [] });
+    await vi.waitFor(() => expect(runtime.run).toHaveBeenCalledWith(expect.objectContaining({ conversationId: savedId, workdir: savedWorkdir }), expect.any(Function)));
+
+    await bound({ type: 'new' });
+    const sent = await bound({ type: 'send', text: 'Inspect the editor workspace', params: {}, attachments: [], workdir: savedWorkdir });
+    const newId = sent.messages[0].activeId;
+    expect(newId).not.toBe(savedId);
+    expect(sent.messages[0].sessions.find((session: { id: string }) => session.id === newId)).not.toHaveProperty('workdir');
+    await vi.waitFor(() => expect(runtime.run).toHaveBeenCalledWith(expect.objectContaining({ conversationId: newId, workdir: undefined,
+      project: expect.objectContaining({ assistant: expect.objectContaining({ workdir }) }) }), expect.any(Function)));
   } finally {
     await app?.close();
     await rm(root, { recursive: true, force: true });
