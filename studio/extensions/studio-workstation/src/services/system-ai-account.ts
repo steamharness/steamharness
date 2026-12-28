@@ -37,7 +37,8 @@ export function createSystemAiAccountProvider(vscode: { env: VscodeLike["env"]; 
   const zh = vscode.env.language.toLowerCase().startsWith("zh");
   const language = zh ? "zh-CN" : "en";
   const copy = aiCopy(zh);
-  const money = (value: number): string => new Intl.NumberFormat(language, { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(value);
+  const summaryMoney = new Intl.NumberFormat(language, { style: "currency", currency: "USD" }).format;
+  const money = new Intl.NumberFormat(language, { style: "currency", currency: "USD", maximumFractionDigits: 4 }).format;
   const integer = (value: number): string => new Intl.NumberFormat(language, { maximumFractionDigits: 0 }).format(value);
   const actions = {
     ai: { id: "ai", label: copy.manageAi, icon: "settings-gear" },
@@ -135,10 +136,10 @@ export function createSystemAiAccountProvider(vscode: { env: VscodeLike["env"]; 
         id: "overview", title: copy.overview, actions: [actions.ai, actions.usage, actions.orders, actions.payments],
         message: failures.join(" ") || undefined, warning: failures.length > 0,
         metrics: [
-          { label: copy.balance, value: catalog ? money(catalog.balance) : copy.unavailable, detail: "USD" },
+          { label: copy.balance, value: catalog ? summaryMoney(catalog.balance) : copy.unavailable, detail: "USD" },
           { label: copy.requests, value: summary ? integer(summary.totalRequests) : copy.unavailable, detail: copy.last30Days },
           { label: copy.tokens, value: summary ? integer(summary.totalTokens) : copy.unavailable, detail: copy.last30Days },
-          { label: copy.cost, value: summary ? money(summary.totalActualCostUsd) : copy.unavailable, detail: copy.last30Days },
+          { label: copy.cost, value: summary ? summaryMoney(summary.totalActualCostUsd) : copy.unavailable, detail: copy.last30Days },
         ],
       }];
       if (catalog) {

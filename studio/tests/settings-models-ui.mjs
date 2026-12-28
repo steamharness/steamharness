@@ -255,9 +255,8 @@ try {
       assert.deepEqual(await lastBilling(), { type: 'settings-model-billing-action', action: 'plans', scope: billing.scope });
       assert.ok(await pane.locator('.settings-model-billing').evaluate(n => n.scrollWidth <= n.clientWidth));
       await screenshot('topup-disabled');
-      await publishBilling({ ...billing, snapshot: { ...billing.snapshot, balance: 9.973554 } });
-      assert.equal(await pane.locator('.settings-billing-amount').textContent(), '$9.973554');
-      assert.equal(await pane.locator('.settings-billing-amount .balance-precision').textContent(), '3554');
+      await publishBilling({ ...billing, snapshot: { ...billing.snapshot, balance: 29.8559221 } });
+      assert.equal(await pane.locator('.settings-billing-amount').textContent(), '$29.86');
       await publishBilling(billing);
       assert.equal(await pane.locator('.settings-billing-amount').textContent(), '$26.75');
       assert.equal(await pane.locator('.settings-billing-model').textContent(), builtins[0].name);

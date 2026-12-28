@@ -32,7 +32,8 @@ function expiry(value?: string | null): string {
   return t('Expires {0}', new Date(value).toLocaleDateString(locale()));
 }
 
-const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 8 });
+const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+const detailedDollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 8 });
 
 export function accountUsage(data: SystemAiUsage): DocumentFragment {
   const body = document.createDocumentFragment();
@@ -97,7 +98,7 @@ export function accountUsage(data: SystemAiUsage): DocumentFragment {
       const row = node('div', 'usage-row');
       const name = node('dt', '', pack.name);
       name.append(node('small', '', expiry(pack.expiresAt)));
-      const remaining = Number.isFinite(pack.remainingUsd) ? t('{0} remaining', dollars.format(pack.remainingUsd)) : t('Not available');
+      const remaining = Number.isFinite(pack.remainingUsd) ? t('{0} remaining', detailedDollars.format(pack.remainingUsd)) : t('Not available');
       row.append(name, node('dd', 'usage-credit', remaining));
       list.append(row);
     }

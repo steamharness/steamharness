@@ -1,4 +1,3 @@
-import { renderBalanceAmount } from './balance-amount';
 import { locale, t } from './localization';
 import type { ModelBillingChange, ModelBillingPreference, ModelBillingState } from '../src/model-billing-types';
 import './settings-model-billing.css';
@@ -27,7 +26,7 @@ function setText(node: HTMLElement, text: string): void {
   if (node.textContent !== text) node.textContent = text;
 }
 
-const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 8 });
+const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
 export class SettingsModelBilling {
   readonly element = element('section', 'settings-model-billing');
@@ -193,7 +192,7 @@ export class SettingsModelBilling {
     const { scope, snapshot, loading, failed } = this.state;
     this.element.hidden = !scope;
     this.element.setAttribute('aria-busy', String(!!loading));
-    renderBalanceAmount(this.amount, snapshot ? dollars.format(snapshot.balance) : '—');
+    setText(this.amount, snapshot ? dollars.format(snapshot.balance) : '—');
     const cents = snapshot?.balanceCreditCnyCents;
     const conversion = cents ? t('$1 in credits = {0}', new Intl.NumberFormat(locale(), { style: 'currency', currency: 'CNY' }).format(cents / 100)) : '';
     setText(this.detail, conversion);

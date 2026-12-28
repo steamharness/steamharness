@@ -21,16 +21,20 @@ interface Snapshot {
   failures: string[];
 }
 
+const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+const detailedDollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 8 });
+
 function billingFormat(zh: boolean) {
   const language = zh ? 'zh-CN' : 'en';
   const unavailable = zh ? '暂不可用' : 'Unavailable';
-  const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 8 });
   const yuan = new Intl.NumberFormat(language, { style: 'currency', currency: 'CNY' });
-  const money = (value?: number | null) => typeof value === 'number' && Number.isFinite(value) ? dollars.format(value) : unavailable;
+  const money = (value?: number | null, formatter = dollars) =>
+    typeof value === 'number' && Number.isFinite(value) ? formatter.format(value) : unavailable;
+  const planMoney = (value: number) => money(value, detailedDollars);
   const count = (value?: number) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value.toLocaleString(language) : unavailable;
   const timestamp = new Intl.DateTimeFormat(language, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const date = (value?: string | null) => value && Number.isFinite(Date.parse(value)) ? timestamp.format(new Date(value)) : unavailable;
-  return { unavailable, money, count, date, yuan };
+  return { unavailable, money, planMoney, count, date, yuan };
 }
 
 function creditConversion(cents: number | undefined, zh: boolean, yuan: Intl.NumberFormat) {
@@ -42,7 +46,7 @@ function currentPlans(catalog: Snapshot['catalog']) {
   return catalog?.entitlements?.filter(p => ['active', 'exhausted', 'unavailable'].includes(p.status));
 }
 
-function displayPlan(plan: PlanEntitlement, zh: boolean, { money, date, unavailable }: ReturnType<typeof billingFormat>): BillingPreview['plans'][number] {
+function displayPlan(plan: PlanEntitlement, zh: boolean, { planMoney: money, date, unavailable }: ReturnType<typeof billingFormat>): BillingPreview['plans'][number] {
   const limits = zh ? { daily: '每日额度', weekly: '每周额度', monthly: '每月额度' }
     : { daily: 'Daily limit', weekly: 'Weekly limit', monthly: 'Monthly limit' };
   const { product, status } = plan;
