@@ -5,6 +5,7 @@
     "locations": ["online", "local"], "categories": ["store", "library", "collaboration", "models", "billing", "security", "system"],
     "actions": ["read", "archive", "restore", "respond"], "sectionCounts": true, "latestPreview": true, "chatReadIndependent": true,
     "readOnOpen": true, "markAllRead": true, "groupedLocalResults": true, "chatAlertCooldown": true,
+    "directNavigation": true, "assistantConversationLinks": true, "contextDetails": true,
     "runTitles": true, "projectAvatars": true, "categoryIcons": true,
     "desktop": true, "tray": true, "trayLinks": true, "trayCenter": true, "live": true, "runProtocol": 1
   },

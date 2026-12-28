@@ -317,7 +317,8 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
       const workspace = account.workspace();
       const local = workspace && new LocalNotifications(workspace.runs, zh);
       const display = workspace && (presenter ??= new RunNoticePresenter(
-        join(context.extensionUri?.fsPath ?? '', 'dist', 'project-usage-worker.cjs'), workspace.runs, vscode.env.language, signal));
+        join(context.extensionUri?.fsPath ?? '', 'dist', 'project-usage-worker.cjs'), workspace.runs, vscode.env.language, signal,
+        () => workspace.readHistory().recent));
       const signed = !!account.getAccountScopeKey();
       const api = signed ? connect(signal) : undefined;
       const query = request.query ?? {};
@@ -394,6 +395,11 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
           return true;
         }
         case 'open':
+          if (id.startsWith('chat-')) {
+            const chats = await chatRows();
+            signal.throwIfAborted();
+            return chats.find(item => item.id === id);
+          }
           if (!simpleId.test(id)) return;
           if (id.startsWith('local-')) {
             const item = local?.get(id);

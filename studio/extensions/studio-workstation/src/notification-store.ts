@@ -33,12 +33,20 @@ export const titles = {
 
 export type LocalKind = keyof typeof titles;
 /** Host-owned labels and history scope. Never accept a storage path or display text from a run frame. */
+export interface AssistantLocation {
+  folder: string;
+  workspace?: string;
+}
 export interface RunSource {
+  assistant?: AssistantLocation;
+  instanceUri?: string;
   project: string;
   entries: { entryId: string; name: string }[];
   scope: string;
 }
 interface RunLabels {
+  assistant?: AssistantLocation;
+  instanceUri?: string;
   project?: string;
   entry?: string;
   schedule?: string;
@@ -56,7 +64,10 @@ export interface LocalEvent {
   group?: string;
   quantity?: number;
 }
-export type LocalNotice = Notice & { uri?: string; target?: LocalTarget; avatarUrl?: string; latestRun?: boolean };
+export type LocalNotice = Notice & {
+  uri?: string; target?: LocalTarget; avatarUrl?: string; latestRun?: boolean;
+  assistant?: AssistantLocation; turnId?: string;
+};
 type Row = Record<string, unknown>;
 const important = new Set<LocalKind>([
   'waiting_for_input',
@@ -334,6 +345,8 @@ export function recordRun(
     project: noticeLabel(source.project),
     entry: noticeLabel(source.entries.find(entry => entry.entryId === entryId)?.name),
     scope: source.scope,
+    assistant: source.assistant,
+    instanceUri: source.instanceUri,
   };
   store.add({
     kind: status as LocalKind,

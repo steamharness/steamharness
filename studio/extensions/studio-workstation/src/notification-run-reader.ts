@@ -13,6 +13,8 @@ export interface RunPresentation {
   entry?: string;
   title?: string;
   avatarUrl?: string;
+  scope?: string;
+  turnId?: string;
 }
 
 async function projectCard(uri: string, ref: string, entryId: string, language: string): Promise<RunPresentation> {
@@ -47,7 +49,7 @@ async function legacyScopes(storage: string, root: string): Promise<string[]> {
   return scopes;
 }
 
-async function historyTitle(storage: string, target: NonNullable<LocalNotice['target']>): Promise<string | undefined> {
+async function historyEntry(storage: string, target: NonNullable<LocalNotice['target']>): Promise<RunPresentation | undefined> {
   const { ref, entry, id, session, labels } = target;
   if (!ref || !entry || !id || labels?.schedule) return;
   const base = localEntryDirectory(storage, ref, entry);
@@ -59,21 +61,26 @@ async function historyTitle(storage: string, target: NonNullable<LocalNotice['ta
         : kind === 'instances' && PROJECT_UUID_PATTERN.test(key))) return;
     }
     const directory = scope ? path.join(project, scope, 'entries', entry) : base;
-    return readDatabase<string | undefined>(storage, path.join(directory, 'runtime', 'history.sqlite'), undefined, db => {
-      const match = session ? `AND EXISTS (
-        SELECT 1 FROM json_each(record, '$.messages') AS msg
-        WHERE json_extract(msg.value, '$.value.role')='assistant'
-        AND coalesce(json_extract(msg.value, '$.value.runId'),json_extract(msg.value, '$.value.id'),msg.value->>'id')=?
-      )` : '';
-      const row = db.prepare(`SELECT substr(json_extract(record,'$.state.title'),1,320) AS title
-        FROM history WHERE kind=? AND key=? AND deleted=0 AND json_valid(record) ${match}`)
-        .get(...(session ? ['conversation', session, id] : ['run', id]));
-      const title = noticeLabel(row?.title);
-      return title !== id && title !== session ? title : undefined;
+    return readDatabase<RunPresentation | undefined>(storage, path.join(directory, 'runtime', 'history.sqlite'), undefined, db => {
+      // The run frame identifies the assistant message. The CLI scrolls to its session request ID.
+      const row = session
+        ? db.prepare(`SELECT substr(json_extract(record,'$.state.title'),1,320) AS title,
+            coalesce(json_extract(msg.value,'$.value.sessionRequestId'),json_extract(msg.value,'$.value.id')) AS turn
+          FROM history AS h, json_each(h.record,'$.messages') AS msg
+          WHERE h.kind='conversation' AND h.key=? AND h.deleted=0 AND json_valid(h.record)
+            AND json_extract(msg.value,'$.value.role')='assistant'
+            AND coalesce(json_extract(msg.value,'$.value.runId'),json_extract(msg.value,'$.value.id'),msg.value->>'id')=?
+          LIMIT 1`).get(session, id)
+        : db.prepare(`SELECT substr(json_extract(record,'$.state.title'),1,320) AS title
+          FROM history WHERE kind='run' AND key=? AND deleted=0 AND json_valid(record)`).get(id);
+      if (!row) return;
+      const title = noticeLabel(row.title);
+      return { scope, title: title !== id && title !== session ? title : undefined,
+        turnId: typeof row.turn === 'string' && PROJECT_UUID_PATTERN.test(row.turn) ? row.turn : undefined };
     }).catch(() => undefined);
   };
-  const title = await find(labels?.scope ?? '');
-  if (title || labels || !session) return title;
+  const matched = await find(labels?.scope ?? '');
+  if (matched || labels || !session) return matched;
   for (const scope of await legacyScopes(storage, project)) {
     const candidate = await find(scope);
     if (candidate) return candidate;
@@ -93,8 +100,8 @@ export async function readRunPresentations({ storage, rows, language }: { storag
       card = projectCard(uri, target.ref, target.entry, language).catch(() => ({}));
       cards.set(key, card);
     }
-    const title = await historyTitle(storage, target).catch(() => undefined);
-    results.push({ ...await card, title });
+    const history = await historyEntry(storage, target).catch(() => undefined);
+    results.push({ ...await card, ...history });
   }
   return results;
 }

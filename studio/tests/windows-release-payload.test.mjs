@@ -133,6 +133,9 @@ test('desktop packages must include library filters and inboxes in both renderer
   assert.equal(capabilities.notifications.trayCenter, true);
   assert.equal(capabilities.notifications.groupedLocalResults, true);
   assert.equal(capabilities.notifications.chatAlertCooldown, true);
+  assert.equal(capabilities.notifications.directNavigation, true);
+  assert.equal(capabilities.notifications.assistantConversationLinks, true);
+  assert.equal(capabilities.notifications.contextDetails, true);
   assert.equal(capabilities.notifications.runTitles, true);
   assert.equal(capabilities.notifications.projectAvatars, true);
   assert.equal(capabilities.notifications.categoryIcons, true);

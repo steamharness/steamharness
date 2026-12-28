@@ -59,7 +59,7 @@ function fixture() {
     setFocused: () => { focusedWindow = true; },
     switchWindow: () => { owner = false; },
     invalidate: () => { actionValid = false; },
-    targetInbox: () => { actionValid = 'launchpadInbox'; },
+    targetInbox: (conversation) => { actionValid = conversation ? { conversation } : 'launchpadInbox'; },
     deferOwner: () => ownership = Promise.withResolvers(),
     setChannel: (channel, enabled) => {
       const key = `studio.notifications.${channel}`;
@@ -182,4 +182,14 @@ test('ordinary desktop summaries still replace older alerts for the same source'
   assert.equal(f.center[1].closed, undefined);
   assert.equal(f.native[0].dedupeKey, f.native[1].dedupeKey);
   f.dismiss();
+});
+
+test('native IM alerts address the selected conversation without clearing other chats', async () => {
+  const f = fixture();
+  f.targetInbox('group-team');
+  await f.post();
+  f.nativeResult.resolve({ clicked: true });
+  await setImmediate();
+  assert.deepEqual(f.launchpad, ['chat-group-team']);
+  assert.deepEqual(f.focused, []);
 });

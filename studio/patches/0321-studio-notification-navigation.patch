@@ -1,0 +1,759 @@
+diff --git a/src/vs/code/browser/workbench/studioWebProjectEntry.ts b/src/vs/code/browser/workbench/studioWebProjectEntry.ts
+index d8b9e32d2fee282bad714e694d6cc65789273c89..219cc52f3dda072c652ff2c2871ef9a1e47c3846 100644
+--- a/src/vs/code/browser/workbench/studioWebProjectEntry.ts
++++ b/src/vs/code/browser/workbench/studioWebProjectEntry.ts
+@@ -8,8 +8,8 @@ import type { IStudioProjectEntry } from '../../../platform/window/common/studio
+ const storageKey = 'studio.web.projectEntry';
+ 
+ // This tab owns the run view. Reloads can reattach, but sharing the folder URL must not open it.
+-export function writeStudioWebProjectEntry(storage: Storage, href: string, entryId: string | undefined, conversationId?: string): void {
+-	storage.setItem(storageKey, JSON.stringify({ href, entryId, conversationId }));
++export function writeStudioWebProjectEntry(storage: Storage, href: string, entryId: string | undefined, conversationId?: string, assistantNotice?: string): void {
++	storage.setItem(storageKey, JSON.stringify({ href, entryId, conversationId, assistantNotice }));
+ }
+ 
+ export function readStudioWebProjectEntry(target: Pick<Window, 'sessionStorage'>, href: string, folderUri: string): IStudioProjectEntry | undefined {
+@@ -17,9 +17,15 @@ export function readStudioWebProjectEntry(target: Pick<Window, 'sessionStorage'>
+ 		const storage = target.sessionStorage;
+ 		const raw = storage.getItem(storageKey);
+ 		if (raw === null) { return undefined; }
+-		const entry = JSON.parse(raw) as { href?: string; entryId?: string; conversationId?: string } | null;
++		const entry = JSON.parse(raw) as { href?: string; entryId?: string; conversationId?: string; assistantNotice?: string } | null;
+ 		if (entry?.href === href && (entry.entryId === undefined || typeof entry.entryId === 'string' && /^[a-z][a-z0-9_-]{0,63}$/.test(entry.entryId))
+ 			&& (entry.conversationId === undefined || typeof entry.conversationId === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(entry.conversationId))) {
++			if (entry.assistantNotice !== undefined) {
++				storage.removeItem(storageKey);
++				if (typeof entry.assistantNotice !== 'string' || !/^local-[a-f0-9-]{36}$/.test(entry.assistantNotice)
++					|| !entry.conversationId || entry.entryId !== undefined) { return undefined; }
++				return { uri: folderUri, conversationId: entry.conversationId, assistantNotice: entry.assistantNotice };
++			}
+ 			if (entry.conversationId) { writeStudioWebProjectEntry(storage, href, entry.entryId); }
+ 			return { uri: folderUri, entryId: entry.entryId, ...(entry.conversationId && { conversationId: entry.conversationId }) };
+ 		}
+diff --git a/src/vs/code/browser/workbench/workbench.ts b/src/vs/code/browser/workbench/workbench.ts
+index 13618729335ec08b26d0d0858aa7ce7b9d8492b4..d831fa728b29b004530addb6b430458d3fe177f1 100644
+--- a/src/vs/code/browser/workbench/workbench.ts
++++ b/src/vs/code/browser/workbench/workbench.ts
+@@ -515,7 +515,7 @@ class WorkspaceProvider implements IWorkspaceProvider {
+ 				if (!tab) { return false; }
+ 				try {
+ 					const href = new URL(targetHref).href;
+-					writeStudioWebProjectEntry(tab.sessionStorage, href, projectEntry.entryId, projectEntry.conversationId);
++					writeStudioWebProjectEntry(tab.sessionStorage, href, projectEntry.entryId, projectEntry.conversationId, projectEntry.assistantNotice);
+ 					tab.location.replace(href);
+ 					return true;
+ 				} catch {
+diff --git a/src/vs/platform/native/common/native.ts b/src/vs/platform/native/common/native.ts
+index b6fdad3c9e8f77c75d98e7c3fb769845b7941e90..7e29a1af48984b7e8b04268ef40af2a3c9260a39 100644
+--- a/src/vs/platform/native/common/native.ts
++++ b/src/vs/platform/native/common/native.ts
+@@ -349,7 +349,7 @@ export interface ICommonNativeHostService {
+ 	openStudioLaunchpadInbox(notice?: string): Promise<boolean>;
+ 	openStudioLaunchpadStore(): Promise<boolean>;
+ 	setStudioWorkspaceOwner(owner: string | null | undefined): Promise<void>;
+-	focusStudioProjectWindow(uri: URI, owner: string | undefined, preferredWindowId?: number, chat?: { entryId?: string; conversationId: string }): Promise<boolean>;
++	focusStudioProjectWindow(uri: URI, owner: string | undefined, preferredWindowId?: number, chat?: { entryId?: string; conversationId: string; assistantNotice?: string }): Promise<boolean>;
+ 	notifyStudioSocialChanged(): Promise<void>;
+ 
+ 	openAgentsWindow(options?: IOpenAgentsWindowOptions): Promise<void>;
+@@ -592,7 +592,7 @@ export interface ICommonNativeHostService {
+ 	getStudioDesktopNotificationStatus(): Promise<IStudioDesktopNotificationStatus>;
+ 	openStudioNotificationSettings(): Promise<boolean>;
+ 	setStudioTrayNotifications(notices: IStudioTrayNotifications, scope: string): Promise<void>;
+-	finishStudioTrayNotificationAction(requestId: string, success: boolean): Promise<void>;
++	finishStudioTrayNotificationAction(requestId: string, success: boolean | 'external'): Promise<void>;
+ 
+ 	// Zip
+ 	/**
+diff --git a/src/vs/platform/native/electron-main/nativeHostMainService.ts b/src/vs/platform/native/electron-main/nativeHostMainService.ts
+index e8edd93ff51ee1639c86480b5f85e5a44dcdcac0..72feae978726c7f48ae41c02951bf42883a8b3fe 100644
+--- a/src/vs/platform/native/electron-main/nativeHostMainService.ts
++++ b/src/vs/platform/native/electron-main/nativeHostMainService.ts
+@@ -345,7 +345,7 @@ export class NativeHostMainService extends Disposable implements INativeHostMain
+ 	}
+ 
+ 	async openStudioLaunchpadInbox(_windowId: number | undefined, notice?: string): Promise<boolean> {
+-		if (notice !== undefined && (typeof notice !== 'string' || !/^(local-)?[a-f0-9-]{36}$/.test(notice))) { return false; }
++		if (notice !== undefined && (typeof notice !== 'string' || !/^(?:(?:local-)?[a-f0-9-]{36}|chat-[\w.:-]{1,256})$/.test(notice))) { return false; }
+ 		if (!this.windowsMainService.hasStudioLaunchpad) { return false; }
+ 		await this.windowsMainService.openStudioLaunchpad(false, 'inbox', notice);
+ 		return true;
+@@ -370,14 +370,14 @@ export class NativeHostMainService extends Disposable implements INativeHostMain
+ 		this.windowsMainService.getWindows().find(candidate => candidate.isStudioLaunchpad && candidate.isReady)?.send('vscode:studioProjectWindowsChanged');
+ 	}
+ 
+-	async focusStudioProjectWindow(windowId: number | undefined, uri: URI, owner: string | undefined, preferredWindowId?: number, chat?: { entryId?: string; conversationId: string }): Promise<boolean> {
++	async focusStudioProjectWindow(windowId: number | undefined, uri: URI, owner: string | undefined, preferredWindowId?: number, chat?: { entryId?: string; conversationId: string; assistantNotice?: string }): Promise<boolean> {
+ 		if (windowId === undefined || !this.windowsMainService.getWindowById(windowId)?.isStudioLaunchpad) { return false; }
+ 		const window = findStudioProjectWindow(this.windowsMainService.getWindows(), this.studioWorkspaceOwners, uri, owner, preferredWindowId);
+ 		if (!window) { return false; }
+ 		if (chat) {
+ 			const entry = studioEntryForOpenables([uri.path.endsWith('.code-workspace') ? { workspaceUri: uri } : { folderUri: uri }], { studioProjectEntry: chat });
+ 			if (!entry?.conversationId) { return false; }
+-			window.sendWhenReady('vscode:runAction', CancellationToken.None, { id: 'studio.internalRevealBotChat', from: 'mouse', args: [entry] });
++			window.sendWhenReady('vscode:runAction', CancellationToken.None, { id: entry.assistantNotice ? 'studio.internalLaunchProjectEntry' : 'studio.internalRevealBotChat', from: 'mouse', args: [entry] });
+ 		}
+ 		window.focus({ mode: FocusMode.Force });
+ 		return true;
+@@ -1795,7 +1795,7 @@ export class NativeHostMainService extends Disposable implements INativeHostMain
+ 		if (windowId !== undefined) { this.windowsMainService.setStudioTrayNotifications(windowId, notices, scope); }
+ 	}
+ 
+-	async finishStudioTrayNotificationAction(windowId: number | undefined, requestId: string, success: boolean): Promise<void> {
++	async finishStudioTrayNotificationAction(windowId: number | undefined, requestId: string, success: boolean | 'external'): Promise<void> {
+ 		if (windowId !== undefined) { this.windowsMainService.finishStudioTrayNotificationAction(windowId, requestId, success); }
+ 	}
+ 
+diff --git a/src/vs/platform/window/common/studioProjectWindow.ts b/src/vs/platform/window/common/studioProjectWindow.ts
+index b0483de4ca920e8b848f561ccea3fa11c143265c..59e91cfad396e554cb498b3fe646e195b968ca5f 100644
+--- a/src/vs/platform/window/common/studioProjectWindow.ts
++++ b/src/vs/platform/window/common/studioProjectWindow.ts
+@@ -13,6 +13,7 @@ export interface IStudioProjectEntry {
+ 	readonly uri: string;
+ 	readonly entryId?: string;
+ 	readonly conversationId?: string;
++	readonly assistantNotice?: string;
+ 	readonly botArtifacts?: true;
+ 	readonly botMemory?: true;
+ }
+@@ -21,10 +22,12 @@ export function studioEntryForOpenables(toOpen: readonly IWindowOpenable[], opti
+ 	const [item] = toOpen;
+ 	const entry = options.studioProjectEntry;
+ 	if (!entry || toOpen.length !== 1 || options.addMode || options.removeMode) { return undefined; }
+-	const { conversationId, botArtifacts, botMemory } = entry;
++	const { conversationId, assistantNotice, botArtifacts, botMemory } = entry;
++	if (assistantNotice !== undefined && (typeof assistantNotice !== 'string' || !/^local-[a-f0-9-]{36}$/.test(assistantNotice) ||
++		!conversationId || entry.entryId !== undefined || botArtifacts || botMemory)) { return undefined; }
+ 	if (conversationId !== undefined && (typeof conversationId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(conversationId))) { return undefined; }
+ 	if (botArtifacts !== undefined && botArtifacts !== true || botMemory !== undefined && botMemory !== true || botArtifacts && botMemory) { return undefined; }
+-	const navigation = { ...(conversationId && { conversationId }), ...(botArtifacts && { botArtifacts }), ...(botMemory && { botMemory }) };
++	const navigation = { ...(assistantNotice && { assistantNotice }), ...(conversationId && { conversationId }), ...(botArtifacts && { botArtifacts }), ...(botMemory && { botMemory }) };
+ 	if (isFolderToOpen(item)) {
+ 		return { uri: URI.revive(item.folderUri).toString(), entryId: entry.entryId, ...navigation };
+ 	}
+diff --git a/src/vs/platform/windows/common/studioTrayNotifications.ts b/src/vs/platform/windows/common/studioTrayNotifications.ts
+index befd7ddb4e67b2c7c6a61d16d72903c8f43b12e5..4cc1ec8b8f29603d5d9d6474bd56845b80efc116 100644
+--- a/src/vs/platform/windows/common/studioTrayNotifications.ts
++++ b/src/vs/platform/windows/common/studioTrayNotifications.ts
+@@ -33,7 +33,7 @@ export function isStudioTrayAvatar(value: unknown): value is string {
+ 
+ export const emptyStudioTrayNotifications: IStudioTrayNotifications = { count: 0, canMarkRead: false, items: [] };
+ 
+-export type StudioTrayNotificationAction = 'markAllRead' | 'clearRead' | 'openCenter' | { readonly open: string };
++export type StudioTrayNotificationAction = 'markAllRead' | 'clearRead' | 'openCenter' | { readonly open: string; readonly details?: true };
+ 
+ export interface IStudioTrayPreview extends IStudioTrayNotifications {
+ 	readonly language: string;
+diff --git a/src/vs/platform/windows/electron-browser/preload-studioTrayPreview.ts b/src/vs/platform/windows/electron-browser/preload-studioTrayPreview.ts
+index 425cdfffa95f8f720cb88ef9949eef0daf2382be..a3f690be6c8541b5064ca6ae9d68ff3a95677f0a 100644
+--- a/src/vs/platform/windows/electron-browser/preload-studioTrayPreview.ts
++++ b/src/vs/platform/windows/electron-browser/preload-studioTrayPreview.ts
+@@ -108,7 +108,7 @@
+ 			status.hidden = !failure;
+ 			status.textContent = failure === 'open' ? preview.labels.openFailed : failure ? preview.labels.failed : '';
+ 		};
+-		const submit = async (button: HTMLButtonElement, id?: string) => {
++		const submit = async (button: HTMLButtonElement, id?: string, details = false) => {
+ 			if (pending || !preview || button.disabled) { return; }
+ 			const restore = doc.activeElement === button;
+ 			pending = button;
+@@ -117,7 +117,7 @@
+ 			try {
+ 				const done = button === read ? await ipcRenderer.invoke('vscode:studioTray:readAll')
+ 					: button === center ? await ipcRenderer.invoke('vscode:studioTray:center')
+-						: await ipcRenderer.invoke('vscode:studioTray:open', id);
++						: await ipcRenderer.invoke('vscode:studioTray:open', id, ...(details ? [true] : []));
+ 				if (!done) { failure = button === read ? 'read' : 'open'; }
+ 			} catch { failure = button === read ? 'read' : 'open'; }
+ 			finally {
+@@ -142,6 +142,10 @@
+ 					if (event.detail && !doc.getSelection()?.isCollapsed) { return; }
+ 					void submit(button, item.id);
+ 				});
++				button.addEventListener('contextmenu', event => {
++					event.preventDefault();
++					void submit(button, item.id, true);
++				});
+ 				actions.set(item.id, button);
+ 				const symbol = create('span', 'glyph');
+ 				symbol.dataset.icon = item.icon;
+diff --git a/src/vs/platform/windows/electron-main/studioTray.ts b/src/vs/platform/windows/electron-main/studioTray.ts
+index a4969609d2a5a6af731a8a71877c7047b750e30a..87914f5707df47c337eb372d46a85c4ae5949ec3 100644
+--- a/src/vs/platform/windows/electron-main/studioTray.ts
++++ b/src/vs/platform/windows/electron-main/studioTray.ts
+@@ -97,7 +97,7 @@ export interface IStudioTray extends IDisposable {
+ 	setNotifications(notices: IStudioTrayNotifications, reset?: boolean): void;
+ }
+ 
+-export function createStudioTray(show: () => void, quit: () => void, markAll: () => Promise<boolean>, open: (id?: string) => Promise<boolean>, clearRead: () => void, onError: (error: unknown) => void): IStudioTray {
++export function createStudioTray(show: () => void, quit: () => void, markAll: () => Promise<boolean>, open: (id?: string, details?: boolean) => Promise<boolean>, clearRead: () => void, onError: (error: unknown) => void): IStudioTray {
+ 	const zh = getNLSLanguage()?.toLowerCase().startsWith('zh');
+ 	const image = nativeImage.createFromBuffer(Buffer.from(isMacintosh ? templatePng : colorPng, 'base64'), { scaleFactor: 2 });
+ 	if (isMacintosh) { image.setTemplateImage(true); }
+diff --git a/src/vs/platform/windows/electron-main/studioTrayPreview.ts b/src/vs/platform/windows/electron-main/studioTrayPreview.ts
+index 5360a950fdbd8ce9dcb686abdc056ce5ba228f3d..37be1599f611bcf60ff3a5f94ef43e50baee1c4d 100644
+--- a/src/vs/platform/windows/electron-main/studioTrayPreview.ts
++++ b/src/vs/platform/windows/electron-main/studioTrayPreview.ts
+@@ -40,7 +40,7 @@ export class StudioTrayPreview {
+ 	private ready = false;
+ 	private busy = false;
+ 
+-	constructor(anchor: Rectangle | undefined, private notices: IStudioTrayNotifications, markAll: () => Promise<boolean>, open: (id?: string) => Promise<boolean>, onClose: () => void, onError: (error: unknown) => void) {
++	constructor(anchor: Rectangle | undefined, private notices: IStudioTrayNotifications, markAll: () => Promise<boolean>, open: (id?: string, details?: boolean) => Promise<boolean>, onClose: () => void, onError: (error: unknown) => void) {
+ 		// The default session only serves trusted app resources over the workbench protocol.
+ 		// Keep the escaped URL for the exact main-frame sender check below.
+ 		const url = FileAccess.asBrowserUri('vs/platform/windows/electron-browser/studioTrayPreview.html').toString();
+@@ -88,11 +88,11 @@ export class StudioTrayPreview {
+ 		});
+ 		const allowed = (event: Electron.IpcMainInvokeEvent) => this.ready && !this.busy && !win.isDestroyed() && win.isVisible() &&
+ 			!!event.senderFrame && event.senderFrame === win.webContents.mainFrame && event.senderFrame.url === url;
+-		const navigate = async (event: Electron.IpcMainInvokeEvent, id?: string) => {
++		const navigate = async (event: Electron.IpcMainInvokeEvent, id?: string, details?: boolean) => {
+ 			if (!allowed(event)) { return false; }
+ 			this.busy = true;
+ 			try {
+-				const opened = await open(id);
++				const opened = await open(id, details);
+ 				if (opened) { this.close(); }
+ 				return opened;
+ 			} finally {
+@@ -100,9 +100,9 @@ export class StudioTrayPreview {
+ 				if (!this.notices.count) { this.close(); }
+ 			}
+ 		};
+-		win.webContents.ipc.handle('vscode:studioTray:open', (event, id: unknown) => {
++		win.webContents.ipc.handle('vscode:studioTray:open', (event, id: unknown, details?: unknown) => {
+ 			if (typeof id !== 'string' || !this.notices.items.some(item => item.id === id)) { return false; }
+-			return navigate(event, id);
++			return navigate(event, id, details === true);
+ 		});
+ 		win.webContents.ipc.handle('vscode:studioTray:center', event => navigate(event));
+ 		win.webContents.ipc.handle('vscode:studioTray:readAll', async event => {
+diff --git a/src/vs/platform/windows/electron-main/windows.ts b/src/vs/platform/windows/electron-main/windows.ts
+index 4e2925a072ccb494fe2728b53f514b3ecbd4caff..bb9415bc8df25bb66dd79cb8579ffce2112bc815 100644
+--- a/src/vs/platform/windows/electron-main/windows.ts
++++ b/src/vs/platform/windows/electron-main/windows.ts
+@@ -42,7 +42,7 @@ export interface IWindowsMainService {
+ 	readonly hasStudioLaunchpad: boolean;
+ 	enableStudioLaunchpad(): void;
+ 	setStudioTrayNotifications(windowId: number, notices: IStudioTrayNotifications, scope: string): void;
+-	finishStudioTrayNotificationAction(windowId: number, requestId: string, success: boolean): void;
++	finishStudioTrayNotificationAction(windowId: number, requestId: string, success: boolean | 'external'): void;
+ 	openStudioLaunchpad(background?: boolean, page?: 'home' | 'inbox' | 'store', notice?: string): Promise<ICodeWindow>;
+ 	open(openConfig: IOpenConfiguration): Promise<ICodeWindow[]>;
+ 	openEmptyWindow(openConfig: IOpenEmptyConfiguration, options?: IOpenEmptyWindowOptions): Promise<ICodeWindow[]>;
+diff --git a/src/vs/platform/windows/electron-main/windowsMainService.ts b/src/vs/platform/windows/electron-main/windowsMainService.ts
+index c85abfb00d0b7bc8003cf9e628d8ea8b48e81139..b82adc4adcc0d78f4f63d3ce5979b3857b65123b 100644
+--- a/src/vs/platform/windows/electron-main/windowsMainService.ts
++++ b/src/vs/platform/windows/electron-main/windowsMainService.ts
+@@ -302,7 +302,7 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
+ 	private launchpadOpening?: Promise<ICodeWindow>;
+ 	private studioTray?: IStudioTray;
+ 	private studioTrayScope?: string;
+-	private studioTrayAction?: { readonly windowId: number; readonly requestId: string; readonly result: DeferredPromise<boolean> };
++	private studioTrayAction?: { readonly windowId: number; readonly requestId: string; readonly result: DeferredPromise<boolean | 'external'> };
+ 	get hasStudioLaunchpad(): boolean { return this.studioLaunchpadEnabled; }
+ 
+ 	setStudioTrayNotifications(windowId: number, notices: IStudioTrayNotifications, scope: string): void {
+@@ -331,10 +331,12 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
+ 	private async runStudioTrayNotificationAction(action: StudioTrayNotificationAction): Promise<boolean> {
+ 		const window = this.getWindows().find(window => window.isStudioLaunchpad && window.isReady && !window.win?.isDestroyed());
+ 		if (!window?.win || !this.studioTrayScope || this.studioTrayAction) { return false; }
+-		const request = this.studioTrayAction = { windowId: window.id, requestId: generateUuid(), result: new DeferredPromise<boolean>() };
++		const request = this.studioTrayAction = { windowId: window.id, requestId: generateUuid(), result: new DeferredPromise<boolean | 'external'>() };
+ 		try {
+ 			window.send('vscode:studioTrayNotificationAction', request.requestId, this.studioTrayScope, action);
+-			const success = await raceTimeout(request.result.p, 60_000) === true;
++			const result = await raceTimeout(request.result.p, 60_000);
++			if (result === 'external') { return true; }
++			const success = result === true;
+ 			if (success && (typeof action === 'object' || action === 'openCenter') && window.win && !window.win.isDestroyed()) {
+ 				window.showStudioLaunchpad();
+ 			}
+@@ -342,9 +344,9 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
+ 		} finally { this.studioTrayAction = undefined; }
+ 	}
+ 
+-	finishStudioTrayNotificationAction(windowId: number, requestId: string, success: boolean): void {
++	finishStudioTrayNotificationAction(windowId: number, requestId: string, success: boolean | 'external'): void {
+ 		const request = this.studioTrayAction;
+-		if (request?.windowId === windowId && request.requestId === requestId) { void request.result.complete(success === true); }
++		if (request?.windowId === windowId && request.requestId === requestId) { void request.result.complete(success === 'external' ? 'external' : success === true); }
+ 	}
+ 
+ 	private async clearReadStudioTrayNotifications(): Promise<void> {
+@@ -367,7 +369,7 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
+ 				() => { void this.openStudioLaunchpad().catch(error => this.logService.error(error)); },
+ 				() => { void this.lifecycleMainService.quit(); },
+ 				() => this.runStudioTrayNotificationAction('markAllRead'),
+-				id => this.runStudioTrayNotificationAction(id === undefined ? 'openCenter' : { open: id }),
++				(id, details) => this.runStudioTrayNotificationAction(id === undefined ? 'openCenter' : { open: id, ...(details && { details: true as const }) }),
+ 				() => { void this.clearReadStudioTrayNotifications().catch(error => this.logService.error(error)); },
+ 				error => this.logService.warn('Studio could not show its tray notification preview', error),
+ 			));
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index e52d5113383e4cfd8cf71059f4e0166c57d5d97a..956f819c799c6225bbf08f8eeb1d714cb4d54433 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -818,6 +818,7 @@
+ .lp-notice-title { font-size: 14px; overflow-wrap: anywhere; }
+ .lp-notice-row.unread .lp-notice-title { font-weight: 600; color: var(--lp-strong); }
+ .lp-notice-description { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--lp-muted); }
++.lp-notice-main.expanded .lp-notice-description { white-space: pre-wrap; overflow-wrap: anywhere; }
+ .lp-notice-pages { justify-content: end; }
+ .lp-notice-empty { display: grid; gap: 12px; justify-items: center; padding-block: 10vh; color: var(--lp-muted); }
+ .lp-notice-empty > .codicon { font-size: 28px; }
+diff --git a/src/vs/workbench/browser/studioLaunchpadNotifications.ts b/src/vs/workbench/browser/studioLaunchpadNotifications.ts
+index 6cc475d7209cd3603b9d7d9a3534a9bad711a5b7..6baac37f4fb01dc75b1ab5c6591c0da73cdcb564 100644
+--- a/src/vs/workbench/browser/studioLaunchpadNotifications.ts
++++ b/src/vs/workbench/browser/studioLaunchpadNotifications.ts
+@@ -2,6 +2,9 @@
+  *  Copyright (c) Microsoft Corporation. All rights reserved.
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
++import { isMouseEvent } from '../../base/browser/dom.js';
++import { toAction } from '../../base/common/actions.js';
++import type { IContextMenuService } from '../../platform/contextview/browser/contextView.js';
+ import { RunOnceScheduler } from '../../base/common/async.js';
+ import { safeIntl } from '../../base/common/date.js';
+ import { Disposable } from '../../base/common/lifecycle.js';
+@@ -35,11 +38,13 @@ export class LaunchpadNotifications extends Disposable {
+ 	private filter: NotificationQuery['filter'] = 'all';
+ 	private page?: NotificationPage;
+ 	private current?: StudioNotice;
++	private expanded?: string;
+ 	private generation = 0;
+ 	private selection = 0;
+ 	private saving = false;
+ 
+-	constructor(private readonly t: LaunchpadLabel, private readonly inbox: StudioNotificationInbox, private readonly open: (row: StudioNotice) => void) {
++	constructor(private readonly t: LaunchpadLabel, private readonly inbox: StudioNotificationInbox, private readonly open: (row: StudioNotice) => Promise<boolean>,
++		private readonly contextMenu: IContextMenuService) {
+ 		super();
+ 		this.names = { store: t('Store', '商店'), library: t('Library', '仓库'), collaboration: t('Collaboration', '协作'), models: t('Models', '模型'), billing: t('Billing', '账单'), security: t('Security', '安全'), system: t('System', '系统') };
+ 		const header = element('header', 'lp-notice-head');
+@@ -114,6 +119,7 @@ export class LaunchpadNotifications extends Disposable {
+ 	}
+ 
+ 	configure(category?: NoticeCategory): void {
++		this.expanded = undefined;
+ 		this.filter = 'all';
+ 		this.origin.value = '';
+ 		this.category.value = category ?? '';
+@@ -191,7 +197,10 @@ export class LaunchpadNotifications extends Disposable {
+ 				this.present(page);
+ 			}
+ 			// The list response normally already contains the detail and its updated read state.
+-			if (current && current === this.current) { void this.show(current.id, false); }
++			if (current && current === this.current) {
++				if (current.origin === 'chat' && !this.page?.items.some(item => item.id === current.id)) { this.hideDetail(); }
++				else { void this.show(current.id, false, this.page?.items.find(item => item.id === current.id)); }
++			}
+ 		} catch {
+ 			if (generation === this.generation && !this._store.isDisposed) { this.fail(() => void this.load(true)); }
+ 		} finally {
+@@ -267,7 +276,13 @@ export class LaunchpadNotifications extends Disposable {
+ 			const row = element('div', 'lp-notice-row');
+ 			row.dataset.key = item.id;
+ 			row.classList.toggle('unread', !item.read);
+-			const main = button('', '', () => item.origin === 'chat' ? this.open(item) : void this.show(item.id), 'lp-notice-main');
++			const main = button('', '', () => void this.activate(item), 'lp-notice-main');
++			main.classList.toggle('expanded', item.id === this.expanded);
++			const details = (event: MouseEvent | KeyboardEvent) => this.detailsMenu(main, item, event, () => void this.show(item.id, true, item));
++			main.addEventListener('contextmenu', details);
++			main.addEventListener('keydown', event => {
++				if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) { details(event); }
++			});
+ 			this.rows.set(item.id, main);
+ 			if (this.current?.id === item.id) { main.setAttribute('aria-current', 'true'); }
+ 			if (!item.read) {
+@@ -284,7 +299,11 @@ export class LaunchpadNotifications extends Disposable {
+ 			if (item.level !== 'info') { meta.append(element('span', '', item.level === 'urgent' ? t('Urgent', '紧急') : t('Important', '重要'))); }
+ 			meta.append(element('time', '', this.time.value.format(date)));
+ 			main.append(meta, element('span', 'lp-notice-title', item.title));
+-			if (item.detail) { main.append(element('span', 'lp-notice-description', item.detail)); }
++			if (item.detail) {
++				const description = element('span', 'lp-notice-description', item.detail);
++				description.title = item.detail;
++				main.append(description);
++			}
+ 			row.append(main);
+ 			if (focused === item.id) { restore = main; }
+ 			if (item.origin !== 'chat' && item.read && item.task !== 'open') {
+@@ -303,6 +322,32 @@ export class LaunchpadNotifications extends Disposable {
+ 		if (next) { this.pages.append(button(t('Next', '下一页'), 'chevron-right', () => { this.previous.push(next); this.reset(false); })); }
+ 	}
+ 
++	/** True when navigation leaves the Launchpad. The tray must not bring it back over the destination. */
++	async activate(item: StudioNotice): Promise<boolean> {
++		if (this._store.isDisposed || this.scope !== this.inbox.scope) { return false; }
++		this.hideDetail();
++		if (item.origin !== 'chat' && !item.read) { void this.markRead(item); }
++		return this.open(item);
++	}
++
++	expand(id: string): void {
++		this.expanded = id;
++		for (const [key, button] of this.rows) { button.classList.toggle('expanded', key === id); }
++		this.rows.get(id)?.focus();
++	}
++
++	detailsMenu(button: HTMLElement, item: StudioNotice, event: MouseEvent | KeyboardEvent, show: () => void): void {
++		event.preventDefault();
++		event.stopPropagation();
++		const scope = this.inbox.scope;
++		this.contextMenu.showContextMenu({
++			getMenuClassName: () => 'studio-workbench-menu',
++			getAnchor: () => isMouseEvent(event) ? { x: event.clientX, y: event.clientY } : button,
++			getActions: () => [toAction({ id: 'studio.notification.details', label: this.t('View details', '查看详情'), class: 'codicon codicon-info',
++				run: () => { if (scope && scope === this.inbox.scope && !this._store.isDisposed && button.isConnected && item.id) { show(); } } })],
++		});
++	}
++
+ 	private async markRead(item: StudioNotice): Promise<void> {
+ 		const { id } = item;
+ 		const owner = this.scope;
+@@ -312,18 +357,20 @@ export class LaunchpadNotifications extends Disposable {
+ 			await this.inbox.change('read', [id], undefined, heads);
+ 			if (this.active && owner === this.scope) { void this.load(); }
+ 		} catch {
+-			if (this._store.isDisposed || !this.active || owner !== this.scope || this.current?.id !== id || this.current.read) { return; }
++			if (this._store.isDisposed || !this.active || owner !== this.scope) { return; }
++			if (!this.current) { this.fail(() => void this.markRead(item)); return; }
++			if (this.current.id !== id || this.current.read) { return; }
+ 			const retry = button(this.t('Retry', '重试'), 'refresh', () => void this.show(id), 'lp-outline');
+ 			this.readError.replaceChildren(element('span', '', this.t('Could not mark this notification as read.', '未能将这条通知标为已读。')), retry);
+ 			this.detail.append(this.readError);
+ 		}
+ 	}
+ 
+-	async show(id: string, mark = true): Promise<void> {
++	async show(id: string, mark = true, preview?: StudioNotice): Promise<void> {
+ 		if (this.scope !== this.inbox.scope) { return; }
+ 		const seq = ++this.selection;
+ 		const t = this.t;
+-		const cached = this.inbox.cachedNotice(id);
++		const cached = preview?.origin === 'chat' ? preview : this.inbox.cachedNotice(id);
+ 		if (mark) {
+ 			if (this.current) { this.rows.get(this.current.id)?.removeAttribute('aria-current'); }
+ 			this.current = undefined;
+@@ -354,7 +401,7 @@ export class LaunchpadNotifications extends Disposable {
+ 					actions.append(b);
+ 				}
+ 			} else if (item.target && item.task !== 'done') {
+-				actions.append(button(t('Open', '前往查看'), 'arrow-right', () => this.open(item), 'lp-primary'));
++				actions.append(button(t('Open', '前往查看'), 'arrow-right', () => void this.open(item), 'lp-primary'));
+ 			}
+ 			actions.append(close);
+ 			this.detail.hidden = false;
+@@ -364,7 +411,7 @@ export class LaunchpadNotifications extends Disposable {
+ 				element('h2', '', item.title), element('p', '', item.detail), actions);
+ 			if (mark) {
+ 				close.focus({ preventScroll: true });
+-				if (!item.read) { await this.markRead(item); }
++				if (!item.read && item.origin !== 'chat') { await this.markRead(item); }
+ 			}
+ 		} catch {
+ 			if (seq === this.selection) {
+diff --git a/src/vs/workbench/browser/studioLaunchpadTransfers.ts b/src/vs/workbench/browser/studioLaunchpadTransfers.ts
+index b45593352118ac94a2587f40bd77414ce928c7b1..043ae9a8c5a9c609b4e00eb1cf0fc8064772a335 100644
+--- a/src/vs/workbench/browser/studioLaunchpadTransfers.ts
++++ b/src/vs/workbench/browser/studioLaunchpadTransfers.ts
+@@ -102,6 +102,14 @@ export class LaunchpadTransfers extends Disposable {
+ 		this.refreshGroups();
+ 	}
+ 
++	reveal(id?: string): void {
++		const row = id && this.rows.get(id);
++		const node = row && row.progress.scope === this.scope ? row.view.node : this.heading;
++		node.tabIndex = -1;
++		node.focus({ preventScroll: true });
++		node.scrollIntoView({ block: 'nearest' });
++	}
++
+ 	private refreshGroups(): void {
+ 		for (const group of [this.active, this.history]) {
+ 			group.section.hidden = !this.scope || !group.list.childElementCount;
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index 92505a5fdd4d9bb5afb9523bbaeb55d6ca319a8c..55f20aed7bd228e0fe8d70724f1eb49589136606 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -6,7 +6,8 @@
+ import { LaunchpadTransfers, type ControlTransfer, type ProjectTransfer } from './studioLaunchpadTransfers.js';
+ import { addDisposableListener } from '../../base/browser/dom.js';
+ import { mainWindow } from '../../base/browser/window.js';
+-import type { URI } from '../../base/common/uri.js';
++import { generateUuid } from '../../base/common/uuid.js';
++import { URI } from '../../base/common/uri.js';
+ import { RunOnceScheduler } from '../../base/common/async.js';
+ import { Disposable, IDisposable, toDisposable } from '../../base/common/lifecycle.js';
+ import { isMacintosh } from '../../base/common/platform.js';
+@@ -83,6 +84,7 @@ interface LaunchpadActions extends Omit<LibraryActions, 'importProjects'>, Store
+ 	open(): void; workspace(): void; settings(): void;
+ 	profile?: ProfileActions;
+ 	center?: StudioNotificationInbox;
++	openAssistant?(uri: URI, workspace: boolean, entry: { assistantNotice: string; conversationId: string }): Promise<boolean>;
+ }
+ const assistantProjectId = 'a3aca697-b086-459b-84e4-d357ad2d9fb2';
+ const homeSeenKey = 'studio.launchpad.homeSeen';
+@@ -193,7 +195,7 @@ export class StudioLaunchpadView extends Disposable {
+ 				section: t('Recently opened projects', '最近打开的项目'), avatarUrl: projectAvatarSource(p.avatarUrl, p.projectType),
+ 				description: p.path, run: () => this.select('library', p.uri) }))];
+ 		}, query => this.workbench?.searchMessages(query) ?? Promise.resolve([])));
+-		if (actions.center) { this.center = this._register(new LaunchpadNotifications(t, actions.center, notice => this.openNotification(notice))); }
++		if (actions.center) { this.center = this._register(new LaunchpadNotifications(t, actions.center, notice => this.openNotification(notice), actions.contextMenu)); }
+ 		this.bell = tool(t('Studio notifications', 'Studio 通知'), 'bell', () => this.showNotifications());
+ 		this.bell.id = 'lp-tab-notifications';
+ 		this.bell.setAttribute('aria-controls', 'lp-page-notifications');
+@@ -396,9 +398,17 @@ export class StudioLaunchpadView extends Disposable {
+ 		const foot = element('footer', 'lp-sidebar-footer');
+ 		this.latestNotice = button('', '', () => {
+ 			const latest = this.actions.center?.summary?.latest;
+-			if (latest) { this.showNotificationPreview(latest); }
++			if (latest) { void this.showNotificationPreview(latest); }
+ 		}, 'lp-latest-notice');
+ 		this.latestNotice.hidden = true;
++		const details = (event: MouseEvent | KeyboardEvent) => {
++			const item = this.actions.center?.summary?.latest;
++			if (item) { this.center?.detailsMenu(this.latestNotice, item, event, () => this.showNotificationDetails(item)); }
++		};
++		this.latestNotice.addEventListener('contextmenu', details);
++		this.latestNotice.addEventListener('keydown', event => {
++			if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) { details(event); }
++		});
+ 		const commandsBar = element('div', 'lp-window-actions');
+ 		commandsBar.append(this.indexHost);
+ 		if (release) { commandsBar.append(this._register(new StudioLaunchpadUpdate(t, release)).element); }
+@@ -508,45 +518,90 @@ export class StudioLaunchpadView extends Disposable {
+ 		return this.active === 'profile' ? 'collaboration' : this.active === 'store' || this.active === 'library' ? this.active : undefined;
+ 	}
+ 
+-	showNotifications(category?: NoticeCategory, id?: string): void {
++	showNotifications(category?: NoticeCategory): void {
+ 		if (!this.center) { return; }
+ 		if (this.active !== 'notifications') { this.previousTab = this.active; }
+ 		this.center.configure(category);
+ 		this.select('notifications');
+-		if (id) { void this.center.show(id); }
+ 	}
+ 
+-	showNotificationPreview(row: StudioNotice): void {
+-		if (row.origin === 'chat') { this.openNotification(row); }
+-		else { this.showNotifications(undefined, row.id); }
++	showNotificationDetails(row: StudioNotice): void {
++		this.showNotifications();
++		void this.center?.show(row.id, true, row);
++	}
++
++	async showNotificationPreview(row: StudioNotice): Promise<boolean> {
++		return this.center?.activate(row) ?? false;
++	}
++
++	async activateNotification(id: string): Promise<void> {
++		const inbox = this.actions.center;
++		if (!inbox) { return; }
++		try {
++			const row = inbox.summary?.previews.find(item => item.id === id) ?? inbox.cachedNotice(id) ??
++				await inbox.request<StudioNotice>({ kind: 'open', id });
++			if (row?.id === id) { await this.showNotificationPreview(row); return; }
++		} catch { /* Show the inbox if the notification has been withdrawn. */ }
++		this.showNotifications();
+ 	}
+ 
+-	private openNotification(row: StudioNotice): void {
++	private async openNotification(row: StudioNotice): Promise<boolean> {
+ 		const target = row.target;
+-		if (!target) { return; }
+-		if (target.type === 'chat' && target.id) { void this.openChat({ conversation: target.id, title: row.title }); return; }
+-		if (target.type === 'im-group' && target.id) { void this.openChat({ conversation: 'group_' + target.id, title: row.detail }); return; }
+-		if (target.type === 'friend') { this.showSocial('people'); return; }
++		if (!target) {
++			if (this.active !== 'notifications') { this.showNotifications(); }
++			this.center?.expand(row.id);
++			return false;
++		}
++		if (target.type === 'chat' && target.id) { void this.openChat({ conversation: target.id, title: row.title }); return false; }
++		if (target.type === 'im-group' && target.id) { void this.openChat({ conversation: 'group_' + target.id, title: row.detail }); return false; }
++		if (target.type === 'friend') { this.showSocial('people'); return false; }
++		if (target.type === 'join' && target.ref) { void this.openChat({ conversation: 'group_' + target.ref, title: row.detail }); return false; }
+ 		if (row.origin === 'online') {
+-			void this.actions.center?.request({ kind: 'settings', id: row.id }).catch(() => this.notifications.warn(this.t('Sign in to view this notification.', '请登录后查看通知。')));
+-			return;
++			try {
++				if (await this.actions.center?.request({ kind: 'settings', id: row.id })) { return true; }
++			} catch { /* The session can expire between a preview and its activation. */ }
++			this.notifications.warn(this.t('Sign in to view this notification.', '请登录后查看通知。'));
++			return false;
++		}
++		if (target.type === 'download') { this.select('downloads'); this.downloads.reveal(target.id); return false; }
++		if (target.type === 'permissions') { void this.commands.executeCommand('studio.openSettings', { section: 'permissions', target: 'user' }); return false; }
++		if (row.assistant && target.type === 'run' && target.ref === assistantProjectId && target.session) {
++			const owner = this.actions.center?.scope;
++			const { folder, workspace } = row.assistant;
++			for (const value of [workspace, folder]) {
++				if (!owner || owner !== this.actions.center?.scope || !value || !value.startsWith('file:///')) { continue; }
++				try {
++					const uri = URI.parse(value, true);
++					if (uri.query || uri.fragment || uri.authority || value === workspace && !uri.path.endsWith('.code-workspace')) { continue; }
++					if (await this.actions.openAssistant?.(uri, value === workspace, { conversationId: target.session, assistantNotice: row.id })) { return true; }
++				} catch { /* A removed workspace file can still have a valid original folder. */ }
++			}
++			if (owner === this.actions.center?.scope) { this.notifications.warn(this.t('The original assistant folder is unavailable.', '找不到原来的助手工作文件夹。')); }
++			return false;
+ 		}
+-		if (target.type === 'download') { this.select('downloads'); return; }
+-		if (target.type === 'permissions') { void this.commands.executeCommand('studio.openSettings', { section: 'permissions', target: 'user' }); return; }
+ 		const projects = [...this.state?.recent ?? [], ...this.state?.builtinProjects ?? [], ...this.state?.windows ?? []];
+-		const project = projects.find(p => p.uri === row.uri && (!target.ref || p.projectId === target.ref));
+-		if (project && target.type === 'run' && this.workbench && target.entry && target.ref && target.id) {
++		const matches = (p: LaunchpadProject) => {
++			if (!row.uri || target.ref && p.projectId !== target.ref) { return false; }
++			const local = this.actions.botChats?.localUri(p);
++			return p.uri === row.uri || local === row.uri || URI.parse(local ?? p.uri).toString() === URI.parse(row.uri).toString();
++		};
++		const builtIn = target.ref && row.uri?.endsWith('/project') && row.uri.includes('/builds/')
++			? this.state?.builtinProjects?.find(p => p.projectId === target.ref && !p.previewOnly) : undefined;
++		const project = projects.find(matches) ?? builtIn;
++		if (project && target.type === 'run' && target.entry && target.ref) {
++			if (!target.id && this.actions.openProjectSchedules) { this.actions.openProjectSchedules(project, target.entry); return false; }
+ 			const entry = workbenchEntries(project).find(candidate => candidate.entryId === target.entry);
+-			if (entry) {
++			if (entry && this.workbench && target.id) {
+ 				this.select('workbench');
+-				this.workbench.openPreview(project, entry, { requestId: row.id, entryId: target.entry, projectId: target.ref,
+-					...(target.session ? { conversationId: target.session, turnId: target.id } : { runId: target.id }) });
+-				return;
++				this.workbench.openPreview(project, entry, { requestId: generateUuid(), entryId: target.entry, projectId: target.ref,
++					...(target.session ? { conversationId: target.session, turnId: row.turnId } : { runId: target.id }) });
++				return false;
+ 			}
+ 		}
+ 		this.select('library', project?.uri);
+ 		if (!project && target.type === 'update') { this.library.showUpdates(); }
+ 		else if (!project) { this.notifications.warn(this.t('Project not found in Library.', '未能在仓库中找到项目。')); }
++		return false;
+ 	}
+ 
+ 	private goBack(): void {
+diff --git a/src/vs/workbench/browser/studioNotificationInbox.ts b/src/vs/workbench/browser/studioNotificationInbox.ts
+index 23014f3eb87cc9df288c2b5586ff226f5f188d48..685ed10ddce8421e0dbfa48170202d161f6c86f2 100644
+--- a/src/vs/workbench/browser/studioNotificationInbox.ts
++++ b/src/vs/workbench/browser/studioNotificationInbox.ts
+@@ -28,6 +28,8 @@ export interface StudioNotice {
+ 	task?: 'open' | 'done';
+ 	count?: number;
+ 	uri?: string;
++	assistant?: { folder: string; workspace?: string };
++	turnId?: string;
+ 	target?: { type: string; id?: string; ref?: string; entry?: string; session?: string };
+ }
+ export interface NotificationHeads { online: number; local: number; chat: number }
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index c2dd742e578735aa86431e0027381f259b79a26f..a917a959cd3fd629f46e430866bde00ba5e43d57 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -232,6 +232,15 @@ export class StudioWebLaunchpad extends Disposable {
+ 			cover: projectCoverReader(files, uri => !!this.localUri(uri) && !uri.query && !uri.fragment),
+ 			settings: () => run(commands.executeCommand('studio.openSettings', { section: 'account', target: 'user' })),
+ 			center: notices,
++			openAssistant: async (uri, workspace, entry) => {
++				const folder = this.hostUri(uri);
++				const scope = this.projectScope();
++				if (!folder || !scope.current()) { return false; }
++				const stat = await this.files.stat(folder);
++				if (!scope.current() || !(workspace ? stat.isFile : stat.isDirectory)) { return false; }
++				await this.host.openWindow([workspace ? { workspaceUri: folder } : { folderUri: folder }], { forceNewWindow: true, studioProjectEntry: entry });
++				return true;
++			},
+ 			profile: {
+ 				contextMenu,
+ 				signIn: () => run(commands.executeCommand('studio.launchpadSignIn')),
+diff --git a/src/vs/workbench/browser/web.api.ts b/src/vs/workbench/browser/web.api.ts
+index 6202f99557cf35cce731f34ec21f3cfee4f633cf..a9169a584bd240672f88dd529ff4b7d9fc06c43c 100644
+--- a/src/vs/workbench/browser/web.api.ts
++++ b/src/vs/workbench/browser/web.api.ts
+@@ -420,7 +420,7 @@ export type IWorkspace = IWorkspaceToOpen | IFolderToOpen | undefined;
+ export interface IWorkspaceOpenOptions {
+ 	readonly reuse?: boolean;
+ 	readonly payload?: object;
+-	readonly studioProjectEntry?: Pick<IStudioProjectEntry, 'entryId' | 'conversationId'>;
++	readonly studioProjectEntry?: Pick<IStudioProjectEntry, 'entryId' | 'conversationId' | 'assistantNotice'>;
+ }
+ 
+ export interface IWorkspaceProvider {
+diff --git a/src/vs/workbench/electron-browser/studioDesktopNotifications.ts b/src/vs/workbench/electron-browser/studioDesktopNotifications.ts
+index 0abbe5ec76b017fca116b0a1e6ba9f5213a43ac0..c732ca4587f278c48a2cbf8f827f97a727fa3588 100644
+--- a/src/vs/workbench/electron-browser/studioDesktopNotifications.ts
++++ b/src/vs/workbench/electron-browser/studioDesktopNotifications.ts
+@@ -94,10 +94,11 @@ CommandsRegistry.registerCommand('studio.internalPostDesktopNotification', async
+ 				if (await nativeHost.openStudioLaunchpadInbox(id)) { close(); }
+ 				return;
+ 			}
+-			const target = await commands.executeCommand<boolean | 'launchpadInbox'>('studio.internalDesktopNotificationAction', id);
++			const target = await commands.executeCommand<boolean | 'launchpadInbox' | { conversation: string }>('studio.internalDesktopNotificationAction', id);
+ 			if (!target || closed) { return; }
+-			if (target === 'launchpadInbox') {
+-				if (!await nativeHost.openStudioLaunchpadInbox()) { return; }
++			if (typeof target === 'object' || target === 'launchpadInbox') {
++				const chat = typeof target === 'object' && /^[\w.:-]{1,256}$/.test(target.conversation) ? 'chat-' + target.conversation : undefined;
++				if (!await nativeHost.openStudioLaunchpadInbox(chat)) { return; }
+ 			} else if (focus) {
+ 				await host.focus(mainWindow, { mode: FocusMode.Force });
+ 			}
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index 5aee413beef3431362ef529e61c9f094d35d93e4..aaf4f6ecd27245bf39819eb9c583c75da83a12ef 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -248,6 +248,18 @@ export class StudioLaunchpad extends Disposable {
+ 			catalog: async request => { const page = await commands.executeCommand<CatalogPage>('studio.getLocalCatalog', request); if (!page) { throw new Error('Catalog unavailable'); } return page; },
+ 			createExample: id => run(commands.executeCommand('studio.createExample', id)),
+ 			center: notices,
++			openAssistant: async (uri, workspace, entry) => {
++				const owner = this.account?.workspaceOwner;
++				const current = () => !this._store.isDisposed && this.account?.workspaceOwner === owner && this.projectScopeReady();
++				if (!current()) { return false; }
++				if (await this.native.focusStudioProjectWindow(uri, owner, undefined, entry)) { return true; }
++				const stat = await this.files.stat(uri);
++				if (!current() || !(workspace ? stat.isFile : stat.isDirectory)) { return false; }
++				await this.native.openWindow([workspace ? { workspaceUri: uri } : { folderUri: uri }], {
++					forceNewWindow: true, noRecentEntry: !!owner, studioProjectEntry: entry,
++				});
++				return true;
++			},
+ 			profile: {
+ 				contextMenu,
+ 				signIn: () => run(commands.executeCommand('studio.launchpadSignIn')),
+@@ -354,7 +366,7 @@ export class StudioLaunchpad extends Disposable {
+ 		this._register(CommandsRegistry.registerCommand('studio.internalShowLaunchpad', () => this.showHome()));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalShowLaunchpadSettings', (_accessor, title: string) => this.settings.show(title, this.view.element.classList.contains('lp-pointer'))));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalCloseLaunchpadSettings', () => { if (this.settings.isOpen) { this.showHome(); } }));
+-		this._register(CommandsRegistry.registerCommand('studio.internalOpenNotificationCenter', (_accessor, id?: string) => { this.showHome(); this.view.showNotifications(undefined, id); }));
++		this._register(CommandsRegistry.registerCommand('studio.internalOpenNotificationCenter', (_accessor, id?: string) => { this.showHome(); if (id) { return this.view.activateNotification(id); } this.view.showNotifications(); return; }));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalOpenLaunchpadInbox', () => { this.showHome(); this.view.showSocial('activity'); }));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalPrepareLaunchpadApp', (_accessor, key: string, app: LaunchpadApp) => this.chat.prepare(key, app)));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalShowLaunchpadApp', (_accessor, key: string, requestId: string, view: LaunchpadAppView) => {
+@@ -388,7 +400,7 @@ export class StudioLaunchpad extends Disposable {
+ 		}));
+ 		const onTrayNotificationAction = async (_event: unknown, requestId: unknown, scope: unknown, action: unknown) => {
+ 			if (typeof requestId !== 'string') { return; }
+-			let success = false;
++			let success: boolean | 'external' = false;
+ 			try {
+ 				if (scope === this.trayScope && !this._store.isDisposed) {
+ 					if (action === 'markAllRead' || action === 'clearRead') {
+@@ -403,8 +415,13 @@ export class StudioLaunchpad extends Disposable {
+ 						const row = typeof id === 'string' && this.notices.summary?.previews.find(item => item.id === id);
+ 						if (row) {
+ 							this.showHome();
+-							this.view.showNotificationPreview(row);
+-							success = true;
++							if ((action as { details?: unknown }).details === true) {
++								this.view.showNotificationDetails(row);
++								success = true;
++							} else {
++								const external = await this.view.showNotificationPreview(row);
++								success = scope !== this.trayScope || this._store.isDisposed ? false : external ? 'external' : true;
++							}
+ 						}
+ 					}
+ 				}

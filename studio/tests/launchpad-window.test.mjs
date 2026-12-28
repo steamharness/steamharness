@@ -374,6 +374,10 @@ test('tray previews pass only bounded display metadata and open the center in th
   assert.equal(await second, true);
   assert.deepEqual(launchpad.calls, ['show', 'focus']);
   assert.deepEqual(project.calls, []);
+  const direct = windows.runStudioTrayNotificationAction({ open: 'local-example' });
+  windows.finishStudioTrayNotificationAction(launchpad.id, sent[2][1], 'external');
+  assert.equal(await direct, true);
+  assert.deepEqual(launchpad.calls, ['show', 'focus'], 'an IDE handoff must not refocus the Launchpad');
 });
 
 test('tray clear-read is scoped to the resident Launchpad, and cancels on account change', async () => {

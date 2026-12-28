@@ -50,7 +50,7 @@ function fixture(t, options = {}) {
     await options.open?.(project, view, signal);
     let finish;
     const closed = new Promise(resolve => { finish = resolve; });
-    const session = { closed, finish, disposed: false, dispose: async () => { session.disposed = true; await options.close?.(); finish(); } };
+    const session = { closed, finish, openConversation: (id, turn) => messages.push({ id, turn }), disposed: false, dispose: async () => { session.disposed = true; await options.close?.(); finish(); } };
     sessions.push(session);
     return session;
   }, options.register ?? true);
@@ -389,4 +389,21 @@ test('assistant commands restart an exited CLI before sending the command', asyn
   await commands.get('studio.newAssistantConversation')();
   assert.equal(sessions.length, 2);
   assert.equal(messages.at(-1).command, 'new');
+});
+
+test('an assistant notification binds its original folder and exact turn, including a cold view', async t => {
+  const f = fixture(t, { folders: [folder('/workspace'), folder('/other')] });
+  const reveal = (which, id, current = () => true) => f.provider.reveal(folder(which).uri.toString(), id, 'turn', current);
+  await reveal('/other', 'cold');
+  await f.provider.resolveWebviewView(f.view);
+  assert.equal(f.projects.at(-1).assistant.workdir, '/other');
+  assert.deepEqual(f.messages, [{ id: 'cold', turn: 'turn' }]);
+  await reveal('/workspace', 'live');
+  assert.equal(f.projects.at(-1).assistant.workdir, '/workspace');
+  assert.deepEqual(f.messages.at(-1), { id: 'live', turn: 'turn' });
+  await assert.rejects(reveal('/missing', 'missing'));
+  await assert.rejects(reveal('/workspace', 'stale', () => false));
+  f.vscode.workspace.isTrusted = false;
+  await assert.rejects(reveal('/workspace', 'untrusted'));
+  assert.equal(f.messages.length, 2);
 });

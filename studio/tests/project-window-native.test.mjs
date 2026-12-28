@@ -131,6 +131,14 @@ test('Bot conversation launches keep the default entry and route to the exact fo
   const folder = f.URI.file('/projects/chat');
   const workspace = f.URI.file('/studio/instances/bot.code-workspace');
   const options = { studioProjectEntry: { conversationId } };
+  const assistantNotice = 'local-' + conversationId;
+  const handoff = { studioProjectEntry: { conversationId, assistantNotice } };
+  const ide = f.studioEntryForOpenables([{ folderUri: folder }], handoff);
+  assert.equal(f.studioEntryForWorkspace(ide, { id: 'project', uri: folder }).assistantNotice, assistantNotice);
+  assert.equal(f.studioEntryForOpenables([{ workspaceUri: workspace }], handoff).assistantNotice, assistantNotice);
+  for (const invalid of [{ assistantNotice }, { assistantNotice: 'bad', conversationId }, { assistantNotice, conversationId, botMemory: true }]) {
+    assert.equal(f.studioEntryForOpenables([{ folderUri: folder }], { studioProjectEntry: invalid }), undefined);
+  }
   const project = f.studioEntryForOpenables([{ folderUri: folder }], options);
   assert.equal(project.entryId, undefined);
   assert.equal(f.studioEntryForWorkspace(project, { id: 'project', uri: folder }).conversationId, conversationId);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -186,7 +186,8 @@ try {
   await row.getByText('Shared Workflow · Background task completed', { exact: true }).waitFor();
   await row.locator('.lp-notice-mark[data-icon=success] img').evaluate(img => img.decode());
   assert.equal(await launchpad(page).locator('#lp-page-notifications').getByRole('checkbox').count(), 0);
-  await row.click();
+  await row.click({button:'right'});
+  await page.getByRole('menuitem', { name: 'View details', exact: true }).click({delay:150});
   await until(()=>inbox.get(noticeId)?.read,'Web did not persist the desktop notice acknowledgement.');
   await row.getByRole('img', { name: 'Unread' }).waitFor({ state: 'detached' });
   await launchpad(page).locator('.lp-notice-detail').getByText('Desktop run receipt').waitFor();
@@ -251,7 +252,48 @@ try {
   await until(async () => (await message('ready'))[0].runs.find(run => run.id === live.id)?.status === 'success', 'The running task did not finish after refresh.');
   assert.equal((await readFile(started, 'utf8')).trim().split('\n').length, 1, 'Refresh must not start the task a second time.');
   console.log('[OK] Reloading the workbench reattaches to the same running Workflow; it finishes once.');
+  // The IDE assistant shares its build with the library, but not its conversation storage.
+  const { createLocalRuntimePersistence, emptyRuntimeRecord } = await import('../../core/dist/runtime-storage.js');
+  const assistantId = 'a3aca697-b086-459b-84e4-d357ad2d9fb2';
+  const buildRoot = path.join(store.runs, 'projects', assistantId, 'builds');
+  const stamp = (await readdir(buildRoot)).find(name => /^[a-f0-9]{24}$/.test(name));
+  assert.ok(stamp, 'The bundled assistant should be ready after the IDE has opened');
+  const scope = 'workspaces/' + createHash('sha256').update(process.platform === 'win32' ? project.toLowerCase() : project).digest('hex');
+  const persistence = createLocalRuntimePersistence({ directory: path.join(store.runs, 'projects', assistantId, scope, 'entries', 'main', 'runtime') });
+  const sessionId = randomUUID(), turn = randomUUID(), messageId = 'assistant-' + turn;
+  try {
+    const lease = await persistence.acquire(sessionId);
+    const record = emptyRuntimeRecord('conversation', sessionId);
+    record.state = { id: sessionId, title: 'Exact assistant task', createdAt: Date.now(), updatedAt: Date.now() };
+    record.messages = [{ id: messageId, value: { id: messageId, sessionRequestId: turn, role: 'assistant', status: 'success',
+      content: 'Exact assistant response', createdAt: Date.now() } }];
+    await lease.write(record);
+  } finally { await persistence.close(); }
+  recordRun(store.runs, assistantId, path.join(buildRoot, stamp, 'project'),
+    { id: messageId, projectId: assistantId, sessionId, entryId: 'main', status: 'success' }, true,
+    { project: 'Assistant', entries: [{ entryId: 'main', name: 'Assistant' }], scope, assistant: { folder: pathToFileURL(project).href } });
+  await launchpad(page).locator('#lp-tab-notifications').click();
+  const receipt = launchpad(page).locator('.lp-notice-main').filter({hasText:'Exact assistant task'});
+  await receipt.getByText(/IDE · workflow/).waitFor();
+  const ide = await popup(page, () => receipt.click());
+  assert.equal(await launchpad(page).locator('.lp-notice-detail:visible').count(), 0);
+  await ide.locator('.part.auxiliarybar[data-active-composite="studio-assistant"]').waitFor({timeout:45000});
+  await until(async () => {
+    for (const candidate of ide.frames()) {
+      if (await candidate.locator('body[data-surface=assistant] [data-entry-turn="' + turn + '"]').isVisible().catch(() => false)) return true;
+    }
+  }, 'Notification did not reveal its assistant turn');
+  await ide.close();
+  console.log('[OK] One click reopens the IDE folder with the exact assistant turn visible in its sidebar.');
   assert.equal(inbox.change({ action: 'restore', ids: [noticeId] }), 1);
+  await row.waitFor();
+  await row.click();
+  await until(async () => {
+    for (const candidate of page.frames()) {
+      if (await candidate.getByRole('heading', { name: 'From desktop', exact: true }).isVisible().catch(() => false)) return true;
+    }
+  }, 'The direct Workflow notification did not select its original run.');
+  console.log('[OK] Single click navigates to the original Workflow record, even with newer runs present.');
   const other = await open(); const otherView = await login(other, 'B');
   await launchpad(other).locator('.lp-account').hover();
   const otherUsage = other.locator('.studio-account-usage');

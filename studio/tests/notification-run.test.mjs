@@ -15,17 +15,17 @@ const { RunNoticePresenter } = await import('../extensions/studio-workstation/sr
 const { localEntryDirectory } = await import('@steamharness/project-manifest/node');
 const { projectAvatarDataUrl } = await import('@steamharness/project-card-metadata/avatar');
 
-async function fixture(t) {
+async function fixture(t, assistant = false) {
   const storage = await mkdtemp(path.join(os.tmpdir(), 'studio-run-notice-'));
   t.after(() => rm(storage, { recursive: true, force: true }));
   const worker = path.join(storage, 'worker.cjs');
   await build({ entryPoints: [path.resolve(import.meta.dirname, '../extensions/studio-workstation/src/project-usage-worker.ts')],
     bundle: true, platform: 'node', outfile: worker });
-  const directory = path.join(storage, 'project');
-  const projectId = randomUUID();
+  const projectId = assistant ? 'a3aca697-b086-459b-84e4-d357ad2d9fb2' : randomUUID();
+  const directory = assistant ? path.join(storage, 'projects', projectId, 'builds', 'a'.repeat(24), 'project') : path.join(storage, 'project');
   const card = { icon: 'brain', iconBackgroundColor: '#2563eb', iconUrl: 'https://example.invalid/remote.svg' };
   const entries = [{ entryId: 'main', type: 'bot', root: '.', entry: 'index.ts', name: 'Review changes' }];
-  await mkdir(directory);
+  await mkdir(directory, { recursive: true });
   await writeFile(path.join(directory, 'steamharness.json'), JSON.stringify({
     id: projectId, name: 'Project helper', version: '1.0.0', defaultEntry: 'main', entries,
     projectInfo: { localizedNames: { 'zh-CN': '开发助手' } }, projectCard: card,
@@ -42,7 +42,7 @@ async function fixture(t) {
       db.exec('CREATE TABLE IF NOT EXISTS history(kind TEXT,key TEXT,deleted INTEGER,record TEXT)');
       db.prepare('INSERT INTO history VALUES(?,?,0,?)').run(kind, id, JSON.stringify({
         state: { title, params: { key: 'private-args' } },
-        messages: [{ value: { role: 'assistant', id: turn, content: 'private-message' } }],
+        messages: [{ value: { role: 'assistant', id: turn, sessionRequestId: turn?.replace(/^assistant-/, ''), content: 'private-message' } }],
       }));
     } finally { db.close(); }
   };
@@ -117,4 +117,25 @@ test('a grouped Workflow result uses the latest title, and a moved project canno
   const foreign = rows.find(row => row.target.ref === other);
   assert.equal(foreign.avatarUrl, undefined);
   assert.equal(foreign.detail, 'Reports · 运行失败');
+});
+
+test('old IDE notices bind only to the matching folder and turn, not another copy with the same folder name', async t => {
+  const { storage, projectId, directory, worker, write, controller, store } = await fixture(t, true);
+  const session = randomUUID(), turnId = randomUUID(), id = 'assistant-' + turnId;
+  const workdir = path.join(storage, 'a', 'same name');
+  await write('conversation', session, 'Original task', id, { workdir });
+  const target = { type: 'run', entry: 'main', ref: projectId, id, session };
+  const key = store.add({ key: id, kind: 'failed', detail: 'project · main', uri: pathToFileURL(directory).href, target });
+  const recent = [path.join(storage, 'b', 'same name'), workdir].map(dir => ({kind:'folder',uri:pathToFileURL(dir).href}));
+  const present = async list => {
+    const row = store.get(key);
+    await new RunNoticePresenter(worker, storage, 'zh-cn', controller.signal, () => list).present([row]);
+    return row;
+  };
+  const item = await present(recent);
+  assert.equal(item.assistant.folder, pathToFileURL(workdir).href);
+  assert.equal(item.turnId, turnId);
+  assert.equal(item.detail, '开发助手 · IDE · same name · 运行失败');
+  assert.equal((await present(recent.slice(0,1))).assistant.folder, '');
+  assert.deepEqual(store.get(key).target, target);
 });

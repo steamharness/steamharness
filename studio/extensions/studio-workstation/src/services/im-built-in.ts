@@ -43,7 +43,7 @@ type ChatPreview = { owner: string; key: string; saved: number; items: RecentPag
 type Chats = RecentPage & { cached?: boolean };
 type Directory = Awaited<ReturnType<typeof readImDirectory>>;
 type Cached<T> = { result: Promise<T>; expires: number };
-type ImNotice = { id:string };
+type ImNotice = { id: string; conversation?: string };
 type Scope = { connection: ProjectConnection; abort: AbortController; ready?: Promise<void>; session?: StudioImSession; refresh?: () => void; bots?: ImBotHost; resident?: boolean;
   recent?: Cached<Chats>; preview?: ChatPreview; receivedPage?: boolean; directory?: Cached<Directory>; latestUnreadNotice?: UnreadSample['latestNotice']; unreadChangedAt?: number;
   chats?: UnreadSample['chats'];
@@ -233,11 +233,12 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
         dismiss();
         if(allow===false)return true;
         const id = randomUUID();
-        const notice = activeNotice = {id};
+        const conversation = sample.latestNotice?.conversation;
+        const notice = activeNotice = { id, conversation };
         const shown = await boundedNotification(() => commands.executeCommand<boolean>(postCommand, {
           id, source, title: 'SteamHarness IM',
           message: local([`你有 ${count} 条未读 IM 消息。`, `You have ${count} unread IM ${count === 1 ? 'message' : 'messages'}.`]),
-          actionLabel: local(['查看最近会话', 'View recent chats']),
+          actionLabel: conversation ? local(['查看会话', 'Open conversation']) : local(['查看最近会话', 'View recent chats']),
         }), candidate.abort.signal);
         if (shown && active()) return true;
         if (activeNotice === notice) dismiss();
@@ -569,7 +570,10 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
     }),
     commands.registerCommand(actionCommand, id => {
       const candidate = scope;
-      return !disposed && candidate?.session && current(candidate) && activeNotice && id === activeNotice.id ? 'launchpadInbox' : false;
+      if (disposed || !candidate?.session || !current(candidate) || !activeNotice || id !== activeNotice.id) return false;
+      const { conversation } = activeNotice;
+      return validConversation(conversation) && candidate.chats?.some(chat => chat.id === conversation)
+        ? { conversation } : 'launchpadInbox';
     }),
     commands.registerCommand(acknowledgeCommand, id => !!scope && current(scope) && activeNotice?.id===id),
   );

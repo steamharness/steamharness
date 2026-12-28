@@ -13,7 +13,7 @@ import { AssistantViewProvider, type AssistantConversation, type BotManagementPa
 import { ToolInstances } from './tool-instances';
 import { TraceView } from './workflow-trace-view';
 import { resourceProjectDirectories } from './project-catalog';
-import { assistantWorkspaceAvailable } from './assistant-workspace';
+import { assistantWorkspaceAvailable, DEVELOPER_ASSISTANT_PROJECT_ID } from './assistant-workspace';
 import { bindProjectClipboard } from './workflow-clipboard';
 import { webviewContextMenuId } from './webview-context-menu';
 import { bindProjectPathPicker } from './workflow-path-picker';
@@ -645,6 +645,11 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
           void publishStoreUpdate();
           usageBinding.clear();
           frameLoaded = true;
+          if (pendingConversation) {
+            const { id, turnId } = pendingConversation;
+            pendingConversation = undefined;
+            openConversation(id, turnId);
+          }
           publishViewer(true);
           if (botPanelPending) openBotPanel(botPanelPending);
           const entry = 'reveal' in panel ? workspaces.get(panel) : undefined;
@@ -751,10 +756,14 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
           : chromeFor(project.uri, panel);
         panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, initialChrome, conversationView, false, account.platform, !launcher.previewWeb, selection, { contextMenuId: webviewContextMenuId(context, panel), botChats, workflowWorkbench, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel, ...(initialRunId && {showScheduledRun:initialRunId}) });
       };
-      const openConversation = (id: string) => {
+      let pendingConversation: { id: string; turnId?: string } | undefined;
+      const openConversation = (id: string, turnId?: string) => {
         if (closed || project.projectType !== 'bot' || !projectConversationId(id)) return;
-        if (frameLoaded && session.ready.studioBotChatsVersion === 1) {
-          void panel.webview.postMessage({ type: 'workflow-host', revealConversation: id });
+        if (session.ready.studioBotChatsVersion === 1 && (frameLoaded || turnId)) {
+          if (!frameLoaded) { pendingConversation = { id, turnId }; return; }
+          void panel.webview.postMessage({ type: 'workflow-host', revealConversation: id,
+            ...(projectConversationId(turnId) && { entryNavigation: { requestId: globalThis.crypto.randomUUID(),
+              projectId: project.id, entryId: project.entryId, conversationId: id, turnId } }) });
           return;
         }
         selection = { id, revision: globalThis.crypto.randomUUID() };
@@ -1220,11 +1229,31 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       });
     }),
     register('studio.openProject', (target?: Project, viewColumn?: vscode.ViewColumn) => openProject(target, viewColumn)), register('studio.refreshProjectView', refresh),
-    register('studio.internalRunProjectEntry', async ({ uri, entryId, conversationId, botArtifacts, botMemory }: { uri: string; entryId?: string; conversationId?: string; botArtifacts?: true; botMemory?: true }) => {
+    register('studio.internalRunProjectEntry', async ({ uri, entryId, conversationId, assistantNotice, botArtifacts, botMemory }: { uri: string; entryId?: string; conversationId?: string; assistantNotice?: string; botArtifacts?: true; botMemory?: true }) => {
       await initialScan;
       if (!vscode.workspace.isTrusted) { throw new Error(t('Trust the current workspace first.')); }
       const botPanel = botMemory === true ? 'memory' : botArtifacts === true ? 'artifacts' : undefined;
       if (conversationId !== undefined && !projectConversationId(conversationId)) return;
+      if (assistantNotice !== undefined) {
+        // A window handoff is only a lookup key. Resolve the destination again in this window's signed-in workspace.
+        await account.waitForWorkspaceAccount();
+        const scope = account.workspace();
+        if (!scope || !conversationId || typeof assistantNotice !== 'string' || !/^local-[a-f0-9-]{36}$/.test(assistantNotice)) {
+          throw new Error(t('Unable to open the resource.'));
+        }
+        const notice = await vscode.commands.executeCommand<import('./notification-store').LocalNotice>(
+          'studio.internalNotifications', scope.owner, { kind: 'open', id: assistantNotice });
+        const folder = notice?.assistant?.folder && vscode.Uri.parse(notice.assistant.folder).toString();
+        const current = () => !disposed && account.workspace() === scope;
+        if (!current() || !folder || notice?.origin !== 'local' || notice.id !== assistantNotice ||
+            notice.target?.ref !== DEVELOPER_ASSISTANT_PROJECT_ID || notice.target.session !== conversationId ||
+            (uri !== folder && (uri !== vscode.workspace.workspaceFile?.toString() || uri !== notice.assistant?.workspace))) {
+          throw new Error(t('Unable to open the resource.'));
+        }
+        await vscode.commands.executeCommand('studio.internalEnterIdeMode');
+        await assistant.reveal(folder, conversationId, notice.turnId, current);
+        return;
+      }
       if (conversationId && vscode.workspace.workspaceFile?.toString() === uri && await sidebar.openAssistantConversation(conversationId)) return;
       if (botPanel && vscode.workspace.workspaceFile?.toString() === uri && await sidebar.openAssistantBotPanel(botPanel)) return;
       const select = () => provider.projects.find(project => project.uri === uri && project.entryId === (entryId ?? project.defaultEntry));

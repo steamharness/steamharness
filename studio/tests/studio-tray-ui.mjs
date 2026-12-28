@@ -153,10 +153,12 @@ try {
         await page.waitForFunction(() => document.querySelector('ul').scrollTop > 0);
         await display(snapshot(9, ...items));
         assert.equal(await rows.last().evaluate((el) => el === document.activeElement), true);
+        await rows.last().click({button:'right'});
         await rows.last().press('Enter');
         await all.click();
         await center.click();
         assert.deepEqual(requests, [
+          ['vscode:studioTray:open', 'notice-5', true],
           ['vscode:studioTray:open', 'notice-5'],
           ['vscode:studioTray:readAll'],
           ['vscode:studioTray:center'],

@@ -471,7 +471,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.trayAction = (id, action, scope = window.trayState.scope) => window.events['vscode:studioTrayNotificationAction']({}, id, scope, action);
   window.editProject = (id, dirty) => { windows.find(w=>w.id===id).dirty=dirty; edits.fire({windowId:id,dirty}); };
   const native = {onDidChangeWindowDirty:edits.event, getWindows:async()=>{window.projectReads.windows++; if(window.previewScan) await window.previewScan; return windows.map(w=>({...w}));}, focusWindow:async o=>window.actions.push(['focus',o.targetWindowId]),
-    focusStudioProjectWindow:async (uri,owner,preferred)=>{
+    focusStudioProjectWindow:async (uri,owner,preferred,entry)=>{
+      if(entry?.assistantNotice)window.assistantFocus={uri:uri.toString(),entry};
       const matches = windows.filter(w=>w.studioWorkspaceOwner===owner && (w.workspace.configPath ?? w.workspace.uri)?.toString()===uri.toString());
       const live = matches.find(w=>w.id===preferred) ?? matches[0];
       if (live) window.actions.push(['focus',live.id]);
@@ -2207,6 +2208,10 @@ try {
       const center=page.locator('#lp-page-notifications');
       await center.getByRole('heading',{name:t('Notifications','通知中心'),exact:true}).waitFor();
       const rows=center.locator('.lp-notice-row');
+      const showDetails=async row=>{
+        await row.locator('.lp-notice-main').click({button:'right'});
+        await page.getByRole('menuitem',{name:t('View details','查看详情'),exact:true}).click({delay:150});
+      };
       await rows.filter({hasText:'Local error'}).waitFor();
       await page.locator('#lp-tab-library').click();
       const warm = await page.evaluate(() => {
@@ -2257,7 +2262,7 @@ try {
         await page.evaluate(()=>window.translateInboxExample());
         await rows.filter({hasText:t('Run failed','运行失败')}).waitFor();
         const example=rows.filter({hasText:t('Project package approved','项目代码审核通过')});
-        await example.locator('.lp-notice-main').click();
+        await showDetails(example);
         await example.getByRole('button',{name:t('Archive','归档')}).waitFor();
         await center.locator('.lp-notice-detail').getByRole('button',{name:t('Close','关闭')}).click();
         await page.mouse.move(4,4);
@@ -2270,8 +2275,11 @@ try {
           id === 'studio.internalNotifications' && op.kind === 'open' && op.id === 'review').length);
         const beforeOpen = await openCalls();
         await unreadDot(review).click();
-        await center.locator('.lp-notice-detail').getByText('Review approved').waitFor();
         await unreadDot(review).waitFor({state:'detached'});
+        assert.equal(await center.locator('.lp-notice-detail').isVisible(),false);
+        assert.ok(await page.evaluate(()=>window.actions.some(([id,,op])=>id==='studio.internalNotifications'&&op.kind==='settings'&&op.id==='review')));
+        await showDetails(review);
+        await center.locator('.lp-notice-detail').getByText('Review approved').waitFor();
         assert.equal(await openCalls(), beforeOpen, 'Fresh page data also supplies the notification detail');
         await page.locator('#lp-tab-store').locator('..').locator('.lp-notice-count:visible').waitFor({state:'detached'});
         await page.keyboard.press('Escape');
@@ -2293,6 +2301,9 @@ try {
         await window.trayAction('open',{open:id});
       });
       assert.equal(await page.evaluate(()=>window.trayActionResult.success),true);
+      assert.equal(await center.locator('.lp-notice-detail').isVisible(),false);
+      await unreadDot(localRow).waitFor({state:'detached'});
+      await showDetails(localRow);
       await center.locator('.lp-notice-detail').getByText('Local error').waitFor();
       await center.locator('.lp-notice-detail .lp-notice-mark[data-icon=failure] img').waitFor();
       await page.keyboard.press('Escape');
@@ -2309,6 +2320,9 @@ try {
       await page.evaluate(()=>{window.markAllFails=true;});
       await page.setViewportSize({width:660,height:660});
       await fresh.locator('.lp-notice-main').press('Enter');
+      await center.locator('.lp-notice-status button').waitFor();
+      assert.equal(await center.locator('.lp-notice-detail').isVisible(),false);
+      await showDetails(fresh);
       const details=center.locator('.lp-notice-detail');
       await details.getByText('Read by opening').waitFor();
       await details.getByRole('status').waitFor();
@@ -2341,6 +2355,31 @@ try {
       await origin.selectOption('');
       await fresh.waitFor();
       if(!hasAccountService)assert.ok(await allRead.isDisabled());
+      const assistantId = await page.evaluate(()=>{
+        window.notify('Assistant task',true);
+        const item=window.localNotices()[0];
+        item.assistant={folder:'file:///projects/notification-folder'};
+        item.target={type:'run',ref:'a3aca697-b086-459b-84e4-d357ad2d9fb2',entry:'main',session:crypto.randomUUID(),id:'assistant-'+crypto.randomUUID()};
+        window.refreshSocial();
+        return item.id;
+      });
+      const assistant=rows.filter({hasText:'Assistant task'});
+      await assistant.waitFor();
+      await page.waitForFunction(id=>window.trayState?.items.some(row=>row.id===id),assistantId);
+      await page.evaluate(id=>window.trayAction('assistant',{open:id}),assistantId);
+      assert.equal(await page.evaluate(()=>window.trayActionResult.success),'external');
+      assert.equal(await page.evaluate(()=>window.openRequests.at(-1).openables[0].path),'/projects/notification-folder');
+      assert.equal(await page.evaluate(()=>window.openRequests.at(-1).studioProjectEntry.assistantNotice),assistantId);
+      await unreadDot(assistant).waitFor({state:'detached'});
+      await page.evaluate(()=>{window.setScopedProjectWindow(301,undefined,true,'/projects/notification-folder');window.assistantFocus=undefined;});
+      await assistant.locator('.lp-notice-main').press('Enter');
+      await page.waitForFunction(id=>window.assistantFocus?.entry.assistantNotice===id&&window.actions.some(([name,id])=>name==='focus'&&id===301),assistantId);
+      assert.equal(await center.locator('.lp-notice-detail').isVisible(),false);
+      await showDetails(assistant);
+      await page.evaluate(()=>{window.assistantFocus=undefined;});
+      await center.locator('.lp-notice-detail').getByRole('button',{name:t('Open','前往查看')}).click();
+      await page.waitForFunction(id=>window.assistantFocus?.entry.assistantNotice===id,assistantId);
+      await page.keyboard.press('Escape');
       if(hasAccountService) {
         await unreadDot(rows.filter({hasText:'Erin'})).waitFor();
         await allRead.click();
@@ -2348,7 +2387,7 @@ try {
         await unreadDot(rows.filter({hasText:'Team'})).waitFor();
         await page.waitForFunction(()=>document.querySelector('.lp-notice-head .lp-notice-actions button')?.disabled);
         await center.getByRole('button',{name:t('Pending','待处理'),exact:true}).click();
-        await rows.filter({hasText:'Erin'}).locator('.lp-notice-main').click();
+        await showDetails(rows.filter({hasText:'Erin'}));
         await center.locator('.lp-notice-detail').getByRole('button',{name:t('Accept','同意')}).click();
         await rows.filter({hasText:'Erin'}).waitFor({state:'detached'});
         await page.evaluate(()=>window.updateAccount({scopeKey:'b'.repeat(64)}));

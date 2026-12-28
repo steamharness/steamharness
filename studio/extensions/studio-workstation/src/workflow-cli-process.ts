@@ -133,7 +133,7 @@ export async function startProjectCli(options: {
   authRoot?: string;
   folderBot?: Project['folderBot'];
   localBotArtifactLabel?: string;
-  noticeProject?: { name: string; entries: { entryId: string; name: string }[] };
+  noticeProject?: Omit<import('./notification-store').RunSource, 'scope'>;
   botCredentials?(entryId: string, label: string, action: BotCredentialAction, signal: AbortSignal): Promise<BotCredentialResult>;
   botCredentialPreviewKey?: string;
   backgroundBotCredentials?: BackgroundBotCredentialAccess;
@@ -163,7 +163,7 @@ export async function startProjectCli(options: {
   // Drop the trailing entries/<id>. Retain only the instance ID or workspace hash, never the working directory.
   const scoped = options.folderBot || (options.assistant && options.assistant.storageScope !== 'managed-project');
   const noticeSource = options.noticeProject && options.expectedProjectId ? {
-    project: options.noticeProject.name, entries: options.noticeProject.entries,
+    ...options.noticeProject,
     scope: scoped && PROJECT_UUID_PATTERN.test(options.expectedProjectId) && isProjectEntryId(options.entryId)
       ? path.relative(localProjectDirectory(options.dataDir, options.expectedProjectId), entryData(options.entryId))
         .split(path.sep).slice(0, -2).join('/')

@@ -7,7 +7,7 @@ import type { AssistantWorkspaceFolder, Project } from './workflow-types';
 import type { Launcher } from './workflow-cli-types';
 
 export type BotManagementPanel = 'artifacts' | 'memory';
-export interface AssistantConversation { dispose(): Promise<void>; closed: Promise<void>; openConversation?(id: string): void; openBotPanel?(panel: BotManagementPanel): void }
+export interface AssistantConversation { dispose(): Promise<void>; closed: Promise<void>; openConversation?(id: string, turnId?: string): void; openBotPanel?(panel: BotManagementPanel): void }
 
 export class AssistantViewProvider implements vscode.WebviewViewProvider, vscode.Disposable {
   private view?: vscode.WebviewView;
@@ -18,6 +18,8 @@ export class AssistantViewProvider implements vscode.WebviewViewProvider, vscode
   private boundKey = '';
   private needsRetry = false;
   private targetUri = '';
+  private preferredUri?: string;
+  private pendingReveal?: { uri: string; id: string; turnId?: string; current: () => boolean };
   private disposed = false;
   private bindTimer?: ReturnType<typeof setTimeout>;
 
@@ -34,7 +36,11 @@ export class AssistantViewProvider implements vscode.WebviewViewProvider, vscode
       ...(registerView ? [vscode.window.registerWebviewViewProvider('studio.developerAssistant', this, { webviewOptions: { retainContextWhenHidden: true } })] : []),
       vscode.workspace.onDidChangeWorkspaceFolders(() => this.bind()),
       vscode.workspace.onDidGrantWorkspaceTrust(() => this.bind()),
-      vscode.window.onDidChangeActiveTextEditor(() => { if (this.register) { this.scheduleBind(); } }),
+      vscode.window.onDidChangeActiveTextEditor(() => {
+        if (!this.register) return;
+        if (vscode.window.activeTextEditor && !this.pendingReveal) this.preferredUri = undefined;
+        this.scheduleBind();
+      }),
       ...(register ? [vscode.commands.registerCommand('studio.openAssistant', () => this.show()),
       vscode.commands.registerCommand('studio.newAssistantConversation', () => this.command('new')),
       vscode.commands.registerCommand('studio.searchAssistantConversations', () => this.command('history'))] : []),
@@ -56,6 +62,8 @@ export class AssistantViewProvider implements vscode.WebviewViewProvider, vscode
       listener.dispose();
       if (this.view === view) {
         this.view = undefined;
+        this.pendingReveal = undefined;
+        this.preferredUri = undefined;
         this.boundKey = '';
         this.cancelOpening();
         clearTimeout(this.bindTimer);
@@ -69,6 +77,31 @@ export class AssistantViewProvider implements vscode.WebviewViewProvider, vscode
     await vscode.commands.executeCommand('studio.developerAssistant.focus');
     await this.bind(true);
     this.view?.show(false);
+  }
+
+  async reveal(uri: string, id: string, turnId: string | undefined, current: () => boolean): Promise<void> {
+    if (this.disposed || !current() || !vscode.workspace.isTrusted ||
+        !vscode.workspace.workspaceFolders?.some(folder => folder.uri.toString() === uri)) {
+      throw new Error(t('Unable to open the resource.'));
+    }
+    const pending = this.pendingReveal = { uri, id, turnId, current };
+    this.preferredUri = uri;
+    try {
+      await this.show();
+      if (this.pendingReveal === pending) this.deliverReveal();
+    } catch (error) {
+      if (this.pendingReveal === pending) this.pendingReveal = undefined;
+      throw error;
+    }
+  }
+
+  private deliverReveal(): void {
+    const target = this.pendingReveal;
+    if (!target || !this.conversation || this.targetUri !== target.uri) return;
+    this.pendingReveal = undefined;
+    if (!this.disposed && target.current() && vscode.workspace.isTrusted && !this.needsRetry) {
+      this.conversation.openConversation?.(target.id, target.turnId);
+    }
   }
 
   private async command(command: 'new' | 'history'): Promise<void> {
@@ -95,7 +128,7 @@ export class AssistantViewProvider implements vscode.WebviewViewProvider, vscode
     const active = this.fixedFolder ? undefined : vscode.window.activeTextEditor?.document.uri;
     const activeFolder = active && vscode.workspace.getWorkspaceFolder(active);
     const previous = folders.find(folder => folder.uri === this.targetUri);
-    const target = this.fixedFolder ?? (this.register ? undefined : previous) ?? folders.find(folder => folder.uri === activeFolder?.uri.toString()) ?? previous ?? folders[0];
+    const target = this.fixedFolder ?? folders.find(folder => folder.uri === this.preferredUri) ?? (this.register ? undefined : previous) ?? folders.find(folder => folder.uri === activeFolder?.uri.toString()) ?? previous ?? folders[0];
     const available = this.runtime.available, trusted = vscode.workspace.isTrusted;
     return { key: JSON.stringify([available, trusted, target?.uri, folders]), target, folders, available, trusted };
   }
@@ -147,6 +180,7 @@ export class AssistantViewProvider implements vscode.WebviewViewProvider, vscode
       const conversation = await this.openConversation(createAssistantProject({ ...project, uri: '' }, target, folders), view, controller.signal);
       if (!current()) { await conversation.dispose(); return; }
       this.conversation = conversation;
+      this.deliverReveal();
       this.boundKey = key;
       void conversation.closed.then(() => {
         if (this.disposed || this.view !== view || this.conversation !== conversation || this.boundKey !== key) return;
@@ -159,6 +193,7 @@ export class AssistantViewProvider implements vscode.WebviewViewProvider, vscode
       this.output.appendLine(`steamharness assistant: ${String(error)}`);
       this.boundKey = key;
       this.needsRetry = true;
+      this.pendingReveal = undefined;
       renderWelcome(this.context, view, retry ? t("steamharness assistant retry failed") : t("Failed to load steamharness assistant"), 'assistant-retry', error instanceof Error ? error.message : String(error));
     }).finally(() => {
       if (this.opening === opening) this.opening = undefined;
@@ -168,9 +203,10 @@ export class AssistantViewProvider implements vscode.WebviewViewProvider, vscode
 
   private scheduleBind(): void {
     if (this.disposed || !this.view) return;
-    const { key } = this.scope();
+    const { key, target } = this.scope();
     // Changing editors (including to the setup log) does not invalidate a launch in the same workspace scope.
     if (this.opening?.key === key) return;
+    if (this.pendingReveal?.uri !== target?.uri) this.pendingReveal = undefined;
     this.cancelOpening();
     clearTimeout(this.bindTimer); this.bindTimer = undefined;
     if (this.boundKey !== key) this.bindTimer = setTimeout(() => { void this.bind(); }, 150);

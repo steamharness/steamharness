@@ -50,3 +50,13 @@ test('Bot chat selection is a validated one-shot request, also for managed works
     assert.equal(readStudioWebProjectEntry(tab, target, uri), undefined);
   }
 });
+
+test('assistant notification links are tab-local and consumed once without running the project on reload', () => {
+  const tab = { sessionStorage: storage() };
+  const conversationId = '1c141100-cb4a-4a96-9a78-751acc47aa1a', assistantNotice = 'local-' + conversationId;
+  writeStudioWebProjectEntry(tab.sessionStorage, target, undefined, conversationId, assistantNotice);
+  assert.deepEqual({ ...readStudioWebProjectEntry(tab, target, folder) }, { uri: folder, conversationId, assistantNotice });
+  assert.equal(readStudioWebProjectEntry(tab, target, folder), undefined);
+  writeStudioWebProjectEntry(tab.sessionStorage, target, undefined, conversationId, 'file:///bad');
+  assert.equal(readStudioWebProjectEntry(tab, target, folder), undefined);
+});

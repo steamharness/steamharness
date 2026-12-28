@@ -1,7 +1,10 @@
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { localEntryDirectory, localProjectDirectory } from '@steamharness/project-manifest/node';
+import { DEVELOPER_ASSISTANT_PROJECT_ID } from './assistant-workspace';
+import type { RecentProject } from './projects';
 import { Worker } from 'node:worker_threads';
-import { noticeLabel, type LocalNotice } from './notification-store';
+import { noticeLabel, type AssistantLocation, type LocalNotice } from './notification-store';
 import type { RunPresentation } from './notification-run-reader';
 
 function readBatch(file: string, storage: string, language: string, rows: LocalNotice[], lifetime: AbortSignal) {
@@ -33,9 +36,33 @@ function previousSchedule(row: LocalNotice) {
 
 /** Shared by summary, unread previews, desktop alerts, pages and details of one account session. */
 export class RunNoticePresenter {
-  private readonly cache = new Map<string, { expires: number; value: Promise<RunPresentation> }>();
+  private readonly cache = new Map<string, { expires: number; value: Promise<RunPresentation & { assistant?: AssistantLocation }> }>();
   constructor(private readonly worker: string, private readonly storage: string, private readonly language: string,
-    private readonly lifetime: AbortSignal) {}
+    private readonly lifetime: AbortSignal, private readonly recent?: () => RecentProject[]) {}
+
+  private assistantLocation(row: LocalNotice, scope: string | undefined) {
+    const target = row.target;
+    if (target?.ref !== DEVELOPER_ASSISTANT_PROJECT_ID || !target.session || !target.entry || !row.uri ||
+        !scope || !/^workspaces\/[a-f0-9]{64}$/.test(scope)) return;
+    try {
+      const root = localProjectDirectory(this.storage, target.ref);
+      // An imported project cannot claim the built-in assistant by copying its ID.
+      const relative = path.relative(root, fileURLToPath(row.uri)).split(path.sep).join('/');
+      if (!/^builds\/[a-f0-9]{24}\/project$/.test(relative)) return;
+      const saved = target.labels?.assistant;
+      // Old records have only a scope hash. Never guess from a label, title or active window.
+      const folders = saved ? [saved.folder] : this.recent?.().filter(p => p.kind === 'folder').map(p => p.uri) ?? [];
+      for (const uri of folders) {
+        if (!uri.startsWith('file:///')) continue;
+        const workdir = fileURLToPath(uri);
+        const entry = localEntryDirectory(this.storage, target.ref, target.entry, { workdir });
+        if (path.relative(root, entry).split(path.sep).slice(0, -2).join('/') === scope) {
+          return { folder: pathToFileURL(workdir).href, workspace: saved?.workspace };
+        }
+      }
+    } catch { /* Missing history must not prevent displaying other notifications. */ }
+    return { folder: '' };
+  }
 
   async present(rows: LocalNotice[]) {
     const runs = rows.filter(row => row.target?.type === 'run');
@@ -57,7 +84,8 @@ export class RunNoticePresenter {
           // A completion can arrive just before history is committed.
           if (!result?.title && !row.target?.labels?.schedule && now - row.time < 30_000) entry.expires = now + 3000;
           else if (!result) entry.expires = now + 30_000;
-          return result ?? {};
+          if (this.lifetime.aborted) return {};
+          return { ...result, assistant: this.assistantLocation(row, row.target?.labels?.scope ?? result?.scope) };
         }) };
         this.cache.set(id, entry);
       }
@@ -68,11 +96,15 @@ export class RunNoticePresenter {
     this.lifetime.throwIfAborted();
     runs.forEach((row, index) => {
       const { labels, ...target } = row.target!;
-      const { project, title, entry, avatarUrl } = values[index];
+      const { project, title, entry, avatarUrl, assistant, turnId } = values[index];
+      if (turnId) row.turnId = turnId;
+      if (labels?.instanceUri && labels.scope.startsWith('instances/')) row.uri = labels.instanceUri;
+      if (assistant) row.assistant = assistant;
+      const folder = row.assistant?.folder && path.basename(fileURLToPath(row.assistant.folder));
       const name = labels?.scope?.startsWith('instances/') ? labels.project ?? project : project ?? labels?.project;
       const task = labels?.schedule ?? previousSchedule(row) ?? title ?? entry ?? labels?.entry ?? name;
       const latest = row.latestRun && (this.language.startsWith('zh') ? '查看最近一次运行' : 'View the latest run');
-      row.detail = [name !== task && name, task && row.title, latest].filter(Boolean).join(' · ');
+      row.detail = [name !== task && name, row.assistant && 'IDE', folder, task && row.title, latest].filter(Boolean).join(' · ');
       if (task) row.title = task;
       if (avatarUrl) row.avatarUrl = avatarUrl;
       row.target = target;
