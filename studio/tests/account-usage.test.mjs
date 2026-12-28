@@ -42,7 +42,7 @@ test('the hover uses the same bounded plan display as settings and never project
     assert.equal(preview.plans[0].kind, zh ? '月包' : 'Monthly plan');
     assert.equal(preview.plans[1].kind, zh ? '额度包' : 'Credit pack');
     assert.equal(preview.plans[1].meters[0].value, 3.25);
-    const catalog = { balance: 0, entitlements: [
+    const catalog = { balance: 29.8559221, entitlements: [
       { status: 'active', id: 'secret-id', product: { name: '<u>text</u>', kind: 'subscription', models: ['private-model'] },
         windows: [{ period: 'daily', limit: 3, used: 2.55555555, resetsAt: '2027-01-06T12:00:00Z' }], expiresAt: null },
       { status: 'exhausted', product: { name: 'Pack', kind: 'pack', quotaUsd: 8, models: [] }, remainingUsd: 0 },
@@ -50,9 +50,12 @@ test('the hover uses the same bounded plan display as settings and never project
       { status: 'active', product: { name: 'Bad data', kind: 'subscription', models: [] } },
       { status: 'refunded', product: { name: 'Refunded' } }, { status: 'expired', product: { name: 'Expired' } },
     ] };
-    const details = accountBillingSections({ catalog, stale: true, failures: [] }, zh);
+    const summary = { totalRequests: 1, totalTokens: 100, totalActualCostUsd: 576.21123938 };
+    const details = accountBillingSections({ catalog, summary, stale: true, failures: [] }, zh);
     const info = accountBillingPreview(catalog, zh);
-    assert.equal(info.balance, '$0.00');
+    assert.equal(info.balance, '$29.86');
+    assert.equal(details.find(s => s.id === 'overview').metrics[0].value, info.balance);
+    assert.equal(details.find(s => s.id === 'usage').metrics[0].value, '$576.21');
     assert.equal(info.plans.length, 4);
     assert.deepEqual(info.plans[0].meters, details.find(s => s.id === 'entitlement-0').meters);
     assert.equal(info.plans[0].meters[0].text, '$2.55555555 / $3.00');

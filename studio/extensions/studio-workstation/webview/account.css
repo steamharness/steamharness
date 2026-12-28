@@ -119,7 +119,6 @@ td:first-child { font-family: var(--vscode-editor-font-family, monospace); }
   .metric-value { font-size: 18px; }
 }
 
-.balance-precision { font-size: .78em; font-weight: 450; }
 #settings-account-billing { container: billing / inline-size; margin-top: 22px; }
 #billing-sections .account-extension { margin: 0; border: 0; padding: 0; }
 #billing-sections .section-content { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 10px; }

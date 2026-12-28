@@ -251,12 +251,12 @@ it('keeps usage responses inside their section and rejects stale refresh and clo
 it('groups billing sources and pack balances without losing the previous snapshot on refresh', () => {
   dialogs.projectInfo(project, 'usage');
   const first = host.postMessage.mock.calls.at(-1)![0].requestId;
-  dialogs.usageResult(first, { balance: 9.973554, groups: [], balanceCreditCnyCents: 100,
+  dialogs.usageResult(first, { balance: 29.8559221, groups: [], balanceCreditCnyCents: 100,
     sources: [{ model: 'demo-model', name: null, balance: true }, { model: 'second-model', name: 'Basic', balance: false }],
     packs: [{ name: '<b>Starter</b>', id: 'private-id', remainingUsd: 0.0001, expiresAt: null }] });
   const usage = panel('usage');
   const balance = usage.querySelector('.usage-balance')!;
-  expect(balance.textContent).toContain('$9.973554');
+  expect(balance.querySelector('strong')?.textContent).toBe('$29.86');
   expect(usage.querySelectorAll('.usage-row')).toHaveLength(3);
   expect(usage.querySelector('.usage-credit')!.textContent).toContain('$0.0001');
   expect(usage.textContent).toContain('<b>Starter</b>');

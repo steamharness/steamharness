@@ -1,4 +1,3 @@
-import { renderBalanceAmount } from './balance-amount';
 import { t, locale } from './localization';
 import type { AccountSection, AccountSectionState } from '../src/account-section-types';
 
@@ -135,11 +134,9 @@ function renderSection(section: DisplaySection, billing: boolean, onAction: (id:
   if (section.message) { node.append(element('p', section.warning ? 'section-message warning' : 'section-message muted', section.message)); }
   if (section.metrics?.length) {
     const stats = element('dl', 'metrics');
-    for (const [index, metric] of section.metrics.entries()) {
+    for (const metric of section.metrics) {
       const item = element('div');
-      const value = element('dd', 'metric-value');
-      if (billing && section.id === 'overview' && index === 0) renderBalanceAmount(value, metric.value);
-      else value.textContent = metric.value;
+      const value = element('dd', 'metric-value', metric.value);
       const label = element('dt', '', metric.label);
       label.hidden = !!wallet;
       item.append(label, value);
