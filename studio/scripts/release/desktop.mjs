@@ -83,6 +83,7 @@ export async function verifyDesktopWorkbench(app) {
   // let an old settings webview ship alongside a new account service.
   const account = await readFile(path.join(extension, 'dist/account-ui.js'), 'utf8');
   for (const id of ['billing-sections', 'settings-priced-models', 'settings-plan-limits', 'settings-model-billing', 'settings-balance-switch',
+    'settings-welcome-pack', 'welcome-pack-claim',
     'thinking-persistent', 'Codex compatible', ...inventory.botReasoning.persistentProtocols]) {
     if (!account.includes(id)) throw new Error(`Missing Studio account or model UI: ${id}`);
   }
@@ -116,7 +117,8 @@ export async function verifyLaunchpadPayload(app) {
   const tray = 'out/vs/platform/windows/electron-browser';
   const channels = ['vscode:studioTray:preview', 'vscode:studioTray:open', 'vscode:studioTray:center', 'vscode:studioTray:readAll'];
   const renderer = ['lp-tab-notifications', 'studio.internalNotifications',
-    'lp-filter-types', 'lp-filter-copies', 'lp-filter-statuses', 'studio.library.filter.reset'];
+    'lp-filter-types', 'lp-filter-copies', 'lp-filter-statuses', 'studio.library.filter.reset',
+    'lp-home-gift', 'studio.internalClaimWelcomePack'];
   for (const [name, required] of [
     [`${tray}/studioTrayPreview.html`, ['Content-Security-Policy', "default-src 'none'", '#open-center']],
     [`${tray}/preload-studioTrayPreview.js`, channels],

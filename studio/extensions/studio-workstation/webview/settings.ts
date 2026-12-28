@@ -6,11 +6,12 @@ import { SettingsSidebar } from './settings-sidebar';
 import { SettingsDependencies } from './settings-dependencies';
 import { SettingsPreviews } from './settings-previews';
 import { SettingsRemoteAccess } from './settings-remote-access';
+import { createWelcomePackBanner } from './settings-welcome-pack';
 import { locale, t } from './localization';
 import { renderAccountSections } from './account-sections';
 import { SettingsDropdown } from './settings-dropdown';
 import { bindAvatar } from './avatar';
-import type { AccountState } from '../src/workflow-auth-client';
+import type { AccountState, WelcomeBanner } from '../src/workflow-auth-client';
 import type { AccountSectionState } from '../src/account-section-types';
 import type { SettingState, SettingsState, SettingsStudioUpdate, SettingsTarget, SettingsViewState } from '../src/settings-types';
 import './settings.css';
@@ -148,7 +149,11 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
   const previewGroup = find<HTMLElement>('settings-previews');
   const previews = platform ? new SettingsPreviews(previewGroup, message => vscode.postMessage(message)) : undefined;
   const saveStatus = find<HTMLElement>('settings-save-status');
-  const models = new SettingsModels(find('settings-models'), message => vscode.postMessage(message), () => filter());
+  const claimWelcomePack = ({ scope, revision }: WelcomeBanner): void => vscode.postMessage({ type: 'welcome-pack-claim', scope, revision });
+  const accountWelcomePack = createWelcomePackBanner('account', claimWelcomePack);
+  const modelWelcomePack = createWelcomePackBanner('models', claimWelcomePack);
+  find('settings-account-body').before(accountWelcomePack.element);
+  const models = new SettingsModels(find('settings-models'), message => vscode.postMessage(message), () => filter(), modelWelcomePack.element);
   const updateAvatar = bindAvatar(find<HTMLImageElement>('settings-avatar-image'), root.querySelector<HTMLElement>('.settings-avatar > .codicon')!);
   const edits = new Map<string, { value: string | number | boolean; saving: boolean; error?: string }>();
   const rows = new Map<string, HTMLElement>();
@@ -156,6 +161,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
   const dropdowns = new Map<string, SettingsDropdown>();
   let snapshot: SettingsState | undefined;
   let account: AccountState | undefined;
+  let welcomeOffer: WelcomeBanner | undefined;
   let providers: AccountSectionState[] = [];
   let view: SettingsViewState = { section: 'general', query: '', target: 'user', ...vscode.getState?.() };
   if (view.section === 'previews') view.section = 'editor';
@@ -474,11 +480,18 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     renderAccountSections(billing, states.filter(provider => provider.id === 'system-ai'), post);
   }
 
+  function renderWelcomePack(page = main.dataset.page): void {
+    accountWelcomePack.update(page === 'account' ? welcomeOffer : undefined);
+    modelWelcomePack.update(page === 'models' ? welcomeOffer : undefined);
+  }
+
   function filter(): void {
     const query = search.value.trim().toLocaleLowerCase().replace(/^@id:/, '');
     const searching = !!query;
     const selected = categories().find(category => category.id === view.section) ?? categories().find(category => category.id === 'general')!;
     const activeSection = selected.id;
+    const page = searching ? 'search' : activeSection;
+    renderWelcomePack(page);
     let matches = 0;
     for (const section of ['general', 'editor', 'permissions', 'project-dependencies', 'notifications', 'models', 'sidebar', 'remote-access', 'account', 'provider', 'archive', 'about']) {
       const pane = find<HTMLElement>(`settings-${section}`);
@@ -571,7 +584,6 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     status.querySelector('p')!.textContent = status.hidden ? '' : find('settings-sign-in').querySelector('p')!.textContent;
     billingConnect.hidden = providerAction.hidden;
     billingConnect.textContent = providerAction.textContent;
-    const page = searching ? 'search' : activeSection;
     if (main.dataset.page !== page) {
       main.dataset.page = page;
       models.showPageTitle(pageTitle, titleHome, page === 'models');
@@ -634,7 +646,10 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     if (models.handle(message)) { return; }
     if (remoteAccess.handle(message)) { return; }
     if (message.type === 'settings-previews-result') { previews?.receive(message.requestId, message.result); return; }
-    if (message.type === 'settings-update') {
+    if (message.type === 'welcome-pack') {
+      welcomeOffer = platform && account?.user && account.status === 'authenticated' ? message.banner : undefined;
+      renderWelcomePack();
+    } else if (message.type === 'settings-update') {
       if (!updateActive) return;
       updateState = message.state as SettingsStudioUpdate;
       const { action, status = '', progress } = updateState;
@@ -715,8 +730,10 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     accountRoot: find('settings-account-body'),
     setAccount(state) {
       if (account?.user?.userId !== state.user?.userId || account?.serverUrl !== state.serverUrl) {
+        welcomeOffer = undefined;
         archive.setActive(!!snapshot?.archiveAvailable && !find('settings-archive').hidden, true);
       }
+      if (state.status !== 'authenticated') welcomeOffer = undefined;
       account = state;
       const name = find('settings-account-name'), label = find('settings-account-label');
       name.textContent = state.user?.displayName || state.user?.email || 'SteamHarness'; name.title = name.textContent;

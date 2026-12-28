@@ -21,10 +21,13 @@ try {
     const page = await browser.newPage({ viewport: { width, height: 900 } }); page.setDefaultTimeout(5000);
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html></html>' }));
-    await page.goto('https://studio-settings.example.test');
-    await page.setContent(`<!doctype html><html lang="${language}"><head><style>${settingsThemeCss(theme)}\n${iconCss}\n${css}</style></head><body><main id="account-app"></main><script id="studio-localization" type="application/json">${JSON.stringify({ locale: language, bundle: language === 'en' ? {} : JSON.parse(chinese) }).replaceAll('<', '\\u003c')}</script></body></html>`);
-    await page.evaluate(() => { window.messages = []; window.acquireVsCodeApi = () => ({ postMessage: message => window.messages.push(message), setState: state => { window.savedState = state; } }); });
-    await page.addScriptTag({ content: js });
+    const mount = async (platform = false) => {
+      await page.goto('https://studio-settings.example.test');
+      await page.setContent(`<!doctype html><html lang="${language}"><head><style>${settingsThemeCss(theme)}\n${iconCss}\n${css}</style></head><body data-platform="${platform}"><main id="account-app"></main><script id="studio-localization" type="application/json">${JSON.stringify({ locale: language, bundle: language === 'en' ? {} : JSON.parse(chinese) }).replaceAll('<', '\\u003c')}</script></body></html>`);
+      await page.evaluate(() => { window.messages = []; window.acquireVsCodeApi = () => ({ postMessage: message => window.messages.push(message), setState: state => { window.savedState = state; } }); });
+      await page.addScriptTag({ content: js });
+    };
+    await mount();
     const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
     const last = () => page.evaluate(() => window.messages.filter(message => message.type === 'settings-models').at(-1));
     const zh = language === 'zh-cn';
@@ -540,7 +543,39 @@ try {
     await send({ type: 'settings-models-result', requestId: customized.requestId, state });
     await add.click(); await send({ type: 'settings-navigate', state: { section: 'general' } });
     assert.equal(await dialog.count(), 0, 'Host navigation never leaves an orphaned modal');
-    checks.push(`${language}/${theme}/${width}: plan offers and links, compact rows, offline brand icons, translucent hover, modal focus, save errors, secrets, built-in refresh races, grouped actions, search and short-window scrolling`);
+
+    await mount(true);
+    await send({ type: 'settings', state: settingsFixture(language) });
+    await send({ type: 'settings-models', state: { revision: 0, entries: [], systemAvailable: false } });
+    await send({ type: 'account', state: { status: 'authenticated', serverUrl: new URL(aiPage).origin,
+      user: { userId: 'new-user', displayName: 'New user', email: 'new@example.test' } } });
+    await send({ type: 'settings-navigate', state: { section: 'models' } });
+    const banner = { scope: 'welcome-scope', revision: 2, busy: false,
+      title: zh ? '新人套餐 · DeepSeek Flash 专享 $10 额度' : 'Welcome pack · $10 for DeepSeek Flash',
+      description: zh ? '领取后 30 天有效。' : 'Valid for 30 days after claiming.',
+      action: zh ? '免费领取' : 'Claim for free' };
+    const modelsPack = pane.getByRole('region', { name: banner.title });
+    const accountPack = page.locator('#settings-account').getByRole('region', { name: banner.title });
+    await send({ type: 'welcome-pack', banner });
+    assert.equal(await accountPack.isVisible(), false);
+    assert.equal(await modelsPack.isVisible(), true);
+    assert.ok((await pane.locator('#settings-title').boundingBox()).y < (await modelsPack.boundingBox()).y);
+    assert.ok((await modelsPack.boundingBox()).y < (await pane.locator('.settings-model-list').boundingBox()).y, 'Show the offer above the model list');
+    assert.equal(await modelsPack.evaluate(pack => pack.scrollWidth <= pack.clientWidth), true, 'The offer fits narrow settings');
+    assert.equal(await modelsPack.getByRole('button', { name: banner.action }).getAttribute('aria-describedby'), 'settings-models-welcome-description');
+    await screenshot('welcome-pack');
+    await modelsPack.getByRole('button', { name: banner.action }).click();
+    assert.deepEqual(await page.evaluate(() => window.messages.at(-1)), { type: 'welcome-pack-claim', scope: banner.scope, revision: banner.revision });
+    await send({ type: 'welcome-pack', banner: { ...banner, busy: true } });
+    await page.locator('#settings-navigation [data-section="account"]').click();
+    assert.equal(await modelsPack.isVisible(), false);
+    assert.equal(await accountPack.isVisible(), true);
+    assert.equal(await accountPack.getByRole('button').isDisabled(), true, 'Claim progress follows the account');
+    await send({ type: 'welcome-pack' });
+    assert.equal(await accountPack.isVisible(), false);
+    await page.locator('#settings-navigation [data-section="models"]').click();
+    assert.equal(await modelsPack.isVisible(), false);
+    checks.push(`${language}/${theme}/${width}: welcome pack, plan offers and links, compact rows, offline brand icons, translucent hover, modal focus, save errors, secrets, built-in refresh races, grouped actions, search and short-window scrolling`);
     await page.close();
   }
   assert.deepEqual(errors, []); console.log(JSON.stringify({ checks, errors, screenshots: fileURLToPath(output) }, null, 2));

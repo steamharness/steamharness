@@ -19,6 +19,15 @@ export interface LoginSession extends Connection {
   sessionCookie?: string;
 }
 
+export interface WelcomeBanner {
+  scope: string;
+  revision: number;
+  title: string;
+  description: string;
+  action: string;
+  busy: boolean;
+}
+
 export interface AccountState {
   status: 'signed-out' | 'checking' | 'authenticated' | 'expired' | 'error';
   serverUrl: string;

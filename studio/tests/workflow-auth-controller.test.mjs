@@ -1387,6 +1387,39 @@ test('the account tab loads billing without sending a session to unrelated setti
   assert.deepEqual(reads, ['system-ai', 'system-ai', 'plugin']);
 });
 
+test('Models can claim the signed-in welcome pack only from a visible eligible settings page', async t => {
+  const f = await fixture(t);
+  const offer = { revision: 2, model: 'deepseek-flash', modelName: 'DeepSeek Flash', quotaUsd: 10, days: 30,
+    claimBy: new Date(Date.now() + 86_400_000).toISOString(), prompted: false };
+  let claims = 0;
+  f.fetch = (url, options) => {
+    if (url.endsWith('/api/ai/welcome-pack')) return Response.json({ errCode: 0, data: { offer } });
+    if (!url.endsWith('/api/ai/welcome-pack/claim')) return;
+    assert.equal(options.headers.Authorization, 'Bearer test-token');
+    assert.deepEqual(JSON.parse(options.body), { revision: offer.revision });
+    claims++;
+    return Response.json({ errCode: 0, data: { claimed: true, model: offer.model } });
+  };
+  f.vscode.window.showInformationMessage = async () => undefined;
+  await f.controller.welcomePack.sync();
+  f.controller.open({ section: 'general' });
+  await f.message({ type: 'ready' });
+  const offerMessages = () => f.messages.filter(message => message.type === 'welcome-pack');
+  const { scope, revision } = offerMessages().at(-1).banner;
+  const request = { type: 'welcome-pack-claim', scope, revision };
+  await f.message(request);
+  await f.message({ type: 'settings-view-state', state: { section: 'models' } });
+  f.panel.visible = false;
+  await f.message(request);
+  f.panel.visible = true;
+  await f.message({ ...request, scope: 'another-user' });
+  assert.equal(claims, 0);
+  await Promise.all([f.message(request), f.message(request)]);
+  assert.equal(claims, 1);
+  assert.ok(offerMessages().some(message => message.banner?.busy));
+  assert.equal(offerMessages().at(-1).banner, undefined);
+});
+
 test('Manage AI account only opens settings when there is no saved login', async t => {
   const f = await fixture(t, { signedIn: false });
   const section = 'account';
