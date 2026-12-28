@@ -277,3 +277,36 @@ test('the inbox overlaps chat and online reads and skips sources excluded by fil
     assert.deepEqual(requests, expected);
   }
 });
+
+test('opening an IM conversation removes only its unread badge and tray row, not the All or collaboration entry', async () => {
+  const thread = { id: 'room', title: 'Group', detail: 'Update', time: 900 };
+  const empty = { unread: 0, counts: {}, version: 0 };
+  const list = (chats, query) => mergePage(query, async () => chats, () => undefined, async () => undefined);
+  const unread = conversations([{ ...thread, count: 3 }]);
+  const before = snapshot(empty, empty, unread, [], false);
+  assert.equal(before.chatUnread, 3);
+  assert.equal(before.previews.length, 1);
+  const read = conversations([{ ...thread, count: 0 }]);
+  const after = snapshot(empty, empty, read, [], false);
+  assert.equal(after.unread, 0);
+  assert.equal(after.chatUnread, 0);
+  assert.equal(after.counts.collaboration, undefined);
+  assert.equal(after.previews.length, 0);
+  assert.equal(after.latest.id, before.latest.id);
+  assert.notEqual(after.heads.chat, before.heads.chat);
+  for (const query of [{ filter: 'all' }, { category: 'collaboration' }, { origin: 'online' }, { q: 'Update' }]) {
+    const rows = (await list(read, query)).items;
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].read, true);
+    assert.equal(rows[0].count, undefined);
+    assert.equal(rows[0].target.id, 'room');
+  }
+  for (const query of [{ filter: 'unread' }, { filter: 'pending' }, { filter: 'archived' }, { origin: 'local' }, { category: 'store' }]) {
+    assert.equal((await list(read, query)).items.length, 0);
+  }
+  const edited = snapshot(empty, empty, conversations([{ ...thread, count: 0, detail: 'Edited' }]), [], false);
+  assert.notEqual(edited.heads.chat, after.heads.chat, 'an edited read message must invalidate the warm list');
+  const next = conversations([{ ...thread, time: 1000, count: 1 }]);
+  assert.equal(next[0].id, read[0].id);
+  assert.equal(snapshot(empty, empty, next, [], false).previews[0].count, 1);
+});

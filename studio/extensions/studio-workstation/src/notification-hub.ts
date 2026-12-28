@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   compareNotices,
   matchesNotice,
@@ -37,9 +38,9 @@ export function conversations(chats: ChatCount[]): Notice[] {
           category: 'collaboration',
           origin: 'chat',
           kind: 'chat',
-          read: false,
+          read: row.count === 0,
           archived: false,
-          count: row.count,
+          ...(row.count > 0 ? { count: row.count } : {}),
           ...(row.avatarUrl && row.avatarUrl.length <= 512 * 1024 ? { avatarUrl: row.avatarUrl } : {}),
           level: 'info',
           target: { type: 'chat', id: row.id },
@@ -55,14 +56,18 @@ export function snapshot(
   offline: boolean,
 ): Snapshot {
   const chat = summarize(chats);
+  // Read summaries can change below the tray's twelve newest rows without changing any badge.
+  const chatVersion = chats.length ? Number.parseInt(createHash('sha256')
+    .update(JSON.stringify(chats.map(n => [n.id, n.time, n.count, n.title, n.detail])))
+    .digest('hex').slice(0, 12), 16) : 0;
   const result: Snapshot = {
     unread: 0,
     chatUnread: chat.unread,
     byOrigin: { online: online.counts, local: local.counts },
     counts: {},
     version: online.version,
-    heads: { online: online.version, local: local.version, chat: chat.latest?.time ?? 0 },
-    previews: [...previews, ...chats].sort(compareNotices).slice(0, 12),
+    heads: { online: online.version, local: local.version, chat: chatVersion },
+    previews: [...previews, ...chats.filter(item => !item.read)].sort(compareNotices).slice(0, 12),
     offline,
   };
   for (const group of [online, local, chat]) {
@@ -101,7 +106,7 @@ export function combine(pages: SourcePages, query: NotificationQuery, positions:
 }
 export async function mergePage(
   query: NotificationQuery,
-  loadChats: () => Promise<Notice[]>,
+  loadChats: (query: NotificationQuery) => Promise<Notice[]>,
   local: (q: NotificationQuery) => Page | undefined | Promise<Page | undefined>,
   online: (q: NotificationQuery) => Promise<Page | undefined>,
 ) {
@@ -114,7 +119,7 @@ export async function mergePage(
   const includeOnline = !query.origin || query.origin === 'online';
   const [saved, chats, hosted] = await Promise.all([
     includeLocal ? local({ ...query, before: positions.local }) : undefined,
-    includeChat ? loadChats() : undefined,
+    includeChat ? loadChats({ ...query, before: positions.chat }) : undefined,
     includeOnline ? online({ ...query, before: positions.online }) : undefined,
   ]);
   if (includeLocal) pages.local = saved ?? { items: [], version: 0 };

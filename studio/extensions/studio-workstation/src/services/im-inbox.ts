@@ -8,7 +8,8 @@ import { imRecord, imRequest, type StudioImSession } from './im-web-app.ts';
 
 interface ConversationUnread { count: number; latest?: { time: number; id: string } }
 export type Unread = Record<string, ConversationUnread>;
-interface InboxUnread { chats?: {id:string;title:string;detail:string;time:number;count:number}[]; total: number; unread: Unread; latestNotice?: ImMessageNotice; previews?: ImTrayMessage[] }
+export interface ChatSummary { id: string; title: string; detail: string; time: number; count: number }
+interface InboxUnread { chats?: ChatSummary[]; total: number; unread: Unread; latestNotice?: ImMessageNotice; previews?: ImTrayMessage[] }
 export interface UnreadSample extends InboxUnread { at: number }
 interface ImMessageNotice { id: string; conversation: string; title: string; detail?: string; time: number; read: boolean }
 interface ImTrayMessage { title: string; detail?: string; time: number }
@@ -39,7 +40,7 @@ export async function readUnread(post: (route: string, body: unknown) => Promise
     for (const value of data) {
       const row = imRecord(value);
       const { id, mute, unread_count: count } = row;
-      if (listId(id) && !row.hidden && !seen.has(id) && typeof count === 'number' && Number.isSafeInteger(count) && count > 0) {
+      if (listId(id) && !row.hidden && (row.user_id === undefined || row.user_id === userId) && !seen.has(id) && typeof count === 'number' && Number.isSafeInteger(count) && count > 0) {
         seen.add(id);
         const unreadCount = Math.min(count, 100_000);
         total += unreadCount;
@@ -128,10 +129,24 @@ function conversationTitle(row: Record<string, unknown>): string {
 
 function conversationNotice(id: string, row: Record<string, unknown>, userId: string, includeMuted = false): ImMessageNotice | undefined {
   if (row.hidden || !includeMuted && row.mute === true || !Array.isArray(row.msgList)) return;
-  const last = row.msgList.slice(-10).reverse().map(imRecord).find(message => incoming(message, userId));
+  const last = row.msgList.slice(-10).reverse().map(imRecord).find(message =>
+    incoming(message, userId) && message.type !== 'revoke_msg' && (message.conversation_id === undefined || message.conversation_id === id));
   if (!last || !listId(last._id) || typeof last.create_time !== 'number' || !Number.isSafeInteger(last.create_time)) return;
   const read = conversationState(row).unread === 0;
   return { id: hash(last._id), conversation: id, title: conversationTitle(row), detail: messagePreview(last), time: last.create_time, read };
+}
+
+// Only an authorized incoming message can supply a read notification. The recent-chat
+// preview may instead describe a self-send, a system action or a recalled message.
+export function chatSummaries(rows: Record<string, unknown>[], userId: string): ChatSummary[] {
+  const result: ChatSummary[] = [];
+  for (const row of rows) {
+    if (!listId(row.id) || (row.user_id !== undefined && row.user_id !== userId)) continue;
+    const latest = conversationNotice(row.id, row, userId);
+    if (!latest) continue;
+    result.push({ id: row.id, title: latest.title || 'IM', detail: latest.detail ?? '', time: latest.time, count: 0 });
+  }
+  return result;
 }
 
 export function inboxEvent(value: unknown, userId: string): 'ready' | 'change' | 'notice' | 'profile' | undefined {
@@ -362,10 +377,34 @@ export function recentConversations(data: Record<string, unknown>[], owner: stri
   });
 }
 
+export interface ChatHistoryPage {
+  rows: ChatSummary[];
+  next?: number;
+  // IM orders pinned conversations first, then by the last message (which can be a self-send).
+  // An unseen incoming message cannot be newer than the last unpinned conversation on this page.
+  ceiling?: number;
+}
+
+function historyPage(data: Record<string, unknown>[], owner: string, limit: number, skip = 0): ChatHistoryPage {
+  const last = data.at(-1);
+  return {
+    rows: chatSummaries(data, owner),
+    next: data.length === limit && skip + limit < 10_000 ? skip + limit : undefined,
+    ceiling: last && !last.pinned ? conversationState(last).time : undefined,
+  };
+}
+
+export async function readOlderChatSummaries(session: StudioImSession, signal: AbortSignal, skip: number): Promise<ChatHistoryPage> {
+  const limit = 100;
+  const data = await imList(session, '/im/conversations/list', { refreshProfiles: false, skip }, signal, limit);
+  return historyPage(data, session.userId, limit, skip);
+}
+
 /** Never expose IM tokens or signed file URLs to the workbench. */
 export async function readRecentImChats(session: StudioImSession, signal: AbortSignal, unnamed: string, local: Localize = messages => messages[1],
-  onPage?: (page: RecentPage, chats: RecentConversations) => void, refreshProfiles = true): Promise<RecentPage> {
-  const data = await imList(session, '/im/conversations/list', { refreshProfiles }, signal, 30);
+  onPage?: (page: RecentPage, chats: RecentConversations, history: ChatHistoryPage) => void, refreshProfiles = true): Promise<RecentPage> {
+  const limit = 30;
+  const data = await imList(session, '/im/conversations/list', { refreshProfiles }, signal, limit);
   let latestNotice: ImMessageNotice | undefined;
   const rows = data.flatMap(row => {
     if (row.hidden || !listId(row.id) || row.user_id !== undefined && row.user_id !== session.userId) return [];
@@ -387,7 +426,8 @@ export async function readRecentImChats(session: StudioImSession, signal: AbortS
       groupId, memberCount: profile.member_count,
     }];
   });
-  onPage?.({ items: rows.map(({ avatar, peer, groupId, memberCount, ...item }) => item), latestNotice }, recentConversations(data, session.userId));
+  onPage?.({ items: rows.map(({ avatar, peer, groupId, memberCount, ...item }) => item), latestNotice }, recentConversations(data, session.userId),
+    historyPage(data, session.userId, limit));
   const sources = new Set(rows.flatMap(row => row.avatar && !(row.peer && botPrefix.test(row.peer)) ? [row.avatar] : []));
   const mosaicSignal = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
   const avatars = new Map([...sources].map(src => [src, resolveImAvatar(session, signal, src)] as const));

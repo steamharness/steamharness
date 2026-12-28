@@ -164,10 +164,10 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
       wait = Math.min(wait * 2, 30_000);
     }
   }
-  const chatRows = async () => {
+  const chatRows = async (query?: NotificationQuery) => {
     if (!account.getAccountScopeKey()) return [];
     const rows = await vscode.commands
-      .executeCommand<ChatCount[]>('studio.internalChatNotifications', account.getAccountScopeKey())
+      .executeCommand<ChatCount[]>('studio.internalChatNotifications', account.getAccountScopeKey(), query)
       .then(
         (r) => r,
         () => undefined,

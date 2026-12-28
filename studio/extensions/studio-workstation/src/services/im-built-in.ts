@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { inboxKey, monitorImInbox, postIm, readImDirectory, readRecentImChats, searchImInbox, verifyImSession, type ImSearchSection, type RecentConversations, type RecentPage, type UnreadSample } from './im-inbox.ts';
+import { inboxKey, monitorImInbox, postIm, readImDirectory, readRecentImChats, readOlderChatSummaries, searchImInbox, verifyImSession, type ChatHistoryPage, type ChatSummary, type ImSearchSection, type RecentConversations, type RecentPage, type UnreadSample } from './im-inbox.ts';
 import { reconcileImNotifications } from './im-notification-state.ts';
 import { imBackoff } from './im-retry.ts';
 import { ImBotHost } from './im-bot-host.ts';
@@ -43,10 +43,19 @@ type ChatPreview = { owner: string; key: string; saved: number; items: RecentPag
 type Chats = RecentPage & { cached?: boolean };
 type Directory = Awaited<ReturnType<typeof readImDirectory>>;
 type Cached<T> = { result: Promise<T>; expires: number };
+type HistoryQuery = { q?: string; before?: string; limit?: number };
+type ChatHistory = {
+  boundary: string;
+  expires: number;
+  pages: ChatHistoryPage[];
+  pending?: Promise<void>;
+  controller: AbortController;
+};
 type ImNotice = { id: string; conversation?: string };
 type Scope = { connection: ProjectConnection; abort: AbortController; ready?: Promise<void>; session?: StudioImSession; refresh?: () => void; bots?: ImBotHost; resident?: boolean;
   recent?: Cached<Chats>; preview?: ChatPreview; receivedPage?: boolean; directory?: Cached<Directory>; latestUnreadNotice?: UnreadSample['latestNotice']; unreadChangedAt?: number;
   chats?: UnreadSample['chats'];
+  history?: ChatHistory;
   chatAvatars?: Map<string, string | undefined>;
   searches?: Map<ImSearchSection, AbortController>;
   localSocial?: LocalImSocial };
@@ -127,7 +136,11 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
   };
   const notifyLaunchpad = (reset: boolean) => {
     void launchpadWindow.then(launchpad => {
-      if (launchpad && !disposed) return commands.executeCommand('studio.internalLaunchpadInboxChanged', reset);
+      if (launchpad && !disposed) {
+        // The Web launchpad refreshes its recent list separately from the notification center.
+        if (browser && !reset) void Promise.resolve(commands.executeCommand('studio.internalNotificationChanged')).catch(() => undefined);
+        return commands.executeCommand('studio.internalLaunchpadInboxChanged', reset);
+      }
       return undefined;
     }).catch(() => undefined);
   };
@@ -166,14 +179,66 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
     if (JSON.stringify(bootstrap).length < 120_000) session.binding.bootstrap = bootstrap;
   }
 
+  function publishHistory(candidate: Scope, page: RecentPage, first: ChatHistoryPage) {
+    // Reuse the recent IM request. Keep additional pages in memory only for the same account
+    // and first-page membership, so incoming messages don't cause repeated full-history scans.
+    const boundary = JSON.stringify(page.items.map(item => item.id).sort());
+    const history = candidate.history;
+    if (history && history.boundary === boundary && history.expires > Date.now()) {
+      const changed = JSON.stringify(history.pages[0].rows) !== JSON.stringify(first.rows);
+      history.pages[0] = first;
+      if (changed) notifyLaunchpad(false);
+      return;
+    }
+    history?.controller.abort();
+    candidate.history = { boundary, pages: [first], controller: new AbortController(), expires: Date.now() + 90_000 };
+    if (history) notifyLaunchpad(false);
+  }
+
+  function chatRows(candidate: Scope) {
+    const rows = new Map<string, ChatSummary>();
+    for (const page of candidate.history?.pages ?? []) {
+      for (const row of page.rows) if (!rows.has(row.id)) rows.set(row.id, row);
+    }
+    // IM owns the counts. A read conversation is still present in the authorized history.
+    for (const row of candidate.chats ?? []) rows.set(row.id, row);
+    return [...rows.values()].map(row => {
+      const avatarUrl = candidate.chatAvatars?.get(row.id);
+      return avatarUrl ? { ...row, avatarUrl } : row;
+    });
+  }
+
+  async function chatPage(candidate: Scope, session: StudioImSession, history: ChatHistory, query: HistoryQuery) {
+    const needle = query.q?.trim().toLowerCase();
+    const separator = query.before?.indexOf('_') ?? -1;
+    const before = separator > 0 ? Date.parse(query.before!.slice(0, separator)) : undefined;
+    const id = query.before?.slice(separator + 1);
+    const limit = Math.min(100, Math.max(1, query.limit ?? 40));
+    const signal = AbortSignal.any([candidate.abort.signal, history.controller.signal, AbortSignal.timeout(10_000)]);
+    while (current(candidate) && candidate.history === history && !signal.aborted) {
+      const { next, ceiling } = history.pages.at(-1)!;
+      const rows = chatRows(candidate);
+      if (!next || (ceiling !== undefined && rows.filter(row =>
+        row.time > ceiling && (before === undefined || row.time < before || (row.time === before && 'chat-' + row.id < id!)) &&
+        (!needle || (row.title + ' ' + row.detail).toLowerCase().includes(needle))).length > limit)) return rows;
+      // The tray, unread badge and unread-only pages never fetch older conversations.
+      history.pending ??= readOlderChatSummaries(session, signal, next).then(page => {
+        if (current(candidate) && candidate.history === history) history.pages.push(page);
+      }).finally(() => { history.pending = undefined; });
+      try { await history.pending; } catch { break; }
+    }
+    return current(candidate) ? chatRows(candidate) : [];
+  }
+
   function readChats(candidate: Scope, session: StudioImSession): Promise<Chats> {
     if (candidate.recent && performance.now() < candidate.recent.expires) return candidate.recent.result;
     const first = !candidate.receivedPage;
     const early = Promise.withResolvers<Chats>();
     const key = inboxKey(candidate.connection.serverUrl, session.binding.apiBaseUrl, session.userId);
     const result = readRecentImChats(session, AbortSignal.any([candidate.abort.signal, AbortSignal.timeout(10_000)]), local(['会话', 'Chat']), local,
-      (page, conversations) => {
+      (page, conversations, history) => {
         if (!current(candidate) || candidate.recent !== request) return;
+        publishHistory(candidate, page, history);
         candidate.receivedPage = true;
         candidate.preview = undefined;
         seedChatView(session, conversations);
@@ -298,8 +363,9 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
           if (!current(candidate) || sample.at <= (candidate.unreadChangedAt ?? 0)) return Promise.resolve();
           if (!firstSample) { candidate.recent = undefined; candidate.directory = undefined; }
           candidate.latestUnreadNotice = sample.latestNotice;
-          candidate.chats=sample.chats;
-          firstSample = false; notifyLaunchpad(false);
+          candidate.chats = sample.chats;
+          firstSample = false;
+          notifyLaunchpad(false);
           return handleUnread(candidate, key, sample);
         },
         onNotices: () => {
@@ -442,10 +508,18 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
       },
       onDidChange(listener) { listeners.add(listener); return { dispose: () => listeners.delete(listener) }; },
     }),
-    commands.registerCommand('studio.internalChatNotifications',expected=>{
-      if(!matchesStudioAccountScope(account,expected) || !scope || !current(scope)) return [];
-      const avatars = scope.chatAvatars;
-      return (scope.chats ?? []).map(row => ({ ...row, avatarUrl: avatars?.get(row.id) }));
+    commands.registerCommand('studio.internalChatNotifications', (expected, raw) => {
+      const candidate = scope;
+      if (!candidate?.session || !matchesStudioAccountScope(account, expected) || !current(candidate)) return [];
+      const history = candidate.history;
+      if (raw && history?.pages.at(-1)?.next) {
+        const { filter, q, limit, before } = imRecord(raw);
+        if ((!filter || filter === 'all') && (q === undefined || typeof q === 'string')
+          && (before === undefined || typeof before === 'string') && (limit === undefined || typeof limit === 'number')) {
+          return chatPage(candidate, candidate.session, history, { q, limit, before });
+        }
+      }
+      return chatRows(candidate);
     }),
     commands.registerCommand('studio.internalGroupDecision',async(expected,id,accept)=>{
       const candidate=scope;
@@ -528,6 +602,18 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
       if (!current(candidate)) return;
       if (setting === 'hide' || setting === 'mute' || setting === 'read') {
         candidate.unreadChangedAt = Date.now();
+        if (value) {
+          candidate.chats = candidate.chats?.filter(row => row.id !== id);
+          if (setting !== 'read') {
+            const history = candidate.history;
+            if (history) {
+              history.controller.abort();
+              const first = history.pages[0];
+              candidate.history = { ...history, pending: undefined, controller: new AbortController(),
+                pages: [{ ...first, rows: first.rows.filter(row => row.id !== id) }] };
+            }
+          }
+        }
         if (value && candidate.latestUnreadNotice?.conversation === id) candidate.latestUnreadNotice = undefined;
       }
       refreshInbox(candidate);
