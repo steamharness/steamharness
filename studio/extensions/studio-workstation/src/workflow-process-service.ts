@@ -66,6 +66,18 @@ function loopbackCustomModel(value: unknown): LoopbackCustomModel | undefined {
   } catch { return; }
 }
 
+function reorderedDefaultModel(previous: Frame | undefined, next: Frame | undefined): string | undefined {
+  const { agent: previousAgent, ...previousSettings } = previous ?? {};
+  const { agent: nextAgent, ...nextSettings } = next ?? {};
+  const { models: previousModels, ...previousAgentSettings } = previousAgent ?? {};
+  const { models: nextModels, ...nextAgentSettings } = nextAgent ?? {};
+  if (!Array.isArray(previousModels) || !Array.isArray(nextModels) || previousModels.length !== nextModels.length) return;
+  const modelId = nextModels[0]?.id;
+  if (typeof modelId !== 'string' || JSON.stringify([previousSettings, previousAgentSettings]) !== JSON.stringify([nextSettings, nextAgentSettings])) return;
+  const previousById = new Map(previousModels.map(model => [model?.id, JSON.stringify(model)]));
+  if (nextModels.every(model => typeof model?.id === 'string' && previousById.get(model.id) === JSON.stringify(model))) return modelId;
+}
+
 async function readHttpBody(req: IncomingMessage) {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -411,7 +423,7 @@ class ProjectProcess {
   private auth?: Frame;
   private proxyAuthActive = false;
   private lastProxyAuth?: string;
-  private lastUserSettings?: string;
+  private lastUserSettings?: { key: string; frame: Frame };
   private readonly clientUserSettings = new Map<Socket, Frame>();
   private readonly focusOrder: Socket[] = [];
   private pendingAuth?: { socket: Socket; message: Frame };
@@ -529,8 +541,8 @@ class ProjectProcess {
   }
   private publishUserSettings(frame: Frame) {
     const key = JSON.stringify(frame);
-    if (key === this.lastUserSettings) return;
-    this.lastUserSettings = key;
+    if (key === this.lastUserSettings?.key) return;
+    this.lastUserSettings = { key, frame };
     this.write(frame);
   }
   attach(socket: Socket, env: NodeJS.ProcessEnv, focused = false) {
@@ -616,7 +628,22 @@ class ProjectProcess {
       }
       case 'web-apps': this.webAppOwner = socket; this.write(message); break;
       case 'user-settings': {
+        const previous = this.clientUserSettings.get(socket);
+        if (JSON.stringify(previous) === JSON.stringify(message)) break;
         this.clientUserSettings.set(socket, message);
+        const modelId = reorderedDefaultModel(previous?.userSettings, message.userSettings);
+        const published = this.lastUserSettings?.frame;
+        const settings = published?.userSettings;
+        const models = settings?.agent?.models;
+        if (modelId !== undefined && published && Array.isArray(models)) {
+          // A window can change the default while still holding an older model catalogue.
+          const preferred = models.find(model => model?.id === modelId);
+          if (preferred && preferred !== models[0]) this.publishUserSettings({
+            ...published,
+            userSettings: { ...settings, agent: { ...settings.agent, models: [preferred, ...models.filter(model => model !== preferred)] } },
+          });
+          break;
+        }
         this.publishUserSettings(this.accessProxy.rewriteUserSettings(socket, message));
         break;
       }

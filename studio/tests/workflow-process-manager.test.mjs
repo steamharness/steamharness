@@ -139,6 +139,7 @@ test('a detached project survives a host exit, shares compatible leases, and ref
   })) } });
   const originalSettings = settings('default-model', 'removed-model');
   const refreshedSettings = settings('default-model', 'new-model');
+  const expandedSettings = settings('new-model', 'default-model', 'removed-model');
   await writeFile(path.join(cli, 'fixture.cjs'), `const { createServer } = require('node:http'), { existsSync, appendFileSync } = require('node:fs');
     let auth, work, userSettings, status = 'idle', detachments = 0;
     const server = createServer(async (req, res) => {
@@ -162,13 +163,14 @@ test('a detached project survives a host exit, shares compatible leases, and ref
     const lines = require('node:readline').createInterface({ input: process.stdin });
     lines.once('line', () => server.listen(0, '127.0.0.1', () => console.log(JSON.stringify({ type: 'ready', protocolVersion: 1,
       hostProtocolVersion: 1, localStorageVersion: 2, accountProtocolVersion: 1, entriesProtocolVersion: 1, userSettingsProtocolVersion: 1,
-      assistantProtocolVersion: 1,
+      assistantProtocolVersion: 1, traceModelRequestProtocolVersion: 1,
       studioDetachProtocolVersion: process.env.STEAMHARNESS_STUDIO_CONTROL_BRIDGE_URL ? undefined : 1,
       url: 'http://127.0.0.1:' + server.address().port
       + '/entries/main/#session=' + 'a'.repeat(64), project: { id: ${JSON.stringify(id)}, entries: ${JSON.stringify(entries)} } }))));
     lines.on('line', line => { const msg = JSON.parse(line); if (msg.type === 'auth') auth = msg.connection?.accessToken;
       if (msg.type === 'studio-detached') detachments++;
       if (msg.type === 'configure' || msg.type === 'user-settings') userSettings = msg.userSettings;
+      if (msg.type === 'trace-model-request') console.log(JSON.stringify({ type: msg.type, requestId: msg.requestId, request: userSettings }));
       if (msg.type === 'close') { clearInterval(work); server.close(); lines.close(); process.stdin.pause(); } });`);
   const options = { projectDir: project, dataDir: data, nodePath: process.execPath, theme: 'dark', surface: 'editor', expectedProjectId: id, entryId: 'main' };
   const managed = { key: 'project/editor', sources: [project], release: false, entries };
@@ -220,9 +222,20 @@ test('a detached project survives a host exit, shares compatible leases, and ref
   await waitForSettings(resumed.ready.url, refreshedSettings);
   const otherLease = await connect(manager, 'other', undefined, originalSettings);
   await waitForSettings(resumed.ready.url, originalSettings);
-  await otherLease.close();
+
+  resumed.updateUserSettings(expandedSettings);
+  await waitForSettings(resumed.ready.url, expandedSettings);
+  // The second window hears the default change before refreshing its own catalogue.
+  // Use a reply on the same stdio stream to read settings after its update is processed.
+  const readSettingsAfterUpdate = () => otherLease.readModelRequest('other', { sessionId: 'fixture', messageId: 'fixture', executionId: 'fixture' });
+  otherLease.updateUserSettings(originalSettings);
+  assert.deepEqual(await readSettingsAfterUpdate(), expandedSettings);
+  otherLease.updateUserSettings(settings('removed-model', 'default-model'));
+  assert.deepEqual(await readSettingsAfterUpdate(), settings('removed-model', 'new-model', 'default-model'));
+
   resumed.updateUserSettings(refreshedSettings);
   await waitForSettings(resumed.ready.url, refreshedSettings);
+  await otherLease.close();
   assert.deepEqual(await request(resumed.ready.url), { pid: original.pid, status: 'running', auth: 'first-host' });
   resumed.updateAuth({ serverUrl: 'https://test.invalid', accessToken: 'same-account-new-session' });
   await resumed.close();
