@@ -2,8 +2,9 @@ import { registerNotifications } from './notification-service-node';
 import './localization-host';
 import { createHash } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
-import { localDataHome } from '@steamharness/project-manifest/node';
+import { localDataHome, prepareLocalDirectory } from '@steamharness/project-manifest/node';
 import * as vscode from 'vscode';
+import { desktopProfileFolderName } from '../../../scripts/desktop-profile.mts';
 import { activate as activateWorkstation } from './extension';
 import { createProjectRuntime } from './workflow-runtime-node';
 import { activateProjectAccount } from './workflow-auth';
@@ -18,17 +19,38 @@ import { DEFAULT_STEAMHARNESS_SERVER_URL, studioAuthChannel } from './studio-ser
 import { activateServices } from './services/activate';
 import type { StoreControlServices } from './services/store-control';
 import { registerStoreExtensions } from './store-extensions-node';
+import { t } from './localization';
+
+function desktopProfileDirectories() {
+  const folder = desktopProfileFolderName(process.env.STEAMHARNESS_STUDIO_PROFILE);
+  if (!folder) throw new Error(t('Invalid STEAMHARNESS_STUDIO_PROFILE. Use 1 to 32 lowercase letters, digits or hyphens, starting with a letter or digit.'));
+  const root = localDataHome();
+  const named = folder !== 'studio';
+  const profilePath = (name: string) => {
+    const directory = join(root, folder, name);
+    return named ? prepareLocalDirectory(directory) : directory;
+  };
+  return {
+    named,
+    shared: join(root, 'studio'),
+    auth: profilePath('desktop-auth'),
+    models: profilePath('user-models'),
+    devices: profilePath('device-identities'),
+  };
+}
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   const storage = context.globalStorageUri;
   const serverUrl = process.env.STEAMHARNESS_STUDIO_INTERNAL_SERVER_URL || DEFAULT_STEAMHARNESS_SERVER_URL;
-  const desktopSessions = vscode.env.uiKind === vscode.UIKind.Desktop && !vscode.env.remoteName
+  const desktop = vscode.env.uiKind === vscode.UIKind.Desktop && !vscode.env.remoteName
     && storage && (storage.scheme === 'file' || storage.scheme === 'vscode-userdata') && isAbsolute(storage.fsPath)
-    ? new LocalAccountSessions(join(localDataHome(), 'studio', 'desktop-auth')) : undefined;
-  const modelsDirectory = desktopSessions ? join(localDataHome(), 'studio', 'user-models') : undefined;
-  const modelStorage = modelsDirectory ? new LocalUserModelStorage(modelsDirectory) : undefined;
+    ? desktopProfileDirectories() : undefined;
+  const desktopSessions = desktop ? new LocalAccountSessions(desktop.auth) : undefined;
+  const modelStorage = desktop ? new LocalUserModelStorage(desktop.models) : undefined;
   const grantStorage = storage && isAbsolute(storage.fsPath) ? new LocalProjectGrantStorage(
-    desktopSessions ? join(localDataHome(), 'studio', 'project-access') : join(storage.fsPath, 'project-access')) : undefined;
+    join(desktop?.shared ?? storage.fsPath, 'project-access')) : undefined;
+  // Grants remain account-scoped and shared. Keep the same lock as existing desktop hosts.
+  const lockDirectory = desktop ? join(desktop.shared, 'user-models') : storage?.fsPath;
   if (grantStorage) context.subscriptions.push(grantStorage);
   if (desktopSessions) context.subscriptions.push(desktopSessions);
   if (modelStorage) context.subscriptions.push(modelStorage);
@@ -38,11 +60,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     registerDesktopLibraryPreview(context, studioAuthChannel, true, serverUrl, desktopSessions);
   }
   await activateNodeRuntime(context, { launchpad });
-  const account = await activateProjectAccount(context, run => withUserModelWriteLock(modelsDirectory ?? context.globalStorageUri.fsPath, run), true,
+  const account = await activateProjectAccount(context, lockDirectory ? run => withUserModelWriteLock(lockDirectory, run) : undefined, true,
     serverUrl, value => createHash('sha256').update(value).digest('hex'), remoteAccessHandler(), desktopSessions,
     !vscode.env.remoteName && vscode.env.uiKind === vscode.UIKind.Desktop || usingStudioWeb() ? owner => new NodeAccountWorkspace(owner) : undefined,
-    desktopSessions ? server=>nodeDeviceIdentity(join(localDataHome(),'studio','device-identities'),server,'studio',studioAuthChannel) : undefined,
-    modelStorage, grantStorage);
+    desktop ? server => nodeDeviceIdentity(desktop.devices, server, 'studio', studioAuthChannel) : undefined,
+    modelStorage, grantStorage, { migrateLegacyModels: !desktop?.named });
   registerNotifications(context,account);
   registerStoreExtensions(context, () => account.getState().serverUrl || serverUrl);
   const store: StoreControlServices = {};

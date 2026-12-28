@@ -76,7 +76,7 @@ export async function verifyDesktopWorkbench(app) {
   }
   verifyMarkdownContextMenu(inventory, manifest);
   const bundle = await readFile(path.join(extension,'dist/extension.js'), 'utf8');
-  for (const id of [...inventory.commands, ...inventory.settings, ...inventory.services]) {
+  for (const id of [...inventory.commands, ...inventory.settings, ...inventory.services, inventory.accountAndModels.desktopProfileEnv]) {
     if (!bundle.includes(id)) throw new Error(`Missing Studio capability: ${id}`);
   }
   // These controls live in a separate bundle. Checking only the host would

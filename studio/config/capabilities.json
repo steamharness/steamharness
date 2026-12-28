@@ -56,6 +56,7 @@
   ],
   "accountAndModels": {
     "singleAccount": true,
+    "desktopProfileEnv": "STEAMHARNESS_STUDIO_PROFILE",
     "usageHover": ["launchpadAccount", "projectAvatar", "balance", "monthlyLimits", "creditPacks"],
     "account": ["balance", "recharge", "plans", "recentOrders", "payments", "usage"],
     "models": ["configuredModels", "effectiveTokenPrices", "billingSource", "planOffers", "browsePlans", "balance", "balanceFallback", "planPriority", "accountDefaultModel", "recharge"],

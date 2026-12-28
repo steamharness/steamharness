@@ -1225,6 +1225,7 @@
   "No system AI models available. Sign in and check your AI account.": "No system AI models available. Sign in and check your AI account.",
   "No system AI models available. Check your signed-in account and AI subscription.": "No system AI models available. Check your signed-in account and AI subscription.",
   "Unable to read saved models.": "Unable to read saved models.",
+  "Invalid STEAMHARNESS_STUDIO_PROFILE. Use 1 to 32 lowercase letters, digits or hyphens, starting with a letter or digit.": "Invalid STEAMHARNESS_STUDIO_PROFILE. Use 1 to 32 lowercase letters, digits or hyphens, starting with a letter or digit.",
   "Model catalogue changed. Refresh and try again.": "Model catalogue changed. Refresh and try again.",
   "Models changed in another window. Reopen the editor and try again.": "Models changed in another window. Reopen the editor and try again.",
   "Enter a valid model.": "Enter a valid model.",

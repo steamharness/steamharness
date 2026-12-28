@@ -1224,6 +1224,7 @@
   "No system AI models available. Sign in and check your AI account.": "暂无可用的系统 AI 模型，请登录并检查 AI 账户和套餐。",
   "No system AI models available. Check your signed-in account and AI subscription.": "暂无可用的系统 AI 模型，请检查当前登录账户和 AI 套餐。",
   "Unable to read saved models.": "无法读取已保存的模型。",
+  "Invalid STEAMHARNESS_STUDIO_PROFILE. Use 1 to 32 lowercase letters, digits or hyphens, starting with a letter or digit.": "STEAMHARNESS_STUDIO_PROFILE 无效。请输入 1 到 32 个小写字母、数字或连字符，并以字母或数字开头。",
   "Model catalogue changed. Refresh and try again.": "模型目录已变化，请刷新后重试。",
   "Models changed in another window. Reopen the editor and try again.": "模型已在其他窗口中更改，请重新打开编辑器后重试。",
   "Enter a valid model.": "请输入有效的模型配置。",

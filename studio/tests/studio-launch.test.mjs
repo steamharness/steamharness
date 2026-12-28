@@ -4,6 +4,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { test } from 'node:test';
 import ts from 'typescript';
+import { desktopProfileFolderName } from '../scripts/desktop-profile.mts';
 import { workspaceArgs } from '../scripts/web/launcher.mjs';
 
 const source = ts.createSourceFile('studio.mjs', await readFile(new URL('../scripts/studio.mjs', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
@@ -27,7 +28,7 @@ function launch(command, failure, args = [], product = {}, attached = false, pla
       return 'f'.repeat(64);
     },
     stopEsbuild: async () => { await Promise.resolve(); events.push('compiler stopped'); },
-    hasDesktopTerminal: () => attached,
+    hasDesktopTerminal: () => attached, desktopProfileFolderName,
     runDesktopSession: async () => { events.push('session'); return 130; },
     prepare: async () => { events.push('prepare'); return { upstream, product: { nameShort: 'Studio', applicationName: 'studio', ...product } }; },
     requireDependencies: async () => {},
@@ -100,6 +101,20 @@ test('interactive desktop launches start their own session before building', asy
   const web = launch('web', undefined, [], {}, true);
   await web.run();
   assert.deepEqual(web.events, ['prepare', 'build-fast', 'launch']);
+});
+
+test('the desktop launcher accepts named profiles and rejects invalid directory names before building', async () => {
+  const profile = launch('dev');
+  profile.context.process.env.STEAMHARNESS_STUDIO_PROFILE = 'review-2';
+  await profile.run();
+  assert.equal(profile.launches.length, 1);
+
+  for (const name of ['../../studio', 'review\\alternate', 'Review', 'review\n', '-review', 'x'.repeat(33)]) {
+    const invalid = launch('dev');
+    invalid.context.process.env.STEAMHARNESS_STUDIO_PROFILE = name;
+    await assert.rejects(invalid.run(), /Invalid STEAMHARNESS_STUDIO_PROFILE/);
+    assert.deepEqual(invalid.events, []);
+  }
 });
 
 test('ordinary desktop and web launches pass no workspace targets', async () => {

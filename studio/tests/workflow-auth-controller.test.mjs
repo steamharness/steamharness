@@ -37,7 +37,7 @@ function launchpadSettingsView() {
   };
 }
 
-async function fixture(t, { signedIn = true, sessionCookie, platform = true, connect = signedIn && platform, launchpad = false, serverUrl, uiKind = 1, uriScheme, buildChannel, localStoragePath, legacyModels, productInfo, workspaceFactory, startupFetch } = {}) {
+async function fixture(t, { signedIn = true, sessionCookie, platform = true, connect = signedIn && platform, launchpad = false, serverUrl, uiKind = 1, uriScheme, buildChannel, localStoragePath, legacyModels, migrateLegacyModels, productInfo, workspaceFactory, startupFetch } = {}) {
   const focus = new Emitter(), secretsChanged = new Emitter(), configuration = new Emitter(), intervals = new Set(), sessions = [];
   const f = { fetch: startupFetch, profile: { userId: 'user', email: 'user@example.test', displayName: 'User', avatarUrl: 'data:image/png;base64,b2xk' }, languagePreference: 'system', requests: 0, requestUrls: [], statuses: [], messages: [], opened: [], copied: [], commands: new Map(), executed: [], serializers: new Map(), panels: [] };
   const defaults = { 'editor.fontSize': 14, 'studio.project.serverUrl': 'https://obsolete.example.test' };
@@ -140,7 +140,7 @@ async function fixture(t, { signedIn = true, sessionCookie, platform = true, con
     },
     store: async (key, value) => { unavailable(); saved.set(key, value); }, delete: async key => { unavailable(); saved.set(key, undefined); }, onDidChange: secretsChanged.event } };
   const controller = new module.exports.AccountController(context, modelWriteLock, platform, serverUrl, value => createHash('sha256').update(value).digest('hex'),
-    undefined, localSessions, workspaceFactory, undefined, modelStorage, grantStorage);
+    undefined, localSessions, workspaceFactory, undefined, modelStorage, grantStorage, { migrateLegacyModels });
   await controller.initialize();
   let closed = false;
   const close = () => {
@@ -691,6 +691,50 @@ const customModel = {
   id: 'custom', name: 'Custom', model: 'example-model', source: 'third-party',
   apiKind: 'openai-responses', baseUrl: 'https://example.test/v1', apiKey: 'test-custom-model-key',
 };
+
+test('two desktop profiles on one Server preserve separate sign-in and sign-out', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'studio-login-profiles-'));
+  const started = [];
+  t.after(async () => {
+    for (const instance of started) instance.close();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const primary = await fixture(t, { signedIn: false, localStoragePath: path.join(directory, 'studio') });
+  started.push(primary);
+  const options = { signedIn: false, localStoragePath: path.join(directory, 'studio-review'), migrateLegacyModels: false,
+    legacyModels: { version: 1, revision: 1, models: [customModel] } };
+  const review = await fixture(t, options);
+  started.push(review);
+  review.profile.userId = 'review-user';
+  review.fetch = url => url.endsWith('/device/token')
+    ? Response.json({ errCode: 0, data: { accessToken: 'review-token', apiKey: { id: 'review-key' }, user: review.profile } }) : undefined;
+
+  for (const instance of [primary, review]) {
+    await instance.commands.get('studio.openLogin')();
+    await instance.panel.message({ type: 'login' });
+    const state = instance.controller.getState();
+    assert.equal(state.status, 'authenticated', state.error);
+  }
+  assert.equal(primary.sessionKey, review.sessionKey);
+  assert.notEqual(primary.controller.getAccountScopeKey(), review.controller.getAccountScopeKey());
+  assert.equal(primary.controller.getConnection().serverUrl, review.controller.getConnection().serverUrl);
+  assert.equal(review.controller.getConnection().accessToken, 'review-token');
+
+  await review.controller.loadUserModels();
+  assert.equal(review.controller.getUserAgentModels().length, 0);
+  assert.deepEqual(review.secretReads, []);
+
+  await primary.commands.get('studio.logout')();
+  assert.equal(await primary.localSessions.get(primary.sessionKey), undefined);
+  assert.equal(review.controller.getState().status, 'authenticated');
+  review.close();
+  const reopened = await fixture(t, options);
+  started.push(reopened);
+  reopened.profile = review.profile;
+  await reopened.controller.connect();
+  assert.equal(reopened.controller.getState().user.userId, 'review-user');
+  assert.equal(reopened.controller.getConnection().accessToken, 'review-token');
+});
 
 test('project access retries, stale reads and individual revocations stay scoped to visible permissions', async t => {
   const localStoragePath = await mkdtemp(path.join(tmpdir(), 'studio-grants-'));

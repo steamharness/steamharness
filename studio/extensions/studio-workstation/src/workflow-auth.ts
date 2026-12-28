@@ -34,6 +34,7 @@ const PROVIDER_ID = 'studio-steamharness';
 const LAUNCHPAD_SETTINGS_VIEW = 'studio.launchpadSettings';
 const FOCUS_RECONNECT_INTERVAL_MS = 5_000;
 type SettingsSurface = vscode.WebviewPanel | vscode.WebviewView;
+type AccountStorageOptions = { migrateLegacyModels?: boolean };
 
 export class AccountController implements vscode.Disposable {
   readonly grants?: ProjectGrants;
@@ -94,12 +95,13 @@ export class AccountController implements vscode.Disposable {
     private readonly remoteAccess?: RemoteAccessHandler, private readonly sessions: AccountSessions = context.secrets,
     private readonly workspaceFactory?: (owner: string) => AccountWorkspace,
     private readonly nativeDevice?: (server: string) => Promise<DeviceIdentity>, modelStorage: UserModelStorage = context.secrets,
-    grantStorage?: GrantStorage) {
+    grantStorage?: GrantStorage, storageOptions: AccountStorageOptions = {}) {
     const localModels = modelStorage !== context.secrets;
+    const legacyModels = localModels && storageOptions.migrateLegacyModels !== false ? context.secrets : undefined;
     this.userModels = new UserModels(modelStorage, kind => {
       if (kind === 'models') this.modelChanges.fire();
       this.publishModels();
-    }, modelWriteLock, localModels ? context.secrets : undefined);
+    }, modelWriteLock, legacyModels);
     this.account = new Account(this.configuredServer(), {
       get: async () => {
         const current = await this.sessions.get(SECRET_KEY);
@@ -1114,8 +1116,8 @@ export class AccountController implements vscode.Disposable {
 export async function activateProjectAccount(context: vscode.ExtensionContext, modelWriteLock?: UserModelWriteLock, platform = false,
   serverUrl?: string, digest?: (value: string) => string, remoteAccess?: RemoteAccessHandler, sessions?: AccountSessions,
   workspaceFactory?: (owner: string) => AccountWorkspace, nativeDevice?: (server: string) => Promise<DeviceIdentity>,
-  modelStorage?: UserModelStorage, grantStorage?: GrantStorage): Promise<AccountController> {
-  const account = new AccountController(context, modelWriteLock, platform, serverUrl, digest, remoteAccess, sessions, workspaceFactory, nativeDevice, modelStorage, grantStorage);
+  modelStorage?: UserModelStorage, grantStorage?: GrantStorage, storageOptions?: AccountStorageOptions): Promise<AccountController> {
+  const account = new AccountController(context, modelWriteLock, platform, serverUrl, digest, remoteAccess, sessions, workspaceFactory, nativeDevice, modelStorage, grantStorage, storageOptions);
   context.subscriptions.push(account);
   await account.initialize();
   return account;
