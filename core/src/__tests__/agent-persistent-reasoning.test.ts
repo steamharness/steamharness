@@ -6,6 +6,7 @@ import { parseAgentEffort, formatAgentEffortLabel, toThinkingLevel } from "../ag
 import { createPiRuntime } from "../agent/pi";
 import { createAgentRuntime } from "../agent/runtime";
 import { DurableAgent } from "../agent/durable-agent";
+import { PersistentResponse, type PersistentTurn } from "../agent/persistent-reasoning";
 import type { AgentSessionSnapshot } from "../agent/session-types";
 import { HarnessError } from "../workflow/errors";
 import { createAgentProjectParamResolver } from "../agent/system-llm";
@@ -17,6 +18,7 @@ import { testAgentStorage } from "./runtime-test-storage";
 type Item = Record<string, any>;
 const model = "gpt-6.3-astra";
 const endpoint = { provider: "astra-test", model, apiKind: "openai-responses" as const, apiKey: "offline", baseUrl: "http://127.0.0.1:9/v1" };
+const codex = { ...endpoint, modelAttributes: { thinkingLevelMap: { persistent: "codex" } } };
 const input = (requestId: string) => ({ errCode: 0, errMessage: "", prompt: requestId, requestId });
 const deadline = { type: "reasoning_deadline", id: "rd_original", deadline: "2030-03-17T12:00:00Z", reason: "activated" };
 const native = [
@@ -75,6 +77,7 @@ test("Persistent is a separate, opt-in Bot choice for Astra on Responses", async
   assert.equal(pi.clampThinkingLevel("persistent"), "persistent");
   assert.equal(pi.clampThinkingLevel("max"), "max");
   await assert.rejects(createPiRuntime({ ...endpoint, modelAttributes: { thinkingLevelMap: { max: "persistent" } } }), /mapping a fixed effort/);
+  await assert.rejects(createPiRuntime({ ...endpoint, modelAttributes: { thinkingLevelMap: { max: "disabled" } } }), /mapping a fixed effort/);
   for (const options of [{ ...endpoint, apiKind: "anthropic-messages" as const }, { ...endpoint, apiKind: "openai-completions" as const },
     { ...endpoint, model: "gpt-6.2-astra" }, { ...endpoint, modelAttributes: { reasoning: false } },
     { ...endpoint, modelAttributes: { thinkingLevelMap: { persistent: null } } }]) {
@@ -106,6 +109,120 @@ test("the Bot resolver hides the mode on incompatible models and drops stale Per
       assert.equal(result.params?.effort?.value, "high");
     }
   });
+});
+
+test("Codex Persistent is visible to the Bot only on a declared Responses route", async () => {
+  const system = { model, source: "system" as const, id: "system", name: "Astra", credentialId: "plan" };
+  await withUserSettings({ agent: { permissionPolicy: "auto", models: [system],
+    modelAttributes: { system: codex.modelAttributes } } }, async () => {
+    const result = await createAgentProjectParamResolver()({ paramValues: { effort: "persistent" } });
+    assert.equal(result.params?.effort?.options?.persistent?.visible, true);
+    assert.equal(result.params?.effort?.value, undefined);
+  });
+  const pi = await createPiRuntime(codex);
+  assert.equal(pi.clampThinkingLevel("persistent"), "persistent");
+  for (const apiKind of ["anthropic-messages", "openai-completions"] as const) {
+    const other = await createPiRuntime({ ...codex, apiKind });
+    assert.throws(() => other.clampThinkingLevel("persistent"), /Persistent reasoning requires/);
+  }
+});
+
+function codexDeadline(body: Item) {
+  const instructions = body.input.filter((entry: Item) => entry.role === "developer" &&
+    JSON.stringify(entry.content).includes("Task deadline:"));
+  assert.equal(instructions.length, 1);
+  const text = instructions[0].content[0].text;
+  return { now: Date.parse(text.match(/Current time: (\S+)\./)[1]), expires: Date.parse(text.match(/Task deadline: (\S+)\./)[1]) };
+}
+
+test("Codex Persistent keeps a single local deadline across tools, retries and recovery without a hosted clock", async t => {
+  const tool = native.filter(entry => entry.type === "function_call" || entry.type === "reasoning");
+  const { calls, baseUrl } = await serve(t, n => n === 1 ? sse(tool).split("event: response.completed")[0]! : sse(n === 2 ? tool : answer));
+  let executed = 0;
+  const open = async () => {
+    const pi = await createPiRuntime({ ...codex, baseUrl, webSearch: true });
+    const agent = new DurableAgent({ models: pi.models, storage: testAgentStorage(t.name), retryDelayMs: 0,
+      initialState: { systemPrompt: "Inspect", model: pi.model, thinkingLevel: "persistent", messages: [],
+        tools: [{ name: "inspect_data", label: "Inspect", description: "Inspect", parameters: Type.Object({}),
+          async execute() { executed++; return { content: [{ type: "text" as const, text: "checked" }], details: {} }; } }] } });
+    agent.requestId = "same-goal";
+    return agent;
+  };
+  const first = await open();
+  first.beforeToolCall = async () => ({ block: true, reason: "Waiting", pause: new HarnessError({ type: "user_input_required", message: "Approve?" }) });
+  try { await first.prompt("Inspect"); } finally { await first.close(); }
+  assert.equal(calls.length, 2);
+  assert.equal(executed, 0);
+  const next = await open();
+  t.after(() => next.close());
+  await next.prompt("Inspect");
+  assert.equal(calls.length, 3);
+  assert.equal(executed, 1);
+  const original = codexDeadline(calls[0]!);
+  assert.equal(original.expires - original.now, 86_400_000);
+  for (const body of calls) {
+    assert.deepEqual(body.reasoning, { effort: "disabled", summary: "auto" });
+    assert.equal(body.store, false);
+    assert.ok(body.include.includes("reasoning.encrypted_content"));
+    assert.ok(body.tools.some((tool: Item) => tool.type === "web_search"));
+    assert.ok(body.tools.some((tool: Item) => tool.name === "inspect_data"));
+    assert.doesNotMatch(JSON.stringify(body), /"clock"|reasoning_deadline|codex_deadline/);
+    assert.equal(codexDeadline(body).expires, original.expires);
+  }
+  assert.equal(calls[1]!.input.filter((i: Item) => i.type === "function_call").length, 0);
+  assert.equal(calls[2]!.input.filter((i: Item) => i.type === "function_call").length, 1);
+  assert.equal(calls[2]!.input.filter((i: Item) => i.type === "function_call_output").length, 1);
+});
+
+test("Codex deadlines survive compaction, expire without dispatch, and never become native input items", async () => {
+  const pi = await createPiRuntime(codex);
+  const saved: Item[] = [];
+  const turn: PersistentTurn = { id: "task", async rememberDeadline(deadline) { saved.push(deadline); } };
+  const context = { messages: [] };
+  const a: Item = { input: [] }, b: Item = { input: [] };
+  await new PersistentResponse(turn).apply(a, context, pi.model);
+  await new PersistentResponse(turn).apply(b, context, pi.model);
+  assert.equal(saved.length, 1);
+  assert.equal(codexDeadline(a).expires, codexDeadline(b).expires);
+  const nativeModel = (await createPiRuntime(endpoint)).model;
+  const nativeBody: Item = { input: [] };
+  await new PersistentResponse(turn).apply(nativeBody, context, nativeModel);
+  assert.deepEqual(nativeBody.input, []);
+  turn.deadline = { type: "codex_deadline", expires: Date.now() - 1 };
+  await assert.rejects(new PersistentResponse(turn).apply({}, context, pi.model), /reasoning_deadline_exceeded/);
+  assert.equal(saved.length, 1);
+});
+
+test("a fixed effort has no Codex instructions and switching back starts a fresh task", async t => {
+  const { calls, baseUrl } = await serve(t, () => sse(answer));
+  const runtime = await createAgentRuntime({ ...codex, baseUrl, effort: "persistent", retryDelayMs: 0 });
+  t.after(() => runtime.close());
+  for await (const _ of runtime.run(input("start"))) {}
+  for await (const _ of runtime.run({ ...input("regular"), effort: "max" })) {}
+  for await (const _ of runtime.run(input("new"))) {}
+  assert.equal(calls[1]!.reasoning.effort, "max");
+  assert.doesNotMatch(JSON.stringify(calls[1]), /Task deadline:|Persistent mode is active|disabled|experimental/);
+  assert.ok(codexDeadline(calls[2]!).expires > codexDeadline(calls[0]!).expires);
+});
+
+test("a rejected or downgraded Codex effort never retries with a fixed effort or executes tools", async t => {
+  let calls = 0;
+  const tool = native.filter(entry => entry.type === "function_call");
+  const downgraded = sse(tool).replace('"status":"in_progress"', '"status":"in_progress","reasoning":{"effort":"max"}');
+  t.mock.method(globalThis, "fetch", async () => ++calls === 1
+    ? Response.json({ error: { param: "reasoning.effort", message: "Invalid value: 'disabled'.", detail: "private" } }, { status: 400 })
+    : new Response(downgraded, { headers: { "Content-Type": "text/event-stream" } }));
+  for (const expected of [/does not support Persistent reasoning/, /endpoint returned a fixed effort/]) {
+    const runtime = await createAgentRuntime({ ...codex, effort: "persistent", retryDelayMs: 0 });
+    try {
+      await assert.rejects(async () => { for await (const _ of runtime.run(input("declined"))) {} }, (error: Error) => {
+        assert.match(error.message, expected);
+        assert.doesNotMatch(error.message, /private|403/);
+        return true;
+      });
+    } finally { await runtime.close(); }
+  }
+  assert.equal(calls, 2);
 });
 
 test("a durable tool continuation replays the original deadline and every native output exactly once", async t => {

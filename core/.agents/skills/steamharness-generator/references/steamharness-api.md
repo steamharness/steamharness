@@ -1085,7 +1085,7 @@ Bot 的最终答案 item 固定为 `agent-answer`；OpenAI 适配器使用相同
 - `workdir` 与 `allowedDirectories` 合起来决定本轮内置工具能碰哪些路径（相对 `allowedDirectories` 按本轮的 `workdir` 解析，省略时就是 `[workdir]`）。**两者都是逐轮生效的**，所以宿主把外部文件夹挂进工作区时，按这一轮实际的工作区传进来，而不是在建运行时写死。
 - `systemPrompt` 是本轮的系统提示词，逐轮生效并覆盖 `AgentProjectOptions.systemPrompt`。plan 模式下 plan 提示词仍在前，这段内容追加在后，所以 plan 的只读约束不能靠它改掉。
 - `images` 取 `{ data, mimeType }`（`data` 为 base64），会随 prompt 一起真正发给模型。
-- GPT-6.3 Astra 使用 OpenAI Responses 时可选 `effort: "persistent"`，要求网关支持托管 `clock` 工具。Core 设置 24 小时期限并回传模型的原始截止时间。通过 `thinkingLevelMap.persistent` 指定 `"persistent"` 可标记兼容的模型别名，设为 `null` 可禁用。不要把固定档位映射到此模式。LLM Bot 设置 `llm.effort` 后才显示 Effort 菜单，仅在当前轮的工具调用间保留截止时间。
+- GPT-6.3 Astra 使用 OpenAI Responses 时可选 `effort: "persistent"`。系统模型的协议由服务端指定。自定义模型及别名通过 `thinkingLevelMap.persistent` 选择 `"persistent"`（接口托管 `clock`）或 `"codex"`（客户端计时），设为 `null` 可禁用。两种协议都使用 24 小时期限。不要把固定档位映射到此模式，也不要把接口传输值 `"disabled"` 填入 Bot 的 effort。LLM Bot 设置 `llm.effort` 后才显示 Effort 菜单，仅在当前轮的工具调用间保留截止时间。
 - 固定 `effort` 取 `off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`（也接受 `ultra`，等同 `max`）；超出模型支持范围时自动收敛到该模型支持的档位。**空字符串表示「交给模型决定」**，pi 用「不指定任何档位」来表达它——也就是 `off`：OpenAI 类端点因此收不到 `reasoningEffort`，与内置 OpenCode 项目的「Model default」一致；对 Anthropic 这一类则会把 `thinking` 显式关掉，想保留推理就挑一个具体档位。完全不传（`undefined`）才表示「没有选择」，本轮沿用运行时/项目自己的档位，无法识别的档位名同样回落到它。
 - `agent` 取 `"build"`（默认，直接执行）或 `"plan"`（只调研并给出计划）。在启用会话且宿主提供用户输入时，plan 模式结束后通过 `user_input_required` 请求批准；批准后按原运行恢复执行。
   plan 模式下这一轮的正文**就是计划**，因此它只渲染成一条 `Plan` 行，不会再出现在主回答正文里（两处都渲染会让同一段文字显示两遍）；plan 轮的 conversation 消息取这条 Plan 行的内容。

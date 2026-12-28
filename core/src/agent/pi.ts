@@ -8,7 +8,7 @@ import type {
   SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
 import { getConfig, currentConfigurationValues } from "../configuration";
-import { ASTRA_63_THINKING_LEVELS, isAstra63, supportsPersistentReasoning } from "@steamharness/project-configuration";
+import { ASTRA_63_THINKING_LEVELS, isAstra63, supportsPersistentReasoning, validThinkingLevelTarget } from "@steamharness/project-configuration";
 import { supportsPersistentModel, unsupportedPersistent } from "./persistent-reasoning";
 import type { AgentThinkingLevel } from "./effort";
 import type { AgentModelAttributes } from "./types";
@@ -396,7 +396,7 @@ function createCustomModel(
   const astra = options.apiKind === "openai-responses" && isAstra63(modelId);
   const thinkingLevelMap = { ...(astra && ASTRA_63_THINKING_LEVELS), ...attributes?.thinkingLevelMap };
   for (const [level, target] of Object.entries(thinkingLevelMap)) {
-    if (level !== "persistent" && target?.trim().toLowerCase() === "persistent") {
+    if (level !== "persistent" && target !== undefined && !validThinkingLevelTarget(level, target)) {
       throw new HarnessError({ type: "input_validation", message: "Choose Persistent directly instead of mapping a fixed effort to it." });
     }
   }

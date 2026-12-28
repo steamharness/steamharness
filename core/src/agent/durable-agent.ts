@@ -974,7 +974,10 @@ export class DurableAgent {
   private async persistentTurn(conversationId: ConversationId, model: Model<Api>): Promise<PersistentTurn> {
     const input = (await this.harness!.snapshot(LiveDoc, conversationId, context))?.run?.inputs[0];
     if (input === undefined) throw new Error("Persistent reasoning requires an active input.");
-    const id = JSON.stringify([conversationId, input, model.provider, model.id]);
+    // Preserve existing native turn ids. A protocol change must never replay
+    // native clock events or deadlines into a Codex-compatible request.
+    const codex = (model.thinkingLevelMap as Record<string, unknown> | undefined)?.persistent === "codex";
+    const id = JSON.stringify([conversationId, input, model.provider, model.id, ...(codex ? ["codex"] : [])]);
     const state = await this.harness!.snapshot(PersistentDoc, conversationId, context);
     return {
       id,

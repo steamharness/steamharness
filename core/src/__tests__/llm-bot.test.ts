@@ -96,6 +96,34 @@ test("LLM Bots opt into Effort and preserve native Persistent output across loca
   assert.equal(bodies.length, 3);
 });
 
+test("LLM Bot sends the Codex wire effort and reuses one budget only within a single tool loop", async t => {
+  const model = "gpt-6.3-astra";
+  const bodies: Record<string, any>[] = [];
+  const bot = defineBot({ engine: "llm", llm: { effort: "high" } });
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return bodies.length === 1 ? llmToolSSE("openai-responses", "runtime_info") : llmSSE("openai-responses", "Done");
+  });
+  await withUserSettings({ agent: { permissionPolicy: "auto", models: [{ ...endpoint, model }],
+    modelAttributes: { third: { thinkingLevelMap: { persistent: "codex" } } } } }, async () => {
+    const run = context("codex-llm");
+    const output = await bot.workflow.run({ ...input("one"), effort: "persistent" }, run);
+    assert.equal(output.effort, "persistent");
+    assert.equal(output.toolCallCount, 1);
+    assert.equal(bodies.length, 2);
+    const deadlines = bodies.map(body => {
+      assert.deepEqual(body.reasoning, { effort: "disabled", summary: "auto" });
+      assert.doesNotMatch(JSON.stringify(body), /"clock"|codex_deadline|reasoning_deadline/);
+      assert.equal(body.input.at(-1).role, "developer");
+      return body.input.at(-1).content[0].text.match(/Task deadline: (\S+)/)[1];
+    });
+    assert.equal(deadlines[0], deadlines[1]);
+    assert.equal((await bot.workflow.run(input("two"), run)).effort, "high");
+    assert.doesNotMatch(JSON.stringify(bodies[2]), /Task deadline:|disabled/);
+    assert.doesNotMatch(JSON.stringify(await run.conversation.getValue()), /Task deadline:|codex_deadline/);
+  });
+});
+
 test("LLM Bot reports an unsupported Persistent clock without exposing provider diagnostics", async t => {
   const model = "gpt-6.3-astra";
   const bot = defineBot({ engine: "llm", llm: { effort: "persistent" } });

@@ -9,6 +9,7 @@ import {
   DEFAULT_AGENT_MAX_TOKENS,
 } from "../agent/pi";
 import { toAgentModelAttributes } from "../agent/system-llm";
+import { mergeModelAttributes } from "../provider/llm/model-attributes";
 import { HarnessError } from "../workflow/errors";
 import type { ServerLLMModelDetails } from "../provider/llm/server";
 
@@ -164,6 +165,19 @@ function createDetails(overrides: Partial<ServerLLMModelDetails>): ServerLLMMode
     ...overrides,
   };
 }
+
+test("a system Astra route controls the Persistent transport even when a run overrides fixed levels", () => {
+  const id = "gpt-6.3-astra";
+  const missing = toAgentModelAttributes(undefined, id);
+  assert.equal(missing?.thinkingLevelMap?.persistent, null);
+  assert.equal(toAgentModelAttributes(createDetails({ id }))?.thinkingLevelMap?.persistent, null);
+  const fixed = { thinkingLevelMap: { high: "high", persistent: "persistent" } };
+  for (const persistent of [null, "codex"]) {
+    const endpoint = toAgentModelAttributes(createDetails({ id, thinkingLevelMap: { persistent, max: "max" } }));
+    assert.deepEqual(mergeModelAttributes(endpoint, fixed)?.thinkingLevelMap, { high: "high", max: "max", persistent });
+    assert.equal(mergeModelAttributes(endpoint, { thinkingLevelMap: { persistent: null } })?.thinkingLevelMap?.persistent, null);
+  }
+});
 
 test("the catalogue record becomes agent attributes, window and all", () => {
   assert.deepEqual(

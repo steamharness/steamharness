@@ -39,7 +39,7 @@ const agent = await steamharness.createAgent({
 | `cost` | `{ input, output, cacheRead, cacheWrite }` | 每百万 token 的价格，四项都是非负数字。 |
 | `contextWindow` | `number` | 上下文窗口。 |
 | `maxTokens` | `number` | 最大输出 token。 |
-| `thinkingLevelMap` | `Record<string, string \| null>` | 指定各档位的上游取值。`null` 禁用该档位，省略时继承模型配置。`ultra` 使用 `max` 的映射。`persistent` 只接受 `"persistent"` 或 `null`。 |
+| `thinkingLevelMap` | `Record<string, string \| null>` | 指定各档位的上游取值。`null` 禁用该档位，省略时继承模型配置。`ultra` 使用 `max` 的映射。`persistent` 可选 `"persistent"`、`"codex"` 或 `null`。 |
 
 为自建端点填写已知的模型能力。缺少声明且目录无法匹配时，运行时会使用推理、图片输入和零价格等默认值，并按模型 ID 推测窗口；这些值需要与实际服务核对。
 
@@ -87,7 +87,7 @@ try {
 
 ### Persistent
 
-需要模型在多次工具调用间持续处理同一目标时，选择使用 OpenAI Responses 的 `gpt-6.3-astra`，然后传入 `effort: "persistent"`。账号和网关都要支持这个实验性功能及托管的 `clock` 工具。长任务可能消耗更多额度。
+要让 Bot 在多次工具调用间持续处理同一目标，选择支持持续推理的 `gpt-6.3-astra` 和 OpenAI Responses 接口，传入 `effort: "persistent"`。任务可以提前结束。长任务可能消耗更多额度。
 
 ```ts
 const bot = steamharness.defineBot({
@@ -96,8 +96,12 @@ const bot = steamharness.defineBot({
 });
 ```
 
-Core 将 `reasoning.experimental.persistent.deadline` 设为 `"24h"`，省略 `reasoning.effort`。任务可以提前完成。Agent 在同一轮工具调用、重试和恢复时沿用服务端返回的 `reasoning_deadline`。期限到达后，本轮结束。发起新任务时会重新计时。
+系统模型由服务端明确指定协议。使用自定义网关或 Astra 别名时，按网关支持的协议设置模型属性 `thinkingLevelMap.persistent`。
 
-若网关用别名提供 GPT-6.3 Astra，可在模型属性中设置 `thinkingLevelMap: { persistent: "persistent" }`。设为 `null` 可禁用该模式。直接调用时，如果模型或协议不支持，Core 会在请求前报错。请检查协议和模型设置，或改用固定档位。
+| 取值 | 请求和计时方式 |
+| --- | --- |
+| `"persistent"` | 接口提供托管 `clock` 工具。Core 发送 `reasoning.experimental.persistent.deadline: "24h"`，省略 `reasoning.effort`，沿用接口返回的 `reasoning_deadline`。 |
+| `"codex"` | 接口支持 Codex 兼容模式。Core 发送 `reasoning.effort: "disabled"`，在本地记录 24 小时的截止时间，并随请求提供当前时间和截止时间。无需托管 `clock`。 |
+| `null` | 禁用持续推理。 |
 
-系统模型需要服务端明确声明支持持续推理。接口拒绝托管 `clock` 工具时，本轮会报错。Core 不会自动改用其他档位重发请求。
+两种协议在 Bot 中都使用 `effort: "persistent"`。Agent 在同一轮的工具调用、重试和恢复中共用截止时间，新任务重新计时。如果接口拒绝该协议，Core 会报错，不会自动换档重发。

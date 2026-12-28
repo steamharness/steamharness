@@ -68,6 +68,7 @@ export function providerParameterError(message: AssistantMessage): { param: stri
 }
 
 export function isTerminalModelRequest(message: AssistantMessage): boolean {
+  if ("projectPersistent" in message && message.errorMessage?.startsWith("Persistent reasoning unavailable:")) return true;
   if (message.rawStopReason === "incomplete.reasoning_deadline_exceeded" ||
     message.errorMessage?.includes("reasoning_deadline_exceeded")) return true;
   const error = providerHttpError(message);

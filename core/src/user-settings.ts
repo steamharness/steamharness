@@ -1,7 +1,7 @@
 import { getProjectConfiguration } from "./configuration";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { AGENT_PERMISSION_POLICIES, type AgentPermissionPolicy } from "./agent/types";
-import { AGENT_MODELS_CONFIGURATION_KEY, parseAgentModels, parseCustomModelAttributes, type AgentModelAttributes, type ConfiguredAgentModel } from "@steamharness/project-configuration";
+import { AGENT_MODELS_CONFIGURATION_KEY, isPersistentTarget, parseAgentModels, parseCustomModelAttributes, type AgentModelAttributes, type ConfiguredAgentModel } from "@steamharness/project-configuration";
 
 /** A user model reference or third-party connection accepted by the execution host. */
 export type UserAgentModel = ConfiguredAgentModel;
@@ -45,7 +45,7 @@ export function parseUserSettings(value: unknown): UserSettings {
   for (const model of models ?? []) {
     if (model.source !== "system") continue;
     const persistent = settings.agent.modelAttributes?.[model.id]?.thinkingLevelMap?.persistent;
-    if (persistent === null || persistent === "persistent") attributes[model.id] = { thinkingLevelMap: { persistent } };
+    if (persistent === null || isPersistentTarget(persistent)) attributes[model.id] = { thinkingLevelMap: { persistent } };
   }
   for (const entry of Object.values(attributes)) {
     Object.freeze(entry.input);

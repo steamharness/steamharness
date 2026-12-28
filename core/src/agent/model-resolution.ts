@@ -1,6 +1,7 @@
 import { HarnessError } from "../workflow/errors";
 import { getProjectConfiguration } from "../configuration";
 import { getUserSettings } from "../user-settings";
+import { mergeModelAttributes } from "../provider/llm/model-attributes";
 import { agentConfiguredModels } from "./model-settings";
 import { readAgentSystemCredentials, resolveAgentBridgeBaseUrl, shouldFallbackFromSystemAI, startAgentSystemLLMRuntime } from "./system-llm";
 import type { AgentInput, AgentRuntimeOptions } from "./types";
@@ -89,8 +90,7 @@ export async function resolveAgentSystemAIInput(
     const runtime = await startAgentSystemLLMRuntime({ provider: credential.id, model: selected.model, credentials: [credential], signal });
     return { input: { ...input, provider: runtime.providerId, model: runtime.model, baseUrl: runtime.baseUrl,
       apiKey: runtime.apiKey, apiKind: runtime.protocol === "anthropic" ? "anthropic-messages" : "openai-responses",
-      modelAttributes: { ...runtime.modelAttributes, ...input.modelAttributes,
-        ...(runtime.modelAttributes?.webSearch === undefined ? {} : { webSearch: runtime.modelAttributes.webSearch }) } }, close: runtime.close };
+      modelAttributes: mergeModelAttributes(runtime.modelAttributes, input.modelAttributes) }, close: runtime.close };
   }
 
   let credentials;
@@ -128,13 +128,7 @@ export async function resolveAgentSystemAIInput(
       baseUrl: runtime.baseUrl,
       apiKey: runtime.apiKey,
       apiKind: runtime.protocol === "anthropic" ? "anthropic-messages" : "openai-responses",
-      // Keep the caller's attribute overrides while taking native search
-      // availability from the endpoint that will execute the request.
-      ...(runtime.modelAttributes !== undefined
-        ? { modelAttributes: { ...runtime.modelAttributes, ...input.modelAttributes,
-          // Search availability belongs to the endpoint; per-run webSearch is the opt-out.
-          webSearch: runtime.modelAttributes.webSearch } }
-        : {}),
+      modelAttributes: mergeModelAttributes(runtime.modelAttributes, input.modelAttributes),
     },
     close: () => runtime.close(),
   };

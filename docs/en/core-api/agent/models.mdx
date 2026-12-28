@@ -39,7 +39,7 @@ const agent = await steamharness.createAgent({
 | `cost` | `{ input, output, cacheRead, cacheWrite }` | Per-million-token prices; all four are non-negative numbers. |
 | `contextWindow` | `number` | The context window. |
 | `maxTokens` | `number` | The max output tokens. |
-| `thinkingLevelMap` | `Record<string, string \| null>` | Maps each effort to its upstream value. Set a level to `null` to disable it or omit it to inherit the model setting. `ultra` uses the `max` mapping. The `persistent` key accepts only `"persistent"` or `null`. |
+| `thinkingLevelMap` | `Record<string, string \| null>` | Maps each effort to its upstream value. Set a level to `null` to disable it or omit it to inherit the model setting. `ultra` uses the `max` mapping. The `persistent` key accepts `"persistent"`, `"codex"`, or `null`. |
 
 Declare known capabilities for a custom endpoint. When declarations and catalog matches are unavailable, the runtime uses defaults such as reasoning, image input, zero prices, and a window inferred from the model ID. Check these values against the actual service.
 
@@ -87,7 +87,7 @@ An empty string selects `off`. The model's supported levels and mappings determi
 
 ### Persistent
 
-To let the model work on one goal across tool calls, select `gpt-6.3-astra` over OpenAI Responses and set `effort: "persistent"`. Your account and gateway must support this experimental feature and the hosted `clock` tool. Long tasks may use more credits.
+To work on one goal across multiple tool calls, select `gpt-6.3-astra` on an OpenAI Responses endpoint that supports Persistent and set `effort: "persistent"`. The Bot can finish early. Long tasks may use more credits.
 
 ```ts
 const bot = steamharness.defineBot({
@@ -96,8 +96,12 @@ const bot = steamharness.defineBot({
 });
 ```
 
-Core sets `reasoning.experimental.persistent.deadline` to `"24h"` and omits `reasoning.effort`. The task can finish early. Within a turn, the Agent preserves the server's `reasoning_deadline` across tool calls, retries, and recovery. The turn ends when the deadline expires. A new task gets a new deadline.
+For system models, the server must explicitly select a protocol. For a custom endpoint or an Astra alias, set the model attribute `thinkingLevelMap.persistent` to match the gateway.
 
-For a gateway alias of GPT-6.3 Astra, set `thinkingLevelMap: { persistent: "persistent" }` in the model attributes. Set the value to `null` to disable the mode. Direct calls fail before dispatch if the model or protocol does not support it. Check the protocol and model settings or select a fixed effort.
+| Value | Request and deadline |
+| --- | --- |
+| `"persistent"` | The endpoint provides a hosted `clock` tool. Core sends `reasoning.experimental.persistent.deadline: "24h"`, omits `reasoning.effort`, and reuses the returned `reasoning_deadline`. |
+| `"codex"` | The endpoint supports Codex compatibility. Core sends `reasoning.effort: "disabled"`, tracks a 24-hour deadline locally, and includes the current time and deadline in each request. No hosted `clock` is required. |
+| `null` | Disables Persistent. |
 
-System models require explicit support from the server. If the endpoint rejects the hosted `clock` tool, the turn fails. Core does not resend the request at a different effort.
+Use `effort: "persistent"` in the Bot for either protocol. Within a turn, the Agent preserves the deadline across tool calls, retries, and recovery. A new task gets a new deadline. If the endpoint rejects the protocol, Core reports the error without retrying at a different effort.

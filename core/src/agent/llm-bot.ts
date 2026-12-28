@@ -122,7 +122,8 @@ export function createLLMBot<Input extends AgentInput>(
           const runner = await createLLMBotToolRunner(tools, nodeContext, llm.createTools && (toolContext => llm.createTools!(toolContext, finalInput as Input)), finalInput.permissionPolicy, !host);
           const system = [llm.systemPrompt, finalInput.systemPrompt, host?.instructions, localOutputPathGuidance(context.runtimeInfo),
             runner.botFileGuidance, folderBotResponsibilities(context), localShellGuidance(runner.tools)].filter(Boolean).join("\n\n") || undefined;
-          const round: LLMBotToolRound = { tools: runner.tools, transcript: [], effort };
+          const round: LLMBotToolRound = { tools: runner.tools, transcript: [], effort,
+            ...(effort === "persistent" && { persistentTurn: { id: requestId } }) };
           const callIds = new Set<string>();
           try {
             for (let index = 0; ; index++) {

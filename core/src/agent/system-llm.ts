@@ -188,7 +188,7 @@ export async function startAgentSystemLLMRuntime(options: {
   const bridge = await selection.credential.startLLMProxyBridge({ signal: options.signal });
 
   const details = selection.credential.modelDetails.find((entry) => entry.id === selection.model);
-  const modelAttributes = toAgentModelAttributes(details);
+  const modelAttributes = toAgentModelAttributes(details, selection.model);
 
   return Object.freeze({
     protocol: selection.protocol,

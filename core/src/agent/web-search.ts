@@ -95,7 +95,7 @@ export function withAgentProviderTools(ai: PiAi, models: MutableModels, settings
                 }
               }
             }
-            response?.apply(body, context, model);
+            if (response) await response.apply(body, context, model);
             return body;
           },
           onProviderStreamEvent: async (event, requestModel) => {

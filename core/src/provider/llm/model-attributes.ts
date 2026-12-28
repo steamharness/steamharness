@@ -1,8 +1,12 @@
+import { isAstra63 } from "@steamharness/project-configuration";
 import type { AgentModelAttributes } from "../../agent/types";
 import type { ServerLLMModelDetails } from "./server";
 
-export function toAgentModelAttributes(details: ServerLLMModelDetails | undefined): AgentModelAttributes | undefined {
-  if (!details) return undefined;
+export function toAgentModelAttributes(details: ServerLLMModelDetails | undefined, model = details?.id): AgentModelAttributes | undefined {
+  // The default for a direct Astra connection must not enable a system
+  // gateway that did not advertise a Persistent transport.
+  const astra = model && isAstra63(model);
+  if (!details) return astra ? { thinkingLevelMap: { persistent: null } } : undefined;
   const { reasoning, input, contextWindow, maxTokens, cost, thinkingLevelMap } = details;
   const modalities = input?.filter(value => value === "text" || value === "image");
   return {
@@ -12,6 +16,20 @@ export function toAgentModelAttributes(details: ServerLLMModelDetails | undefine
     ...(contextWindow === undefined ? {} : { contextWindow }),
     ...(maxTokens === undefined ? {} : { maxTokens }),
     ...(cost === undefined ? {} : { cost: { ...cost } }),
-    ...(thinkingLevelMap === undefined ? {} : { thinkingLevelMap: { ...thinkingLevelMap } as AgentModelAttributes["thinkingLevelMap"] }),
+    ...(thinkingLevelMap || astra ? { thinkingLevelMap: { ...(astra && { persistent: null }), ...thinkingLevelMap } } : {}),
+  };
+}
+
+/** Per-run overrides cannot enable an endpoint feature or replace its protocol. */
+export function mergeModelAttributes(endpoint?: AgentModelAttributes, overrides?: AgentModelAttributes): AgentModelAttributes | undefined {
+  if (!endpoint || !overrides) return endpoint ?? overrides;
+  const persistent = endpoint.thinkingLevelMap?.persistent;
+  return {
+    ...endpoint, ...overrides,
+    ...(endpoint.webSearch === undefined ? {} : { webSearch: endpoint.webSearch }),
+    ...(persistent === undefined ? {} : { thinkingLevelMap: {
+      ...endpoint.thinkingLevelMap, ...overrides.thinkingLevelMap,
+      persistent: endpoint.reasoning === false || overrides.thinkingLevelMap?.persistent === null ? null : persistent,
+    } }),
   };
 }

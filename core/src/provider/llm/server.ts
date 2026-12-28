@@ -270,7 +270,7 @@ class ServerLLMCredentialManager {
           system: options.system,
           defaults: options.defaults,
           webSearch: options.webSearch,
-          modelAttributes: toAgentModelAttributes(modelDetailsById.get(model)),
+          modelAttributes: toAgentModelAttributes(modelDetailsById.get(model), model),
           fetch: this.createCredentialFetch(record.id, protocol,
             joinServerUrl(this.connection.serverUrl, `${record.proxyPath.replace(/\/+$/, "")}/${modelEndpoint(protocol)}`)),
         });

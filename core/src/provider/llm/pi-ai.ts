@@ -4,7 +4,7 @@ import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completio
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { HarnessError } from "../../workflow/errors";
 import { ASTRA_63_THINKING_LEVELS, isAstra63 } from "@steamharness/project-configuration";
-import { persistentFailure, PersistentResponse, supportsPersistentModel, unsupportedPersistent } from "../../agent/persistent-reasoning";
+import { persistentFailure, PersistentResponse, supportsPersistentModel, unsupportedPersistent, type PersistentTurn } from "../../agent/persistent-reasoning";
 import type { AgentThinkingLevel } from "../../agent/effort";
 import type { CreateLLMProviderOptions } from "./factory";
 import { modelRequestGeneration, readModelRequestObserver, snapshotLLMBotModelRequest, type LLMBotModelRequestSnapshot } from "./request-trace";
@@ -20,6 +20,7 @@ const ZERO_USAGE: Usage = { ...ZERO_COST, totalTokens: 0, cost: { ...ZERO_COST, 
 
 export interface LLMBotToolRound {
   effort?: AgentThinkingLevel;
+  persistentTurn?: PersistentTurn;
   tools: Tool[];
   transcript: (AssistantMessage | ToolResultMessage)[];
 }
@@ -101,7 +102,7 @@ export class PiAiLLMProvider implements LLMProvider {
     };
     if (effort === "persistent" && !supportsPersistentModel(model)) throw unsupportedPersistent();
     // The lightweight Bot keeps all tool rounds in memory for one submission.
-    const persistent = effort === "persistent" ? new PersistentResponse() : undefined;
+    const persistent = effort === "persistent" ? new PersistentResponse(round?.persistentTurn) : undefined;
     const observer = readModelRequestObserver(input);
     let recorded = false;
     let generation: LLMBotModelRequestSnapshot["generation"] = {};
@@ -158,7 +159,7 @@ export class PiAiLLMProvider implements LLMProvider {
         const choices = (event as { choices?: { finish_reason?: string }[] })?.choices;
         if (choices?.some(choice => choice.finish_reason)) state.finished = true;
       },
-      onPayload: payload => {
+      onPayload: async payload => {
         const body = { ...(payload as Record<string, unknown>) };
         if (settings.topP !== undefined && this.options.type !== "openai-responses") body.top_p = settings.topP;
         if (settings.stopSequences?.length && this.options.type === "anthropic") body.stop_sequences = settings.stopSequences;
@@ -172,7 +173,7 @@ export class PiAiLLMProvider implements LLMProvider {
           body.tools = this.options.type === "anthropic" ? [{ type: "web_search_20250305", name: "web_search", max_uses: 5 }]
             : [{ type: "web_search", search_context_size: "medium" }];
         }
-        persistent?.apply(body, context, model);
+        if (persistent) await persistent.apply(body, context, model);
         if (observer) generation = modelRequestGeneration(body);
         return body;
       },

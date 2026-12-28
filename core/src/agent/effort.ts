@@ -1,7 +1,7 @@
 import type { AgentEffort } from "./types";
 import { AGENT_EFFORT_LEVELS, DEFAULT_AGENT_EFFORT } from "./types";
 
-/** The host translates "persistent" into a Responses deadline before pi-ai sees it. */
+/** The host serializes "persistent" using the selected Responses protocol. */
 export type AgentThinkingLevel = typeof AGENT_EFFORT_LEVELS[number];
 
 /**

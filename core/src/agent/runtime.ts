@@ -1,6 +1,7 @@
 import { currentConfigurationValues, getProjectConfiguration, withProjectConfiguration } from "../configuration";
 import { getUserSettings, withUserSettings, type UserSettings } from "../user-settings";
 import { resolveAgentSystemAIInput } from "./model-resolution";
+import { mergeModelAttributes } from "../provider/llm/model-attributes";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
@@ -145,9 +146,8 @@ export async function createAgentRuntime(
       options = { ...options, ...resolved.input };
       resolveInput = async (input, signal) => {
         if (input.model === undefined && input.provider === undefined && input.baseUrl === undefined && input.apiKey === undefined) {
-          return { ...input, ...resolved.input, modelAttributes: resolved.input.modelAttributes === undefined ? input.modelAttributes
-            : { ...resolved.input.modelAttributes, ...input.modelAttributes,
-              ...(resolved.input.modelAttributes.webSearch === undefined ? {} : { webSearch: resolved.input.modelAttributes.webSearch }) } };
+          return { ...input, ...resolved.input,
+            modelAttributes: mergeModelAttributes(resolved.input.modelAttributes, input.modelAttributes) };
         }
         const next = await resolveModel(input, signal);
         closers.push(next.close);
