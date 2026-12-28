@@ -1,6 +1,29 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, Message, SystemMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Message, SystemMessage, Usage } from "@earendil-works/pi-ai";
 import type { ContextView } from "@earendil-works/pi-durable";
+
+const ZERO_USAGE: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+
+export function contextUsageStart(messages: readonly AgentMessage[]): number {
+  let start = 0;
+  for (const [index, message] of messages.entries()) {
+    const reset = (message as { projectContextUsageReset?: number }).projectContextUsageReset;
+    if (typeof reset === "number" && Number.isInteger(reset) && reset >= 0) start = Math.max(start, index + 1 + reset);
+  }
+  return start;
+}
+
+export function hasInvalidContextUsage(message: AssistantMessage): boolean {
+  return (message as AssistantMessage & { projectContextUsageInvalid?: boolean }).projectContextUsageInvalid === true;
+}
+
+/** The adapter estimates from usage fields. Clear stale measurements on its copy only. */
+export function withoutStaleContextUsage(messages: readonly Message[]): Message[] {
+  const start = contextUsageStart(messages);
+  return messages.map((message, index) => message.role === "assistant" && (index < start || hasInvalidContextUsage(message))
+    ? { ...message, usage: ZERO_USAGE } : message);
+}
 
 export function insertRequestSystemMessage(messages: readonly Message[], guidance: Pick<SystemMessage, "content" | "sections">): Message[] {
   const firstHistoryMessage = messages.findIndex(message => message.role !== "system");

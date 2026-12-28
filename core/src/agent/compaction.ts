@@ -1,8 +1,12 @@
 import type { Api, AssistantMessage, Context, Message, Model, MutableModels, Usage } from "@earendil-works/pi-ai";
+import { clampMaxTokensToContext } from "@earendil-works/pi-ai/api/simple-options";
+import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
+import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AgentContextUsage } from "./types";
 import { createAssistantErrorMessage, normalizeAssistantError, observeProviderThrottle } from "./stream-error";
 import { retryAssistantResponse } from "./provider-retry";
+import { contextUsageStart, hasInvalidContextUsage } from "./durable-context";
 
 /**
  * Core checks context before each model request, including tool continuations.
@@ -87,17 +91,11 @@ export function estimateAgentContextOccupancy(messages: readonly AgentMessage[])
 }
 
 function estimateContextTokens(messages: readonly AgentMessage[], forDisplay: boolean): number {
-  let usageStart = 0;
-  for (let index = 0; index < messages.length; index += 1) {
-    const reset = (messages[index] as AgentMessage & { projectContextUsageReset?: number }).projectContextUsageReset;
-    if (typeof reset === "number" && Number.isInteger(reset) && reset >= 0) {
-      usageStart = index + 1 + reset;
-    }
-  }
+  const usageStart = contextUsageStart(messages);
   for (let index = messages.length - 1; index >= usageStart; index -= 1) {
     const message = messages[index] as Message;
     if (message.role !== "assistant" || message.stopReason === "error" || message.stopReason === "aborted" ||
-        (message as AgentMessage & { projectContextUsageInvalid?: boolean }).projectContextUsageInvalid === true) continue;
+        hasInvalidContextUsage(message)) continue;
     const usage = message.usage;
     const input = usage === undefined ? 0 : usage.input + usage.cacheRead + usage.cacheWrite;
     const measuredInput = forDisplay && Number.isFinite(input) && input > 0;
@@ -248,15 +246,18 @@ export async function summarizeAgentMessages(options: {
   // Bound the summarizer too: restored histories and one large tool result can
   // already exceed the window. Keep room for framing and the summary response.
   const budget = Math.floor(window - maxTokens - estimateAgentTokens(systemPrompt) - 64);
-  if (budget <= 0) throw new Error("The model context window is too small for context compaction.");
+  const emptyContext = normalizeContext({ systemPrompt, messages: [] });
+  const providerBudget = clampMaxTokensToContext(options.model, emptyContext, window) - maxTokens;
+  if (budget <= 0 || providerBudget <= 0) throw new Error("The model context window is too small for context compaction.");
+  const timestamp = readLastTimestamp(options.messages);
   let source = serializeAgentMessages(options.messages);
   while (true) {
-    const chunks = splitSummarySource(source, budget);
+    const chunks = splitSummarySource(source, budget, providerBudget);
     const summaries: string[] = [];
     for (const chunk of chunks) {
       options.signal?.throwIfAborted();
       const context: Context = { systemPrompt, messages: [{ role: "user",
-        content: [{ type: "text", text: chunk }], timestamp: readLastTimestamp(options.messages) }] };
+        content: [{ type: "text", text: chunk }], timestamp }] };
       const message: AssistantMessage = await options.models.completeSimple(options.model, context, {
         maxTokens, maxRetries: 0, ...(options.signal === undefined ? {} : { signal: options.signal }),
       });
@@ -280,16 +281,18 @@ export async function summarizeAgentMessages(options: {
 }
 
 /** Split without losing text or splitting a Unicode code point. */
-function splitSummarySource(source: string, budget: number): string[] {
+function splitSummarySource(source: string, budget: number, providerBudget: number): string[] {
   const chunks: string[] = [];
   let chunk = "";
   let quarters = 0;
   for (const character of source) {
     const cost = isWideCodePoint(character.codePointAt(0) ?? 0) ? 4 : 1;
-    if (quarters + cost > budget * 4 && chunk) {
-      chunks.push(chunk); chunk = ""; quarters = 0;
+    const next = chunk + character;
+    if (chunk && (quarters + cost > budget * 4 || estimateTextTokens(next) > providerBudget)) {
+      chunks.push(chunk); chunk = character; quarters = cost;
+    } else {
+      chunk = next; quarters += cost;
     }
-    chunk += character; quarters += cost;
   }
   if (chunk || !chunks.length) chunks.push(chunk);
   return chunks;

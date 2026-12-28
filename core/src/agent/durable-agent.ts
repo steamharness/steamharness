@@ -11,7 +11,7 @@ import {
   Harness, MemoryStorage, ToolTask, GenerationTask, CompactionTask, LiveDoc, ProviderDoc, ConversationBusy, ROOT_CONVERSATION_ID, createRegistry, defineDoc, defineDocFamily,
   defineExtension, hook, section, watchEvents,
   type AgentEvent as DurableEvent, type AgentEventStream, type Conversation,
-  type EntryRecord, type JsonObject, type Storage, type ToolRegistration, type HookApi,
+  type EntryRecord, type JsonObject, type Storage, type ToolRegistration, type HookApi, type CompactionPolicy,
 } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
@@ -30,7 +30,8 @@ import { createAgentStreamResumePrompt } from "./plan";
 import type { AgentStorageFactory } from "./storage";
 import { AgentExtensionResources, mergeAgentRegistries, type AgentToolCatalog } from "./extensions";
 import { DurableAgentSession } from "./session";
-import { durableContextMessages, insertRequestSystemMessage } from "./durable-context";
+import { contextUsageStart, durableContextMessages, hasInvalidContextUsage, insertRequestSystemMessage,
+  withoutStaleContextUsage } from "./durable-context";
 import { createAssistantErrorMessage, normalizeAssistantError, observeProviderThrottle } from "./stream-error";
 import { AGENT_PROVIDER_MAX_RETRIES, providerRetryDelay, retryAgentConfigurationAccess } from "./provider-retry";
 import { agentSleepResult, agentSleepSeconds, waitForAgentSleep } from "./tools";
@@ -202,7 +203,7 @@ export class DurableAgent {
           canRetry: (api, callContext) => this.fatalFailure === undefined
           ? this.session?.canRetryTool(api.conversationId, callContext) ?? true : false });
       registry.snapshot();
-      const compactionPolicy = () => {
+      const compactionPolicy = (): CompactionPolicy => {
         const settings = this.compactionSettings();
         const window = this.state.contextWindow ?? this.state.model.contextWindow;
         const split = findCompactionSplitIndex(this.state.messages, settings.keepRecentTokens);
@@ -213,7 +214,13 @@ export class DurableAgent {
           // Pi uses a strict `>` comparison; reserve one extra token to include 90%.
           reserveTokens: Math.max(window - Math.ceil(window * settings.threshold) + 1,
             this.options.session?.compaction?.reserveTokens ?? 0),
-          backgroundTokens: this.options.session?.compaction?.backgroundTokens ?? 0 };
+          backgroundTokens: this.options.session?.compaction?.backgroundTokens ?? 0,
+          estimateContext: (view, extra) => {
+            const { messages } = view;
+            if (contextUsageStart(messages) === 0 &&
+                !messages.some(message => message.role === "assistant" && hasInvalidContextUsage(message))) return;
+            return estimateAgentContextTokens([...durableContextMessages(view), ...extra]);
+          } };
       };
       this.harness = await Harness.open(storage, {
         models: dynamicModels, registry,
@@ -473,9 +480,10 @@ export class DurableAgent {
             }, context);
             return continuation === undefined ? undefined : { continue: continuation };
           }
-          const kind = message.stopReason === "length" && message.content.length > 0 ? "length"
+          const kind = message.stopReason === "length" ? "length"
             : message.stopReason === "toolUse" && !message.content.some(block => block.type === "toolCall") ? "lost-call" : undefined;
           if (kind === undefined) return;
+          const keptPartial = message.content.length > 0;
           const reason = kind === "length" ? "max output tokens" : "tool call missing";
           const maxAttempts = kind === "length" ? 2 : 10;
           const continuation = await root.commit(async tx => {
@@ -486,14 +494,15 @@ export class DurableAgent {
             const countKey = kind === "length" ? "count:length" : "count:transport";
             const attempt = Number(run.continuations[countKey] ?? 0) + 1;
             run.continuations[countKey] = attempt;
-            if (attempt > maxAttempts) {
+            if (attempt > maxAttempts || kind === "length" && !keptPartial) {
               run.continuations[api.taskId] = false;
-              run.failure = kind === "length" ? `The model ran out of output tokens mid-answer ${attempt} times in a row (${reason}). Raise maxTokens or split the request.`
+              const cutoff = keptPartial ? `mid-answer ${attempt} times in a row` : "before returning any content";
+              run.failure = kind === "length" ? `The model ran out of output tokens ${cutoff} (${reason}). Raise maxTokens or split the request.`
                 : `A tool call the model made went missing ${attempt} times in a row (${reason}).`;
               await tx.appendEntry(root.id, { kind: "project.failure", data: { requestId: logicalRequestId, reason: "model_error", message: run.failure } });
               return;
             }
-            const prompt = createAgentStreamResumePrompt({ kind, reason, keptPartial: message.content.length > 0 });
+            const prompt = createAgentStreamResumePrompt({ kind, reason, keptPartial });
             run.continuations[api.taskId] = prompt;
             // onYield precedes the assistant commit; its successor publishes the retry after that answer.
             (run.pendingRetries ??= {})[api.taskId] = { attempt, maxAttempts, reason, kind };
@@ -517,7 +526,7 @@ export class DurableAgent {
             if (run.failure) return run.failure;
             // Reset only after a committed, complete model response. Promoted
             // interrupted text looks like a stop but must retain its budget.
-            if (last !== undefined && last.id > run.cutoff && message !== undefined && !message.projectContextUsageInvalid
+            if (last !== undefined && last.id > run.cutoff && message !== undefined && !hasInvalidContextUsage(message)
               && (message.stopReason === "stop" || message.stopReason === "toolUse" && message.content.some(block => block.type === "toolCall"))) {
               run.continuations["count:transport"] = 0;
               run.continuations["count:length"] = 0;
@@ -599,7 +608,7 @@ export class DurableAgent {
           requestContext.abortSignal?.throwIfAborted();
           const compacted = await this.compactBeforeRequest(root, api, requestContext);
           const replaced = notifications || compacted || partials.length > 0;
-          let messages = replaced ? (await root.context(context)).messages : request.messages;
+          let messages = replaced ? durableContextMessages(await root.context(context)) as readonly Message[] : request.messages;
           if (replaced) {
             // Preserve the prepared prompt and declarations when replacing
             // context for compaction, recovery or saved background results.
@@ -1007,7 +1016,8 @@ export class DurableAgent {
         if (persistent && !supportsPersistentModel(args[0])) throw unsupportedPersistent();
         const persistentTurn = persistent ? await this.persistentTurn(attempt?.conversationId ?? this.root!.id, args[0]) : undefined;
         try {
-          const source = this.models.streamSimple(args[0], args[1], { ...observed.options, persistentTurn,
+          const request = { ...args[1], messages: withoutStaleContextUsage(args[1].messages) };
+          const source = this.models.streamSimple(args[0], request, { ...observed.options, persistentTurn,
             onAgentWebSearch: async (search: AgentWebSearch) => {
               if (!this.options.session || args[2]?.sessionId === this.rootModelSessionId) {
                 try { await this.emitWebSearch(search); }

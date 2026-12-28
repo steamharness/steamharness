@@ -755,9 +755,9 @@ test("a restored transcript over the window is compacted before it is sent", asy
     // which is the state a restored conversation reaches and a fresh one does
     // not: nothing bounds the transcript between two processes.
     runtime.restoreTranscript?.([
-      { role: "user", content: "x".repeat(1_000), timestamp: 1 },
-      ai.fauxAssistantMessage([ai.fauxText("y".repeat(1_000))]),
-      { role: "user", content: "z".repeat(1_000), timestamp: 3 },
+      { role: "user", content: "x".repeat(650), timestamp: 1 },
+      ai.fauxAssistantMessage([ai.fauxText("y".repeat(650))]),
+      { role: "user", content: "z".repeat(650), timestamp: 3 },
     ] as never);
 
     const events: AgentStreamEvent[] = [];
@@ -1678,7 +1678,7 @@ test("an output-limit continuation does not spend the connection budget", async 
   });
 });
 
-test("an output-limit stop with nothing produced is not continued", async () => {
+test("an output-limit stop with nothing produced reports failure without retrying", async () => {
   let calls = 0;
   const { pi, ai } = await createFauxRuntime([
     () => {
@@ -1688,14 +1688,10 @@ test("an output-limit stop with nothing produced is not continued", async () => 
   ]);
 
   await withTempDir(async (workdir) => {
-    const events = await collectEvents(
+    await assert.rejects(collectEvents(
       { pi, workdir, retryDelayMs: 0 },
       { prompt: "go", errCode: 0, errMessage: "" },
-    );
-
-    // Same rule as a drop: with nothing produced there is nothing to carry on
-    // from, and re-sending the prompt is the request the stream wrapper owns.
-    assert.equal(events.filter((event) => event.type === "retry").length, 0);
+    ), /ran out of output tokens before returning any content/);
     assert.equal(calls, 1);
   });
 });

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as ai from "@earendil-works/pi-ai";
+import { buildBaseOptions } from "@earendil-works/pi-ai/api/simple-options";
+import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { DurableAgent } from "../agent/durable-agent";
 import { createAgentRuntime } from "../agent/runtime";
@@ -107,6 +109,23 @@ test("automatic compaction includes exactly 90% and leaves lower occupancy alone
   assert.equal(shouldCompactAgent({ used: 103_000, total: 100_000 }, { ...DEFAULT_AGENT_COMPACTION_SETTINGS, enabled: false }), false);
 });
 
+for (const window of [4_096, 100_000]) {
+  test(`summary chunks fit the provider's output budget (window=${window})`, async () => {
+    const { models } = fixture({ window });
+    const model = models.getModel("faux", "compact")!;
+    const messages = [{ role: "user" as const, content: "start " + "detail ".repeat(window) + " end", timestamp: 1 }];
+    const requested = Math.min(model.maxTokens, Math.floor(window / 5));
+    const sentLimits: (number | undefined)[] = [];
+    models.completeSimple = async (_model, source, options) => {
+      sentLimits.push(buildBaseOptions(model, normalizeContext(source), options).maxTokens);
+      return ai.fauxAssistantMessage("Saved summary");
+    };
+    await compactAgentMessages({ models, model, messages, force: true });
+    assert.ok(sentLimits.length > 1);
+    assert.ok(sentLimits.every(limit => limit === requested), `Expected ${requested}, got ${sentLimits.join(", ")}`);
+  });
+}
+
 for (const session of [false, true]) {
   test(`a tool result crossing 90% compacts before the next model request (session=${session})`, async t => {
     const { instance, faux, summaries } = fixture({ session });
@@ -149,7 +168,7 @@ test("tool continuations below 90% retain their context without summarizing", as
 
 test("automatic compaction retries an unknown upstream failure before continuing the turn", async t => {
   const { instance, faux, models } = fixture(); t.after(() => instance.close());
-  instance.state.messages[0] = { role: "user", content: "x".repeat(360_000), timestamp: 1 };
+  instance.state.messages[0] = { role: "user", content: "x".repeat(320_000), timestamp: 1 };
   let summaries = 0;
   models.completeSimple = async () => ++summaries === 1
     ? ai.fauxAssistantMessage([], { stopReason: "error", errorMessage: "供应商摘要失败" })
@@ -243,7 +262,7 @@ for (const durable of [false, true]) test(`summary accounting failures remain fa
 test("the configured window overrides catalogue metadata for automatic compaction", async t => {
   const { instance, faux, summaries } = fixture({ window: 1_000_000, contextWindow: 100_000 });
   t.after(() => instance.close());
-  instance.state.messages[0] = { role: "user", content: "x".repeat(360_000), timestamp: 1 };
+  instance.state.messages[0] = { role: "user", content: "x".repeat(320_000), timestamp: 1 };
   faux.setResponses([() => { assert.equal(summaries.length, 1); return ai.fauxAssistantMessage("Finished"); }]);
   await instance.prompt("Continue");
   assert.equal(instance.state.errorMessage, undefined);
