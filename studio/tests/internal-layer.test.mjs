@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
@@ -17,6 +17,7 @@ async function fixture(t, source, env = { uiKind: 1 }) {
   delete process.env.STEAMHARNESS_STUDIO_INTERNAL;
   delete process.env.STEAMHARNESS_STUDIO_INTERNAL_MODULE;
   delete process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME;
+  delete process.env.STEAMHARNESS_STUDIO_PROFILE;
   if (source) {
     const layer = path.join(directory, 'layer.mjs');
     await writeFile(layer, source);
@@ -34,10 +35,13 @@ async function fixture(t, source, env = { uiKind: 1 }) {
       return process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME;
     }`,
     './workflow-runtime-node': 'export function createProjectRuntime() { return {}; }',
-    './workflow-auth': `export async function activateProjectAccount(context, writeLock, _platform, _server, _digest, _remote, sessions, _workspace, _device, modelStorage, grantStorage) {
+    './workflow-auth': `export async function activateProjectAccount(context, writeLock, _platform, server, _digest, _remote, sessions, _workspace, device, modelStorage, grantStorage, storageOptions) {
         context.usesLocalSessions = !!sessions;
+        context.sessionDirectory = sessions?.directory;
         context.grantStorageDirectory = grantStorage?.directory;
         context.modelStorageDirectory = modelStorage?.directory;
+        context.migrateLegacyModels = storageOptions?.migrateLegacyModels;
+        if (context.readDeviceIdentity && device) context.deviceIdentity = (await device(server)).instanceId;
         if (context.globalStorageUri) context.modelLockDirectory = await writeLock(() => undefined);
         return { onDidChange() {return {dispose(){}}}, getConnection() {}, getState() { return { status: 'signed-out' }; } };
       }`,
@@ -45,12 +49,16 @@ async function fixture(t, source, env = { uiKind: 1 }) {
       export class LocalProjectGrantStorage extends LocalUserModelStorage {}
       export function withUserModelWriteLock(directory) { return directory; }`,
     './node-runtime-host': `export async function activateNodeRuntime() {}`,
+    'profile-os': `import os from 'node:os'; export default { ...os, homedir: () => ${JSON.stringify(directory)} };`,
   };
   const outfile = path.join(directory, 'entry.mjs');
   await build({ entryPoints: [entry], outfile, bundle: true, platform: 'node', format: 'esm', banner:{js:'import {createRequire} from "node:module";const require=createRequire(import.meta.url);'}, plugins: [{
     name: 'host-fixture', setup(builder) {
       builder.onResolve({ filter: /^vscode$/ }, () => ({ path: 'vscode', namespace: 'fixture' }));
       builder.onResolve({ filter: /^@vscode\/l10n$/ }, () => ({ path: 'l10n', namespace: 'fixture' }));
+      builder.onResolve({ filter: /^node:os$/ }, args => {
+        if (args.importer.endsWith(path.join('project-manifest', 'filesystem.mjs'))) return { path: 'profile-os', namespace: 'fixture' };
+      });
       builder.onResolve({ filter: /^\.\// }, args => {
         if (args.importer === entry && args.path in stubs) return { path: args.path, namespace: 'fixture' };
       });
@@ -128,12 +136,39 @@ for (const [label, env, expectLocal] of [
     const context = { globalStorageUri: { scheme: 'vscode-userdata', fsPath: directory }, subscriptions: [] };
     await host.activate(context);
     assert.equal(context.usesLocalSessions, expectLocal);
-    const modelsDirectory = expectLocal ? path.join(homedir(), '.steamharness', 'studio', 'user-models') : undefined;
+    const modelsDirectory = expectLocal ? path.join(directory, '.steamharness', 'studio', 'user-models') : undefined;
     assert.equal(context.modelStorageDirectory, modelsDirectory);
-    assert.equal(context.grantStorageDirectory, path.join(expectLocal ? path.join(homedir(), '.steamharness', 'studio') : directory, 'project-access'));
+    assert.equal(context.grantStorageDirectory, path.join(expectLocal ? path.join(directory, '.steamharness', 'studio') : directory, 'project-access'));
     assert.equal(context.modelLockDirectory, modelsDirectory ?? directory);
   });
 }
+
+test('the same desktop profile restores its own device and keeps grants under the shared account scope', async t => {
+  const { host, directory } = await fixture(t);
+  const makeContext = () => ({ globalStorageUri: { scheme: 'file', fsPath: directory }, subscriptions: [], readDeviceIdentity: true });
+  const standard = makeContext();
+  await host.activate(standard);
+  process.env.STEAMHARNESS_STUDIO_PROFILE = 'review';
+  const profile = makeContext();
+  await host.activate(profile);
+
+  const product = path.join(directory, '.steamharness');
+  assert.equal(standard.sessionDirectory, path.join(product, 'studio', 'desktop-auth', 'account-sessions'));
+  assert.equal(profile.sessionDirectory, path.join(product, 'studio-review', 'desktop-auth', 'account-sessions'));
+  assert.equal(profile.modelStorageDirectory, path.join(product, 'studio-review', 'user-models'));
+  assert.equal(profile.grantStorageDirectory, standard.grantStorageDirectory);
+  assert.equal(profile.modelLockDirectory, standard.modelLockDirectory);
+  assert.equal(standard.migrateLegacyModels, true);
+  assert.equal(profile.migrateLegacyModels, false);
+  assert.notEqual(profile.deviceIdentity, standard.deviceIdentity);
+  const restarted = makeContext();
+  await host.activate(restarted);
+  assert.equal(restarted.deviceIdentity, profile.deviceIdentity);
+
+  await symlink(path.join(product, 'studio'), path.join(product, 'studio-linked'), process.platform === 'win32' ? 'junction' : 'dir');
+  process.env.STEAMHARNESS_STUDIO_PROFILE = 'linked';
+  await assert.rejects(host.activate(makeContext()), /Invalid local storage directory/);
+});
 
 test('environment module paths cannot inject code into Studio', async t => {
   const { host } = await fixture(t, "throw new Error('unexpected module load')");

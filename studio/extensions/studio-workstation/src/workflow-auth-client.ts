@@ -19,6 +19,15 @@ export interface LoginSession extends Connection {
   sessionCookie?: string;
 }
 
+export interface WelcomeBanner {
+  scope: string;
+  revision: number;
+  title: string;
+  description: string;
+  action: string;
+  busy: boolean;
+}
+
 export interface AccountState {
   status: 'signed-out' | 'checking' | 'authenticated' | 'expired' | 'error';
   serverUrl: string;
@@ -70,7 +79,7 @@ export function normalizeProjectServerUrl(value: string): string {
  * their scoped Workflow connection through the host protocol instead.
  */
 export function isPrivateEnvironmentKey(key: string): boolean {
-  return /^(?:NODE_OPTIONS|NODE_PATH|STUDIO_STEAMHARNESS_SOURCE|TSX_TSCONFIG_PATH|STEAMHARNESS_(?:SERVICE_CHANNEL|PROJECT_PACKAGE_DIR|LOCAL_(?:HARNESS_ROOT|SHARED_ROOT|SOURCE_MODE)|STUDIO_(?:NODE_RUNTIME|PROJECT_MODULES|ORIGINAL_PATH|BUILD_ROOT)|IM_SIGNING_KEY_B64))$/iu.test(key) ||
+  return /^(?:NODE_OPTIONS|NODE_PATH|STUDIO_STEAMHARNESS_SOURCE|TSX_TSCONFIG_PATH|STEAMHARNESS_(?:SERVICE_CHANNEL|PROJECT_PACKAGE_DIR|LOCAL_(?:HARNESS_ROOT|SHARED_ROOT|SOURCE_MODE)|STUDIO_(?:NODE_RUNTIME|PROJECT_MODULES|ORIGINAL_PATH|BUILD_ROOT|PROFILE)|IM_SIGNING_KEY_B64))$/iu.test(key) ||
     /^STEAMHARNESS_(?:STUDIO_(?:WEB_|DEV_|MANIFEST_|PACKAGED|TRUSTED_DOMAINS)|STORE_(?:DEV_|VERIFY_KEY|SIGNING_))/iu.test(key) ||
     /^(?:STEAMHARNESS_(?:AI|LLM|SERVER|PUBLIC_SERVER|FILE_SERVER|STUDIO_INTERNAL)(?:_|$)|SUB2API_)/iu.test(key) ||
     /(?:^|_)(?:API[_-]?KEY|ACCESS[_-]?KEY(?:_ID)?|SECRET|TOKEN|PASSWORD|PRIVATE[_-]?KEY|DATABASE_URL|REDIS_URL|CREDENTIALS?|AUTH(?:ORIZATION)?|CONFIG)(?:$|_)/iu.test(key) ||

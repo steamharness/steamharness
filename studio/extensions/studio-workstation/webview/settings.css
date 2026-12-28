@@ -62,6 +62,25 @@
 #settings-title { font-size: 26px; font-weight: 600; line-height: 1.4; }
 #settings-save-status { font-size: 11px; overflow-wrap: anywhere; }
 .settings-panel { min-width: 0; }
+.settings-welcome-slot { container: welcome-pack / inline-size; margin-bottom: 20px; }
+.settings-welcome-pack {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--vscode-focusBorder) 40%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--vscode-focusBorder) 8%, transparent);
+}
+.settings-welcome-pack > .codicon { color: var(--vscode-textLink-foreground); font-size: 23px; }
+.settings-welcome-pack h2 { font-size: 15px; }
+.settings-welcome-pack p { margin-top: 4px; line-height: 1.5; }
+.settings-welcome-pack .primary { margin: 0; }
+@container welcome-pack (max-width: 635px) {
+  .settings-welcome-pack { grid-template-columns: auto minmax(0, 1fr); }
+  .settings-welcome-pack .primary { grid-column: 2; justify-self: start; }
+}
 #settings-dependency-content { user-select: text; overflow-wrap: anywhere; }
 .dependency-heading, .dependency-actions, .dependency-name, .dependency-entry { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .dependency-heading > h2, .dependency-permissions > h3 { font-size: 13px; font-weight: 500; }
@@ -279,12 +298,12 @@
 .settings-model-add:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground); }
 .settings-model-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Keep the original button dimensions, including icon-only and wrapped actions. */
-#settings-models button[aria-busy="true"]:not(.refreshing) { position: relative; }
-#settings-models button[aria-busy="true"]:not(.refreshing)::after {
+:is(#settings-models, .settings-welcome-pack) button[aria-busy="true"]:not(.refreshing) { position: relative; }
+:is(#settings-models, .settings-welcome-pack) button[aria-busy="true"]:not(.refreshing)::after {
   content: ''; position: absolute; inset: auto 3px 1px; height: 2px; background: currentColor;
 }
 @media (prefers-reduced-motion: no-preference) {
-  #settings-models button[aria-busy="true"]:not(.refreshing)::after { animation: model-progress 850ms ease-in-out infinite alternate; }
+  :is(#settings-models, .settings-welcome-pack) button[aria-busy="true"]:not(.refreshing)::after { animation: model-progress 850ms ease-in-out infinite alternate; }
 }
 @keyframes model-progress { from { transform: scaleX(.2); } to { transform: scaleX(1); } }
 .settings-model-list { min-width: 0; }

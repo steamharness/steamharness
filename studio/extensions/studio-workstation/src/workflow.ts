@@ -650,6 +650,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
             pendingConversation = undefined;
             openConversation(id, turnId);
           }
+          checkWelcomePack();
           publishViewer(true);
           if (botPanelPending) openBotPanel(botPanelPending);
           const entry = 'reveal' in panel ? workspaces.get(panel) : undefined;
@@ -721,6 +722,13 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       }));
       let selection = conversationId ? { id: conversationId, revision: globalThis.crypto.randomUUID(), ...(toolTab && conversationView === 'restore' && {entry:true}), ...(explicitConversation === false ? { linked: false } : {}) } : undefined;
       let frameLoaded = false, botPanelPending: BotManagementPanel | undefined;
+      const botVisible = () => !closed && frameLoaded && panel.visible && project.projectType === 'bot';
+      const checkWelcomePack = () => {
+        if (botVisible() && vscode.window.state?.focused) void account.welcomePack?.prompt(botVisible);
+      };
+      if (account.platform && project.projectType === 'bot') {
+        listeners.push(account.onDidChange(checkWelcomePack), vscode.window.onDidChangeWindowState(checkWelcomePack));
+      }
       const openBotPanel = (target: BotManagementPanel) => {
         if (closed || project.projectType !== 'bot' || launcher.previewWeb || vscode.env.remoteName) return;
         const artifacts = target === 'artifacts';
@@ -775,6 +783,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         let wasVisible = panel.visible;
         listeners.push(panel.onDidChangeViewState(() => {
           if (panel.visible && vscode.window?.state?.focused) session.focus?.();
+          checkWelcomePack();
           if (wasVisible !== panel.visible && windowChrome.active && panel.viewType === 'studio.project') {
             syncPanelChrome(panel, project.uri);
           }
@@ -784,6 +793,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       } else if (typeof panel.onDidChangeVisibility === 'function') {
         listeners.push(panel.onDidChangeVisibility(() => {
           if (panel.visible && vscode.window?.state?.focused) session.focus?.();
+          checkWelcomePack();
         }));
       }
       if (session.onReconnect) listeners.push(session.onReconnect(() => {

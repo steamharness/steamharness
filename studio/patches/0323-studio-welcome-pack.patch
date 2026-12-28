@@ -1,0 +1,198 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpadHome.css b/src/vs/workbench/browser/media/studioLaunchpadHome.css
+index 86f1fbb08bb8a115a62941b3d767177402300508..25f7a46726ee62477102b337525e569bbd8a285d 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpadHome.css
++++ b/src/vs/workbench/browser/media/studioLaunchpadHome.css
+@@ -34,6 +34,20 @@
+ 	padding: 23px 0;
+ }
+ .lp-home-content > section + section { border-top: 1px solid var(--lp-line); }
++.lp-home-content > .lp-home-gift[hidden] { display: none; }
++.lp-home-content > .lp-home-gift {
++	--home-icon: var(--lp-accent);
++	padding: 18px;
++	border: 1px solid color-mix(in srgb, var(--lp-accent) 32%, var(--lp-line));
++	border-radius: 12px;
++	background: color-mix(in srgb, var(--lp-accent) 6%, transparent);
++}
++.lp-home-content > .lp-home-gift + section { border-top: none; }
++.lp-home-gift:not([hidden]) + .lp-home-assistant > button:not(:hover) {
++	background: transparent;
++	color: var(--lp-strong);
++	border: 1px solid var(--lp-line);
++}
+ .lp-home-assistant { --home-icon: #0d9488; }
+ .lp-home-folder { --home-icon: #3481df; }
+ .lp-home-store { --home-icon: #b77919; }
+diff --git a/src/vs/workbench/browser/studioLaunchpadHome.ts b/src/vs/workbench/browser/studioLaunchpadHome.ts
+index 8649600450a550cb175142aab701df682c7f74e9..3a66de6c7599ea7255668696756b64f702c1bdd4 100644
+--- a/src/vs/workbench/browser/studioLaunchpadHome.ts
++++ b/src/vs/workbench/browser/studioLaunchpadHome.ts
+@@ -4,6 +4,7 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
+ import './media/studioLaunchpadHome.css';
++import { isHTMLElement } from '../../base/browser/dom.js';
+ import { IntervalTimer } from '../../base/common/async.js';
+ import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '../../base/common/lifecycle.js';
+ import type { ICommandService } from '../../platform/commands/common/commands.js';
+@@ -11,6 +12,7 @@ import { STEAMHARNESS_ICON_DATA_URI } from '../common/studioBranding.js';
+ import { studioBotIcon } from '../common/studioProjectIcons.js';
+ import { loadingStatus, setActionLoading } from './studioLoading.js';
+ import { projectMark, type LaunchpadProject } from './studioLaunchpadCards.js';
++import type { LaunchpadMenuAccount } from './studioLaunchpadProfile.js';
+ import { storeUpgradeControl } from './studioProjectDetails.js';
+ import { button, element, icon, picture, type StudioLabel } from './studioUiElements.js';
+ 
+@@ -18,14 +20,32 @@ export class LaunchpadHome {
+ 	readonly element = element('div', 'lp-home lp-scroll');
+ 	private readonly ask: HTMLButtonElement;
+ 	private readonly folder: HTMLButtonElement;
++	private readonly gift = element('section', 'lp-home-gift');
++	private readonly giftTitle = element('h2');
++	private readonly giftDescription = element('p');
++	private readonly claim: HTMLButtonElement;
++	private offer: LaunchpadMenuAccount['welcomePack'];
+ 
+-	constructor(private readonly t: StudioLabel, ask: () => void, openFolder: () => void, store: () => void, workbench: () => void) {
++	constructor(private readonly t: StudioLabel, ask: () => void, openFolder: () => void, store: () => void, workbench: () => void,
++		claim: (scope: string, revision: number) => void) {
+ 		const content = element('div', 'lp-home-content');
+ 		const title = element('h1', '', t('Welcome to ', '欢迎使用 '));
+ 		title.append(element('span', '', 'SteamHarness Studio'));
+ 		const header = element('header');
+ 		header.append(picture(STEAMHARNESS_ICON_DATA_URI), title);
+ 		content.append(header);
++		const giftIcon = element('div', 'lp-home-icon');
++		giftIcon.append(icon('gift'));
++		const giftCopy = element('div', 'lp-home-copy');
++		this.giftDescription.id = 'lp-home-gift-description';
++		giftCopy.append(this.giftTitle, this.giftDescription);
++		this.claim = button('', '', () => {
++			if (this.offer && !this.offer.busy) { claim(this.offer.scope, this.offer.revision); }
++		}, 'lp-primary');
++		this.claim.setAttribute('aria-describedby', this.giftDescription.id);
++		this.gift.append(giftIcon, giftCopy, this.claim);
++		this.gift.hidden = true;
++		content.append(this.gift);
+ 
+ 		const row = (id: string, glyph: string, heading: string, text: string, label: string, run: () => void) => {
+ 			const item = element('section', 'lp-home-' + id);
+@@ -60,7 +80,16 @@ export class LaunchpadHome {
+ 		this.update(false, true, false);
+ 	}
+ 
+-	update(available: boolean, preparing: boolean, canImport: boolean): void {
++	update(available: boolean, preparing: boolean, canImport: boolean, offer?: LaunchpadMenuAccount['welcomePack']): void {
++		this.offer = offer;
++		this.gift.hidden = !offer;
++		if (offer) {
++			this.giftTitle.textContent = offer.title;
++			this.giftDescription.textContent = offer.description;
++			this.claim.textContent = offer.action;
++			this.claim.disabled = offer.busy;
++			setActionLoading(this.claim, offer.busy);
++		}
+ 		const label = available ? this.t('Start chatting', '开始对话')
+ 			: preparing ? this.t('Getting ready…', '准备中…') : this.t('Unavailable', '暂不可用');
+ 		if (this.ask.textContent !== label) { this.ask.textContent = label; }
+@@ -96,6 +125,7 @@ export class WorkbenchHome extends Disposable {
+ 	private readonly importButton: HTMLButtonElement;
+ 	private rendered?: { items: WorkbenchHomeItem[]; newTask: boolean; ready: boolean; restoring: boolean };
+ 	private readonly updateRows = new Map<string, HTMLElement[]>();
++	private readonly projectButtons = new Map<string, HTMLButtonElement>();
+ 	private readonly updateScope = this._register(new MutableDisposable<DisposableStore>());
+ 	private updatesEnabled = false;
+ 
+@@ -168,7 +198,7 @@ export class WorkbenchHome extends Disposable {
+ 	}
+ 
+ 	focusProject(key: string, preventScroll = false): void {
+-		this.list.querySelector<HTMLElement>(`[data-project="${CSS.escape(key)}"]`)?.focus({ preventScroll });
++		this.projectButtons.get(key)?.focus({ preventScroll });
+ 	}
+ 
+ 	update(items: WorkbenchHomeItem[], newTask: boolean, ready: boolean, restoring: boolean): void {
+@@ -186,13 +216,15 @@ export class WorkbenchHome extends Disposable {
+ 		this.add.disabled = this.importButton.disabled = !ready;
+ 		this.heading.textContent = newTask ? t('Choose a project', '选择项目') : t('Workbench projects', '工作台项目');
+ 		const focused = this.list.ownerDocument.activeElement;
+-		const key = focused instanceof HTMLElement && this.list.contains(focused) ? focused.dataset.project : undefined;
++		const key = isHTMLElement(focused) && this.list.contains(focused) ? focused.dataset.project : undefined;
+ 		const rows = document.createDocumentFragment();
+ 		this.updateRows.clear();
++		this.projectButtons.clear();
+ 		for (const item of items) {
+ 			const { project, detail } = item;
+ 			const row = button('', '', item.open, 'lp-workbench-project');
+ 			row.dataset.project = item.key;
++			this.projectButtons.set(item.key, row);
+ 			item.bindMenu(row);
+ 			const caption = element('span', 'lp-chat-option-caption');
+ 			const name = element('span', 'lp-workbench-project-name');
+diff --git a/src/vs/workbench/browser/studioLaunchpadProfile.ts b/src/vs/workbench/browser/studioLaunchpadProfile.ts
+index 624b36725b749caf44b4dbd66fe5266f0d496c49..2a1cd6b3a0027082998116a5a39732648a970113 100644
+--- a/src/vs/workbench/browser/studioLaunchpadProfile.ts
++++ b/src/vs/workbench/browser/studioLaunchpadProfile.ts
+@@ -26,6 +26,7 @@ const groupGlyph = 'comment-discussion';
+ 
+ export interface LaunchpadMenuAccount {
+ 	billingScope?: string;
++	welcomePack?: { scope: string; revision: number; title: string; description: string; action: string; busy: boolean };
+ 	name: string; email?: string | null; avatarUrl?: string; scopeKey?: string; workspaceOwner?: string; storeScopeKey?: string;
+ 	status: 'signed-out' | 'checking' | 'authenticated' | 'expired' | 'error'; statusLabel?: string; hasAccount: boolean;
+ }
+@@ -37,6 +38,7 @@ export function launchpadAccount(state: LaunchpadMenuAccount | undefined): Launc
+ 	const hasAccount = state.hasAccount && status !== 'signed-out' && status !== 'expired';
+ 	return {
+ 		billingScope: hasAccount && status === 'authenticated' ? state.billingScope : undefined,
++		welcomePack: hasAccount && status === 'authenticated' && state.welcomePack?.scope === state.scopeKey ? state.welcomePack : undefined,
+ 		name: hasAccount ? state.name : '', email: hasAccount ? state.email : undefined, avatarUrl: hasAccount ? state.avatarUrl : undefined,
+ 		scopeKey: hasAccount ? state.scopeKey : undefined, workspaceOwner, storeScopeKey, status, statusLabel, hasAccount, signedIn: status === 'authenticated' && hasAccount,
+ 	};
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index ad663f967fd203417a5d2ead6ebca928ec8c1c9d..66d7c3007dc79f790c19342529f3ba69426cb9ad 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -292,12 +292,20 @@ export class StudioLaunchpadView extends Disposable {
+ 			next.focus();
+ 			next.click();
+ 		});
+-		this.home = new LaunchpadHome(t, () => {
++		const startChat = () => {
+ 			const target = this.assistant();
+ 			if (!target || !this.workbench) { return; }
+ 			this.select('workbench');
+ 			this.workbench.joinAndReveal(target.project, target.entry);
+-		}, actions.open, () => this.select('store'), () => this.workbench ? this.workbench.showHome() : this.select('library'));
++		};
++		this.home = new LaunchpadHome(t, startChat, actions.open, () => this.select('store'),
++			() => this.workbench ? this.workbench.showHome() : this.select('library'), (scope, revision) => {
++				void commands.executeCommand<boolean>('studio.internalClaimWelcomePack', scope, revision).then(claimed => {
++					if (claimed && this.active === 'home' && this.state?.account?.signedIn && this.state.account.scopeKey === scope && !this.element.hidden) {
++						startChat();
++					}
++				}, () => this.notifications.warn(t('Could not claim the welcome pack. Try again.', '新人套餐领取失败，请重试。')));
++			});
+ 		this.library = this._register(new LaunchpadLibrary(t, {
+ 			...actions,
+ 			storeUpdateCountChanged: showUpdates,
+@@ -526,6 +534,10 @@ export class StudioLaunchpadView extends Disposable {
+ 		if (target.type === 'chat' && target.id) { void this.openChat({ conversation: target.id, title: row.title }); return; }
+ 		if (target.type === 'im-group' && target.id) { void this.openChat({ conversation: 'group_' + target.id, title: row.detail }); return; }
+ 		if (target.type === 'friend') { this.showSocial('people'); return; }
++		if (row.origin === 'online' && row.kind === 'ai.welcome-pack' && target.type === 'account') {
++			void this.commands.executeCommand('studio.openSettings', { section: 'account', target: 'user' });
++			return;
++		}
+ 		if (row.origin === 'online') {
+ 			void this.actions.center?.request({ kind: 'settings', id: row.id }).catch(() => this.notifications.warn(this.t('Sign in to view this notification.', '请登录后查看通知。')));
+ 			return;
+@@ -792,7 +804,7 @@ export class StudioLaunchpadView extends Disposable {
+ 		this.downloads.setScope(state.account?.signedIn ? state.account.scopeKey : undefined);
+ 		if (this.active === 'home') {
+ 			const ready = !state.libraryLoading && !state.libraryPreview;
+-			this.home.update(!!this.assistant(), !ready || !!state.workbenchPending, ready);
++			this.home.update(!!this.assistant(), !ready || !!state.workbenchPending, ready, state.account?.welcomePack);
+ 		}
+ 		if (state.libraryLoading || state.libraryPreview) { this.setProjectDropActive(false); }
+ 		// The preview avatar's name is only an initial, not the account's display name.

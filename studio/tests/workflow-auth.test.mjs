@@ -37,6 +37,7 @@ test('worker environment filtering removes internal extension and cloud credenti
     STEAMHARNESS_STUDIO_WEB_DESKTOP_CONTROL: 'management',
     STEAMHARNESS_STUDIO_WEB_BACKEND_KEY: 'gateway',
     STEAMHARNESS_STUDIO_PROJECT_MODULES: '/build/modules',
+    STEAMHARNESS_STUDIO_PROFILE: 'review',
     STEAMHARNESS_SERVICE_CHANNEL: 'dev',
     STEAMHARNESS_IM_SIGNING_KEY_B64: 'key',
     STUDIO_STEAMHARNESS_SOURCE: '/source',

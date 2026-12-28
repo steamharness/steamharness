@@ -72,7 +72,7 @@ export class SettingsModels {
   private confirmation?: string;
   private returnFocus?: HTMLElement;
   private returnModelId?: string;
-  constructor(private readonly root: HTMLElement, private readonly post: (message: unknown) => void, private readonly changed: () => void) {
+  constructor(private readonly root: HTMLElement, private readonly post: (message: unknown) => void, private readonly changed: () => void, intro: HTMLElement) {
     this.billing = new SettingsModelBilling(post, () => {
       this.expandedModels.clear();
       for (const details of this.list.querySelectorAll<HTMLDetailsElement>('.settings-priced-details[open]')) {
@@ -129,7 +129,7 @@ export class SettingsModels {
     }, true);
     this.form.addEventListener('submit', event => { event.preventDefault(); this.submit(); });
     this.dialog.addEventListener('cancel', event => { event.preventDefault(); if (!this.pending) this.dismiss(); });
-    root.append(this.header, this.status, this.error, catalogActions, this.billing.element, this.list, this.dialog, this.billing.dialog);
+    root.append(this.header, intro, this.status, this.error, catalogActions, this.billing.element, this.list, this.dialog, this.billing.dialog);
     // Don't paint a temporary "No models" card before the host's first snapshot.
     this.refresh.hidden = this.account.hidden = true;
     this.root.setAttribute('aria-busy', 'true');

@@ -11,6 +11,7 @@ import { electronEnvironment, electronVersion, ensureElectronTypes } from './dow
 import { devElectronIsSigned } from './electron-cache.mjs';
 import { ensureDefaultExtensions } from './default-extensions.mjs';
 import { hasDesktopTerminal, runDesktopSession } from './desktop-session.mjs';
+import { desktopProfileFolderName } from './desktop-profile.mts';
 import { prepareDesktopWorkbench } from './desktop-workbench.mjs';
 import { desktopWebControl, runManagedWeb, webBuiltins, workspaceArgs } from './web/launcher.mjs';
 import { webConfig } from './web/config.mjs';
@@ -181,6 +182,9 @@ async function main() {
     case 'test:desktop':
     case 'dev': {
       const testing = command === 'test:desktop';
+      if (!testing && !desktopProfileFolderName(process.env.STEAMHARNESS_STUDIO_PROFILE)) {
+        throw new Error('Invalid STEAMHARNESS_STUDIO_PROFILE. Use 1 to 32 lowercase letters, digits or hyphens, starting with a letter or digit.');
+      }
       if (!testing && hasDesktopTerminal()) {
         process.exitCode = await runDesktopSession();
         break;
@@ -207,7 +211,7 @@ async function main() {
       });
       if (!testing && hasFlag('--user-data-dir')) throw new Error('SteamHarness stores desktop data under ~/.steamharness/hosts.');
       const testHome = testing ? path.join(os.tmpdir(), `studio-test-${process.pid}`) : undefined;
-      const testEnv = testHome ? { HOME: testHome, USERPROFILE: testHome } : {};
+      const testEnv = testHome ? { HOME: testHome, USERPROFILE: testHome, STEAMHARNESS_STUDIO_PROFILE: '' } : {};
       const extensionsDirectory = testing ? path.join(ROOT, '.studio/test-desktop-extensions') : path.join(productHome, 'studio', 'extensions');
       const directoryArgs = [
         '--extensions-dir', extensionsDirectory,

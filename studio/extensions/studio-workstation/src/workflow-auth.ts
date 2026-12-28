@@ -15,6 +15,7 @@ import type { ProjectSidebar } from './project-sidebar';
 import type { DependencyManager } from './project-dependencies';
 import { UserModels, USER_MODELS_SECRET, type UserModelStorage } from './user-models';
 import { ModelBillingSettings } from './model-billing';
+import { WelcomePack } from './welcome-pack';
 import { planStoreLink } from './services/store';
 import { ProjectGrants, type GrantStorage } from './project-grants';
 import type { BackgroundProject, BackgroundSelection } from './services/background-models';
@@ -34,6 +35,7 @@ const PROVIDER_ID = 'studio-steamharness';
 const LAUNCHPAD_SETTINGS_VIEW = 'studio.launchpadSettings';
 const FOCUS_RECONNECT_INTERVAL_MS = 5_000;
 type SettingsSurface = vscode.WebviewPanel | vscode.WebviewView;
+type AccountStorageOptions = { migrateLegacyModels?: boolean };
 
 export class AccountController implements vscode.Disposable {
   readonly grants?: ProjectGrants;
@@ -73,6 +75,25 @@ export class AccountController implements vscode.Disposable {
   private languagePreference = 'system';
   private languageWrites: Promise<void> = Promise.resolve();
   private readonly account: Account;
+  readonly welcomePack = new WelcomePack({
+    getConnection: () => this.getAiConnection(),
+    getAccountScopeKey: () => this.getAccountScopeKey(),
+    publish: () => {
+      if (this.lifetime.signal.aborted) return;
+      void this.panel?.webview.postMessage({ type: 'welcome-pack', banner: this.welcomePack.banner() });
+      if (this.launchpad) void vscode.commands.executeCommand('studio.internalUpdateAccountMenuState', this.menuState()).then(undefined, () => undefined);
+    },
+    refresh: async model => {
+      this.sections.invalidateBillingPreview();
+      if (this.panel?.visible) {
+        const provider = this.visibleSettingsProvider();
+        if (provider) void this.sections.refresh('manual', provider);
+        if (this.viewState.section === 'models') void this.modelBilling.refresh('manual');
+      }
+      await this.userModels.refreshAfterBillingChange();
+      return this.userModels.models().some(item => item.source === 'system' && item.model === model);
+    },
+  });
   private readonly disposables: vscode.Disposable[] = [];
   private readonly sections = new AccountSections(states => {
     void this.panel?.webview.postMessage({ type: 'account-sections', states });
@@ -94,12 +115,13 @@ export class AccountController implements vscode.Disposable {
     private readonly remoteAccess?: RemoteAccessHandler, private readonly sessions: AccountSessions = context.secrets,
     private readonly workspaceFactory?: (owner: string) => AccountWorkspace,
     private readonly nativeDevice?: (server: string) => Promise<DeviceIdentity>, modelStorage: UserModelStorage = context.secrets,
-    grantStorage?: GrantStorage) {
+    grantStorage?: GrantStorage, storageOptions: AccountStorageOptions = {}) {
     const localModels = modelStorage !== context.secrets;
+    const legacyModels = localModels && storageOptions.migrateLegacyModels !== false ? context.secrets : undefined;
     this.userModels = new UserModels(modelStorage, kind => {
       if (kind === 'models') this.modelChanges.fire();
       this.publishModels();
-    }, modelWriteLock, localModels ? context.secrets : undefined);
+    }, modelWriteLock, legacyModels);
     this.account = new Account(this.configuredServer(), {
       get: async () => {
         const current = await this.sessions.get(SECRET_KEY);
@@ -135,7 +157,7 @@ export class AccountController implements vscode.Disposable {
       this.disposables.push(this.grants);
     }
     this.disposables.push(
-      this.change, this.sessionChange, this.modelChanges, this.userModels,
+      this.change, this.sessionChange, this.modelChanges, this.userModels, this.welcomePack,
       ...(platform ? [
       vscode.window.registerUriHandler({ handleUri: uri => {
         const pending = this.pendingLogin;
@@ -196,6 +218,8 @@ export class AccountController implements vscode.Disposable {
       vscode.commands.registerCommand('studio.logout', async () => { await this.connect(); await this.logout(); }),
       ] : []),
       vscode.commands.registerCommand('studio.internalGetAccountMenuState', () => this.menuState()),
+      vscode.commands.registerCommand('studio.internalClaimWelcomePack', (scope: string, revision: number) =>
+        this.welcomePack.claim(scope, revision)),
       vscode.commands.registerCommand('studio.internalGetAccountBilling', async (scope: string, refresh?: boolean) => {
         if (!scope || this.billingScope() !== scope) return;
         try {
@@ -322,7 +346,21 @@ export class AccountController implements vscode.Disposable {
   }
   private menuState() {
     const workspaceOwner = this.workspace()?.owner;
-    return { ...accountMenuState(this.getState(), this.platform, this.digest), workspaceOwner, billingScope: this.billingScope() };
+    return { ...accountMenuState(this.getState(), this.platform, this.digest), workspaceOwner, billingScope: this.billingScope(),
+      welcomePack: this.welcomePack.banner() };
+  }
+  watchWelcomePack(): void {
+    if (!this.platform) return;
+    const sync = () => { void this.welcomePack.sync(); };
+    this.disposables.push(this.onDidChange(sync));
+    if (vscode.window.onDidChangeWindowState) {
+      this.disposables.push(vscode.window.onDidChangeWindowState(event => { if (event.focused) sync(); }));
+    }
+    if (this.launchpad) {
+      const timer = setInterval(() => { if (vscode.window.state?.focused) sync(); }, 60_000);
+      this.disposables.push({ dispose: () => clearInterval(timer) });
+    }
+    sync();
   }
   private billingScope(): string | undefined {
     return this.platform && !this.pendingLogout && this.account.getState().status === 'authenticated'
@@ -794,7 +832,14 @@ export class AccountController implements vscode.Disposable {
         this.publishSettings();
         await panel.webview.postMessage({ type: 'account-sections', states: this.sections.getStates() });
         await panel.webview.postMessage({ type: 'account', state: this.getState() });
+        await panel.webview.postMessage({ type: 'welcome-pack', banner: this.welcomePack.banner() });
         await panel.webview.postMessage({ type: 'settings-navigate', state: this.viewState });
+        return;
+      }
+      if (message.type === 'welcome-pack-claim') {
+        if (this.platform && panel.visible && (this.viewState.section === 'account' || this.viewState.section === 'models')) {
+          await this.welcomePack.claim(message.scope, message.revision);
+        }
         return;
       }
       if (message.type === 'settings-previews' && ['list','preview','uninstall'].includes(message.action)) {
@@ -1126,10 +1171,11 @@ export class AccountController implements vscode.Disposable {
 export async function activateProjectAccount(context: vscode.ExtensionContext, modelWriteLock?: UserModelWriteLock, platform = false,
   serverUrl?: string, digest?: (value: string) => string, remoteAccess?: RemoteAccessHandler, sessions?: AccountSessions,
   workspaceFactory?: (owner: string) => AccountWorkspace, nativeDevice?: (server: string) => Promise<DeviceIdentity>,
-  modelStorage?: UserModelStorage, grantStorage?: GrantStorage): Promise<AccountController> {
-  const account = new AccountController(context, modelWriteLock, platform, serverUrl, digest, remoteAccess, sessions, workspaceFactory, nativeDevice, modelStorage, grantStorage);
+  modelStorage?: UserModelStorage, grantStorage?: GrantStorage, storageOptions?: AccountStorageOptions): Promise<AccountController> {
+  const account = new AccountController(context, modelWriteLock, platform, serverUrl, digest, remoteAccess, sessions, workspaceFactory, nativeDevice, modelStorage, grantStorage, storageOptions);
   context.subscriptions.push(account);
   await account.initialize();
+  account.watchWelcomePack();
   return account;
 }
 

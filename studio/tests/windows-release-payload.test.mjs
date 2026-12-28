@@ -59,12 +59,19 @@ test('Windows packaging requires the complete command inventory in addition to e
     await write(extension, file, await readFile(path.join(source, file)));
   }
   await write(extension, 'package.json', await readFile(new URL('../extensions/studio-workstation/package.json', import.meta.url)));
-  const names = [...capabilities.commands, ...capabilities.settings, ...capabilities.services];
-  for (const missing of ['/api/ai/preferences', 'studio.internalGetAccountBilling', '/api/store/publisher/developer', 'studio.internalReadListingAppearance']) {
+  const names = [...capabilities.commands, ...capabilities.settings, ...capabilities.services, capabilities.accountAndModels.desktopProfileEnv];
+  for (const missing of ['/api/ai/preferences', '/api/ai/welcome-pack', 'studio.internalClaimWelcomePack', 'studio.internalGetAccountBilling',
+    '/api/store/publisher/developer', 'studio.internalReadListingAppearance', 'STEAMHARNESS_STUDIO_PROFILE']) {
     assert.ok(names.includes(missing));
     await write(extension, 'dist/extension.js', names.filter(name => name !== missing).join('\n'));
     await assert.rejects(verifyWindowsWorkbench(app), error => error.message === `Missing Studio capability: ${missing}`);
   }
+  await write(extension, 'dist/extension.js', names.join('\n'));
+  const existingSettings = 'billing-sections settings-priced-models settings-plan-limits settings-model-billing settings-balance-switch';
+  await write(extension, 'dist/account-ui.js', existingSettings);
+  await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio account or model UI: settings-welcome-pack/);
+  await write(extension, 'dist/account-ui.js', existingSettings + ' settings-welcome-pack');
+  await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio account or model UI: welcome-pack-claim/);
   await rm(path.join(extension, 'l10n/bundle.l10n.zh-cn.json'));
   await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), /Missing Studio extension payload: l10n\/bundle\.l10n\.zh-cn\.json/);
 });
@@ -123,11 +130,12 @@ test('the Windows release package managers preserve archive paths with spaces an
   }
 });
 
-test('desktop packages must include library filters and inboxes in both renderers and a sandboxed tray preview', async t => {
+test('desktop packages must include library filters, inboxes and welcome packs in both renderers', async t => {
   const root = await fixture(t);
   const tray = 'out/vs/platform/windows/electron-browser';
   const center = 'lp-tab-notifications studio.internalNotifications lp-notice-mark Open in Studio Open in Web';
   const library = 'lp-filter-types lp-filter-copies lp-filter-statuses studio.library.filter.reset';
+  const welcome = 'lp-home-gift studio.internalClaimWelcomePack';
   const ipc = 'vscode:studioTray:preview vscode:studioTray:open vscode:studioTray:center vscode:studioTray:readAll';
   assert.equal(capabilities.notifications.trayLinks, true);
   assert.equal(capabilities.notifications.trayCenter, true);
@@ -146,7 +154,8 @@ test('desktop packages must include library filters and inboxes in both renderer
   await write(root, `${tray}/preload-studioTrayPreview.js`, ipc + ' data:image/png;base64,');
   await write(root, 'out/mainImpl.js', ipc + ' studioTrayPreview.html');
   const renderers = ['out/vs/workbench/workbench.desktop.main.js', 'vendor/studio-web/out/vs/code/browser/workbench/workbench.js'];
-  for (const renderer of renderers) await write(root, renderer, center + ' ' + library);
+  const complete = [center, library, welcome].join(' ');
+  for (const renderer of renderers) await write(root, renderer, complete);
   await verifyLaunchpadPayload(root);
   for (const renderer of renderers) {
     await write(root, renderer, center);
@@ -154,6 +163,8 @@ test('desktop packages must include library filters and inboxes in both renderer
     await write(root, renderer, center.replace('Open in Studio', '') + ' ' + library);
     await assert.rejects(verifyLaunchpadPayload(root), /missing Open in Studio/);
     await write(root, renderer, center + ' ' + library);
+    await assert.rejects(verifyLaunchpadPayload(root), /missing lp-home-gift/);
+    await write(root, renderer, complete);
   }
   await write(root, `${tray}/preload-studioTrayPreview.js`, 'vscode:studioTray:readAll');
   await assert.rejects(verifyLaunchpadPayload(root), /Incomplete Studio launchpad resource: .*preload/);

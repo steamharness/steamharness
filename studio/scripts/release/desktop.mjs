@@ -76,13 +76,14 @@ export async function verifyDesktopWorkbench(app) {
   }
   verifyMarkdownContextMenu(inventory, manifest);
   const bundle = await readFile(path.join(extension,'dist/extension.js'), 'utf8');
-  for (const id of [...inventory.commands, ...inventory.settings, ...inventory.services]) {
+  for (const id of [...inventory.commands, ...inventory.settings, ...inventory.services, inventory.accountAndModels.desktopProfileEnv]) {
     if (!bundle.includes(id)) throw new Error(`Missing Studio capability: ${id}`);
   }
   // These controls live in a separate bundle. Checking only the host would
   // let an old settings webview ship alongside a new account service.
   const account = await readFile(path.join(extension, 'dist/account-ui.js'), 'utf8');
   for (const id of ['billing-sections', 'settings-priced-models', 'settings-plan-limits', 'settings-model-billing', 'settings-balance-switch',
+    'settings-welcome-pack', 'welcome-pack-claim',
     'thinking-persistent', 'Codex compatible', ...inventory.botReasoning.persistentProtocols]) {
     if (!account.includes(id)) throw new Error(`Missing Studio account or model UI: ${id}`);
   }
@@ -116,7 +117,8 @@ export async function verifyLaunchpadPayload(app) {
   const tray = 'out/vs/platform/windows/electron-browser';
   const channels = ['vscode:studioTray:preview', 'vscode:studioTray:open', 'vscode:studioTray:center', 'vscode:studioTray:readAll'];
   const renderer = ['lp-tab-notifications', 'studio.internalNotifications', 'lp-notice-mark', 'Open in Studio', 'Open in Web',
-    'lp-filter-types', 'lp-filter-copies', 'lp-filter-statuses', 'studio.library.filter.reset'];
+    'lp-filter-types', 'lp-filter-copies', 'lp-filter-statuses', 'studio.library.filter.reset',
+    'lp-home-gift', 'studio.internalClaimWelcomePack'];
   for (const [name, required] of [
     [`${tray}/studioTrayPreview.html`, ['Content-Security-Policy', "default-src 'none'", 'img-src data:', '#open-center']],
     [`${tray}/preload-studioTrayPreview.js`, [...channels, 'data:image/png;base64,']],
