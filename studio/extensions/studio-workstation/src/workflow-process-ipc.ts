@@ -19,6 +19,7 @@ export interface ProcessLaunch {
   interactiveBoards?: boolean;
   sources: ProjectProcessSources;
   activityRoots: string[];
+  noticeSource?: import('./notification-store').RunSource;
   controlUnavailable?: string;
 }
 export interface ProcessEndpoint { version: number; port: number; secret: string }

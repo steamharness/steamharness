@@ -742,6 +742,8 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
             scope.lifetime.signal,scope.processes?.dispatchMountedBoard.bind(scope.processes))
           : undefined;
         const session = await startProjectCli({ projectDir: projectDirectory, nodePath: runtime.nodePath, runtime, followRuntimeChanges: true, background:options?.background,
+          noticeProject: { name: project.folderBot ? project.name : project.aggregateName || project.name,
+            entries: project.entries.map(({ entryId, name }) => ({ entryId, name: entryId === project.entryId ? project.name : name })) },
           projectRoute:projectHost?.route({...project,folderPath:projectDirectory},runSignal),
           assistantProjectDir: assistant ? project.folderPath : undefined,
           folderBot: project.folderBot,

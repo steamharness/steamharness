@@ -5,6 +5,7 @@
     "locations": ["online", "local"], "categories": ["store", "library", "collaboration", "models", "billing", "security", "system"],
     "actions": ["read", "archive", "restore", "respond"], "sectionCounts": true, "latestPreview": true, "chatReadIndependent": true,
     "readOnOpen": true, "markAllRead": true, "groupedLocalResults": true, "chatAlertCooldown": true,
+    "runTitles": true, "projectAvatars": true, "categoryIcons": true,
     "desktop": true, "tray": true, "trayLinks": true, "trayCenter": true, "live": true, "runProtocol": 1
   },
   "launchpadCollaboration": { "inlineChat": true, "imWindow": true, "search": ["users", "groups", "history", "favorites"], "scopedHistory": true, "modalActions": true, "resizableList": true, "restoreLastChat": true, "cachedStartup": true, "reuseChatView": true, "messageContextMenu": true, "contactInfo": true, "groupInfo": true, "favoritePreview": true },

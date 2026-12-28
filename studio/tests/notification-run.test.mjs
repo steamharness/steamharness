@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+import { register } from 'tsx/esm/api';
+
+register();
+const { LocalNotifications, recordRun, ActiveRuns } = await import('../extensions/studio-workstation/src/notification-store.ts');
+const { RunNoticePresenter } = await import('../extensions/studio-workstation/src/notification-run-presenter.ts');
+const { localEntryDirectory } = await import('@steamharness/project-manifest/node');
+const { projectAvatarDataUrl } = await import('@steamharness/project-card-metadata/avatar');
+
+async function fixture(t) {
+  const storage = await mkdtemp(path.join(os.tmpdir(), 'studio-run-notice-'));
+  t.after(() => rm(storage, { recursive: true, force: true }));
+  const worker = path.join(storage, 'worker.cjs');
+  await build({ entryPoints: [path.resolve(import.meta.dirname, '../extensions/studio-workstation/src/project-usage-worker.ts')],
+    bundle: true, platform: 'node', outfile: worker });
+  const directory = path.join(storage, 'project');
+  const projectId = randomUUID();
+  const card = { icon: 'brain', iconBackgroundColor: '#2563eb', iconUrl: 'https://example.invalid/remote.svg' };
+  const entries = [{ entryId: 'main', type: 'bot', root: '.', entry: 'index.ts', name: 'Review changes' }];
+  await mkdir(directory);
+  await writeFile(path.join(directory, 'steamharness.json'), JSON.stringify({
+    id: projectId, name: 'Project helper', version: '1.0.0', defaultEntry: 'main', entries,
+    projectInfo: { localizedNames: { 'zh-CN': '开发助手' } }, projectCard: card,
+  }));
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const store = new LocalNotifications(storage, true);
+  const presenter = new RunNoticePresenter(worker, storage, 'zh-cn', controller.signal);
+  const write = async (kind, id, title, turn, scope) => {
+    const runtime = path.join(localEntryDirectory(storage, projectId, 'main', scope), 'runtime');
+    await mkdir(runtime, { recursive: true });
+    const db = new DatabaseSync(path.join(runtime, 'history.sqlite'));
+    try {
+      db.exec('CREATE TABLE IF NOT EXISTS history(kind TEXT,key TEXT,deleted INTEGER,record TEXT)');
+      db.prepare('INSERT INTO history VALUES(?,?,0,?)').run(kind, id, JSON.stringify({
+        state: { title, params: { key: 'private-args' } },
+        messages: [{ value: { role: 'assistant', id: turn, content: 'private-message' } }],
+      }));
+    } finally { db.close(); }
+  };
+  return { directory, projectId, storage, entries, card, write, store, presenter, worker, controller };
+}
+
+test('old project · main receipts recover the exact workspace turn and card without exposing messages or changing read state', async t => {
+  const { directory, projectId, storage, card, write, store, presenter, worker, controller } = await fixture(t);
+  const session = randomUUID(), id = randomUUID();
+  await write('conversation', session, 'Other turn', randomUUID());
+  await write('conversation', session, '  修复\n登录问题  ', id, { workdir: directory });
+  const target = { type: 'run', entry: 'main', ref: projectId, session, id };
+  const key = store.add({ key: id, kind: 'success', detail: 'project · main', uri: pathToFileURL(directory).href, target });
+  const items = [store.get(key), store.page().items[0], store.summary().latest];
+  await Promise.all([presenter.present(items.slice(0, 2)), presenter.present([items[2]])]);
+  for (const item of items) {
+    assert.equal(item.title, '修复 登录问题');
+    assert.equal(item.detail, '开发助手 · 后台任务已完成');
+    assert.equal(item.avatarUrl, projectAvatarDataUrl(card, 'bot'));
+    assert.deepEqual(item.target, target);
+    assert.doesNotMatch(JSON.stringify(item), /private-|Other turn|example.invalid|project · main/);
+  }
+  assert.equal(store.summary().unread, 1);
+  assert.equal(store.get(key).detail, 'project · main');
+  const english = new LocalNotifications(storage).get(key);
+  await new RunNoticePresenter(worker, storage, 'en', controller.signal).present([english]);
+  assert.equal(english.detail, 'Project helper · Background task completed');
+});
+
+test('separate instances, interrupted runs and schedules retain their own labels and do not accept stdout artwork or titles', async t => {
+  const { directory, projectId, entries, store, write, presenter, controller } = await fixture(t);
+  const a = randomUUID(), b = randomUUID(), sessionId = randomUUID();
+  const source = instance => ({ project: 'Folder Bot', entries, scope: 'instances/' + instance });
+  const frame = { entryId: 'main', projectId, sessionId, status: 'success', title: 'forged', avatarUrl: 'file:///private' };
+  await write('conversation', sessionId, 'Task A', 'first', { instanceId: a });
+  await write('conversation', sessionId, 'Task B', 'second', { instanceId: b });
+  recordRun(store.directory, projectId, directory, { ...frame, id: 'first' }, true, source(a));
+  recordRun(store.directory, projectId, directory, { ...frame, id: 'second' }, true, source(b));
+  const active = new ActiveRuns(store.directory, projectId, directory, source(a));
+  active.observe({ ...frame, id: 'second', status: 'running' });
+  active.interrupted();
+  store.add({ key: 'plan', kind: 'schedule', detail: '每周统计', uri: pathToFileURL(directory).href,
+    target: { type: 'run', ref: projectId, entry: 'main', labels: { schedule: '每周统计', scope: '' } } });
+  const items = store.page().items;
+  await presenter.present(items);
+  assert.equal(items.length, 4);
+  assert.equal(items.find(n => n.title === 'Task A').detail, 'Folder Bot · 后台任务已完成');
+  assert.equal(items.find(n => n.title === 'Task B').detail, 'Folder Bot · 后台任务已完成');
+  assert.equal(items.find(n => n.kind === 'interrupted').title, 'Review changes');
+  assert.equal(items.find(n => n.kind === 'schedule').title, '每周统计');
+  assert.doesNotMatch(JSON.stringify(items), /instances\/|private|forged|labels/);
+  controller.abort();
+  await assert.rejects(presenter.present(store.page().items), { name: 'AbortError' });
+});
+
+test('a grouped Workflow result uses the latest title, and a moved project cannot replace another copy’s name or avatar', async t => {
+  const { directory, projectId, entries, store, write, presenter } = await fixture(t);
+  const source = { project: 'Reports', entries, scope: '' };
+  for (const id of ['one', 'two']) {
+    await write('run', id, 'Report ' + id);
+    recordRun(store.directory, projectId, directory, { projectId, entryId: 'main', id, status: 'failed' }, true, source);
+    const rows = store.page().items;
+    await presenter.present(rows);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].title, 'Report ' + id);
+    if (id === 'two') assert.equal(rows[0].detail, '开发助手 · 运行失败 × 2 · 查看最近一次运行');
+  }
+  const other = randomUUID();
+  recordRun(store.directory, other, directory, { projectId: other, entryId: 'main', id: 'other', status: 'failed' }, true, source);
+  const rows = store.page().items;
+  await presenter.present(rows);
+  const foreign = rows.find(row => row.target.ref === other);
+  assert.equal(foreign.avatarUrl, undefined);
+  assert.equal(foreign.detail, 'Reports · 运行失败');
+});

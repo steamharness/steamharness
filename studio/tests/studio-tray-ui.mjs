@@ -4,6 +4,7 @@ import path from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { transform } from 'esbuild';
+import { register } from 'tsx/esm/api';
 import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
 import { fixture, snapshot, source } from './helpers/studio-tray-fixture.mjs';
 
@@ -30,20 +31,23 @@ const browser = await chromium.launch({
   executablePath: process.env.STUDIO_START_TEST_BROWSER_PATH || undefined,
 });
 const now = new Date(2026, 11, 27, 16, 42).getTime();
+register();
+const { projectAvatarDataUrl } = await import('@steamharness/project-card-metadata/avatar');
+const { generatedAvatarUrl } = await import('../../shared/avatar-fallback/index.ts');
 const samples = [
   ['chat', '产品讨论组', '林晓：新版本的界面已经确认了', 'Design team', 'Alex: The new layout is ready to review.', 0],
-  ['attention', '等待输入', '每周报告 · 确认数据范围', 'Input required', 'Weekly report · Confirm the date range', 5],
+  ['attention', '确认本周报告的数据范围', '周报助手 · 等待输入', 'Confirm the date range', 'Weekly report · Input required', 5],
   ['store', '项目审核通过', '项目看板 · v1.2.0', 'Project approved', 'Project board · v1.2.0', 24],
   ['download', '下载完成', '设计素材库 · 2.4.0', 'Download complete', 'Design library · 2.4.0', 72],
   [
     'success',
-    '后台任务已完成',
-    '数据汇总 · 生成月报',
-    'Background task completed',
-    'Analytics · Generate monthly report',
+    '汇总本月销售数据',
+    '数据分析 · 后台任务已完成',
+    'Summarize monthly sales',
+    'Analytics · Background task completed',
     1440,
   ],
-  ['failure', '运行失败', '构建文档 · 发布预览', 'Run failed', 'Publish docs · Build preview', 2900],
+  ['failure', '发布预览', '构建文档 · 运行失败', 'Build preview', 'Publish docs · Run failed', 2900],
 ];
 try {
   for (const platform of ['mac', 'win'])
@@ -97,7 +101,29 @@ try {
           await page.setViewportSize({ width, height });
           await page.evaluate((state) => window.receiveTray(state), panel.state);
         };
-        await display();
+        const sources = [
+          generatedAvatarUrl('team'),
+          projectAvatarDataUrl({icon:'bot',iconBackgroundColor:'#2563eb'},'bot'),
+          undefined,
+          undefined,
+          projectAvatarDataUrl({icon:'database',iconBackgroundColor:'#0f766e'}),
+          projectAvatarDataUrl({icon:'code',iconBackgroundColor:'#7c3aed'}),
+        ];
+        const avatars = await page.evaluate(async sources => Promise.all(sources.map(async src => {
+          if (!src) return;
+          const img = new Image();
+          img.src = src;
+          await img.decode();
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 72;
+          canvas.getContext('2d').drawImage(img, 0, 0, 72, 72);
+          return canvas.toDataURL('image/png');
+        })), sources);
+        items.forEach((item, index) => { item.avatar = avatars[index]; });
+        await display(snapshot(7, ...items.slice(0, 5)));
+        assert.equal(await page.locator('li img').count(), 3);
+        await page.locator('li img').evaluateAll(images => Promise.all(images.map(img => img.decode())));
+        assert.ok(await page.locator('[data-icon=success] img + svg').isVisible());
         const stem = [platform, language, colorScheme].join('-');
         const capture = async (suffix = '') =>
           page.screenshot({ path: fileURLToPath(new URL(stem + suffix + '.png', proof)), omitBackground: true });
@@ -138,6 +164,7 @@ try {
         await display({
           ...snapshot(125, {
             ...items[0],
+            avatar: 'https://example.invalid/avatar.png',
             title: items[0].title.repeat(30),
             detail: '<img src="x">'.repeat(50),
             chatCount: 125,
@@ -151,6 +178,9 @@ try {
         assert.equal(await list.evaluate((el) => el.scrollWidth - el.clientWidth), 0);
         await page.mouse.move(0, 0);
         await capture('-long');
+        await display(snapshot(2, { ...items[4], time: now - 60_000 }, { ...items[5], time: now - 180_000 }));
+        await page.locator('li img').evaluateAll(images => Promise.all(images.map(img => img.decode())));
+        await capture('-runs');
         await display(snapshot(1));
         assert.equal(await rows.count(), 0);
         assert.ok(await page.getByText(panel.state.labels.noPreview).isVisible());

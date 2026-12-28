@@ -149,3 +149,5 @@
 `0318-studio-windows-reopen.patch` 处理 Windows 静默更新期间的启动请求。安装器替换文件时，旧程序会记下请求并退出。替换成功后，安装器再打开 Studio。
 
 `0319-studio-workbench-order-motion.patch` 在工作台首页或侧栏拖动项目时，项目跟随指针移动，相邻项目滑开让位。侧栏的已固定记录也支持这种排序方式。在同一组内松手即可保存新顺序，按 Esc 取消。
+
+`0320-studio-notification-avatars.patch` 让托盘、通知中心和侧栏预览显示项目或会话头像。任务状态标在项目头像右下角。没有头像时，显示对应的分类或状态图标。

@@ -47,6 +47,7 @@ type ImNotice = { id:string };
 type Scope = { connection: ProjectConnection; abort: AbortController; ready?: Promise<void>; session?: StudioImSession; refresh?: () => void; bots?: ImBotHost; resident?: boolean;
   recent?: Cached<Chats>; preview?: ChatPreview; receivedPage?: boolean; directory?: Cached<Directory>; latestUnreadNotice?: UnreadSample['latestNotice']; unreadChangedAt?: number;
   chats?: UnreadSample['chats'];
+  chatAvatars?: Map<string, string | undefined>;
   searches?: Map<ImSearchSection, AbortController>;
   localSocial?: LocalImSocial };
 const sameConnection = (a?: ProjectConnection, b?: ProjectConnection) => a?.serverUrl === b?.serverUrl && a?.accessToken === b?.accessToken;
@@ -189,6 +190,7 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
     const request: Cached<Chats> = candidate.recent = { result: first ? Promise.race([early.promise, result]) : result, expires: performance.now() + 15_000 };
     void result.then(page => {
       if (!current(candidate) || candidate.recent !== request) return;
+      candidate.chatAvatars = new Map(page.items.map(item => [item.id, item.avatarUrl]));
       request.result = Promise.resolve(page);
       if (first && page.items.some(item => item.avatarUrl)) notifyLaunchpad(false);
     }, () => {
@@ -441,7 +443,8 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
     }),
     commands.registerCommand('studio.internalChatNotifications',expected=>{
       if(!matchesStudioAccountScope(account,expected) || !scope || !current(scope)) return [];
-      return scope.chats ?? [];
+      const avatars = scope.chatAvatars;
+      return (scope.chats ?? []).map(row => ({ ...row, avatarUrl: avatars?.get(row.id) }));
     }),
     commands.registerCommand('studio.internalGroupDecision',async(expected,id,accept)=>{
       const candidate=scope;

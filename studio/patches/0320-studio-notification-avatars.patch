@@ -1,0 +1,408 @@
+diff --git a/src/vs/platform/windows/common/studioTrayNotifications.ts b/src/vs/platform/windows/common/studioTrayNotifications.ts
+index da871d39e9d4a99d5e85926ab7b4f7262a0b610d..befd7ddb4e67b2c7c6a61d16d72903c8f43b12e5 100644
+--- a/src/vs/platform/windows/common/studioTrayNotifications.ts
++++ b/src/vs/platform/windows/common/studioTrayNotifications.ts
+@@ -3,7 +3,7 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
+-export const studioTrayIcons = ['library', 'store', 'collaboration', 'system', 'security', 'billing', 'models', 'chat', 'download', 'update', 'success', 'failure', 'attention'] as const;
++export const studioTrayIcons = ['library', 'store', 'collaboration', 'system', 'security', 'billing', 'models', 'chat', 'download', 'update', 'success', 'failure', 'attention', 'stopped'] as const;
+ export type StudioTrayIcon = typeof studioTrayIcons[number];
+ 
+ export interface IStudioTrayNotification {
+@@ -11,6 +11,7 @@ export interface IStudioTrayNotification {
+ 	readonly title: string;
+ 	readonly detail?: string;
+ 	readonly icon: StudioTrayIcon;
++	readonly avatar?: string;
+ 	readonly time?: number;
+ 	readonly chatCount?: number;
+ }
+@@ -23,6 +24,13 @@ export interface IStudioTrayNotifications {
+ 
+ export const studioTrayPreviewLimit = 12;
+ 
++// Only 2x, 36-point square thumbnails from the workbench canvas may cross into the tray.
++// The fixed prefix covers the PNG signature, IHDR marker and both dimensions (72 by 72).
++export function isStudioTrayAvatar(value: unknown): value is string {
++	return typeof value === 'string' && value.length >= 102 && value.length <= 32 * 1024 && (value.length - 22) % 4 === 0 &&
++		/^data:image\/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEgAAABI[A-Za-z0-9+/]+={0,2}$/.test(value);
++}
++
+ export const emptyStudioTrayNotifications: IStudioTrayNotifications = { count: 0, canMarkRead: false, items: [] };
+ 
+ export type StudioTrayNotificationAction = 'markAllRead' | 'clearRead' | 'openCenter' | { readonly open: string };
+diff --git a/src/vs/platform/windows/electron-browser/preload-studioTrayPreview.ts b/src/vs/platform/windows/electron-browser/preload-studioTrayPreview.ts
+index 14d2d19eb8d9d4f56d83aa64d3d8b6d2b7a59017..425cdfffa95f8f720cb88ef9949eef0daf2382be 100644
+--- a/src/vs/platform/windows/electron-browser/preload-studioTrayPreview.ts
++++ b/src/vs/platform/windows/electron-browser/preload-studioTrayPreview.ts
+@@ -30,6 +30,7 @@
+ 		update: 'M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 14-3l3 4M20 15a8.5 8.5 0 0 1-14 3l-3-4',
+ 		success: 'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0ZM7.5 12l3 3 6-6',
+ 		failure: 'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0ZM9 9l6 6m0-6-6 6',
++		stopped: 'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0ZM9 9h6v6H9z',
+ 		attention: 'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0ZM12 7v6m0 3.5v.1',
+ 	};
+ 	const glyph = (name: keyof typeof paths) => {
+@@ -144,6 +145,15 @@
+ 				actions.set(item.id, button);
+ 				const symbol = create('span', 'glyph');
+ 				symbol.dataset.icon = item.icon;
++				symbol.setAttribute('aria-hidden', 'true');
++				if (item.avatar?.startsWith('data:image/png;base64,')) {
++					const img = create('img');
++					img.alt = '';
++					img.draggable = false;
++					img.onerror = () => img.remove();
++					img.src = item.avatar;
++					symbol.append(img);
++				}
+ 				symbol.append(glyph(item.icon));
+ 				const copy = create('span', 'copy');
+ 				const first = create('span', 'line');
+diff --git a/src/vs/platform/windows/electron-browser/studioTrayPreview.html b/src/vs/platform/windows/electron-browser/studioTrayPreview.html
+index 8a78d4a57d3fa39388aa3d0a4f020ecce775f16c..4ba11b4a38e4307cff1c543d7235d62b43a11aba 100644
+--- a/src/vs/platform/windows/electron-browser/studioTrayPreview.html
++++ b/src/vs/platform/windows/electron-browser/studioTrayPreview.html
+@@ -3,7 +3,7 @@
+ <head>
+ 	<meta charset="UTF-8">
+ 	<meta name="viewport" content="width=device-width,initial-scale=1">
+-	<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
++	<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+ 	<style>
+ 		:root {
+ 			color-scheme: light dark;
+@@ -80,8 +80,16 @@
+ 		[data-icon=chat], [data-icon=collaboration] { color: light-dark(#6450c6, #b9a6ff); }
+ 		[data-icon=success] { color: light-dark(#087951, #65d8a5); }
+ 		[data-icon=failure], [data-icon=security] { color: light-dark(#c1343b, #ff8e93); }
+-		[data-icon=attention] { color: light-dark(#ae5b00, #ffbe66); }
++		[data-icon=attention], [data-icon=stopped] { color: light-dark(#ae5b00, #ffbe66); }
+ 		[data-icon=billing], [data-icon=models] { color: light-dark(#007577, #5dd5d5); }
++		.glyph:has(img) { position: relative; background: transparent; }
++		.glyph img { width: 36px; height: 36px; border-radius: 10px; object-fit: cover; }
++		.glyph img + svg {
++			position: absolute; right: -4px; bottom: -4px; width: 19px; height: 19px; padding: 2px;
++			background: var(--surface); border-radius: 50%; stroke-width: 2.5;
++		}
++		.glyph[data-icon=chat] img { border-radius: 50%; }
++		.glyph[data-icon=chat] img + svg, button[aria-busy=true] .glyph img { display: none; }
+ 		.copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
+ 		.line { display: flex; align-items: center; gap: 8px; }
+ 		strong, .detail { flex: 1; min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; unicode-bidi: plaintext; }
+diff --git a/src/vs/platform/windows/electron-main/windowsMainService.ts b/src/vs/platform/windows/electron-main/windowsMainService.ts
+index 648f4384cef9347a72bbc7e884d97fc7cb3d9d34..c85abfb00d0b7bc8003cf9e628d8ea8b48e81139 100644
+--- a/src/vs/platform/windows/electron-main/windowsMainService.ts
++++ b/src/vs/platform/windows/electron-main/windowsMainService.ts
+@@ -64,7 +64,7 @@ import { ResourceSet } from '../../../base/common/map.js';
+ import { VSBuffer } from '../../../base/common/buffer.js';
+ import { resolveAgentsWindowFolder, sendAgentsWindowOpenIntent } from './agentsWindow.js';
+ import { createStudioTray, IStudioTray } from './studioTray.js';
+-import { emptyStudioTrayNotifications, IStudioTrayNotifications, StudioTrayNotificationAction, studioTrayIcons, studioTrayPreviewLimit } from '../common/studioTrayNotifications.js';
++import { emptyStudioTrayNotifications, IStudioTrayNotifications, isStudioTrayAvatar, StudioTrayNotificationAction, studioTrayIcons, studioTrayPreviewLimit } from '../common/studioTrayNotifications.js';
+ import { readStudioReleaseProject } from '../node/studioReleaseProject.js';
+ import { studioEntryForWorkspace, type IStudioProjectEntry } from '../../window/common/studioProjectWindow.js';
+ 
+@@ -311,6 +311,7 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
+ 		const items = notices.items.slice(0, studioTrayPreviewLimit).flatMap(item => typeof item?.title === 'string' && typeof item.id === 'string' && item.id.length > 0 && item.id.length <= 256 ? [{
+ 			id: item.id, title: item.title.slice(0, 500), detail: typeof item.detail === 'string' ? item.detail.slice(0, 500) : undefined,
+ 			icon: studioTrayIcons.includes(item.icon) ? item.icon : 'system',
++			avatar: isStudioTrayAvatar(item.avatar) ? item.avatar : undefined,
+ 			time: Number.isSafeInteger(item.time) && item.time > 0 && item.time <= 8.64e15 ? item.time : undefined,
+ 			chatCount: item.icon === 'chat' && Number.isSafeInteger(item.chatCount) && item.chatCount > 0 && item.chatCount <= 1e9 ? item.chatCount : undefined,
+ 		}] : []);
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index d0f28689e4ba87824ce69973702d7d836cf56401..e52d5113383e4cfd8cf71059f4e0166c57d5d97a 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -624,7 +624,8 @@
+ .lp-update-action > span:last-child,.lp-update-status { overflow: hidden; text-overflow: ellipsis; }
+ .lp-update-progress { flex: none; inline-size: 44px; block-size: 6px; accent-color: var(--lp-accent); }
+ .studio-launchpad .lp-latest-notice { margin-inline-start: auto; min-width: 0; overflow: hidden; max-width: min(65%,520px); color: var(--lp-muted); }
+-.lp-latest-notice > .codicon { flex: none; }
++.lp-latest-notice .lp-notice-mark { --mark-size: 20px; }
++.lp-latest-notice .lp-notice-mark:has(img) > .codicon { display: none; }
+ .lp-latest-notice > span:last-child { min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+ .lp-dialog {
+ 	width: min(520px,calc(100% - 32px)); max-height: calc(100% - 32px); padding: 20px;
+@@ -787,9 +788,29 @@
+ .lp-notice-row > button.lp-outline { margin-inline: 4px 8px; }
+ .studio-launchpad .lp-notice-row button.lp-notice-main {
+ 	position: relative; min-width: 0; flex: 1; align-items: stretch; text-align: start; display: flex; flex-direction: column; gap: 6px;
+-	background: none; padding: 16px 8px; padding-inline-start: 28px; height: auto; white-space: normal; user-select: text;
++	background: none; padding: 16px 8px; padding-inline-start: 76px; height: auto; white-space: normal; user-select: text;
+ }
+ .lp-notice-dot { position: absolute; inset-inline-start: 8px; top: 50%; transform: translateY(-50%); width: 8px; height: 8px; border-radius: 50%; background: var(--lp-accent); outline: 1px solid var(--vscode-contrastBorder,transparent); }
++.lp-notice-heading { display: flex; gap: 12px; align-items: center; }
++.lp-notice-main .lp-notice-mark { position: absolute; inset-inline-start: 26px; top: 50%; transform: translateY(-50%); }
++.lp-notice-mark {
++	--mark-size: 36px; position: relative; display: grid; place-items: center; flex: none; width: var(--mark-size); height: var(--mark-size);
++	color: var(--lp-accent); background: color-mix(in srgb, currentColor 11%, transparent); border-radius: 27%;
++}
++:is(.vs-dark,.hc-black) .lp-notice-mark { color-scheme: dark; }
++:is(.vs,.hc-light) .lp-notice-mark { color-scheme: light; }
++.lp-notice-mark[data-icon=chat], .lp-notice-mark[data-icon=collaboration] { color: light-dark(#6450c6, #b9a6ff); border-radius: 50%; }
++.lp-notice-mark[data-icon=success] { color: light-dark(#087951, #65d8a5); }
++.lp-notice-mark[data-icon=failure], .lp-notice-mark[data-icon=security] { color: light-dark(#c1343b, #ff8e93); }
++.lp-notice-mark[data-icon=attention], .lp-notice-mark[data-icon=stopped] { color: light-dark(#ae5b00, #ffbe66); }
++.lp-notice-mark[data-icon=billing], .lp-notice-mark[data-icon=models] { color: light-dark(#007577, #5dd5d5); }
++:is(.hc-black,.hc-light) .lp-notice-mark { color: var(--lp-strong); outline: 1px solid var(--lp-edge); }
++.lp-notice-mark > .codicon { font-size: calc(var(--mark-size) * .56); color: inherit; }
++.lp-notice-mark > img { display: block; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
++.lp-notice-mark > img + .codicon {
++	position: absolute; inset-inline-end: -4px; bottom: -4px; border-radius: 50%; background: var(--lp-bg); padding: 2px; font-size: 15px;
++}
++.lp-notice-mark[data-icon=chat] > img + .codicon { display: none; }
+ .lp-notice-sub { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+ .lp-notice-sub strong { color: var(--lp-accent); font-weight: 500; }
+ .lp-notice-sub time { margin-inline-start: auto; }
+diff --git a/src/vs/workbench/browser/studioLaunchpadNotifications.ts b/src/vs/workbench/browser/studioLaunchpadNotifications.ts
+index 6fa13825ff48ca9b69583ffcd19c568b1220cd8b..6cc475d7209cd3603b9d7d9a3534a9bad711a5b7 100644
+--- a/src/vs/workbench/browser/studioLaunchpadNotifications.ts
++++ b/src/vs/workbench/browser/studioLaunchpadNotifications.ts
+@@ -7,6 +7,7 @@ import { safeIntl } from '../../base/common/date.js';
+ import { Disposable } from '../../base/common/lifecycle.js';
+ import { equals } from '../../base/common/objects.js';
+ import { button, element, icon, type LaunchpadLabel } from './studioLaunchpadPicker.js';
++import { noticeMark } from './studioNotificationArtwork.js';
+ import { loadingStatus, setActionLoading } from './studioLoading.js';
+ import type { NotificationPage, NotificationQuery, NotificationSummary, NoticeCategory, StudioNotice, StudioNotificationInbox } from './studioNotificationInbox.js';
+ 
+@@ -276,7 +277,7 @@ export class LaunchpadNotifications extends Disposable {
+ 				main.append(dot);
+ 			}
+ 			const meta = element('span', 'lp-notice-sub');
+-			if (item.origin === 'chat') { meta.append(icon('comment-discussion')); }
++			main.append(noticeMark(item));
+ 			meta.append(element('span', '', this.names[item.category] + ' · ' + (item.origin === 'local' ? t('Local', '本地') : t('Online', '线上'))));
+ 			if (item.count) { meta.append(element('strong', '', t(`${item.count} unread`, `${item.count} 条未读`))); }
+ 			if (item.task) { meta.append(element('span', '', item.task === 'open' ? t('Pending', '待处理') : t('Resolved', '已处理'))); }
+@@ -357,7 +358,9 @@ export class LaunchpadNotifications extends Disposable {
+ 			}
+ 			actions.append(close);
+ 			this.detail.hidden = false;
+-			this.detail.replaceChildren(element('small', '', this.names[item.category] + ' · ' + new Date(item.time).toLocaleString()),
++			const heading = element('div', 'lp-notice-heading');
++			heading.append(noticeMark(item), element('small', '', this.names[item.category] + ' · ' + new Date(item.time).toLocaleString()));
++			this.detail.replaceChildren(heading,
+ 				element('h2', '', item.title), element('p', '', item.detail), actions);
+ 			if (mark) {
+ 				close.focus({ preventScroll: true });
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index ad663f967fd203417a5d2ead6ebca928ec8c1c9d..92505a5fdd4d9bb5afb9523bbaeb55d6ca319a8c 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -17,6 +17,7 @@ import { StorageScope, StorageTarget } from '../../platform/storage/common/stora
+ import type { IQuickInputService } from '../../platform/quickinput/common/quickInput.js';
+ import { STEAMHARNESS_ICON_DATA_URI } from '../common/studioBranding.js';
+ import { glyph, LaunchpadProject, openProjectLabel, picture } from './studioLaunchpadCards.js';
++import { noticeMark } from './studioNotificationArtwork.js';
+ import { LaunchpadNotifications } from './studioLaunchpadNotifications.js';
+ import type { NoticeCategory, StudioNotice, StudioNotificationInbox } from './studioNotificationInbox.js';
+ import { LaunchpadHome } from './studioLaunchpadHome.js';
+@@ -112,6 +113,7 @@ export class StudioLaunchpadView extends Disposable {
+ 	private avatarFace?: { key?: string; initial: string; src?: string };
+ 	private readonly latestNotice: HTMLButtonElement;
+ 	private readonly noticeContent = element('span');
++	private latestItem?: StudioNotice;
+ 	private readonly bell: HTMLButtonElement;
+ 	private readonly center?: LaunchpadNotifications;
+ 	private readonly total = element('span', 'lp-bell-count');
+@@ -392,12 +394,11 @@ export class StudioLaunchpadView extends Disposable {
+ 			this.panels.append(page);
+ 		}
+ 		const foot = element('footer', 'lp-sidebar-footer');
+-		this.latestNotice = button('', 'bell', () => {
++		this.latestNotice = button('', '', () => {
+ 			const latest = this.actions.center?.summary?.latest;
+ 			if (latest) { this.showNotificationPreview(latest); }
+ 		}, 'lp-latest-notice');
+ 		this.latestNotice.hidden = true;
+-		this.latestNotice.append(this.noticeContent);
+ 		const commandsBar = element('div', 'lp-window-actions');
+ 		commandsBar.append(this.indexHost);
+ 		if (release) { commandsBar.append(this._register(new StudioLaunchpadUpdate(t, release)).element); }
+@@ -822,8 +823,11 @@ export class StudioLaunchpadView extends Disposable {
+ 			badge.ariaLabel = badge.title + ' ' + unread;
+ 		}
+ 		this.center?.update(this.active === 'notifications');
+-		const preview = notice ? `${notice.title}${notice.detail ? `: ${notice.detail}` : ''}` : '';
+-		if (this.noticeContent.textContent !== preview) { this.noticeContent.textContent = this.latestNotice.title = preview; }
++		if (notice !== this.latestItem) {
++			this.latestItem = notice;
++			this.noticeContent.textContent = this.latestNotice.title = notice ? [notice.title, notice.detail].filter(Boolean).join(': ') : '';
++			this.latestNotice.replaceChildren(...(notice ? [noticeMark(notice), this.noticeContent] : []));
++		}
+ 		this.bell.classList.toggle('lp-has-unread', toolbar.unread && !count);
+ 		this.updateLibraryVisibility();
+ 		this.updateLibrary();
+diff --git a/src/vs/workbench/browser/studioNotificationArtwork.ts b/src/vs/workbench/browser/studioNotificationArtwork.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..db0657728fb5375902285157da0acb4c8235d5fa
+--- /dev/null
++++ b/src/vs/workbench/browser/studioNotificationArtwork.ts
+@@ -0,0 +1,51 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import type { StudioTrayIcon } from '../../platform/windows/common/studioTrayNotifications.js';
++import type { StudioNotice } from './studioNotificationInbox.js';
++import { element, icon, picture } from './studioUiElements.js';
++
++const symbols: Record<StudioTrayIcon, string> = {
++	library: 'package', store: 'extensions', collaboration: 'organization', system: 'bell', security: 'shield',
++	billing: 'credit-card', models: 'sparkle', chat: 'comment-discussion', download: 'cloud-download', update: 'sync',
++	success: 'pass', failure: 'error', attention: 'warning', stopped: 'stop-circle',
++};
++
++export function noticeIcon({ category, origin, level, kind, task }: StudioNotice): StudioTrayIcon {
++	if (origin === 'chat') { return 'chat'; }
++	if (level === 'urgent') { return 'attention'; }
++	if (origin !== 'local') { return category; }
++	if (task === 'open') { return 'attention'; }
++	switch (kind) {
++		case 'failed': case 'transferFailed': case 'interrupted': case 'timed_out': case 'missed': return 'failure';
++		case 'aborted': case 'cancelled': return 'stopped';
++		case 'download': case 'install': return 'download';
++		case 'update': return 'update';
++		case 'success': case 'schedule': case 'installed': return 'success';
++		default: return category;
++	}
++}
++
++/** Only host-rendered project cards and already resolved IM images. No network or file loads. */
++export function noticeAvatar(item: StudioNotice): string | undefined {
++	const src = item.avatarUrl;
++	return (item.origin === 'chat' || item.origin === 'local') && typeof src === 'string' && src.length <= 512 * 1024
++		&& /^data:image\/(?:svg\+xml(?:;base64)?|(?:png|jpeg|webp|gif|avif);base64),/.test(src) ? src : undefined;
++}
++
++export function noticeMark(item: StudioNotice): HTMLElement {
++	const mark = element('span', 'lp-notice-mark');
++	const type = noticeIcon(item);
++	mark.dataset.icon = type;
++	mark.setAttribute('aria-hidden', 'true');
++	const src = noticeAvatar(item);
++	if (src) {
++		const img = picture(src);
++		img.onerror = () => img.remove();
++		mark.append(img);
++	}
++	mark.append(icon(symbols[type] ?? 'bell'));
++	return mark;
++}
+diff --git a/src/vs/workbench/browser/studioNotificationInbox.ts b/src/vs/workbench/browser/studioNotificationInbox.ts
+index b55dc5135900a424d2e689ed09f3abe3953a5936..23014f3eb87cc9df288c2b5586ff226f5f188d48 100644
+--- a/src/vs/workbench/browser/studioNotificationInbox.ts
++++ b/src/vs/workbench/browser/studioNotificationInbox.ts
+@@ -20,6 +20,7 @@ export interface StudioNotice {
+ 	level: 'info' | 'important' | 'urgent';
+ 	title: string;
+ 	detail: string;
++	avatarUrl?: string;
+ 	time: number;
+ 	version: number;
+ 	read: boolean;
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index d471319dbf523ea03bc7fbeb84088304d2a6902a..5aee413beef3431362ef529e61c9f094d35d93e4 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -12,7 +12,7 @@ import { mountStudioBotManagement } from '../browser/studioBotManagementView.js'
+ import { mountStudioCredentials } from '../browser/studioBotDialog.js';
+ import { Emitter, Event } from '../../base/common/event.js';
+ import { Disposable, toDisposable } from '../../base/common/lifecycle.js';
+-import { ResourceSet } from '../../base/common/map.js';
++import { LRUCache, ResourceSet } from '../../base/common/map.js';
+ import { Schemas } from '../../base/common/network.js';
+ import { basenameOrAuthority, extUriBiasedIgnorePathCase } from '../../base/common/resources.js';
+ import { MicrotaskDelay } from '../../base/common/symbols.js';
+@@ -42,13 +42,14 @@ import { IUserDataProfilesService } from '../../platform/userDataProfile/common/
+ import { isSingleFolderWorkspaceIdentifier, isWorkspaceIdentifier } from '../../platform/workspace/common/workspace.js';
+ import { IWorkspaceTrustManagementService } from '../../platform/workspace/common/workspaceTrust.js';
+ import { parseStudioReleaseProject } from '../../platform/window/common/studioReleaseProject.js';
+-import { studioTrayPreviewLimit, type StudioTrayIcon } from '../../platform/windows/common/studioTrayNotifications.js';
++import { isStudioTrayAvatar, studioTrayPreviewLimit } from '../../platform/windows/common/studioTrayNotifications.js';
+ import { IWorkspacesService, isRecentFolder } from '../../platform/workspaces/common/workspaces.js';
+ import { IStudioStartService, isStudioProjectScopeReady } from '../browser/parts/editor/studioStart.js';
+ import { INativeWorkbenchEnvironmentService } from '../services/environment/electron-browser/environmentService.js';
+ import { projectUsageBridge } from '../browser/studioProjectUsage.js';
+ import { projectHistoryFields, projectRuntimeDependencyReader } from '../browser/studioProjectDetails.js';
+-import type { StudioNotice, StudioNotificationInbox } from '../browser/studioNotificationInbox.js';
++import { noticeAvatar, noticeIcon } from '../browser/studioNotificationArtwork.js';
++import type { StudioNotificationInbox } from '../browser/studioNotificationInbox.js';
+ import { ITitleService } from '../services/title/browser/titleService.js';
+ import { IWorkbenchLayoutService, Parts } from '../services/layout/browser/layoutService.js';
+ import { IAuxiliaryWindowService } from '../services/auxiliaryWindow/browser/auxiliaryWindowService.js';
+@@ -115,6 +116,7 @@ export class StudioLaunchpad extends Disposable {
+ 	private inboxRevision = 0;
+ 	private trayScope = generateUuid();
+ 	private trayPublished?: string;
++	private readonly trayAvatars = new LRUCache<string, Promise<string | undefined>>(32);
+ 	private readonly refreshProjects = this._register(new RunOnceScheduler(() => void this.readProjects().catch(() => undefined), 100));
+ 	private readonly language = getNLSLanguage() ?? 'en';
+ 	private readonly refreshInbox = this._register(new RunOnceScheduler(() => void this.readInbox(), 160));
+@@ -451,6 +453,7 @@ export class StudioLaunchpad extends Disposable {
+ 			const scopeChanged = account?.scopeKey !== this.account?.scopeKey || !!account?.signedIn !== !!this.account?.signedIn;
+ 			if (scopeChanged) {
+ 				this.trayScope = generateUuid();
++				this.trayAvatars.clear();
+ 				++this.inboxRevision; this.inbox = undefined; this.refreshInbox.schedule();
+ 				this.libraryCategory = undefined;
+ 			}
+@@ -942,27 +945,36 @@ export class StudioLaunchpad extends Disposable {
+ 			}
+ 		}
+ 	}
+-	private trayIcon({ category, origin, level, kind, task }: StudioNotice): StudioTrayIcon {
+-		if (origin === 'chat') { return 'chat'; }
+-		if (level === 'urgent') { return 'attention'; }
+-		if (origin !== 'local') { return category; }
+-		if (task === 'open') { return 'attention'; }
+-		switch (kind) {
+-			case 'failed': case 'transferFailed': case 'interrupted': case 'timed_out': case 'missed': return 'failure';
+-			case 'download': case 'install': return 'download';
+-			case 'update': return 'update';
+-			case 'success': case 'schedule': case 'installed': return 'success';
+-			default: return category;
+-		}
++	private trayAvatar(src: string | undefined): Promise<string | undefined> | undefined {
++		if (!src) { return; }
++		const cached = this.trayAvatars.get(src);
++		if (cached) { return cached; }
++		// Draw once in the workbench. The sandbox receives neither SVG markup nor a project-supplied URL.
++		const img = mainWindow.document.createElement('img');
++		img.src = src;
++		const pending = raceTimeout(img.decode().then(() => {
++			const canvas = mainWindow.document.createElement('canvas');
++			canvas.width = canvas.height = 72;
++			const size = Math.min(img.naturalWidth, img.naturalHeight);
++			const context = canvas.getContext('2d');
++			if (!context || !size) { return undefined; }
++			context.drawImage(img, (img.naturalWidth - size) / 2, (img.naturalHeight - size) / 2, size, size, 0, 0, 72, 72);
++			const value = canvas.toDataURL('image/png');
++			return isStudioTrayAvatar(value) ? value : undefined;
++		}).catch(() => undefined), 350);
++		this.trayAvatars.set(src, pending);
++		return pending;
+ 	}
+ 
+ 	private async publishTrayNotifications(): Promise<void> {
+ 		const scope = this.trayScope;
+ 		const summary = this.notices.summary;
+-		const items = (summary?.previews ?? []).slice(0, studioTrayPreviewLimit).map(item => ({
+-			id: item.id, title: item.title, detail: item.detail, time: item.time,
+-			icon: this.trayIcon(item), chatCount: item.origin === 'chat' ? item.count : undefined,
+-		}));
++		if (!summary) { this.trayAvatars.clear(); }
++		const items = await Promise.all((summary?.previews ?? []).slice(0, studioTrayPreviewLimit).map(async item => ({
++			id: item.id, title: item.title, detail: item.detail, time: item.time, avatar: await this.trayAvatar(noticeAvatar(item)),
++			icon: noticeIcon(item), chatCount: item.origin === 'chat' ? item.count : undefined,
++		})));
++		if (this._store.isDisposed || scope !== this.trayScope || summary !== this.notices.summary) { return; }
+ 		const count = summary?.unread ?? 0;
+ 		const canMarkRead = count > (summary?.chatUnread ?? 0);
+ 		const snapshot = JSON.stringify([scope, count, canMarkRead, items]);

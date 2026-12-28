@@ -22,6 +22,7 @@ export interface ChatCount {
   detail: string;
   time: number;
   count: number;
+  avatarUrl?: string;
 }
 export function conversations(chats: ChatCount[]): Notice[] {
   return chats
@@ -39,6 +40,7 @@ export function conversations(chats: ChatCount[]): Notice[] {
           read: false,
           archived: false,
           count: row.count,
+          ...(row.avatarUrl && row.avatarUrl.length <= 512 * 1024 ? { avatarUrl: row.avatarUrl } : {}),
           level: 'info',
           target: { type: 'chat', id: row.id },
         }) as Notice,
@@ -100,21 +102,22 @@ export function combine(pages: SourcePages, query: NotificationQuery, positions:
 export async function mergePage(
   query: NotificationQuery,
   loadChats: () => Promise<Notice[]>,
-  local: (q: NotificationQuery) => Page | undefined,
+  local: (q: NotificationQuery) => Page | undefined | Promise<Page | undefined>,
   online: (q: NotificationQuery) => Promise<Page | undefined>,
 ) {
   const positions: Positions = query.before ? JSON.parse(query.before) : {};
   const pages: SourcePages = {};
-  if ((!query.origin || query.origin === 'local') && (!query.category || query.category === 'library'))
-    pages.local = local({ ...query, before: positions.local }) ?? { items: [], version: 0 };
+  const includeLocal = (!query.origin || query.origin === 'local') && (!query.category || query.category === 'library');
 
   const includeChat = query.origin !== 'local' && (!query.category || query.category === 'collaboration')
     && query.filter !== 'pending' && query.filter !== 'archived';
   const includeOnline = !query.origin || query.origin === 'online';
-  const [chats, hosted] = await Promise.all([
+  const [saved, chats, hosted] = await Promise.all([
+    includeLocal ? local({ ...query, before: positions.local }) : undefined,
     includeChat ? loadChats() : undefined,
     includeOnline ? online({ ...query, before: positions.online }) : undefined,
   ]);
+  if (includeLocal) pages.local = saved ?? { items: [], version: 0 };
   if (chats) {
     const p = positions.chat,
       i = p?.indexOf('_') ?? -1;

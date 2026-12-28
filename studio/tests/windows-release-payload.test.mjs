@@ -126,15 +126,18 @@ test('the Windows release package managers preserve archive paths with spaces an
 test('desktop packages must include library filters and inboxes in both renderers and a sandboxed tray preview', async t => {
   const root = await fixture(t);
   const tray = 'out/vs/platform/windows/electron-browser';
-  const center = 'lp-tab-notifications studio.internalNotifications';
+  const center = 'lp-tab-notifications studio.internalNotifications lp-notice-mark';
   const library = 'lp-filter-types lp-filter-copies lp-filter-statuses studio.library.filter.reset';
   const ipc = 'vscode:studioTray:preview vscode:studioTray:open vscode:studioTray:center vscode:studioTray:readAll';
   assert.equal(capabilities.notifications.trayLinks, true);
   assert.equal(capabilities.notifications.trayCenter, true);
   assert.equal(capabilities.notifications.groupedLocalResults, true);
   assert.equal(capabilities.notifications.chatAlertCooldown, true);
-  await write(root, `${tray}/studioTrayPreview.html`, "Content-Security-Policy default-src 'none' #open-center");
-  await write(root, `${tray}/preload-studioTrayPreview.js`, ipc);
+  assert.equal(capabilities.notifications.runTitles, true);
+  assert.equal(capabilities.notifications.projectAvatars, true);
+  assert.equal(capabilities.notifications.categoryIcons, true);
+  await write(root, `${tray}/studioTrayPreview.html`, "Content-Security-Policy default-src 'none' img-src data: #open-center");
+  await write(root, `${tray}/preload-studioTrayPreview.js`, ipc + ' data:image/png;base64,');
   await write(root, 'out/mainImpl.js', ipc + ' studioTrayPreview.html');
   const renderers = ['out/vs/workbench/workbench.desktop.main.js', 'vendor/studio-web/out/vs/code/browser/workbench/workbench.js'];
   for (const renderer of renderers) await write(root, renderer, center + ' ' + library);

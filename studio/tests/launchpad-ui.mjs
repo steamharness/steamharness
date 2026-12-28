@@ -126,19 +126,19 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     {inviteId:'second',title:'Erin',message:'Hello',time:Date.now()}];
   const heads = {local:1,online:2,chat:1};
   const feed = [
-    {id:'chat-team',origin:'chat',category:'collaboration',title:'Team',detail:'Review the plan',count:2,target:{type:'chat',id:'group-team'}},
-    {id:'review',origin:'online',category:'store',title:'Review approved',detail:'Board',target:{type:'store-project',id:'board'}},
+    {id:'chat-team',origin:'chat',avatarUrl:chatAvatar,category:'collaboration',title:'Team',detail:'Review the plan',count:2,target:{type:'chat',id:'group-team'}},
+    {id:'review',origin:'online',avatarUrl:'https://example.invalid/bad.png',category:'store',title:'Review approved',detail:'Board',target:{type:'store-project',id:'board'}},
     {id:'invite',origin:'online',category:'collaboration',title:'Erin',detail:'Hello',task:'open',target:{type:'friend',id:'second'}}
   ].map((row,i)=>({...row,version:1,level:'info',time:Date.now()-i,read:false,archived:false,owner:'a'.repeat(64)}));
   window.translateInboxExample=()=>{
     if(zh)window.updateAccount({name:'我的账号'});
     if(zh)for(const row of feed){
-      if(row.title==='Local error'){row.title='运行失败';row.detail='周报汇总 · 生成报告';}
+      if(row.title==='Local error'){row.title='生成本周工作报告';row.detail='周报汇总 · 运行失败';}
       if(row.title==='Team'){row.title='产品讨论组';row.detail='请看一下新版本的发布计划';}
       if(row.title==='Review approved'){row.title='项目代码审核通过';row.detail='工作看板 v1.2.0';}
       if(row.title==='Erin'){row.title='收到好友申请';row.detail='林晓';}
     }else for(const row of feed){
-      if(row.title==='Local error'){row.title='Run failed';row.detail='Weekly summary · Generate report';}
+      if(row.title==='Local error'){row.title='Generate weekly report';row.detail='Weekly summary · Run failed';}
       if(row.title==='Review approved'){row.title='Project package approved';row.detail='Project board v1.2.0';}
       if(row.title==='Erin'){row.title='New friend request';row.detail='Erin';}
     }
@@ -150,6 +150,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.notify=(title,latest=false)=>{
     const time=latest?Date.now()+1000:Date.now()-600000;
     feed.unshift({id:'local-'+crypto.randomUUID(),origin:'local',owner:account.scopeKey||'local',category:'library',title,detail:'Workflow',
+      avatarUrl:projectAvatarDataUrl({icon:'workflow',iconBackgroundColor:'#2563eb'}),
       time,version:heads.local,kind:'failed',level:'important',read:false,archived:false});
     heads.local++;window.refreshSocial();
   };
@@ -2227,6 +2228,14 @@ try {
       const unreadDot=row=>row.getByRole('img',{name:t('Unread','未读'),exact:true});
       const allRead=center.getByRole('button',{name:t('Mark all as read','全部已读'),exact:true});
       await unreadDot(localRow).waitFor();
+      await localRow.locator('.lp-notice-mark[data-icon=failure] img').waitFor();
+      await page.locator('.lp-latest-notice .lp-notice-mark img').waitFor();
+      assert.equal(await rows.locator('.lp-notice-mark').count(),await rows.count());
+      assert.equal(await localRow.locator('.lp-notice-mark img').evaluate(img=>img.naturalWidth),64);
+      if(hasAccountService){
+        await rows.locator('.lp-notice-mark[data-icon=chat] img').waitFor();
+        assert.equal(await rows.locator('.lp-notice-mark[data-icon=store] img').count(),0);
+      }
       assert.equal(await localRow.locator('.lp-notice-title').evaluate(el=>getComputedStyle(el).fontWeight),'600');
       assert.equal(await page.locator('#lp-tab-library').locator('..').locator('.lp-notice-count').textContent(),'1');
       if(hasAccountService){
@@ -2271,7 +2280,9 @@ try {
       }
       await page.waitForFunction(()=>window.trayState?.items.some(item=>item.title==='Local error'));
       await page.evaluate(async()=>{
-        const {id,icon,time}=window.trayState.items.find(n=>n.title==='Local error');
+        const {id,icon,time,avatar}=window.trayState.items.find(n=>n.title==='Local error');
+        if(!avatar?.startsWith('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEgAAABI')) throw new Error('Missing 72px project thumbnail');
+        if(window.trayState.items.find(n=>n.id==='review')?.avatar) throw new Error('Unexpected remote image in tray');
         if(icon!=='failure'||!time) throw new Error('Missing task metadata in tray preview');
         const chat=window.trayState.items.find(n=>n.icon==='chat');
         if(window.hasAccountService && chat?.chatCount!==2) throw new Error('Missing tray conversation count');
@@ -2283,6 +2294,7 @@ try {
       });
       assert.equal(await page.evaluate(()=>window.trayActionResult.success),true);
       await center.locator('.lp-notice-detail').getByText('Local error').waitFor();
+      await center.locator('.lp-notice-detail .lp-notice-mark[data-icon=failure] img').waitFor();
       await page.keyboard.press('Escape');
       await rows.filter({hasText:'Local error'}).getByRole('button',{name:t('Archive','归档')}).click();
       await rows.filter({hasText:'Local error'}).waitFor({state:'detached'});

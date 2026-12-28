@@ -13,6 +13,7 @@ import {
   type NotificationQuery,
 } from '../../../../shared/notifications/index';
 import { accountRequest, responseData } from './service-request.mts';
+import { RunNoticePresenter } from './notification-run-presenter';
 import { LocalNotifications, type LocalKind } from './notification-store';
 import {
   conversations,
@@ -59,6 +60,7 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
   let reading: Promise<void> | undefined,
     streaming = false;
   let dirty = 0;
+  let presenter: RunNoticePresenter | undefined;
   const browser = vscode.env.uiKind === vscode.UIKind.Web;
   const live = new Set<string>();
   const alertGate = new DesktopAlertGate();
@@ -78,6 +80,7 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
   }
   function reset() {
     lifetime.abort();
+    presenter = undefined;
     lifetime = new AbortController();
     lastRead = 0;
     server = empty();
@@ -313,6 +316,8 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
       const signal = lifetime.signal;
       const workspace = account.workspace();
       const local = workspace && new LocalNotifications(workspace.runs, zh);
+      const display = workspace && (presenter ??= new RunNoticePresenter(
+        join(context.extensionUri?.fsPath ?? '', 'dist', 'project-usage-worker.cjs'), workspace.runs, vscode.env.language, signal));
       const signed = !!account.getAccountScopeKey();
       const api = signed ? connect(signal) : undefined;
       const query = request.query ?? {};
@@ -323,22 +328,21 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
           const [chats] = await Promise.all([chatRows(), sync(signal)]);
           signal.throwIfAborted();
           const saved = local?.summary() ?? empty();
+          const previews = local?.page({ filter: 'unread', limit: 12 }).items ?? [];
+          const claimed = !browser && local ? local.claim() : [];
+          await display?.present([...(saved.latest ? [saved.latest] : []), ...previews, ...claimed]);
+          signal.throwIfAborted();
           if (local && !browser) {
+            // Another window may have acknowledged an item while its history was being read.
             const ids = [...live].filter((id) => id.startsWith('local-'));
-            if (ids.length) {
-              const active = local.unreadIds(ids);
+            if (ids.length || claimed.length) {
+              const active = local.unreadIds([...ids, ...claimed.map(row => row.id)]);
               for (const id of ids) if (!active.has(id)) dismiss(id);
+              await alert(claimed.filter(row => active.has(row.id)), signal);
             }
-            await alert(local.claim(), signal);
           }
           signal.throwIfAborted();
-          return snapshot(
-            server,
-            saved,
-            chats,
-            [...unread, ...(local?.page({ filter: 'unread', limit: 12 }).items ?? [])],
-            offline,
-          );
+          return snapshot(server, saved, chats, [...unread, ...previews], offline);
         }
         case 'page': {
           signal.throwIfAborted();
@@ -346,7 +350,11 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
           const result = await mergePage(
             { ...query, limit: 40 },
             chatRows,
-            (q) => local?.page(q),
+            async (q) => {
+              const page = local?.page(q);
+              if (page) await display?.present(page.items);
+              return page;
+            },
             async (q) => {
               if (!api) return;
               const params = new URLSearchParams();
@@ -387,7 +395,12 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
         }
         case 'open':
           if (!simpleId.test(id)) return;
-          if (id.startsWith('local-')) return local?.get(id);
+          if (id.startsWith('local-')) {
+            const item = local?.get(id);
+            if (item) await display?.present([item]);
+            signal.throwIfAborted();
+            return item;
+          }
           return api?.<Notice>('/' + encodeURIComponent(id));
         case 'respond': {
           if (!simpleId.test(id) || !api || typeof request.accept !== 'boolean') return false;

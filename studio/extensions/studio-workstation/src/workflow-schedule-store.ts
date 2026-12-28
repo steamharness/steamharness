@@ -1,4 +1,4 @@
-import { LocalNotifications } from './notification-store';
+import { LocalNotifications, noticeLabel } from './notification-store';
 import {pathToFileURL} from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -173,7 +173,8 @@ export class WorkflowScheduleStore {
       const kind=status==='waiting_for_input'?'waiting_for_input':status==='success'?'schedule':status==='failed'?'failed':'missed';
       store.add({kind,key:status==='waiting_for_input'?randomUUID():topic+status,topic:kind==='waiting_for_input'?topic:undefined,
         group: JSON.stringify([planId,status]), quantity,
-        detail:plan.name+' · '+entryId,uri:pathToFileURL(directory).href,target:{type:'run',ref:projectId,id:runId,entry:entryId}});
+        detail:plan.name,uri:pathToFileURL(directory).href,
+        target:{type:'run',ref:projectId,id:runId,entry:entryId,labels:{schedule:noticeLabel(plan.name),scope:''}}});
     }catch{ /* A notification must not invalidate a scheduled run. */ }
   }
   publishHost(host: ScheduleHost): void {

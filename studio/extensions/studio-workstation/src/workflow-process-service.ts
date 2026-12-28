@@ -435,7 +435,7 @@ class ProjectProcess {
     const pick: ClientPicker = predicate => this.preferredClient(predicate);
     this.accessProxy.bind(pick);
     this.control?.bind(pick);
-    const activeRuns = new ActiveRuns(dataDirectory,launch.projectId, launch.sources[0]);
+    const activeRuns = new ActiveRuns(dataDirectory, launch.projectId, launch.sources[0], launch.noticeSource);
     const child = this.child = spawn(launch.command, launch.args, { cwd: launch.directory, env: launch.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     const timer = setTimeout(() => this.stop(false), startupMs);
     let force: ReturnType<typeof setTimeout> | undefined;
@@ -474,7 +474,7 @@ class ProjectProcess {
           activeRuns.observe(message);
           const owner=this.preferredClient();
           if (!owner || !send(owner,{type:'stdout',line:text})) {
-            recordRun(dataDirectory, launch.projectId, launch.sources[0], message, true);
+            recordRun(dataDirectory, launch.projectId, launch.sources[0], message, true, launch.noticeSource);
           }
         } else if (message.type === 'web-app-configuration' && this.ready) {
           this.ready.webAppConfigurations = { ...this.ready.webAppConfigurations, [message.entryId]: message.configuration };

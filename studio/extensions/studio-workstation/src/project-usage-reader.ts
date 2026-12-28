@@ -27,7 +27,7 @@ const inside = (parent: string, target: string) => {
 };
 
 /** Studio owns the base path. Refuse links in each component beneath it. */
-async function beneath(base: string, target: string): Promise<Stats | undefined> {
+export async function beneath(base: string, target: string): Promise<Stats | undefined> {
   if (!inside(base, target)) throw new Error('Outside usage root');
   const parts = path.relative(base, target).split(path.sep).filter(Boolean);
   let current = base;

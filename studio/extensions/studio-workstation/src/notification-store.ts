@@ -32,18 +32,31 @@ export const titles = {
 } as const;
 
 export type LocalKind = keyof typeof titles;
+/** Host-owned labels and history scope. Never accept a storage path or display text from a run frame. */
+export interface RunSource {
+  project: string;
+  entries: { entryId: string; name: string }[];
+  scope: string;
+}
+interface RunLabels {
+  project?: string;
+  entry?: string;
+  schedule?: string;
+  scope: string;
+}
+type LocalTarget = Destination & { labels?: RunLabels };
 export interface LocalEvent {
   key: string;
   kind: LocalKind;
   detail: string;
-  target?: Destination;
+  target?: LocalTarget;
   topic?: string;
   uri?: string;
   // Set only by the host. Distinct approvals and unrelated runs are never merged.
   group?: string;
   quantity?: number;
 }
-export type LocalNotice = Notice & { uri?: string };
+export type LocalNotice = Notice & { uri?: string; target?: LocalTarget; avatarUrl?: string; latestRun?: boolean };
 type Row = Record<string, unknown>;
 const important = new Set<LocalKind>([
   'waiting_for_input',
@@ -105,7 +118,7 @@ export class LocalNotifications {
   private notice(r: Row): LocalNotice {
     const kind = r.kind as LocalKind;
     const quantity = Number(r.quantity);
-    const target: Destination | undefined = r.target ? JSON.parse(String(r.target)) : undefined;
+    const target: LocalTarget | undefined = r.target ? JSON.parse(String(r.target)) : undefined;
     const latestRun = quantity > 1 && target?.type === 'run' && target.id;
     return {
       id: String(r.id),
@@ -122,6 +135,7 @@ export class LocalNotifications {
       ...(r.topic ? { task: r.resolved ? ('done' as const) : ('open' as const) } : {}),
       ...(r.uri ? { uri: String(r.uri) } : {}),
       ...(target ? { target } : {}),
+      ...(latestRun ? { latestRun: true } : {}),
     };
   }
   add(event: LocalEvent, now = Date.now()) {
@@ -287,12 +301,18 @@ export class LocalNotifications {
     });
   }
 }
+export function noticeLabel(value: unknown): string | undefined {
+  if (typeof value !== 'string') return;
+  return value.replace(/[\p{Cc}\u202A-\u202E\u2066-\u2069]/gu, ' ').replace(/\s+/gu, ' ').trim().slice(0, 160) || undefined;
+}
+
 export function recordRun(
   directory: string,
   projectId: string | undefined,
   projectDirectory: string,
   raw: Record<string, unknown>,
   background: boolean,
+  source?: RunSource,
 ) {
   const { status, id, entryId, sessionId } = raw;
   const valid = (value: unknown): value is string => typeof value === 'string' && /^[\w.:-]{1,256}$/.test(value);
@@ -306,20 +326,25 @@ export function recordRun(
   )
     return;
   const store = new LocalNotifications(directory);
-  const topic = JSON.stringify([projectId, projectDirectory, entryId, id]);
+  const topic = JSON.stringify([projectId, projectDirectory, entryId, id, ...(source?.scope ? [source.scope] : [])]);
   const wait = status === 'waiting_for_input';
   if (!wait) store.resolve(topic);
   if (status === 'running' || (status === 'success' && !background)) return;
+  const labels = source && {
+    project: noticeLabel(source.project),
+    entry: noticeLabel(source.entries.find(entry => entry.entryId === entryId)?.name),
+    scope: source.scope,
+  };
   store.add({
     kind: status as LocalKind,
     key: wait ? randomUUID() : topic + status,
     topic: wait ? topic : undefined,
     group: wait
       ? undefined
-      : JSON.stringify([projectId, projectDirectory, entryId, valid(sessionId) ? sessionId : null]),
-    detail: path.basename(projectDirectory) + ' · ' + entryId,
+      : JSON.stringify([projectId, projectDirectory, entryId, valid(sessionId) ? sessionId : null, source?.scope]),
+    detail: [...new Set([labels?.project, labels?.entry].filter(Boolean))].join(' · '),
     uri: pathToFileURL(projectDirectory).href,
-    target: { type: 'run', ref: projectId, id, entry: entryId, session: valid(sessionId) ? sessionId : undefined },
+    target: { type: 'run', ref: projectId, id, entry: entryId, session: valid(sessionId) ? sessionId : undefined, labels },
   });
 }
 
@@ -331,6 +356,7 @@ export class ActiveRuns {
     private readonly directory: string,
     private readonly projectId: string | undefined,
     private readonly projectDirectory: string,
+    private readonly source?: RunSource,
   ) {}
   observe(frame: Record<string, unknown>) {
     const { id, entryId, sessionId, status } = frame;
@@ -362,6 +388,7 @@ export class ActiveRuns {
           this.projectDirectory,
           { ...row, projectId: this.projectId, status: 'interrupted' },
           true,
+          this.source,
         );
       } catch {
         /* Never block child process cleanup. */

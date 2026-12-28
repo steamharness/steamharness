@@ -115,11 +115,11 @@ export async function verifyDesktopWorkbench(app) {
 export async function verifyLaunchpadPayload(app) {
   const tray = 'out/vs/platform/windows/electron-browser';
   const channels = ['vscode:studioTray:preview', 'vscode:studioTray:open', 'vscode:studioTray:center', 'vscode:studioTray:readAll'];
-  const renderer = ['lp-tab-notifications', 'studio.internalNotifications',
+  const renderer = ['lp-tab-notifications', 'studio.internalNotifications', 'lp-notice-mark',
     'lp-filter-types', 'lp-filter-copies', 'lp-filter-statuses', 'studio.library.filter.reset'];
   for (const [name, required] of [
-    [`${tray}/studioTrayPreview.html`, ['Content-Security-Policy', "default-src 'none'", '#open-center']],
-    [`${tray}/preload-studioTrayPreview.js`, channels],
+    [`${tray}/studioTrayPreview.html`, ['Content-Security-Policy', "default-src 'none'", 'img-src data:', '#open-center']],
+    [`${tray}/preload-studioTrayPreview.js`, [...channels, 'data:image/png;base64,']],
     ['out/mainImpl.js', [...channels, 'studioTrayPreview.html']],
     ['out/vs/workbench/workbench.desktop.main.js', renderer],
     ['vendor/studio-web/out/vs/code/browser/workbench/workbench.js', renderer],

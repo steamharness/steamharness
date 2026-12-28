@@ -1,6 +1,7 @@
-import { recordRun,ActiveRuns } from './notification-store';
+import { ActiveRuns, recordRun } from './notification-store';
+import { localProjectDirectory } from '@steamharness/project-manifest/node';
 import { openWebApp, type WebAppSession } from "./web-app-providers";
-import { PROJECT_CALL_PROTOCOL, projectChannel, projectError, type ProjectInvocation, type ProjectRoute } from '@steamharness/project-manifest';
+import { PROJECT_CALL_PROTOCOL, PROJECT_UUID_PATTERN, isProjectEntryId, projectChannel, projectError, type ProjectInvocation, type ProjectRoute } from '@steamharness/project-manifest';
 import { webAppFailureReason, type WebAppFailureReason } from "./web-app-errors";
 import { t, locale as currentLocale } from './localization';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
@@ -132,6 +133,7 @@ export async function startProjectCli(options: {
   authRoot?: string;
   folderBot?: Project['folderBot'];
   localBotArtifactLabel?: string;
+  noticeProject?: { name: string; entries: { entryId: string; name: string }[] };
   botCredentials?(entryId: string, label: string, action: BotCredentialAction, signal: AbortSignal): Promise<BotCredentialResult>;
   botCredentialPreviewKey?: string;
   backgroundBotCredentials?: BackgroundBotCredentialAccess;
@@ -156,10 +158,20 @@ export async function startProjectCli(options: {
   const managed = options.managed;
   const cwd = options.assistant ? childProcessWorkingDirectory(options.projectDir) : options.projectDir;
   const digest = (value: string) => createHash('sha256').update(value).digest('hex');
-  const activityRoots = !managed ? [] : managed.entries.map(({ entryId }) => path.join(runtimeDataDirectory(options.dataDir,
-    { id: options.expectedProjectId!, entryId, assistant: options.assistant }, options.folderBot?.id), 'activity'));
+  const entryData = (entryId: string) => runtimeDataDirectory(options.dataDir,
+    { id: options.expectedProjectId!, entryId, assistant: options.assistant }, options.folderBot?.id);
+  // Drop the trailing entries/<id>. Retain only the instance ID or workspace hash, never the working directory.
+  const scoped = options.folderBot || (options.assistant && options.assistant.storageScope !== 'managed-project');
+  const noticeSource = options.noticeProject && options.expectedProjectId ? {
+    project: options.noticeProject.name, entries: options.noticeProject.entries,
+    scope: scoped && PROJECT_UUID_PATTERN.test(options.expectedProjectId) && isProjectEntryId(options.entryId)
+      ? path.relative(localProjectDirectory(options.dataDir, options.expectedProjectId), entryData(options.entryId))
+        .split(path.sep).slice(0, -2).join('/')
+      : '',
+  } : undefined;
+  const activityRoots = !managed ? [] : managed.entries.map(({ entryId }) => path.join(entryData(entryId), 'activity'));
   const transport = managed && await managed.manager.launch({ key: digest(JSON.stringify([managed.key, entry, version, ...(revision ? [revision] : [])])), command: options.nodePath,
-    args, env, directory: cwd, entryId: options.entryId, projectId: options.expectedProjectId, sources: managed.sources, activityRoots,
+    args, env, directory: cwd, entryId: options.entryId, projectId: options.expectedProjectId, sources: managed.sources, activityRoots, noticeSource,
     interactiveBoards: managed.interactiveBoards,
     controlUnavailable: options.studioControl && t('Open the project in Studio to use Studio Control.') },
     options.signal ?? new AbortController().signal, options.windowFocus?.focused() === true);
@@ -175,7 +187,8 @@ export async function startProjectCli(options: {
   let retire!: () => void;
   const retired = transport ? new Promise<void>(resolve => { retire = resolve; }) : undefined;
   transport?.once('retired', retire);
-  const activeRuns=!transport && !options.workflowScheduleKey ? new ActiveRuns(options.dataDir,options.expectedProjectId,options.projectDir) : undefined;
+  const activeRuns = !transport && !options.workflowScheduleKey
+    ? new ActiveRuns(options.dataDir, options.expectedProjectId, options.projectDir, noticeSource) : undefined;
   let closing = false, finished = false, buffer = '', stderr = '';
   const credentialRequests = new Map<string, AbortController>();
   const cancelCredentials = () => { for (const request of credentialRequests.values()) request.abort(); credentialRequests.clear(); };
@@ -327,8 +340,8 @@ export async function startProjectCli(options: {
           if (reply.type==='studio-run-state' && ready.studioNotificationProtocolVersion===1) {
             if (!options.workflowScheduleKey && !finished && !options.signal?.aborted) {
               activeRuns?.observe(reply);
-              recordRun(options.dataDir,options.expectedProjectId ?? ready.project.id,options.projectDir,reply,
-                options.background===true || options.folderBot?.background===true || options.windowFocus?.focused()===false);
+              recordRun(options.dataDir, options.expectedProjectId ?? ready.project.id, options.projectDir, reply,
+                options.background === true || options.folderBot?.background === true || options.windowFocus?.focused() === false, noticeSource);
             }
             return;
           }

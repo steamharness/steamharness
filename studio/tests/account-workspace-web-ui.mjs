@@ -81,7 +81,7 @@ try {
     stdin: {
       contents: `
         export { NodeAccountWorkspace } from './account-workspace-data-node';
-        export { LocalNotifications } from './notification-store';
+        export { LocalNotifications, recordRun } from './notification-store';
         export { ProjectProcessManager } from './workflow-process-client';
       `,
       loader: 'ts',
@@ -89,7 +89,7 @@ try {
     },
     bundle: true, platform: 'node', format: 'cjs', outfile: storeFile,
   });
-  const { NodeAccountWorkspace, LocalNotifications, ProjectProcessManager } = (await import(pathToFileURL(storeFile).href)).default;
+  const { NodeAccountWorkspace, LocalNotifications, recordRun, ProjectProcessManager } = (await import(pathToFileURL(storeFile).href)).default;
   const store = new NodeAccountWorkspace(createHash('sha256').update(JSON.stringify([serverOrigin, 'A'])).digest('hex'));
   processManager = new ProjectProcessManager(store.runs, '');
   await cp(path.join(ROOT, 'examples/workflow'), project, { recursive: true, filter: file => !['node_modules', '.data', 'dist'].includes(path.basename(file)) });
@@ -122,8 +122,6 @@ try {
   store.prepare();
   store.updateHistory(history => ({ ...history, recent: [{ uri: pathToFileURL(project).href, label: 'Shared Workflow', kind: 'folder', lastOpened: Date.now() }] }));
   const inbox=new LocalNotifications(store.runs);
-  const notice={kind:'success',key:randomUUID(),detail:'Desktop run receipt'};
-  const noticeId=inbox.add(notice);
   desktop = spawn(process.execPath, [path.join(root, 'cli/dist/index.js'), 'web', project, '--entry', 'main', '--host-account', store.owner, '--no-open', '--host-stdio', '--json'],
     { env: { ...process.env, STEAMHARNESS_CLI_AUTH_DIR: path.join(temp, 'cli-auth'), STEAMHARNESS_WEB_HOST: 'studio' }, stdio: ['pipe', 'pipe', 'inherit'] });
   desktop.stdin.write(`${JSON.stringify({ type: 'configure', surface: 'editor', platform: true })}\n`);
@@ -142,6 +140,10 @@ try {
   };
   await message('workflow-run', { entrypointId: 'echo', params: { subject: 'From desktop' } });
   const first = await until(async () => (await message('ready'))[0].runs.find(run => run.status === 'success'), 'Desktop Workflow did not persist its output.');
+  await message('workflow-rename', { id: first.id, title: 'Desktop run receipt' });
+  recordRun(store.runs, manifest.id, project, { id: first.id, projectId: manifest.id, entryId: 'main', status: 'success' }, true,
+    { project: manifest.name, entries: manifest.entries, scope: '' });
+  const noticeId = inbox.summary().latest.id;
   const listener = http.createServer(), port = await listen(listener, '127.0.0.1'); await close(listener);
   origin = `http://127.0.0.1:${port}`;
   runner = runManagedWeb({ directory: state, config: await webConfig({}, port),
@@ -178,7 +180,11 @@ try {
   assert.deepEqual(billingReads, ['A']);
   await launchpad(page).locator('#lp-tab-notifications').click();
   const row = launchpad(page).locator('.lp-notice-main').filter({ hasText: 'Desktop run receipt' });
+  await launchpad(page).locator('.lp-notice-main').first().waitFor();
+  assert.match(await launchpad(page).locator('.lp-notice-list').textContent(), /Desktop run receipt/);
   await row.getByRole('img', { name: 'Unread' }).waitFor();
+  await row.getByText('Shared Workflow · Background task completed', { exact: true }).waitFor();
+  await row.locator('.lp-notice-mark[data-icon=success] img').evaluate(img => img.decode());
   assert.equal(await launchpad(page).locator('#lp-page-notifications').getByRole('checkbox').count(), 0);
   await row.click();
   await until(()=>inbox.get(noticeId)?.read,'Web did not persist the desktop notice acknowledgement.');
@@ -245,7 +251,7 @@ try {
   await until(async () => (await message('ready'))[0].runs.find(run => run.id === live.id)?.status === 'success', 'The running task did not finish after refresh.');
   assert.equal((await readFile(started, 'utf8')).trim().split('\n').length, 1, 'Refresh must not start the task a second time.');
   console.log('[OK] Reloading the workbench reattaches to the same running Workflow; it finishes once.');
-  inbox.add({...notice,key:randomUUID()});
+  assert.equal(inbox.change({ action: 'restore', ids: [noticeId] }), 1);
   const other = await open(); const otherView = await login(other, 'B');
   await launchpad(other).locator('.lp-account').hover();
   const otherUsage = other.locator('.studio-account-usage');

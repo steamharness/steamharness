@@ -346,13 +346,19 @@ test('tray previews pass only bounded display metadata and open the center in th
   });
   const data = { count: 4, canMarkRead: true, items: [
     { id: 'chat-1', icon: 'chat', title: 'Team', chatCount: 3, time: 125000, target: { id: 'private' }, uri: 'private' },
+    { id: 'card', title: 'Card', icon: 'success', avatar: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEgAAABIAQAAAAB9lo7qAAAAD0lEQVR4nGNgGAWjYPgAAALQAAFbrPJzAAAAAElFTkSuQmCC' },
+    ...['file:///private.png', 'https://example.invalid/pic', 'data:image/svg+xml,<svg/>', 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEgAAABI', 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEgAAABI'+'A'.repeat(33000)]
+      .map((avatar, index) => ({ id: 'image-'+index, title: 'Unsafe', icon: 'chat', avatar })),
     { id: 'bad', icon: 'url(https://example.invalid)', title: 'A'.repeat(550), time: Infinity, chatCount: 5 },
   ] };
   windows.setStudioTrayNotifications(project.id, data, 'untrusted');
   assert.equal(snapshots.length, 0);
   windows.setStudioTrayNotifications(launchpad.id, data, 'account-a');
   assert.deepEqual(badges, [4]);
-  const [chat, invalid] = snapshots[0].items;
+  const [chat, card, ...others] = snapshots[0].items;
+  assert.equal(card.avatar, data.items[1].avatar);
+  assert.ok(others.every(item => item.avatar === undefined));
+  const invalid = others.at(-1);
   assert.deepEqual(JSON.parse(JSON.stringify(chat)), { id: 'chat-1', title: 'Team', icon: 'chat', time: 125000, chatCount: 3 });
   assert.equal(invalid.title.length, 500);
   assert.equal(invalid.icon, 'system');
