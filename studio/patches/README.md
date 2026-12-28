@@ -155,3 +155,5 @@
 `0321-studio-notification-navigation.patch` 让通知中心、侧栏预览、托盘和桌面提醒直接打开目标。IDE 助手通知会切回原工作区并定位到对应回复，托盘不会抢回焦点。右键仍可查看详情。
 
 `0323-studio-welcome-pack.patch` 在启动台首页显示当前账号可领的新手套餐。通知中心的领取提示会打开账号设置。首页领取成功后会进入助手。
+
+`0324-studio-project-notification-history.patch` 在通知中心、侧栏预览和托盘中打开项目通知的详情。详情按时间列出运行通知，并提供打开原运行的入口。

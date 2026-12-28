@@ -1,0 +1,204 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index 956f819c799c6225bbf08f8eeb1d714cb4d54433..50c9d7b401f20616a9ca49a1ead48c191568687c 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -781,6 +781,12 @@
+ .lp-notice-detail { min-width: 0; flex: 0 0 clamp(260px,35%,500px); overflow-y: auto; padding: 18px; background: var(--lp-panel); border: 1px solid var(--lp-line); border-radius: 8px; overflow-wrap: anywhere; }
+ .lp-notice-detail :is(p,h2) { margin-block: 14px; white-space: pre-wrap; user-select: text; }
+ .lp-notice-detail p { font-size: 14px; line-height: 1.6; }
++.lp-notice-history { margin-top: 20px; user-select: text; }
++.lp-notice-history ol { list-style: none; padding: 0; }
++.lp-notice-history li { padding: 12px 0; border-top: 1px solid var(--lp-line); }
++.lp-notice-history li h4, .lp-notice-history li p { margin: 4px 0; }
++.lp-notice-history time { color: var(--lp-muted); font-size: 12px; }
++.lp-notice-history li button { margin-top: 6px; }
+ .lp-notice-list h2 { font-size: 12px; font-weight: 500; color: var(--lp-muted); padding-block: 10px; }
+ .lp-notice-row { display: flex; align-items: center; border-bottom: 1px solid var(--lp-line); }
+ .lp-notice-row:has([aria-current=true]) { background: var(--lp-active,var(--vscode-list-inactiveSelectionBackground)); }
+diff --git a/src/vs/workbench/browser/studioLaunchpadNotifications.ts b/src/vs/workbench/browser/studioLaunchpadNotifications.ts
+index 4fb3b90e15ed96a904db690bea99efa471f41226..8c73dec74f1ee9cda17d7ff3fe04d8f4433366d3 100644
+--- a/src/vs/workbench/browser/studioLaunchpadNotifications.ts
++++ b/src/vs/workbench/browser/studioLaunchpadNotifications.ts
+@@ -12,7 +12,7 @@ import { equals } from '../../base/common/objects.js';
+ import { button, element, icon, type LaunchpadLabel } from './studioLaunchpadPicker.js';
+ import { noticeMark } from './studioNotificationArtwork.js';
+ import { loadingStatus, setActionLoading } from './studioLoading.js';
+-import { noticeDestinations, type NoticeDestination, type NotificationPage, type NotificationQuery, type NotificationSummary, type NoticeCategory, type StudioNotice, type StudioNotificationInbox } from './studioNotificationInbox.js';
++import { noticeDestinations, type NoticeDestination, type NotificationPage, type NotificationQuery, type NotificationSummary, type NoticeCategory, type ProjectNotificationHistory, type StudioNotice, type StudioNotificationInbox } from './studioNotificationInbox.js';
+ 
+ export class LaunchpadNotifications extends Disposable {
+ 	readonly element = element('section', 'lp-notifications');
+@@ -38,6 +38,7 @@ export class LaunchpadNotifications extends Disposable {
+ 	private filter: NotificationQuery['filter'] = 'all';
+ 	private page?: NotificationPage;
+ 	private current?: StudioNotice;
++	private projectHistory?: { element: HTMLElement; refresh(): void };
+ 	private expanded?: string;
+ 	private generation = 0;
+ 	private selection = 0;
+@@ -132,6 +133,7 @@ export class LaunchpadNotifications extends Disposable {
+ 		origin?.removeAttribute('aria-current');
+ 		++this.selection;
+ 		this.current = undefined;
++		this.projectHistory = undefined;
+ 		this.detail.hidden = true;
+ 		this.detail.replaceChildren();
+ 		if (restoreFocus) { (origin ?? this.rows.values().next().value ?? this.tabs.get(this.filter))?.focus({ preventScroll: true }); }
+@@ -276,7 +278,7 @@ export class LaunchpadNotifications extends Disposable {
+ 			const row = element('div', 'lp-notice-row');
+ 			row.dataset.key = item.id;
+ 			row.classList.toggle('unread', !item.read);
+-			const main = button('', '', () => void this.activate(item), 'lp-notice-main');
++			const main = button('', '', () => void (item.projectGroup ? this.show(item.id, true, item) : this.activate(item)), 'lp-notice-main');
+ 			main.classList.toggle('expanded', item.id === this.expanded);
+ 			const details = (event: MouseEvent | KeyboardEvent) => this.detailsMenu(main, item, event, () => void this.show(item.id, true, item));
+ 			main.addEventListener('contextmenu', details);
+@@ -366,14 +368,73 @@ export class LaunchpadNotifications extends Disposable {
+ 		}
+ 	}
+ 
++	private history(item: StudioNotice): { element: HTMLElement; refresh(): void } {
++		const t = this.t;
++		const section = element('section', 'lp-notice-history');
++		const rows = element('ol');
++		const status = element('div', 'lp-notice-status');
++		status.setAttribute('role', 'status');
++		const owner = this.scope;
++		let nextCursor: string | undefined;
++		let revision = 0;
++		const current = () => section.isConnected && !this._store.isDisposed && owner === this.inbox.scope && this.current?.id === item.id;
++		const load = async (before?: string) => {
++			const request = ++revision;
++			status.replaceChildren(loadingStatus(t('Loading history…', '正在加载历史…')));
++			try {
++				const page = await this.inbox.request<ProjectNotificationHistory>({ kind: 'runHistory', id: item.id, query: { before } });
++				if (!current() || request !== revision) { return; }
++				const fragment = rows.ownerDocument.createDocumentFragment();
++				for (const row of page.items) {
++					const entry = element('li');
++					entry.dataset.notice = row.id;
++					entry.append(element('time', '', new Date(row.time).toLocaleString()), element('h4', '', row.title), element('p', '', row.detail));
++					if (row.task === 'open') { entry.append(element('small', '', t('Pending', '待处理'))); }
++					if (row.target?.type === 'run' && row.target.entry) {
++						const label = row.target.id ? t('Open run', '查看运行') : t('View schedules', '查看定时任务');
++						entry.append(button(label, 'arrow-right', () => {
++							if (current()) { void this.open(row, 'native'); }
++						}, 'lp-outline'));
++					}
++					fragment.append(entry);
++				}
++				const scroll = this.detail.scrollTop;
++				if (before) {
++					rows.append(fragment);
++					nextCursor = page.next;
++				} else {
++					const last = page.items.at(-1)?.id;
++					const existing = Array.from(rows.children);
++					const overlap = existing.findIndex(row => (row as HTMLElement).dataset.notice === last);
++					const older = page.next && overlap >= 0 ? existing.slice(overlap + 1) : [];
++					rows.replaceChildren(fragment, ...older);
++					if (!older.length) { nextCursor = page.next; }
++				}
++				this.detail.scrollTop = scroll;
++				status.replaceChildren();
++				const next = nextCursor;
++				if (next) { status.append(button(t('Load older notifications', '加载更早的通知'), 'chevron-down', () => void load(next), 'lp-outline')); }
++				else if (!rows.childElementCount) { status.textContent = t('No notification history', '暂无通知历史'); }
++			} catch {
++				if (current() && request === revision) {
++					status.replaceChildren(element('span', '', t('Could not load history.', '未能加载通知历史。')),
++						button(t('Retry', '重试'), 'refresh', () => void load(before), 'lp-outline'));
++				}
++			}
++		};
++		section.append(element('h3', '', t('Notification history', '通知历史')), rows, status);
++		return { element: section, refresh: () => void load() };
++	}
++
+ 	async show(id: string, mark = true, preview?: StudioNotice): Promise<void> {
+ 		if (this.scope !== this.inbox.scope) { return; }
+ 		const seq = ++this.selection;
+ 		const t = this.t;
+-		const cached = preview?.origin === 'chat' ? preview : this.inbox.cachedNotice(id);
++		const cached = preview?.origin === 'chat' || preview?.projectGroup ? preview : this.inbox.cachedNotice(id);
+ 		if (mark) {
+ 			if (this.current) { this.rows.get(this.current.id)?.removeAttribute('aria-current'); }
+ 			this.current = undefined;
++			this.projectHistory = undefined;
+ 			this.detail.hidden = false;
+ 			if (!cached) { this.detail.replaceChildren(loadingStatus(t('Loading…', '加载中…'))); }
+ 		}
+@@ -382,11 +443,12 @@ export class LaunchpadNotifications extends Disposable {
+ 			if (seq !== this.selection || this._store.isDisposed) { return; }
+ 			if (!item || item.id !== id) { throw new Error(); }
+ 			// A read receipt refreshes the summary. Keep focus and scroll in an unchanged detail panel.
+-			if (!mark && this.current && equals({ ...this.current, read: item.read, version: item.version }, item)) {
++			if (!mark && this.current && equals({ ...this.current, read: item.read, version: item.projectGroup ? this.current.version : item.version }, item)) {
+ 				this.current = item;
+ 				if (item.read) { this.readError.remove(); }
+ 				return;
+ 			}
++			const refreshHistory = !this.projectHistory || this.current?.version !== item.version;
+ 			this.current = item;
+ 			this.rows.get(id)?.setAttribute('aria-current', 'true');
+ 			const close = button(t('Close', '关闭'), 'close', () => this.hideDetail(true), 'lp-outline');
+@@ -400,7 +462,7 @@ export class LaunchpadNotifications extends Disposable {
+ 					}), accept ? 'lp-primary' : 'lp-outline');
+ 					actions.append(b);
+ 				}
+-			} else if (item.target && item.task !== 'done') {
++			} else if (item.target && item.task !== 'done' && !item.projectGroup) {
+ 				for (const [index, destination] of noticeDestinations(item).entries()) {
+ 					const web = destination === 'web';
+ 					const label = web ? t('Open in Web', '在 Web 中打开') : destination === 'native' ? t('Open', '前往查看') : t('Open in Studio', '在 Studio 中打开');
+@@ -415,8 +477,15 @@ export class LaunchpadNotifications extends Disposable {
+ 			this.detail.hidden = false;
+ 			const heading = element('div', 'lp-notice-heading');
+ 			heading.append(noticeMark(item), element('small', '', this.names[item.category] + ' · ' + new Date(item.time).toLocaleString()));
++			const scroll = this.detail.scrollTop;
+ 			this.detail.replaceChildren(heading,
+ 				element('h2', '', item.title), element('p', '', item.detail), actions);
++			if (item.projectGroup) {
++				this.projectHistory ??= this.history(item);
++				this.detail.append(this.projectHistory.element);
++				if (refreshHistory) { this.projectHistory.refresh(); }
++			}
++			if (!mark) { this.detail.scrollTop = scroll; }
+ 			if (mark) {
+ 				close.focus({ preventScroll: true });
+ 				if (!item.read && item.origin !== 'chat') { await this.markRead(item); }
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index bc46dbf4fe9816e99e1ee821175b8d57397640a0..4d18588350379a620fdf20f9cecac6487d4d8d02 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -539,6 +539,10 @@ export class StudioLaunchpadView extends Disposable {
+ 	}
+ 
+ 	async showNotificationPreview(row: StudioNotice): Promise<boolean> {
++		if (row.projectGroup) {
++			this.showNotificationDetails(row);
++			return false;
++		}
+ 		return this.center?.activate(row) ?? false;
+ 	}
+ 
+diff --git a/src/vs/workbench/browser/studioNotificationInbox.ts b/src/vs/workbench/browser/studioNotificationInbox.ts
+index 8a8eb5e56ed37ceb41d7f05b08048f9511e87293..aee57529ca3b2d3da1cbda639679eab4519ff2dc 100644
+--- a/src/vs/workbench/browser/studioNotificationInbox.ts
++++ b/src/vs/workbench/browser/studioNotificationInbox.ts
+@@ -30,6 +30,7 @@ export interface StudioNotice {
+ 	uri?: string;
+ 	assistant?: { folder: string; workspace?: string };
+ 	turnId?: string;
++	projectGroup?: true;
+ 	target?: { type: string; id?: string; ref?: string; entry?: string; session?: string };
+ }
+ export type NoticeDestination = 'native' | 'web' | 'account' | 'overview' | 'orders' | 'plans' | 'models';
+@@ -73,6 +74,7 @@ export interface NotificationSummary {
+ 	latest?: StudioNotice; heads: NotificationHeads; previews: StudioNotice[]; offline: boolean;
+ }
+ export interface NotificationPage { items: StudioNotice[]; heads: NotificationHeads; next?: string; offline: boolean }
++export interface ProjectNotificationHistory { items: StudioNotice[]; next?: string }
+ export interface NotificationQuery {
+ 	origin?: 'local' | 'online' | 'chat'; category?: NoticeCategory; filter: 'all' | 'unread' | 'archived' | 'pending';
+ 	q?: string; before?: string;
