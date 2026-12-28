@@ -1,0 +1,15 @@
+diff --git a/dist/api/simple-options.js b/dist/api/simple-options.js
+index 4e36f350e95fb4743014dcf3c6ab512eab988214..9ce83d4b156d7d5e05a31efae829985a66675f20 100644
+--- a/dist/api/simple-options.js
++++ b/dist/api/simple-options.js
+@@ -5,7 +5,9 @@ const MIN_MAX_TOKENS = 1;
+ export function clampMaxTokensToContext(model, context, maxTokens) {
+     if (model.contextWindow <= 0)
+         return Math.max(MIN_MAX_TOKENS, maxTokens);
+-    const available = model.contextWindow - estimateContextTokens(context).tokens - CONTEXT_SAFETY_TOKENS;
++    // Leave headroom without consuming the input and output budget on small models.
++    const safetyTokens = Math.min(CONTEXT_SAFETY_TOKENS, Math.floor(model.contextWindow / 4));
++    const available = model.contextWindow - estimateContextTokens(context).tokens - safetyTokens;
+     return Math.min(maxTokens, Math.max(MIN_MAX_TOKENS, available));
+ }
+ export function resolveSamplingParams(model, thinkingLevel, requestParams) {

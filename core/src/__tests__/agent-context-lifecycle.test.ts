@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as ai from "@earendil-works/pi-ai";
 import { buildBaseOptions } from "@earendil-works/pi-ai/api/simple-options";
+import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import { createRegistry, defineExtension, GenerationTask, hook } from "@earendil-works/pi-durable";
 import { DurableAgent } from "../agent/durable-agent";
 import { DEFAULT_AGENT_COMPACTION_SETTINGS } from "../agent/compaction";
@@ -69,6 +70,52 @@ test("request-only Bot guidance preserves measured context for the next tool rou
   assert.match(prompt, /Instance responsibilities/);
   assert.match(prompt, /Local execution host:/);
   assert.equal(buildBaseOptions(model, continuation).maxTokens, model.maxTokens);
+});
+
+test("a resumed partial contributes text without using its billed tokens to limit the next request", async t => {
+  const { models } = provider();
+  const model = models.getModel("faux", "lifecycle")!;
+  const interrupted = ai.fauxAssistantMessage("Retained partial", { stopReason: "error", errorMessage: "Connection closed" });
+  interrupted.usage = { ...interrupted.usage, input: 96_000, output: 320, totalTokens: 96_320 };
+  const requests: ai.Context[] = [];
+  models.streamSimple = (_selected, request) => {
+    requests.push(request);
+    const stream = ai.createAssistantMessageEventStream();
+    if (requests.length === 1) stream.push({ type: "error", reason: "error", error: { ...interrupted, timestamp: Date.now() } });
+    else stream.push({ type: "done", reason: "stop", message: ai.fauxAssistantMessage("Finished") });
+    stream.end();
+    return stream;
+  };
+  const agent = new DurableAgent({ models, retryDelayMs: 0, initialState: {
+    model, systemPrompt: "Continue the task.", thinkingLevel: "off", messages: [], tools: [],
+  } });
+  t.after(() => agent.close());
+  await agent.prompt("Review the available files");
+  assert.equal(agent.state.errorMessage, undefined);
+  assert.equal(requests.length, 2);
+  assert.match(JSON.stringify(requests[1]!.messages), /Retained partial/);
+  assert.equal(buildBaseOptions(model, normalizeContext(requests[1]!)).maxTokens, model.maxTokens);
+  const retained = agent.state.messages.find(message => message.role === "assistant" &&
+    message.content.some(block => block.type === "text" && block.text === "Retained partial"));
+  assert.ok(retained?.role === "assistant");
+  assert.equal(retained.usage.totalTokens, interrupted.usage.totalTokens);
+});
+
+test("restoring a compacted transcript does not compact it again using pre-summary usage", async t => {
+  const { models, faux } = provider();
+  const model = models.getModel("faux", "lifecycle")!;
+  const retained = ai.fauxAssistantMessage("Earlier task complete", { timestamp: 1 });
+  retained.usage = { ...retained.usage, input: 96_000, totalTokens: 96_000 };
+  const summary = { role: "user" as const, content: "Saved summary", timestamp: 1, projectContextUsageReset: 1 };
+  let summaries = 0;
+  models.completeSimple = async () => { summaries++; return ai.fauxAssistantMessage("Unexpected summary"); };
+  faux.setResponses([ai.fauxAssistantMessage("Finished")]);
+  const agent = new DurableAgent({ models, compaction: { ...DEFAULT_AGENT_COMPACTION_SETTINGS, keepRecentTokens: 5 },
+    initialState: { model, systemPrompt: "Continue the task.", thinkingLevel: "off", tools: [], messages: [summary, retained] } });
+  t.after(() => agent.close());
+  await agent.prompt("Continue from the saved work");
+  assert.equal(agent.state.errorMessage, undefined);
+  assert.equal(summaries, 0);
 });
 
 for (const partial of [false, true]) for (const revoked of [false, true]) test(`reopening after request-time compaction reuses its summary and authorized loadout (partial=${partial}, revoked=${revoked})`, { timeout: 8000 }, async t => {
