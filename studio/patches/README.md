@@ -165,3 +165,5 @@
 `0327-studio-launchpad-macos-fullscreen.patch` 让 macOS 启动台在进入全屏时收回窗口按钮的预留空间。标题栏和设置页的「返回启动台」按钮随之左移，退出全屏后恢复原位。
 
 `0328-studio-bot-git-review.patch` 在工作台顶部显示当前 Bot 对话的 Git 分支、变更文件数和待同步提交数。点击可查看工作区差异。切换到其他对话时，标题栏会跟随当前会话更新。
+
+`0329-studio-workbench-git-tool.patch` 在工作台右侧的 Git 工具中显示差异。点击顶栏的 Git 状态可查看工作区，点击 Bot 回复中的文件可查看该轮改动。在「源代码管理」中可暂存和提交当前仓库及其已识别子模块的更改。
