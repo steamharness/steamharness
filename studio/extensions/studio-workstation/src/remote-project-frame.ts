@@ -8,7 +8,7 @@ export function remoteWindowChrome(chrome: ProjectWindowChrome) {
   return { active, left, right, height, railHeight, footerHeight: 0, revision };
 }
 
-export function remoteProjectFrame(url: URL, name: string, language: string, theme: 'dark' | 'light', chrome: ProjectWindowChrome, nonce: string): string {
+export function remoteProjectFrame(url: URL, name: string, language: string, theme: 'dark' | 'light', chrome: ProjectWindowChrome, nonce: string, workbench?: 'bot' | 'workflow' | 'kanban'): string {
   const locale = language.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
   const address = new URL(url);
   address.searchParams.set('projectLocale', locale);
@@ -27,18 +27,41 @@ export function remoteProjectFrame(url: URL, name: string, language: string, the
     <script nonce="${nonce}">
       const host=acquireVsCodeApi(),frame=document.querySelector('iframe'),origin=${literal(address.origin)};
       let windowChrome=${literal(remoteWindowChrome(chrome))},theme=${literal(theme)},menuWidth,ready=false;
-      const sync=()=>frame.contentWindow.postMessage({type:'workflow-host',theme,windowChrome},origin);
-      frame.addEventListener('load',()=>{menuWidth=undefined;sync();});
+      const kind=${literal(workbench ?? null)},field=kind==='bot'?'botChat':'workflowRun';
+      const valid=id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
+      const send=payload=>frame.contentWindow.postMessage({type:'workflow-host',...payload},origin);
+      const sync=()=>send(kind?{theme}:{theme,windowChrome});
+      const show=()=>{if(!ready){ready=true;frame.inert=false;host.postMessage({type:'workflow-frame-ready'});}};
+      frame.addEventListener('load',()=>{menuWidth=undefined;sync();if(kind==='kanban')show();});
       addEventListener('message',event=>{
         const message=event.data;
         if(event.source!==frame.contentWindow){
           // VS Code hides the embedding window by assigning window.parent = window.
           if(event.origin!==window.origin||message?.type!=='workflow-host')return;
           if(message.theme==='light'||message.theme==='dark')theme=message.theme;
-          if(message.windowChrome?.revision>=windowChrome.revision)windowChrome=message.windowChrome;
+          if(kind&&kind!=='kanban'&&message[field]){
+            if(!ready)return;
+            const {action,id,requestId,pinned,title,avoidOccupied}=message[field];
+            if(action==='flush'&&valid(requestId))send({[field]:{action,requestId}});
+            else if(action==='new'||action==='avoid-occupied')send({[field]:{action}});
+            else if(valid(id)&&['open','rename','pin','export'].includes(action)){
+              send({[field]:{action,id,pinned:pinned===true,avoidOccupied:avoidOccupied===true,
+                title:action==='rename'&&typeof title==='string'?title.slice(0,512):undefined}});
+            }
+            return;
+          }
+          if(!kind&&message.windowChrome?.revision>=windowChrome.revision)windowChrome=message.windowChrome;
           sync();return;
         }
         if(event.origin!==origin||message?.version!==1)return;
+        if(kind){
+          if(kind==='kanban'||message.type!==(kind==='bot'?'workflow-bot-chat':'workflow-workbench'))return;
+          if((kind==='bot'||message.id!==undefined)&&!valid(message.id))return;
+          show();
+          host.postMessage({type:message.type,version:1,id:message.id,busy:message.busy===true,
+            flushed:valid(message.flushed)?message.flushed:undefined});
+          return;
+        }
         if(message.type==='workflow-account'&&ready){host.postMessage({type:'workflow-account',version:1});return;}
         if(message.type!=='workflow-window-drag'||!windowChrome.active)return;
         const {width,height,regions}=message;
@@ -57,7 +80,7 @@ export function remoteProjectFrame(url: URL, name: string, language: string, the
           host.postMessage({type:'workflow-window-menu',version:1,menuWidth});
         }
         // A load event also fires on network error pages. Wait for the CLI's layout acknowledgement.
-        if(!ready){ready=true;frame.inert=false;host.postMessage({type:'workflow-frame-ready'});}
+        show();
       });
       frame.src=${literal(address.href)};
     </script></body></html>`;

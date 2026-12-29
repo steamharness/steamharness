@@ -14,9 +14,10 @@ export interface RemoteProject {
 export const remoteProjectIdPattern = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/u;
 
 /** A preview ticket is short-lived and belongs only to the window that will consume it. */
-export async function requestRemotePreview(connection: RemoteProjectConnection, id: string, invalid: string, signal?: AbortSignal) {
+export async function requestRemotePreview(connection: RemoteProjectConnection, id: string, invalid: string, signal?: AbortSignal,
+  workbench?: { entryId: string; kind: string; taskId?: string; explicit?: boolean }) {
   if (!remoteProjectIdPattern.test(id)) throw new Error(invalid);
-  const result = await requestRemoteProject<{ name: string; url: string }>(connection, `/${id}/open`, {}, signal);
+  const result = await requestRemoteProject<{ name: string; url: string }>(connection, `/${id}/open`, workbench ? { workbench } : {}, signal);
   const url = new URL(result.url);
   const issuer = new URL(connection.serverUrl);
   const localPreview = issuer.protocol === 'http:' && url.protocol === 'http:'

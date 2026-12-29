@@ -70,10 +70,11 @@ test('Studio handles Launchpad import without module injection', async t => {
   await run('ImportRemoteLibraryProject');
   assert.equal(calls.length, 0, 'Cancelling does not start sign-in');
   input = ' a12b34c56d78 ';
-  assert.equal(await run('ImportRemoteLibraryProject'), 'first-account');
+  assert.deepEqual(await run('ImportRemoteLibraryProject'), { owner: 'first-account', uri: link });
   assert.deepEqual(calls, [ ['studio.launchpadSignIn'], ['/api/remote-projects/resolve', 'Bearer actor-key', { value: input.trim() }] ]);
-  assert.deepEqual(run('ListRemoteLibraryProjects'), { owner: 'first-account', projects: [
-    { name: 'Remote bot', uri: link, path: link, remote: true, kind: 'folder', entryTypes: ['bot'], projectType: 'bot' },
+  assert.deepEqual(await run('ListRemoteLibraryProjects'), { owner: 'first-account', projects: [
+    { name: 'Remote bot', uri: link, path: link, remote: true, kind: 'folder', entryTypes: ['bot'], projectType: 'bot', projectId: id,
+      entries: [{ entryId: 'main', type: 'bot', name: 'Remote bot', primary: true }] },
   ] });
   input = link;
   await run('ImportRemoteLibraryProject');
@@ -81,17 +82,17 @@ test('Studio handles Launchpad import without module injection', async t => {
   await run('OpenRemoteLibraryProject', link, owner);
   assert.deepEqual(calls.slice(-2), [[`/api/remote-projects/${id}/open`, 'Bearer actor-key', {}], ['browser', preview]]);
   await run('RemoveRemoteLibraryProject', link, owner);
-  assert.deepEqual(run('ListRemoteLibraryProjects'), { owner: 'first-account', projects: [] });
+  assert.deepEqual(await run('ListRemoteLibraryProjects'), { owner: 'first-account', projects: [] });
 
   switchDuringResolve = true;
   assert.equal(await run('ImportRemoteLibraryProject'), undefined);
-  assert.deepEqual(run('ListRemoteLibraryProjects'), { owner: 'second-account', projects: [] });
+  assert.deepEqual(await run('ListRemoteLibraryProjects'), { owner: 'second-account', projects: [] });
   assert.equal(records.get('first-account')?.length, 0);
   const beforeStaleOpen = calls.length;
   await run('OpenRemoteLibraryProject', link, 'first-account');
   assert.equal(calls.length, beforeStaleOpen);
   active = undefined;
-  assert.equal(run('ListRemoteLibraryProjects'), undefined);
+  assert.equal(await run('ListRemoteLibraryProjects'), undefined);
 });
 
 test('the built-in Studio remote import uses the packaged Chinese prompt', async () => {

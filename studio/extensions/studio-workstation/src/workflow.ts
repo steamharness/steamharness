@@ -28,6 +28,7 @@ import { bindProjectResourceCards, type ResourceCardResult } from './workflow-re
 import type { ProjectIcons } from './project-icons';
 import { openProjectFolder, openReleaseProjectWindow } from './project-window';
 import { StudioModeController, type ReleaseStartupIssue } from './studio-mode';
+import { remoteWorkbench } from './remote-workbench';
 import { RemoteProjectWindow, type RemoteWindowTarget } from './remote-project-window';
 import { chooseProjectTab, libraryProjectTabs } from './project-tabs';
 import { ProjectWindowsProvider } from './project-windows-view';
@@ -969,9 +970,11 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     }
   };
   void sidebar.start(assistant, () => provider.projects, mountBot);
-  if (launcher.botChats) context.subscriptions.push(registerBotChatView(launcher, mountBot));
-  if (launcher.workflowWorkbench) context.subscriptions.push(registerBotChatView(launcher, mountBot, 'workflow'));
-  if (launcher.kanbanWorkbench) context.subscriptions.push(registerBotChatView(launcher, mountBot, 'kanban'));
+  const remote = remoteWorkbench(vscode, account, theme);
+  context.subscriptions.push(vscode.commands.registerCommand('studio.internalRemoteWorkbenchTasks', remote.list));
+  if (launcher.botChats) context.subscriptions.push(registerBotChatView(launcher, mountBot, 'bot', remote));
+  if (launcher.workflowWorkbench) context.subscriptions.push(registerBotChatView(launcher, mountBot, 'workflow', remote));
+  if (launcher.kanbanWorkbench) context.subscriptions.push(registerBotChatView(launcher, mountBot, 'kanban', remote));
   const mode = new StudioModeController(context, output, account.platform);
   const trace = new TraceView(context, openProject, output);
   const prepareProjectReplacement = async (uri: string, signal: AbortSignal, scope: ProjectReplacementScope): Promise<vscode.Disposable> => {

@@ -65,6 +65,28 @@ export function registerRemoteProjectLibrary(
     const workspace = account.workspace();
     return workspace?.owner === 'local' ? undefined : workspace;
   };
+  const listLibrary = async () => {
+    const workspace = library(), connection = account.getConnection();
+    if (!workspace || !connection) return;
+    let projects = workspace.readRemoteProjects();
+    // Older imports stored only the types. Resolve their real entry IDs without adding any other shared projects.
+    if (projects.some(project => !project.entries?.length)) {
+      const available = await requestRemoteProject<RemoteProject[]>(connection, '', undefined, AbortSignal.timeout(3500)).catch(() => undefined);
+      if (!sameAccount(connection) || library()?.owner !== workspace.owner) return;
+      if (Array.isArray(available)) {
+        workspace.updateRemoteProjects(items => items.map(item => {
+          const entries = available.find(project => project.id === item.id)?.entries;
+          return entries?.length ? { ...item, entries, entryTypes: entries.map(entry => entry.type) } : item;
+        }));
+      }
+      projects = workspace.readRemoteProjects();
+    }
+    return { owner: workspace.owner, projects: projects.map(({ id, name, link, entryTypes, entries }) => ({
+      name, uri: link, path: link, remote: true, kind: 'folder', entryTypes, projectId: id,
+      projectType: entryTypes.length === 1 ? entryTypes[0] : undefined,
+      entries: entries?.map(({ entryId, type }, index) => ({ entryId, type, name: entries.length === 1 ? name : entryId, primary: index === 0 })),
+    })) };
+  };
   const importIntoLibrary = async (supplied?: string) => {
     if (connectingFromLaunchpad) return;
     connectingFromLaunchpad = true;
@@ -85,9 +107,9 @@ export function registerRemoteProjectLibrary(
       if (!sameAccount(connection) || library()?.owner !== workspace.owner) return;
       workspace.updateRemoteProjects(items => [
         ...items.filter(item => item.id !== project.id),
-        { id: project.id, name: project.name, link: project.url, entryTypes: project.entries?.map(entry => entry.type) ?? [] },
+        { id: project.id, name: project.name, link: project.url, entries: project.entries, entryTypes: project.entries?.map(entry => entry.type) ?? [] },
       ]);
-      return workspace.owner;
+      return { owner: workspace.owner, uri: project.url };
     } catch (error) {
       await vscode.window.showWarningMessage(error instanceof Error ? error.message : String(error));
     } finally {
@@ -102,14 +124,7 @@ export function registerRemoteProjectLibrary(
   };
   context.subscriptions.push(
     vscode.commands.registerCommand('studio.internalImportRemoteLibraryProject', importIntoLibrary),
-    vscode.commands.registerCommand('studio.internalListRemoteLibraryProjects', () => {
-      const workspace = library();
-      if (!workspace) return;
-      return { owner: workspace.owner, projects: workspace.readRemoteProjects().map(({ name, link, entryTypes }) => ({
-        name, uri: link, path: link, remote: true, kind: 'folder', entryTypes,
-        projectType: entryTypes.length === 1 ? entryTypes[0] : undefined,
-      })) };
-    }),
+    vscode.commands.registerCommand('studio.internalListRemoteLibraryProjects', listLibrary),
     vscode.commands.registerCommand('studio.internalOpenRemoteLibraryProject', (link: string, owner: string) => run(async connection => {
       const workspace = library();
       if (!workspace || workspace.owner !== owner) return;
