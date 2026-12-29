@@ -72,6 +72,14 @@ test('Windows packaging requires the complete command inventory in addition to e
   await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio account or model UI: settings-welcome-pack/);
   await write(extension, 'dist/account-ui.js', existingSettings + ' settings-welcome-pack');
   await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio account or model UI: welcome-pack-claim/);
+  await write(extension, 'dist/account-ui.js', existingSettings + ' settings-welcome-pack welcome-pack-claim thinking-persistent Codex compatible persistent codex');
+  await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: workflow-bot-git/);
+  await write(extension, 'dist/extension.js', names.join(' ') + ' workflow-bot-git workflow-git-action studio-bot-git');
+  await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: bot-git-repository/);
+  await write(extension, 'dist/bot-chat-ui.js', 'bot-git-repository bot-git-review bot-git-workspace workflow-bot-git workflow-git-action');
+  await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: .git-picker/);
+  await write(extension, 'dist/bot-chat-ui.css', '.git-picker .git-review .git-patch');
+  await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: studio-bot-git/);
   await rm(path.join(extension, 'l10n/bundle.l10n.zh-cn.json'));
   await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), /Missing Studio extension payload: l10n\/bundle\.l10n\.zh-cn\.json/);
 });
@@ -158,7 +166,7 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
   await write(root, `${tray}/preload-studioTrayPreview.js`, ipc + ' data:image/png;base64,');
   await write(root, 'out/mainImpl.js', ipc + ' studioTrayPreview.html');
   const renderers = ['out/vs/workbench/workbench.desktop.main.js', 'vendor/studio-web/out/vs/code/browser/workbench/workbench.js'];
-  const complete = [center, library, welcome, assistant].join(' ');
+  const complete = [center, library, welcome, assistant, 'lp-chat-git workflow-bot-git git-preview'].join(' ');
   for (const renderer of renderers) await write(root, renderer, complete);
   await verifyLaunchpadPayload(root);
   for (const renderer of renderers) {
@@ -170,6 +178,8 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
     await assert.rejects(verifyLaunchpadPayload(root), /missing lp-home-gift/);
     await write(root, renderer, complete.replace('studio.tool.assistant', ''));
     await assert.rejects(verifyLaunchpadPayload(root), /missing studio.tool.assistant/);
+    await write(root, renderer, complete.replace('lp-chat-git', ''));
+    await assert.rejects(verifyLaunchpadPayload(root), /missing lp-chat-git/);
     await write(root, renderer, complete);
   }
   await write(root, `${tray}/preload-studioTrayPreview.js`, 'vscode:studioTray:readAll');

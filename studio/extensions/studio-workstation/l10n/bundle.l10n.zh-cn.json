@@ -1,4 +1,13 @@
 {
+  "Fetch changes": "获取更新",
+  "Pull changes": "拉取更新",
+  "Push commits": "推送提交",
+  "Publish branch": "发布分支",
+  "Sync changes": "同步代码",
+  "Git · {0}": "Git · {0}",
+  "Local branch {0} at {1}": "本地分支 {0}，提交 {1}",
+  "Remote branch {0}": "远端分支 {0}",
+  "Fetch and fast-forward, then push local commits. Uncommitted files stay local.": "获取远端更新并快进本地分支，随后推送本地提交。未提交的文件仅保留在本地。",
   "Welcome pack · {0} for {1}": "新人套餐 · {1} 专享 {0} 额度",
   "Claim by {0}. Valid for {1} days after claiming. Start chatting without an API key.": "请在 {0} 前领取，领取后 {1} 天有效。无需配置 API 密钥，直接开始对话。",
   "Claiming…": "领取中…",

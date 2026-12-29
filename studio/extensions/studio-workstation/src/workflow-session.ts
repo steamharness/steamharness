@@ -24,6 +24,7 @@ export class RecoverableWebSession implements WebSession {
   }
   get ready() { return this.current.ready; }
   get botCredentialPreviewKey() { return this.current.botCredentialPreviewKey; }
+  get gitCommand(): WebSession['gitCommand'] { return this.exited || this.closing ? undefined : this.current.gitCommand; }
   get hostTurn(): WebSession['hostTurn'] { return this.exited || this.closing ? undefined : this.current.hostTurn; }
   get dispatchProject(): WebSession['dispatchProject'] { return this.exited || this.closing ? undefined : this.current.dispatchProject; }
   get readModelRequest(): WebSession['readModelRequest'] {

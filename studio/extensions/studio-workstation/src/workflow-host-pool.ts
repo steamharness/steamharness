@@ -71,6 +71,10 @@ export class AggregateWebHostPool {
           return released || !dispatch ? undefined : (request,signal) => request.entryId === project.entryId && !released
             ? dispatch(request,signal) : Promise.reject(new Error('Invalid project target.'));
         },
+        get gitCommand(): WebSession['gitCommand'] {
+          const call = current.gitCommand;
+          return released || !call ? undefined : (entryId, input) => entryId === project.entryId ? call(entryId, input) : Promise.resolve(undefined);
+        },
         get hostTurn(): WebSession['hostTurn'] {
           const call = current.hostTurn;
           return released || !call ? undefined : (entryId,input) => entryId === project.entryId ? call(entryId,input) : Promise.reject(new Error('Invalid host entry.'));

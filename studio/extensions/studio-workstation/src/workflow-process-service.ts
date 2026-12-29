@@ -498,7 +498,7 @@ class ProjectProcess {
           const socket = this.projectCalls.get(message.requestId);
           this.projectCalls.delete(message.requestId);
           if (socket) send(socket,{type:'stdout',line:text});
-        } else if (message.type === 'trace-model-request' || message.type === 'host-turn' || message.type === 'project-dispatch-result') {
+        } else if (message.type === 'studio-bot-git' || message.type === 'trace-model-request' || message.type === 'host-turn' || message.type === 'project-dispatch-result') {
           const socket = this.removeRequest(message.requestId);
           if (socket) send(socket, { type: 'stdout', line: text });
         }
@@ -586,7 +586,7 @@ class ProjectProcess {
     const id = message.requestId;
     if (typeof id !== 'string' || this.requests.has(id) || this.requests.size >= 256) return false;
     const project = message.type === 'project-dispatch';
-    this.requests.set(id, { socket, project, timer: setTimeout(() => this.removeRequest(id), project ? 120_000 : 35_000) });
+    this.requests.set(id, { socket, project, timer: setTimeout(() => this.removeRequest(id), project || message.type === 'studio-bot-git' ? 120_000 : 35_000) });
     this.write(message);
     return true;
   }
@@ -664,6 +664,7 @@ class ProjectProcess {
         break;
       case 'project-dispatch':
       case 'host-turn':
+      case 'studio-bot-git':
       case 'trace-model-request': this.dispatch(socket,message); break;
       case 'bot-credential-result':
         if (this.credentials.get(message.id) === socket) { this.credentials.delete(message.id); this.write(message); }

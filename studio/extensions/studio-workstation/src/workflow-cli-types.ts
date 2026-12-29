@@ -13,6 +13,7 @@ export interface WebReady {
   type: 'ready'; protocolVersion: number; hostProtocolVersion: number; url: string;
   assistantProtocolVersion?: number;
   studioBotChatsVersion?: number;
+  studioBotGitVersion?: number;
   studioProjectWorkbenchVersion?: number;
   studioProjectWorkbenchNewRun?: boolean;
   installedCliVersion?: string;
@@ -67,6 +68,7 @@ export interface WebSession {
   updateUserSettings(settings: StudioUserSettings): void;
   updateResourceProjects(projects: string[]): void;
   readModelRequest?(entryId: string, target: TraceModelRequestTarget): Promise<unknown>;
+  gitCommand?(entryId: string, input: import('../../../../cli/src/web/bot-git-types').GitCommand): Promise<unknown>;
   hostTurn?(entryId: string, input: Record<string, unknown>): Promise<unknown>;
   dispatchProject?: import('@steamharness/project-manifest').ProjectEndpoint;
   retryWebApps?(): Promise<void>;

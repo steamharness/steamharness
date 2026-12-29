@@ -15,6 +15,7 @@ export interface ChatSummary {
   createdAt?: number; endedAt?: number; durationMs?: number; activeSince?: number; messageCount?: number;
   status?: 'waiting' | 'running' | 'background' | 'failed' | 'success' | 'aborted' | 'timed_out' | 'interrupted'; executingUri?: string;
   workdir?: string;
+  gitWorktree?: true;
 }
 
 const positiveTime = (value: unknown): number | undefined => {
@@ -145,6 +146,8 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
           (SELECT SUM(json_extract(m.value,'$.value.durationMs')) FROM json_each(record,'$.messages') AS m
            WHERE json_type(m.value,'$.value.durationMs') IN ('integer','real') AND json_extract(m.value,'$.value.durationMs') >= 0) AS totalDurationMs,
           json_extract(record,'$.state.workdir') AS workdir,
+          json_extract(record,'$.state.gitWorktree.branch') AS worktreeBranch,
+          json_extract(record,'$.state.gitWorktree.source') AS worktreeSource,
           json_extract(record,'$.messages[#-1].value.status') AS status,
           json_type(record,'$.messages[#-1].value.pendingInput') AS pending,
           json_extract(record,'$.state.agent.backgroundCount') AS background
@@ -194,7 +197,11 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
           const boundWorkdir = instanceId && typeof copies[0].workdir === 'string' && path.isAbsolute(copies[0].workdir)
             ? copies[0].workdir : undefined;
           const storedWorkdir = typeof row.workdir === 'string' && path.isAbsolute(row.workdir) ? row.workdir : undefined;
-          const workdir = boundWorkdir ?? (instanceId ? undefined : storedWorkdir);
+          const branch = typeof row.worktreeBranch === 'string' && /^steamharness\/([a-f0-9]{8}-[a-f0-9]{3})$/.exec(row.worktreeBranch);
+          const checkout = branch && storedWorkdir && (!instanceId || boundWorkdir && row.worktreeSource === boundWorkdir)
+            && path.join(storage, 'git-worktrees', projectId, branch[1]);
+          const gitWorktree = !!checkout && (storedWorkdir === checkout || path.resolve(storedWorkdir!).startsWith(checkout + path.sep));
+          const workdir = gitWorktree ? storedWorkdir : boundWorkdir ?? (instanceId ? undefined : storedWorkdir);
           // Workflow runs are individual executions ordered by start time so concurrent streaming logs
           // never reorder them; endedAt and durationMs above still reflect row.updated.
           const orderAt = workflow ? createdAt ?? updated ?? 0 : Number(row.updated || row.created) || 0;
@@ -206,7 +213,7 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
             ...(durationMs !== undefined ? { durationMs } : {}),
             ...(activeSince !== undefined ? { activeSince } : {}),
             ...(messageCount !== undefined && messageCount > 0 ? { messageCount } : {}),
-            ...(workdir ? { workdir } : {}),
+            ...(workdir ? { workdir } : {}), ...(gitWorktree && { gitWorktree: true as const }),
             status }];
         }).sort(compareWorkbenchHistory);
       });

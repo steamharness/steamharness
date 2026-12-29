@@ -87,6 +87,18 @@ export async function verifyDesktopWorkbench(app) {
     'thinking-persistent', 'Codex compatible', ...inventory.botReasoning.persistentProtocols]) {
     if (!account.includes(id)) throw new Error(`Missing Studio account or model UI: ${id}`);
   }
+  if (inventory.conversationGit.workbenchTitlebar) {
+    const [chat, styles, service] = await Promise.all(['bot-chat-ui.js', 'bot-chat-ui.css', 'workflow-process-service.cjs']
+      .map(file => readFile(path.join(extension, 'dist', file), 'utf8')));
+    for (const [asset, identifiers] of [
+      [bundle, ['workflow-bot-git', 'workflow-git-action', 'studio-bot-git']],
+      [chat, ['bot-git-repository', 'bot-git-review', 'bot-git-workspace', 'workflow-bot-git', 'workflow-git-action']],
+      [styles, ['.git-picker', '.git-review', '.git-patch']],
+      [service, ['studio-bot-git']],
+    ]) {
+      for (const id of identifiers) if (!asset.includes(id)) throw new Error(`Missing Studio Git capability: ${id}`);
+    }
+  }
   for (const builtin of inventory.builtins) {
     const release = await readJSON(path.join(extension, 'dist', builtin, 'steamharness.release.json'));
     if (release.kind !== 'steamharness.project.release' || !release.entries?.length) throw new Error(`Missing built-in: ${builtin}`);
@@ -118,7 +130,8 @@ export async function verifyLaunchpadPayload(app) {
   const channels = ['vscode:studioTray:preview', 'vscode:studioTray:open', 'vscode:studioTray:center', 'vscode:studioTray:readAll'];
   const renderer = ['lp-tab-notifications', 'studio.internalNotifications', 'lp-notice-mark', 'Open in Studio', 'Open in Web',
     'lp-filter-types', 'lp-filter-copies', 'lp-filter-statuses', 'studio.library.filter.reset',
-    'lp-home-gift', 'studio.internalClaimWelcomePack', 'studio.createToolInstance', 'studio.tool.assistant'];
+    'lp-home-gift', 'studio.internalClaimWelcomePack', 'studio.createToolInstance', 'studio.tool.assistant',
+    'lp-chat-git', 'workflow-bot-git', 'git-preview'];
   for (const [name, required] of [
     [`${tray}/studioTrayPreview.html`, ['Content-Security-Policy', "default-src 'none'", 'img-src data:', '#open-center']],
     [`${tray}/preload-studioTrayPreview.js`, [...channels, 'data:image/png;base64,']],

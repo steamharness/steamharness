@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import capabilities from '../config/capabilities.json' with { type: 'json' };
+
+const realRequire = createRequire(import.meta.url);
+const entry = fileURLToPath(new URL('../extensions/studio-workstation/src/workflow-bot-git.ts', import.meta.url));
+const { outputFiles: [bundle] } = await build({ entryPoints: [entry], bundle: true, platform: 'node', format: 'cjs', write: false, external: ['vscode'] });
+
+function fixture() {
+  let active = true, approved = false;
+  const module = { exports: {} }, commands = [], prompts = [], replies = [];
+  const vscode = { workspace: { isTrusted: true }, window: {
+    async showWarningMessage(title, options, confirm) { prompts.push({ title, ...options }); return approved ? confirm : undefined; },
+  } };
+  runInNewContext(bundle.text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : realRequire(name), console });
+  const plan = { branch: 'dev', head: 'fff0123456789abc', remote: 'git.example.org/org/project', target: 'origin/dev', directory: '/project' };
+  const session = { async gitCommand(entryId, input) {
+    assert.equal(entryId, 'main');
+    commands.push({ ...input }); return input.confirmed ? { ok: true } : plan;
+  } };
+  const receive = module.exports.bindWorkbenchGit(session, 'main', { async postMessage(reply) { replies.push(reply.gitResult); } }, () => active);
+  const message = { action: 'sync', ticket: randomUUID(), requestId: randomUUID(), confirmed: true, directory: '/not-allowed', remote: 'other' };
+  return { session, prompts, replies, commands, plan, message, receive, vscode,
+    approve: () => { approved = true; }, hide: () => { active = false; } };
+}
+
+test('Workbench always obtains native confirmation from the CLI plan and never accepts a webview confirmation or path', async () => {
+  assert.equal(capabilities.conversationGit.nativeConfirmation, true);
+  assert.equal(capabilities.conversationGit.fastForwardOnly, true);
+  const f = fixture();
+  await f.receive(f.message);
+  assert.equal(f.prompts.length, 1);
+  assert.equal(f.prompts[0].modal, true);
+  assert.match(f.prompts[0].detail, /git.example.org\/org\/project/);
+  assert.doesNotMatch(f.prompts[0].detail, /not-allowed/);
+  assert.deepEqual(f.commands, [{ ticket: f.message.ticket, action: 'sync' }]);
+  assert.equal(f.replies[0].status, 'cancelled');
+  f.approve();
+  for (const action of capabilities.conversationGit.workbenchActions.filter(action => action !== 'refresh')) {
+    await f.receive({ ...f.message, action });
+    assert.deepEqual(f.commands.at(-1), { ticket: f.message.ticket, action, confirmed: true });
+    assert.equal(f.replies.at(-1).status, 'done');
+  }
+});
+
+test('rejects untrusted, hidden, malformed and stale workbench Git actions', async () => {
+  const f = fixture(); f.approve();
+  await f.receive({ ...f.message, action: 'reset' });
+  await f.receive({ ...f.message, ticket: '--help' });
+  f.vscode.workspace.isTrusted = false;
+  await f.receive(f.message); assert.equal(f.commands.length, 0);
+  f.vscode.workspace.isTrusted = true;
+  f.plan.remote = 'other\npath';
+  await f.receive(f.message);
+  assert.equal(f.prompts.length, 0);
+  f.plan.remote = 'git.example.org/org/project';
+  f.vscode.window.showWarningMessage = async (_, options, confirm) => { f.hide(); return confirm; };
+  await f.receive(f.message);
+  assert.equal(f.replies.at(-1).status, 'cancelled');
+  assert.ok(f.commands.every(item => !item.confirmed));
+});

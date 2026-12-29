@@ -181,7 +181,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
           if(input.explicitConversation===false && window.occupiedChats?.has(id)) id=crypto.randomUUID();
           uri=input.uri;surface.dataset.uri=uri;
           const ready=()=>emitter.fire({message:{type:'workflow-bot-chat',id,busy:uri===window.busyBot}});
-          pages.set(uri,{ready, request:input.request,surface,chrome:[],explicitConversation:input.explicitConversation,avoidOccupied:0,get id(){return id;}});
+          const git=(git,conversationId=id)=>emitter.fire({message:{type:'workflow-bot-git',id:conversationId,git}});
+          pages.set(uri,{ready, git, request:input.request,surface,chrome:[],explicitConversation:input.explicitConversation,avoidOccupied:0,get id(){return id;}});
           if(uri!==window.delayPage)queueMicrotask(()=>{emitter.fire({message:{type:'workflow-frame-ready'}});ready();}); },
         postMessage(msg){if(msg?.windowChrome){pages.get(uri)?.chrome.push(msg.windowChrome);return;}
           if(msg.entryNavigation){
@@ -191,6 +192,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
             return;
           }
           const b=msg.botChat;
+          if(b.action==='git-visible'||b.action==='git-hidden')return;
+          if(b.action==='git-preview'){window.gitPreviewRequest=b.id;return;}
           if(b.action==='avoid-occupied'){
             const entry=pages.get(uri);if(entry)entry.avoidOccupied++;
             if(window.occupiedChats?.has(id)){id=crypto.randomUUID();queueMicrotask(()=>emitter.fire({message:{type:'workflow-bot-chat',id,busy:uri===window.busyBot}}));}
@@ -1900,6 +1903,22 @@ try {
     assert.ok(inventory.conversationWorkingFolders.historyButton && inventory.conversationWorkingFolders.recentProjectIcon
       && inventory.conversationWorkingFolders.workbenchTitlebar && inventory.conversationWorkingFolders.transcriptNotice);
     const folderLabel = lang==='zh-cn' ? '打开工作文件夹' : 'Open working folder';
+    assert.ok(inventory.conversationGit.workbenchTitlebar && inventory.conversationGit.nativeConfirmation);
+    const gitTitle = page.locator('.lp-titlebar .lp-chat-git');
+    assert.ok(await gitTitle.isHidden());
+    await page.evaluate(() => original.git({branch:'dev', changed:2, ahead:3, behind:1}));
+    await gitTitle.waitFor();
+    assert.equal(await gitTitle.locator('.lp-git-branch').textContent(), 'dev');
+    assert.equal(await gitTitle.locator('.lp-git-count').textContent(), '2');
+    assert.equal(await gitTitle.locator('.lp-git-sync').textContent(), '↓1 ↑3');
+    await gitTitle.click();
+    assert.equal(await page.evaluate(() => window.gitPreviewRequest === original.id), true);
+    if (lang === 'zh-cn' && process.env.STUDIO_GIT_SCREENSHOT) await page.screenshot({ path: process.env.STUDIO_GIT_SCREENSHOT });
+    await page.evaluate(() => original.git({branch:'old',changed:88,ahead:0,behind:0},crypto.randomUUID()));
+    assert.ok(await gitTitle.isHidden(), 'a previous chat must not supply the active Git actions');
+    await page.evaluate(() => original.git({branch:'invalid',changed:-1,ahead:0,behind:0}));
+    assert.ok(await gitTitle.isHidden());
+    await page.evaluate(() => original.git(undefined));
     const topFolder=page.locator('.lp-titlebar .lp-chat-working-folder');
     const groupedFolder=projectUpdate.locator('..').getByRole('button',{name:`${folderLabel} · /Documents/Project`});
     const recentFolder=recentUpdate.locator('..').getByRole('button',{name:`${folderLabel} · /Documents/Project`});

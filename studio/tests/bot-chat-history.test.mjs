@@ -205,6 +205,7 @@ test('readBotChats uses the Folder Bot bound workspace directory instead of the 
   const storage = await mkdtemp(path.join(tmpdir(), 'studio-folder-bot-workdir-'));
   t.after(() => rm(storage, { recursive: true, force: true }));
   const projectId = randomUUID(), instanceId = randomUUID(), chatNoWorkdir = randomUUID(), chatStaleWorkdir = randomUUID();
+  const linked = randomUUID(), checkout = path.join(storage, 'git-worktrees', projectId, '12345678-abc');
   const root = localEntryDirectory(storage, projectId, 'main', { instanceId });
   await mkdir(path.join(root, 'runtime'), { recursive: true });
   const db = new DatabaseSync(path.join(root, 'runtime', 'history.sqlite'));
@@ -215,12 +216,17 @@ test('readBotChats uses the Folder Bot bound workspace directory instead of the 
   db.prepare('INSERT INTO history VALUES(?,?,?,?)').run('conversation', chatStaleWorkdir, 0, JSON.stringify({
     state: { title: 'Stale source path', updatedAt: 100, workdir: '/bot-source-dir' },
   }));
+  db.prepare('INSERT INTO history VALUES(?,?,?,?)').run('conversation', linked, 0, JSON.stringify({
+    state: { title: 'Linked checkout', updatedAt: 150, workdir: checkout, gitWorktree: { branch: 'steamharness/12345678-abc', source: '/target-workspace' } },
+  }));
   db.close();
 
   const [group] = await readBotChats({
     storage,
     sources: [{ projectId, entryId: 'main', instanceId, directory: '/bot-source-dir', workdir: '/target-workspace', uri: 'file:///folder-bot.code-workspace' }],
   });
+  assert.equal(group.sessions.find(s => s.id === linked)?.workdir, checkout);
+  assert.equal(group.sessions.find(s => s.id === linked)?.gitWorktree, true);
   assert.equal(group.sessions.find(s => s.id === chatNoWorkdir)?.workdir, '/target-workspace');
   assert.equal(group.sessions.find(s => s.id === chatStaleWorkdir)?.workdir, '/target-workspace');
 

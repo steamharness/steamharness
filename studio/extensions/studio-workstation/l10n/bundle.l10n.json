@@ -1,4 +1,13 @@
 {
+  "Fetch changes": "Fetch changes",
+  "Pull changes": "Pull changes",
+  "Push commits": "Push commits",
+  "Publish branch": "Publish branch",
+  "Sync changes": "Sync changes",
+  "Git · {0}": "Git · {0}",
+  "Local branch {0} at {1}": "Local branch {0} at {1}",
+  "Remote branch {0}": "Remote branch {0}",
+  "Fetch and fast-forward, then push local commits. Uncommitted files stay local.": "Fetch and fast-forward, then push local commits. Uncommitted files stay local.",
   "Welcome pack · {0} for {1}": "Welcome pack · {0} for {1}",
   "Claim by {0}. Valid for {1} days after claiming. Start chatting without an API key.": "Claim by {0}. Valid for {1} days after claiming. Start chatting without an API key.",
   "Claiming…": "Claiming…",

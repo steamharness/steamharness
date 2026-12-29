@@ -165,6 +165,17 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
           if(${!!features?.workflowWorkbench}&&message?.type==='workflow-workbench'&&message.version===1&&(message.id===undefined||validId(message.id))){
             vscode.postMessage({type:'workflow-workbench',id:message.id,busy:message.busy===true,flushed:validId(message.flushed)?message.flushed:undefined});return;
           }
+          if(${!!features?.botChats}&&message?.type==='workflow-bot-git'&&message.version===1&&validId(message.id)){
+            const git=message.git;
+            const count=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
+            const valid=git&&typeof git.branch==='string'&&git.branch.length<=256&&[git.changed,git.ahead,git.behind].every(count);
+            vscode.postMessage({type:'workflow-bot-git',id:message.id,git:valid?{branch:git.branch,changed:git.changed,ahead:git.ahead,behind:git.behind}:undefined});return;
+          }
+          if(${!!features?.botChats}&&message?.type==='workflow-git-action'&&message.version===1&&validId(message.ticket)&&validId(message.requestId)){
+            const {ticket,requestId,action}=message;
+            if(['fetch','pull','push','sync','publish'].includes(action))vscode.postMessage({type:'workflow-git-action',ticket,requestId,action});
+            return;
+          }
           if(${!!features?.botChats}&&message?.type==='workflow-bot-chat'&&message.version===1&&validId(message.id)){
             vscode.postMessage({type:'workflow-bot-chat',id:message.id,busy:message.busy===true,flushed:validId(message.flushed)?message.flushed:undefined});return;
           }
