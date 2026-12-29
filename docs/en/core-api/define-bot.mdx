@@ -24,7 +24,7 @@ export const executor = steamharness.defineBot({
 export default executor;
 ```
 
-LLM Bots send the completed turns and current input to the model and stream the answer. The OpenAI Responses adapter uses only the history provided in the request. LLM Bots support text, images, queues, and stopping. They do not start an Agent or use planning, subagents, project memory, or built-in web search.
+LLM Bots send completed turns, earlier unanswered inputs, and the current message to the model and stream the answer. The OpenAI Responses adapter uses only the history provided in the request. LLM Bots support text, images, queues, and stopping. They do not start an Agent or use planning, subagents, project memory, or built-in web search.
 
 A turn takes one model request unless the model calls a tool. Core validates the arguments and permissions, then sends the tool result back to the same model. The answer's usage covers all model requests in the turn. Tool calls and results are not carried into the next turn.
 
@@ -39,6 +39,8 @@ Local debugging hosts can pass `nodeHooks.onLLMBotModelRequest` to `runLocalProj
 | `temperature` | `number` | Optional non-negative sampling temperature, where supported. |
 | `maxOutputTokens` | `number` | Optional positive integer cap on output tokens. |
 | `createTools` | Function returning `AgentTool[]` or `AgentToolSet`, optionally async | Creates tools for the turn from `context` and the prepared input. Core calls `close()` at the end of the turn if provided. |
+
+In local conversations, both engines save the prepared user text and images before requesting model credentials. After a startup failure, the next message includes earlier unanswered inputs in order. Agent marks those inputs `unanswered` without scheduling them again or calling `onCompleted` for them. Each `requestId` contributes one input.
 
 Core saves the completed turn by `requestId` before calling `onCompleted`. When the callback fails, retrying that request replays the saved answer and retries only the callback. An interrupted stream is not saved as a completed turn or sent again automatically. Before retrying manually, check whether any tools already took effect.
 

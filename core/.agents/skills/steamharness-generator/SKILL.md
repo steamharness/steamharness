@@ -26,6 +26,8 @@ description: 生成、修改或迁移 steamharness Workflow、Bot 或 Kanban 项
 
 ## Bot 开发契约
 
+本地对话在输入准备完成后、获取模型凭据前保存文本和图片。启动失败后，下一轮会按原顺序带上未获答复的输入。按 `requestId` 区分重试与新消息，不要在 `prepareInput` 中重复拼接旧问题或重放工具操作。
+
 Bot 必须显式声明 `engine`。需要计划、项目记忆或持久执行时用 `steamharness.defineBot({ engine: "agent", agent: { ... } })`；只需模型回答及按需调用工具时用 `steamharness.defineBot({ engine: "llm", llm: { systemPrompt: "..." } })`。两种引擎都用顶层 `tools` 声明工具权限；LLM 项目工具用 `llm.createTools` 实现。两者输出 `AgentOutputPayload`，最终正文项为 `agent-answer`，不接受自定义 `workflow`、`coreAgent`、`createInput`、`tokenUsage` 或 `outputItemId`。
 
 `agent` 保留 Core 的模型来源、提示词、技能、权限、工具与 session 配置。Model、Effort、Plan、权限参数自动继承；用 `agent.paramOptions` 定制默认值、分组、显隐和固定值，顶层 `params` 仅追加业务字段，不覆盖保留字段。固定参数在输入钩子后仍生效。
