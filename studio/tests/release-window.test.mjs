@@ -128,6 +128,16 @@ test('release chrome displays project identity and filters authoring tools', asy
   native.studioModeState.state = { ...native.studioModeState.state, platform: true };
   tools.render(); assert.equal(tools.element.querySelector('[data-tool="versions"]'), null);
   assert.equal(native.isStudioSteamToolAvailable('editor'), false);
+  native.initializeStudioReleaseProject({ projectUri: 'steamharness-remote:/test', name: 'Remote Bot', avatarUrl: '' }, false, undefined, true);
+  registered.get('studio.internalUpdateModeState')({}, { available: true, projectUri: 'steamharness-remote:/test', platform: true, labels: {} });
+  registered.get('studio.internalProjectMenuWidth')({}, 'steamharness-remote:/test', 264);
+  await new Promise(resolve => dom.window.setTimeout(resolve, 10));
+  assert.equal(native.studioModeState.steam, true);
+  assert.equal(document.querySelector('.studio-release-project-name').textContent, 'Remote Bot');
+  assert.equal(caption.accountDock.hidden, true, 'The remote viewer already displays the signed-in account');
+  assert.equal(native.studioWindowChrome.footerHeight, 0);
+  assert.equal(native.isStudioSteamToolAvailable('settings'), true);
+  for (const tool of ['terminal', 'trace', 'project', 'editor', 'assistant']) assert.equal(native.isStudioSteamToolAvailable(tool), false);
   caption.dispose(); tools.dispose(); dom.window.close();
 });
 
@@ -137,7 +147,7 @@ test('a single ordinary folder can use Steam independently of project commands, 
   const root = { uri: 'file:///documents' }, nested = { uri: 'file:///documents/demo' };
   const workspace = { isTrusted: true, workspaceFolders: [root] };
   const provider = { projects: [] };
-  const context = { sidebarProjects:new Set(),externalProjects:new Map(),usesProjectIdentity:()=>true,projectWindowKey:project=>project.uri+'#'+project.entryId,lockedWindow: false, launcher: {}, disposed: false, entryTimer: undefined, clearTimeout: noop, provider,
+  const context = { remoteWindow: undefined, sidebarProjects:new Set(),externalProjects:new Map(),usesProjectIdentity:()=>true,projectWindowKey:project=>project.uri+'#'+project.entryId,lockedWindow: false, launcher: {}, disposed: false, entryTimer: undefined, clearTimeout: noop, provider,
     currentProject: () => provider.projects[0], activeProject: () => provider.projects[0], findWorkspace: noop,
     projectWindows: { update: noop }, trace: { update: noop }, toolInstances: { update: noop }, updateRuntimeDependencyStatus: undefined,
     projectScanReady: true, mode: { update: (...args) => updates.push(args) }, account: { platform: false }, appearanceChanges: { fire: noop },
@@ -157,7 +167,7 @@ for (const distribution of ['release', 'download']) test(`${distribution} window
   const root = { uri: 'file:///release', entryId: 'agent', defaultEntry: 'agent', distribution: distribution === 'download' ? 'source' : 'release', aggregateName: 'Release App', projectType: 'bot', aggregateProjectCard: { icon: 'boxes' } };
   const target = { uri: 'file:///other-source', distribution: 'source', name: 'Other' };
   const calls = [], flags = new Map(), noop = () => {};
-  const context = { sidebarProjects:new Set(),externalProjects:new Map(),usesProjectIdentity:()=>true,projectWindowKey:project=>project.uri+'#'+project.entryId,lockedWindow: distribution === 'download', launcher: { prepareDistribution() {} }, disposed: false, entryTimer: undefined, clearTimeout: noop, provider: { projects: [root] }, currentProject: () => target, activeProject: () => target,
+  const context = { remoteWindow: undefined, sidebarProjects:new Set(),externalProjects:new Map(),usesProjectIdentity:()=>true,projectWindowKey:project=>project.uri+'#'+project.entryId,lockedWindow: distribution === 'download', launcher: { prepareDistribution() {} }, disposed: false, entryTimer: undefined, clearTimeout: noop, provider: { projects: [root] }, currentProject: () => target, activeProject: () => target,
     projectWindows: { update: noop }, trace: { update: noop }, versions: { update: noop }, info: { update: noop }, toolInstances: { update: noop }, updateVersionEntry: noop, updateRuntimeDependencyStatus: undefined,
     findWorkspace: () => ({ running: true, loaded: true }), projectScanReady: true, mode: { update: (...args) => calls.push(args) },
     account: { platform: false }, appearanceChanges: { fire: noop }, appearance: project => ({ name: project.aggregateName, avatarUrl: project.aggregateProjectCard.icon }), status: { show: noop, hide: noop }, projectDisplayName: project => project.name, t: value => value,

@@ -113,63 +113,38 @@ test('the built-in Studio remote import uses the packaged Chinese prompt', async
   }
 });
 
-test('desktop Launchpad targets the newly created editor group even if the Launchpad keeps focus', async t => {
+test('desktop opens a scoped Steam window with no ticket, including links and repeated clicks', async t => {
   const connection = { serverUrl: issuer, accessToken: 'actor-key' };
-  const owner = 'first-account';
-  const calls = [];
-  const commands = new Map();
-  const launchpadGroup = { viewColumn: 1, tabs: [] };
-  const otherGroup = { viewColumn: 2, tabs: [] };
-  const projectGroup = { viewColumn: 3, tabs: [] };
-  const all = [launchpadGroup, otherGroup];
-  const panel = {
-    webview: { html: '' },
-    onDidDispose() { return { dispose() {} }; },
-    reveal(column) { calls.push(['reveal', column]); },
-  };
+  const owner = 'a'.repeat(64);
+  const calls = [], commands = new Map();
+  const project = { id, name: 'Remote bot', entryTypes: ['bot'], link };
   t.mock.method(globalThis, 'fetch', async (url) => {
-    calls.push([new URL(url).pathname]);
-    return Response.json({ errCode: 0, data: { name: 'Remote bot', url: preview } });
+    assert.equal(new URL(url).pathname, '/api/remote-projects/resolve', 'Only the destination may request a preview');
+    return Response.json({ errCode: 0, data: { id, name: project.name, url: link, entries: [{ type: 'bot' }] } });
   });
   const vscode = {
-    l10n: { t: value => value },
-    env: { language: 'en', uiKind: 1, openExternal() { assert.fail('Desktop Launchpad should use the Studio window'); } },
+    env: { language: 'en', uiKind: 1, openExternal() { assert.fail('Desktop must use the Steam window'); } },
     commands: {
-      registerCommand(name, handler) {
-        assert.ok(!commands.has(name), `duplicate command: ${name}`);
-        commands.set(name, handler);
-        return { dispose() {} };
-      },
-      async executeCommand(name) {
-        calls.push([name]);
-        all.push(projectGroup);
-      },
+      registerCommand(name, handler) { commands.set(name, handler); return { dispose() {} }; },
+      async executeCommand(name, target) { calls.push([name, target]); return true; },
     },
     window: {
-      tabGroups: { all, activeTabGroup: launchpadGroup, close() { assert.fail('The newly created window should stay open'); } },
-      createWebviewPanel(viewType, title, column) {
-        calls.push([viewType, title, column]);
-        return panel;
-      },
+      createWebviewPanel() { assert.fail('Do not create an editor in the source window'); },
       showWarningMessage(message) { assert.fail(message); },
     },
   };
-  registerRemoteProjectLibrary({ subscriptions: [] }, vscode, {
-    async connect() {},
-    onDidChange() { return { dispose() {} }; },
-    waitForWorkspaceAccount() {},
-    getConnection: () => connection,
-    workspace: () => ({ owner, readRemoteProjects: () => [{ id, name: 'Remote bot', link, entryTypes: ['bot'] }], updateRemoteProjects() {} }),
-  });
-
+  const account = { waitForWorkspaceAccount() {}, getConnection: () => connection,
+    workspace: () => ({ owner, readRemoteProjects: () => [project] }) };
+  const client = registerRemoteProjectLibrary({ subscriptions: [] }, vscode, account);
   const open = commands.get('studio.internalOpenRemoteLibraryProject');
-  assert.ok(open);
   await Promise.all([open(link, owner), open(link, owner)]);
-  assert.deepEqual(calls, [
-    [`/api/remote-projects/${id}/open`],
-    ['workbench.action.newEmptyEditorWindow'],
-    ['studio.remoteProject', 'Remote bot', projectGroup.viewColumn],
-    ['reveal', projectGroup.viewColumn],
-  ]);
-  assert.ok(panel.webview.html.includes(`src="${preview}"`));
+  assert.deepEqual(calls, [['studio.internalOpenRemoteProjectWindow', { id, owner, name: project.name, type: 'bot' }]]);
+  await open(link, 'b'.repeat(64));
+  assert.equal(calls.length, 1);
+  await client.add(connection, link);
+  await client.open(connection, { id, name: project.name, entries: [{entryId:'demo', type:'bot'}] });
+  assert.deepEqual(calls, [calls[0], calls[0], calls[0]]);
+  account.waitForWorkspaceAccount = async () => { account.getConnection = () => undefined; };
+  await client.open(connection, project);
+  assert.equal(calls.length, 3, 'A stale account cannot open a new window');
 });

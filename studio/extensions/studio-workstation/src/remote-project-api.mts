@@ -12,6 +12,20 @@ export interface RemoteProject {
   entries: { entryId: string; type: string }[];
 }
 export const remoteProjectIdPattern = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/u;
+
+/** A preview ticket is short-lived and belongs only to the window that will consume it. */
+export async function requestRemotePreview(connection: RemoteProjectConnection, id: string, invalid: string, signal?: AbortSignal) {
+  if (!remoteProjectIdPattern.test(id)) throw new Error(invalid);
+  const result = await requestRemoteProject<{ name: string; url: string }>(connection, `/${id}/open`, {}, signal);
+  const url = new URL(result.url);
+  const issuer = new URL(connection.serverUrl);
+  const localPreview = issuer.protocol === 'http:' && url.protocol === 'http:'
+    && url.hostname.endsWith('.localhost') && url.port === issuer.port;
+  const projectHost = url.hostname.startsWith(`${id}-`) || url.hostname.startsWith(`${id}.`);
+  if ((url.protocol !== 'https:' && !localPreview) || !projectHost || url.username || url.password
+    || url.pathname !== '/_connect' || !url.searchParams.get('ticket') || url.hash) throw new Error(invalid);
+  return url;
+}
 export async function requestRemoteProject<T>(connection: RemoteProjectConnection, path: string, body?: object, signal = AbortSignal.timeout(8000)): Promise<T> {
   const issuer = new URL(connection.serverUrl);
   const localDevelopment = issuer.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(issuer.hostname);
@@ -30,6 +44,6 @@ export async function requestRemoteProject<T>(connection: RemoteProjectConnectio
 }
 
 export interface RemoteProjectClient {
-  open(connection: RemoteProjectConnection, project: Pick<RemoteProject, 'id'>): Promise<void>;
+  open(connection: RemoteProjectConnection, project: Pick<RemoteProject, 'id' | 'name'> & { entries?: RemoteProject['entries'] }): Promise<void>;
   add(connection: RemoteProjectConnection, value?: string): Promise<void>;
 }

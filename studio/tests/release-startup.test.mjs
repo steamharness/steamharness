@@ -147,7 +147,7 @@ function findFunction(text, name) {
 }
 const splash = findFunction(await read('src/vs/code/electron-browser/workbench/workbench.ts'), 'showDefaultSplash');
 const splashCode = ts.transpileModule(`globalThis.show = ${splash.replace('function showDefaultSplash', 'function')}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-for (const option of ['studioReleaseProject', 'studioReleasePending']) {
+for (const option of ['studioReleaseProject', 'studioReleasePending', 'studioRemoteProject']) {
   test(`${option} starts with the application background instead of a restored IDE splash`, () => {
     const dom = new JSDOM('<html><head></head><body></body></html>');
     const data = { baseTheme: 'vs', colorInfo: { foreground: '#111' }, layoutInfo: { activityBarWidth: 48, sideBarWidth: 300, auxiliarySideBarWidth: 400, titleBarHeight: 44, statusBarHeight: 22 } };
@@ -161,9 +161,11 @@ for (const option of ['studioReleaseProject', 'studioReleasePending']) {
   });
 }
 
-test('desktop bootstrap selects release mode before constructing the workbench', async () => {
+test('desktop bootstrap selects the remote or installed Steam shell before constructing the workbench', async () => {
   const desktop = await read('src/vs/workbench/electron-browser/desktop.main.ts');
-  const init = desktop.indexOf('initializeStudioReleaseProject(release, !!this.configuration.studioOpenedFromLibrary, this.configuration.studioProjectEntry)');
+  const remote = desktop.indexOf('studioRemoteProject(this.configuration.studioRemoteProject)');
+  const init = desktop.indexOf('initializeStudioReleaseProject(release, !!this.configuration.studioOpenedFromLibrary, this.configuration.studioProjectEntry, !!remoteWindow)');
+  assert.ok(remote >= 0 && remote < init);
   assert.ok(init >= 0 && init < desktop.indexOf('new Workbench('));
   const contribution = await read('src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts');
   assert.match(contribution, /registerWorkbenchContribution2\(StudioModeContribution.ID, StudioModeContribution, WorkbenchPhase.BlockRestore\)/);
