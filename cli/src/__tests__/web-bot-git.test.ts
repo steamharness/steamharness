@@ -129,8 +129,11 @@ it.skipIf(process.platform === 'win32')('never follows a substituted symlink int
 });
 
 it('finds changes inside an initialized submodule under their original paths', async () => {
-  const a = await fixture(), b = await fixture();
+  const a = await fixture(), b = await fixture(), c = await fixture();
+  await b.repo('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', c.root, 'inner module');
+  await b.repo('commit', '-qm', 'inner link');
   await a.repo('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', b.root, 'nested');
+  await a.repo('-c', 'protocol.file.allow=always', 'submodule', 'update', '-q', '--init', '--recursive');
   await a.repo('commit', '-qm', 'link');
   const start = (await gitSnapshot(a.root))!;
   await a.put('nested/hello.ts', 'change inside\n');
@@ -139,6 +142,12 @@ it('finds changes inside an initialized submodule under their original paths', a
   const review = await compareGitSnapshots(start, (await gitSnapshot(a.root))!);
   expect(review?.files).toMatchObject([{ path: 'nested/hello.ts', additions: 1, deletions: 3 }, { path: 'nested/second.ts', additions: 1, deletions: 0 }]);
   expect((await new BotGitWorkspace().preview(a.root)).review).toEqual(review);
+  await git(path.join(a.root, 'nested'), 'commit', '-qam', 'advance the gitlink');
+  await a.put('nested/inner module/hello.ts', 'nested again\n');
+  await a.put('nested/inner module/added.txt', 'inside\n');
+  const preview = await new BotGitWorkspace().preview(a.root);
+  expect(preview.repository.changed).toBe(4);
+  expect(preview.review.files).toHaveLength(preview.repository.changed);
 }, 15_000);
 
 it('previews local changes and gates fast-forward synchronization on native confirmation, ownership and a stable tip', async () => {

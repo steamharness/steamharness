@@ -47,6 +47,26 @@ export async function gitRoot(directory: string): Promise<string | undefined> {
   } catch { /* Missing Git, a bare repo, or a directory outside a working tree. */ }
 }
 
+// The title bar and the full comparison must count files inside changed gitlinks, including
+// a submodule checked out at another commit with additional staged and untracked changes.
+async function submoduleChanges(parent: string, name: string, base: string, budget: { repositories: number }): Promise<number> {
+  if (!safeGitName(name) || !oid.test(base) || /^0+$/.test(base) || budget.repositories-- <= 0) return 1;
+  const child = path.join(parent, name);
+  if (await gitRoot(child) !== child) return 1;
+  try {
+    const [raw, others] = await Promise.all([
+      gitNames(child, ['diff', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', '-z', base, '--', '.']),
+      gitNames(child, ['ls-files', '--others', '--exclude-standard', '-z', '--', '.']),
+    ]);
+    let count = others.length;
+    for (let i = 0; i < raw.length; i += 2) {
+      const [mode, , object] = raw[i].split(' ');
+      count += mode === ':160000' ? await submoduleChanges(child, raw[i + 1], object, budget) : 1;
+    }
+    return count;
+  } catch { return 1; } // An uninitialized or shallow submodule still has a pointer change.
+}
+
 export async function gitRepository(directory: string, listBranches = true): Promise<GitRepository | undefined> {
   const root = await gitRoot(directory);
   if (!root) return;
@@ -59,15 +79,12 @@ export async function gitRepository(directory: string, listBranches = true): Pro
   const branch = name === '(detached)' ? undefined : name;
   const head = revision && oid.test(revision) ? revision : undefined;
   const records = status.filter(row => !row.startsWith('#'));
-  let changed = records.length;
-  // Git reports a dirty submodule as a single gitlink. Count the actual edits shown in the preview.
-  for (const record of records.filter(row => /^1 .. S\.[M.][U.] /.test(row)).slice(0, 12)) {
-    const name = record.split(' ').slice(8).join(' ');
-    if (!safeGitName(name)) continue;
-    const child = path.join(root, name);
-    if (await gitRoot(child) !== child) continue;
-    const edits = await gitNames(child, ['status', '--porcelain=v2', '--no-renames', '-z', '--untracked-files=all']).catch(() => []);
-    if (edits.length) changed += edits.length - 1;
+  const budget = { repositories: 12 };
+  let changed = 0;
+  for (const record of records) {
+    if (!record.startsWith('1 ') || record[5] !== 'S') { changed++; continue; }
+    const fields = record.split(' ');
+    changed += await submoduleChanges(root, fields.slice(8).join(' '), fields[6], budget);
   }
   const counts = field('ab')?.match(/^\+(\d+) -(\d+)$/);
   const branches: GitBranch[] = [];
