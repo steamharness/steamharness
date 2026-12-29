@@ -10,6 +10,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import './src/vs/workbench/browser/media/studioLaunchpad.css';
   import './src/vs/workbench/browser/media/floatingPanels.css';
   import ${JSON.stringify(icons)};
+  import { registerStudioSourceControl } from './src/vs/workbench/browser/studioSourceControl.ts';
   import { StudioLaunchpadView } from './src/vs/workbench/browser/studioLaunchpadView.ts';
   import { studioProjectCardIcon } from './src/vs/workbench/common/studioProjectIcons.ts';
   import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
@@ -150,10 +151,27 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
         contextMenu,clipboard,commands,{},{getUriLabel:uri=>uri.path},{error:e=>events.push(['folderError',e.message])},instantiation)
   };
   const folderOpens=window.folderOpens=[];
+  registerStudioSourceControl((parent, target)=>{
+    const panel=document.createElement('div');panel.className='native-scm';panel.textContent=target.folder.fsPath;parent.append(panel);
+    return {setVisible:visible=>panel.hidden=!visible,dispose:()=>panel.remove()};
+  });
   const botChats={storage,instantiation,localUri:p=>p.uri.replace('vscode-remote://host','file://'), workspace:(p,entry,id)=>events.push(['workspace',p.uri,entry,id]),
     openFolder:path=>folderOpens.push(path),
     keys:{createScoped(){return {dispose(){}};}},webviews:{createWebviewElement({providedViewType}){
       const emitter=new Emitter(); let id, uri;
+      if(providedViewType==='studio.launchpadGitReview'){
+        const preview=document.createElement('div');preview.className='git-test-content';
+        return {setContextKeyService(){},onFatalError:Event.None,onDidDispose:Event.None,onMessage:emitter.event,
+          mountTo(surface){surface.append(preview);queueMicrotask(()=>emitter.fire({message:{type:'git-ready'}}));},
+          postMessage(msg){
+            if(msg.type==='git-display'){
+              preview.textContent='';
+              const requestId=crypto.randomUUID();
+              emitter.fire({message:{type:msg.messageId?'bot-git-review':'bot-git-workspace',requestId,messageId:msg.messageId}});
+              window.gitDisplay=msg;
+            } else preview.textContent=msg.type;
+          },dispose(){emitter.dispose();preview.remove()}};
+      }
       if(providedViewType==='studio.launchpadKanban'){
         return {setContextKeyService(){},onFatalError:Event.None,onDidDispose:Event.None,onMessage:emitter.event,
           mountTo(surface){const input=JSON.parse(this.state);uri=input.uri+'#'+input.entryId;events.push(['boardMount',uri,input.conversationId]);
@@ -182,7 +200,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
           uri=input.uri;surface.dataset.uri=uri;
           const ready=()=>emitter.fire({message:{type:'workflow-bot-chat',id,busy:uri===window.busyBot}});
           const git=(git,conversationId=id)=>emitter.fire({message:{type:'workflow-bot-git',id:conversationId,git}});
-          pages.set(uri,{ready, git, request:input.request,surface,chrome:[],explicitConversation:input.explicitConversation,avoidOccupied:0,get id(){return id;}});
+          const turn=(messageId,index,conversationId=id)=>emitter.fire({message:{type:'workflow-git-open',id:conversationId,messageId,index}});
+          pages.set(uri,{ready, git, turn, request:input.request,surface,chrome:[],explicitConversation:input.explicitConversation,avoidOccupied:0,get id(){return id;}});
           if(uri!==window.delayPage)queueMicrotask(()=>{emitter.fire({message:{type:'workflow-frame-ready'}});ready();}); },
         postMessage(msg){if(msg?.windowChrome){pages.get(uri)?.chrome.push(msg.windowChrome);return;}
           if(msg.entryNavigation){
@@ -194,6 +213,12 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
           const b=msg.botChat;
           if(b.action==='git-visible'||b.action==='git-hidden')return;
           if(b.action==='git-preview'){window.gitPreviewRequest=b.id;return;}
+          if(b.action==='git-tool-ready'){window.dockId=b.id;return;}
+          if(b.action==='git-read'){
+            const reply={type:'workflow-git-reply',id,requestId:b.requestId,result:{type:b.messageId?'bot-git-review-result':'bot-git-workspace-result'}};
+            if(b.messageId)window.previousGitReply=()=>emitter.fire({message:reply});
+            queueMicrotask(()=>emitter.fire({message:reply})); return;
+          }
           if(b.action==='avoid-occupied'){
             const entry=pages.get(uri);if(entry)entry.avoidOccupied++;
             if(window.occupiedChats?.has(id)){id=crypto.randomUUID();queueMicrotask(()=>emitter.fire({message:{type:'workflow-bot-chat',id,busy:uri===window.busyBot}}));}
@@ -206,6 +231,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
           if(b.action==='pin')groups.flatMap(g=>g.sessions).find(chat=>chat.id===b.id).pinnedAt=b.pinned?Date.now():0;
           if(b.action==='new')id=crypto.randomUUID();queueMicrotask(()=>emitter.fire({message:{type:'workflow-bot-chat',id,flushed:b.requestId,busy:uri===window.busyBot}}));},
         dispose(){emitter.dispose();pages.delete(uri);events.push(['dispose',uri]);}};}},views:{async resolve(viewType,page,token){
+          if(viewType==='studio.launchpadGitReview')return;
           const input=JSON.parse(page.webview.state);
           const entry=viewType==='studio.launchpadKanban'?boardPages.get(input.uri+'#'+input.entryId):(viewType==='studio.launchpadProjectRuns'?workflowPages:pages).get(input.uri);entry.token=token;entry.visible=true;
           page.onDidChangeVisibility(visible=>entry.visible=visible);
@@ -1914,7 +1940,26 @@ try {
     await gitTitle.click();
     assert.equal(await page.evaluate(() => window.gitPreviewRequest === original.id), true);
     if (lang === 'zh-cn' && process.env.STUDIO_GIT_SCREENSHOT) await page.screenshot({ path: process.env.STUDIO_GIT_SCREENSHOT });
+    await page.evaluate(() => original.git({branch:'dev', changed:2, ahead:3, behind:1, repository:'a'.repeat(64)}));
+    assert.ok(await page.evaluate(() => window.dockId === original.id));
+    await gitTitle.click();
+    const dock = page.locator('.lp-git-tool:visible');
+    await dock.getByText('bot-git-workspace-result').waitFor();
+    assert.equal(await page.locator('.lp-tools-tab.active[data-tool=git]').count(),1);
+    assert.equal(await dock.locator('[data-mode=turn]').isVisible(),false);
+    assert.ok(await page.evaluate(()=>original.surface.getBoundingClientRect().width>250));
+    await page.evaluate(()=>original.turn('answer',2));
+    await dock.getByText('bot-git-review-result').waitFor();
+    assert.equal(await page.evaluate(()=>window.gitDisplay.index),2);
+    await dock.locator('[data-mode=scm]').click();
+    assert.equal(await dock.locator('.native-scm').textContent(),'/Documents/Selected folder');
+    await gitTitle.click();
+    await dock.getByText('bot-git-workspace-result').waitFor();
+    await page.evaluate(()=>{previousGitReply(); original.turn('stale',1,crypto.randomUUID());});
+    assert.equal(await dock.locator('.git-test-content').textContent(),'bot-git-workspace-result');
+    assert.equal(await dock.locator('.native-scm').isVisible(),false);
     await page.evaluate(() => original.git({branch:'old',changed:88,ahead:0,behind:0},crypto.randomUUID()));
+    assert.equal(await dock.count(),0);
     assert.ok(await gitTitle.isHidden(), 'a previous chat must not supply the active Git actions');
     await page.evaluate(() => original.git({branch:'invalid',changed:-1,ahead:0,behind:0}));
     assert.ok(await gitTitle.isHidden());

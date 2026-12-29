@@ -1,4 +1,5 @@
 {
+  "Preview Git changes": "预览 Git 变更",
   "The account server took too long to respond. Try again.": "账号服务响应超时，请重试。",
   "Cannot connect to SteamHarness Server at {0}. Check that the local service is running, then try again.": "无法连接本机账号服务（{0}）。请确认服务已启动，然后重试。",
   "Reopen browser": "重新打开浏览器",

@@ -29,7 +29,7 @@ test('Windows packaging requires the complete command inventory in addition to e
   for (const file of ['dist/extension.js', 'dist/extension-web.js', 'package.nls.json', 'package.nls.zh-cn.json',
     'dist/account-ui.js', 'dist/account-ui.css', 'dist/login-ui.js', 'dist/login-ui.css',
     'l10n/bundle.l10n.json', 'l10n/bundle.l10n.zh-cn.json', 'dist/workflow-process-service.cjs', 'dist/project-usage-worker.cjs',
-    'dist/bot-management-worker.mjs', 'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css', 'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css', 'dist/document-preview/main.js', 'dist/document-preview/main.css',
+    'dist/bot-management-worker.mjs', 'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css', 'dist/git-review-ui.js', 'dist/git-review-ui.css', 'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css', 'dist/document-preview/main.js', 'dist/document-preview/main.css',
     'dist/developer-assistant/project/steamharness.release.json', 'dist/analysis/steamharness.release.json']) {
     await write(source, file, '{}');
   }
@@ -53,7 +53,7 @@ test('Windows packaging requires the complete command inventory in addition to e
   await rm(path.join(extension, bundle));
   await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), /Missing Studio extension payload: dist\/project-templates\.mjs/);
   await write(extension, bundle, await readFile(path.join(source, bundle)));
-  for (const file of ['dist/account-ui.js', 'dist/account-ui.css', 'dist/login-ui.js', 'dist/login-ui.css', 'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css', 'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css']) {
+  for (const file of ['dist/account-ui.js', 'dist/account-ui.css', 'dist/login-ui.js', 'dist/login-ui.css', 'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css', 'dist/git-review-ui.js', 'dist/git-review-ui.css', 'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css']) {
     await rm(path.join(extension, file));
     await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), error => error.message.includes(`Missing Studio extension payload: ${file}`));
     await write(extension, file, await readFile(path.join(source, file)));
@@ -81,11 +81,15 @@ test('Windows packaging requires the complete command inventory in addition to e
     await write(extension, `dist/${entry}-ui.css`, '.sign-in-card');
   }
   await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: workflow-bot-git/);
-  await write(extension, 'dist/extension.js', names.join(' ') + ' workflow-bot-git workflow-git-action studio-bot-git');
+  await write(extension, 'dist/extension.js', names.join(' ') + ' workflow-bot-git workflow-git-action studio-bot-git studio.launchpadGitReview workflow-git-reply');
   await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: bot-git-repository/);
-  await write(extension, 'dist/bot-chat-ui.js', 'bot-git-repository bot-git-review bot-git-workspace workflow-bot-git workflow-git-action');
+  await write(extension, 'dist/bot-chat-ui.js', 'bot-git-repository bot-git-review bot-git-workspace workflow-bot-git workflow-git-action git-tool-ready');
   await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: .git-picker/);
   await write(extension, 'dist/bot-chat-ui.css', '.git-picker .git-review .git-patch');
+  await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: git-ready/);
+  await write(extension, 'dist/git-review-ui.js', 'git-ready git-display git-action');
+  await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: .git-docked/);
+  await write(extension, 'dist/git-review-ui.css', '.git-docked');
   await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: studio-bot-git/);
   await rm(path.join(extension, 'l10n/bundle.l10n.zh-cn.json'));
   await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), /Missing Studio extension payload: l10n\/bundle\.l10n\.zh-cn\.json/);
@@ -173,7 +177,7 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
   await write(root, `${tray}/preload-studioTrayPreview.js`, ipc + ' data:image/png;base64,');
   await write(root, 'out/mainImpl.js', ipc + ' studioTrayPreview.html');
   const renderers = ['out/vs/workbench/workbench.desktop.main.js', 'vendor/studio-web/out/vs/code/browser/workbench/workbench.js'];
-  const complete = [center, library, welcome, assistant, 'lp-chat-git workflow-bot-git git-preview'].join(' ');
+  const complete = [center, library, welcome, assistant, 'lp-chat-git workflow-bot-git git-preview studio.launchpadGitReview lp-git-tool lp-native-scm'].join(' ');
   for (const renderer of renderers) await write(root, renderer, complete);
   await verifyLaunchpadPayload(root);
   for (const renderer of renderers) {
@@ -183,6 +187,8 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
     await assert.rejects(verifyLaunchpadPayload(root), /missing Open in Studio/);
     await write(root, renderer, center + ' ' + library);
     await assert.rejects(verifyLaunchpadPayload(root), /missing lp-home-gift/);
+    await write(root, renderer, complete.replace('lp-native-scm', ''));
+    await assert.rejects(verifyLaunchpadPayload(root), /missing lp-native-scm/);
     await write(root, renderer, complete.replace('studio.tool.assistant', ''));
     await assert.rejects(verifyLaunchpadPayload(root), /missing studio.tool.assistant/);
     await write(root, renderer, complete.replace('lp-chat-git', ''));

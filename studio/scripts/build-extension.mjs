@@ -68,6 +68,7 @@ export async function buildExtension({ watch = false } = {}) {
   }
   const webviews = Object.fromEntries(['account', 'login', 'trace', 'versions', 'welcome', 'schedules'].map(name => [name, `webview/${name}.ts`]));
   webviews['project-appearance'] = path.join(monorepo, 'cli/src/web/ui/studio-project-appearance-standalone.ts');
+  webviews['git-review'] = path.join(monorepo, 'cli/src/web/ui/studio-git-review.ts');
   webviews['bot-management'] = path.join(monorepo, 'cli/src/web/ui/bot-management-standalone.ts');
   // A compatible project may predate launchpad navigation. Ship the same UI,
   // not a second project runtime or any of its account data.

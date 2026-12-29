@@ -29,6 +29,28 @@ function fixture() {
     approve: () => { approved = true; }, hide: () => { active = false; } };
 }
 
+test('the Git review webview loads only local scripts and styles, without direct repository access', () => {
+  const module = { exports: {} };
+  let viewProvider;
+  const vscode = {
+    env: { language: 'zh-cn' },
+    Uri: { joinPath: (root, name) => root + '/' + name },
+    window: { registerWebviewViewProvider(id, provider) { assert.equal(id, 'studio.launchpadGitReview'); viewProvider = provider; } },
+  };
+  runInNewContext(bundle.text, { module, exports: module.exports, require: id => id === 'vscode' ? vscode : realRequire(id), crypto: globalThis.crypto });
+  module.exports.registerGitReviewView({ extensionUri: 'file:///extension' });
+  const webview = { asWebviewUri: value => value, cspSource: 'https://local.assets' };
+  viewProvider.resolveWebviewView({ webview });
+  assert.ok(capabilities.conversationGit.firstRunContextOnly && capabilities.conversationGit.nativeSourceControl);
+  assert.deepEqual(capabilities.conversationGit.rightTool, ['workspace', 'turn', 'scm']);
+  assert.match(webview.html, /lang="zh-cn"/);
+  assert.match(webview.html, /default-src 'none'/);
+  assert.match(webview.html, /git-review-ui\.js/);
+  assert.match(webview.html, /git-review-ui\.css/);
+  assert.doesNotMatch(webview.html, /unsafe-inline|command:|<iframe|connect-src/);
+  assert.deepEqual([...webview.options.localResourceRoots], ['file:///extension/dist']);
+});
+
 test('Workbench always obtains native confirmation from the CLI plan and never accepts a webview confirmation or path', async () => {
   assert.equal(capabilities.conversationGit.nativeConfirmation, true);
   assert.equal(capabilities.conversationGit.fastForwardOnly, true);

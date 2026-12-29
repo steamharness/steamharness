@@ -46,3 +46,24 @@ export function bindWorkbenchGit(session: WebSession, entryId: string, webview: 
     finally { pending = false; }
   };
 }
+
+/** The review surface owns no filesystem or command capability. Its host pairs it
+ * with the currently visible Bot frame and accepts only Git preview messages. */
+export function registerGitReviewView(context: vscode.ExtensionContext): vscode.Disposable {
+  return vscode.window.registerWebviewViewProvider('studio.launchpadGitReview', {
+    resolveWebviewView(view) {
+      const { webview } = view;
+      const dist = vscode.Uri.joinPath(context.extensionUri, 'dist');
+      const asset = (name: string) => webview.asWebviewUri(vscode.Uri.joinPath(dist, name)).toString();
+      const nonce = crypto.randomUUID().replace(/-/g, '');
+      webview.options = { enableScripts: true, localResourceRoots: [dist] };
+      const lang = vscode.env.language.toLowerCase().startsWith('zh') ? 'zh-cn' : 'en';
+      webview.html = `<!doctype html><html lang="${lang}"><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; font-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
+        <link rel="stylesheet" href="${asset('codicons/codicon.css')}"><link rel="stylesheet" href="${asset('git-review-ui.css')}">
+        <title>${t('Preview Git changes')}</title></head><body><main id="git-dock"></main>
+        <script nonce="${nonce}" src="${asset('git-review-ui.js')}"></script></body></html>`;
+    },
+  }, { webviewOptions: { retainContextWhenHidden: true } });
+}

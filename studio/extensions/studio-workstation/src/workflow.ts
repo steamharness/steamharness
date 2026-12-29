@@ -35,7 +35,7 @@ import type { ProjectSidebar } from './project-sidebar';
 import { findProjectCandidates, ignoredProjectDirectories } from './project-candidates';
 import { registerRuntimeDependencyIndicators } from './project-runtime-dependency-lenses';
 import { entryNavigation, revealEntry, type EntryNavigation } from './entry-navigation';
-import { bindWorkbenchGit } from './workflow-bot-git';
+import { bindWorkbenchGit, registerGitReviewView } from './workflow-bot-git';
 import { ChatUpgradeRequired, registerBotChatView, type BotChatPreview } from './bot-chat-view';
 import { documentPreviewView } from './document-preview-types';
 import type { ProjectDependencyProgress } from './project-dependency-progress';
@@ -986,7 +986,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     }
   };
   void sidebar.start(assistant, () => provider.projects, mountBot);
-  if (launcher.botChats) context.subscriptions.push(registerBotChatView(launcher, mountBot));
+  if (launcher.botChats) context.subscriptions.push(registerBotChatView(launcher, mountBot), registerGitReviewView(context));
   if (launcher.workflowWorkbench) context.subscriptions.push(registerBotChatView(launcher, mountBot, 'workflow'));
   if (launcher.kanbanWorkbench) context.subscriptions.push(registerBotChatView(launcher, mountBot, 'kanban'));
   const mode = new StudioModeController(context, output, account.platform);

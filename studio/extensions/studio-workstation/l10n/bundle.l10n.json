@@ -1,4 +1,5 @@
 {
+  "Preview Git changes": "Preview Git changes",
   "The account server took too long to respond. Try again.": "The account server took too long to respond. Try again.",
   "Cannot connect to SteamHarness Server at {0}. Check that the local service is running, then try again.": "Cannot connect to SteamHarness Server at {0}. Check that the local service is running, then try again.",
   "Reopen browser": "Reopen browser",

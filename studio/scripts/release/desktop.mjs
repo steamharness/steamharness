@@ -95,12 +95,14 @@ export async function verifyDesktopWorkbench(app) {
     }
   }
   if (inventory.conversationGit.workbenchTitlebar) {
-    const [chat, styles, service] = await Promise.all(['bot-chat-ui.js', 'bot-chat-ui.css', 'workflow-process-service.cjs']
+    const [chat, styles, service, git, gitStyles] = await Promise.all(['bot-chat-ui.js', 'bot-chat-ui.css', 'workflow-process-service.cjs', 'git-review-ui.js', 'git-review-ui.css']
       .map(file => readFile(path.join(extension, 'dist', file), 'utf8')));
     for (const [asset, identifiers] of [
-      [bundle, ['workflow-bot-git', 'workflow-git-action', 'studio-bot-git']],
-      [chat, ['bot-git-repository', 'bot-git-review', 'bot-git-workspace', 'workflow-bot-git', 'workflow-git-action']],
+      [bundle, ['workflow-bot-git', 'workflow-git-action', 'studio-bot-git', 'studio.launchpadGitReview', 'workflow-git-reply']],
+      [chat, ['bot-git-repository', 'bot-git-review', 'bot-git-workspace', 'workflow-bot-git', 'workflow-git-action', 'git-tool-ready']],
       [styles, ['.git-picker', '.git-review', '.git-patch']],
+      [git, ['git-ready', 'git-display', 'git-action']],
+      [gitStyles, ['.git-docked']],
       [service, ['studio-bot-git']],
     ]) {
       for (const id of identifiers) if (!asset.includes(id)) throw new Error(`Missing Studio Git capability: ${id}`);
@@ -138,7 +140,7 @@ export async function verifyLaunchpadPayload(app) {
   const renderer = ['lp-tab-notifications', 'studio.internalNotifications', 'lp-notice-mark', 'Open in Studio', 'Open in Web',
     'lp-filter-types', 'lp-filter-copies', 'lp-filter-statuses', 'studio.library.filter.reset',
     'lp-home-gift', 'studio.internalClaimWelcomePack', 'studio.createToolInstance', 'studio.tool.assistant',
-    'lp-chat-git', 'workflow-bot-git', 'git-preview'];
+    'lp-chat-git', 'workflow-bot-git', 'git-preview', 'studio.launchpadGitReview', 'lp-git-tool', 'lp-native-scm'];
   for (const [name, required] of [
     [`${tray}/studioTrayPreview.html`, ['Content-Security-Policy', "default-src 'none'", 'img-src data:', '#open-center']],
     [`${tray}/preload-studioTrayPreview.js`, [...channels, 'data:image/png;base64,']],
