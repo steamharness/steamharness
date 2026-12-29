@@ -157,3 +157,5 @@
 `0323-studio-welcome-pack.patch` 在启动台首页显示当前账号可领的新手套餐。通知中心的领取提示会打开账号设置。首页领取成功后会进入助手。
 
 `0324-studio-project-notification-history.patch` 在通知中心、侧栏预览和托盘中打开项目通知的详情。详情按时间列出运行通知，并提供打开原运行的入口。
+
+`0325-studio-notification-reconciliation.patch` 在首次连接 IM 时核对通知缓存，补齐启动台预取后到达的会话摘要。新人套餐在 Studio 账号页领取，已处理的待办可在列表中查看原文。

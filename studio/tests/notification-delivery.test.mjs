@@ -18,7 +18,7 @@ const { outputFiles } = await build({
 });
 const require = createRequire(import.meta.url);
 
-async function sync({ permission, platform = 'macos', focused = false, enabled = true, web = false, signOut = false, shown = true, inspect }) {
+async function sync({ permission, platform = 'macos', focused = false, enabled = true, web = false, signOut = false, shown = true, failPreferences = false, inspect }) {
   const commands = new Map(),
     receipts = [],
     alerts = [],
@@ -95,11 +95,13 @@ async function sync({ permission, platform = 'macos', focused = false, enabled =
           init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true }),
         );
       if (route === '/summary') return response({ unread: 1, version: 1, latest: row, counts: { store: 1 } });
+      if (route === '/preferences' && failPreferences) return new Response(null, { status: 503 });
       if (route === '/preferences') return response({ zone: 'UTC', locale: 'en', disabled: {} });
       if (!route) return response({ items: [row], version: 1 });
       if (route === '/receipt') {
-        const { active, ids, reserve, reservation } = JSON.parse(init.body);
-        receipts.push(reserve ? 'reserve' : reservation ? 'confirmed' : active);
+        const { active, ids, reserve, reservation, acted, through } = JSON.parse(init.body);
+        assert.equal(through, active && !reserve && !reservation && !acted ? 1 : undefined);
+        receipts.push(acted ? { acted, ids } : reserve ? 'reserve' : reservation ? 'confirmed' : active);
         return response({ claimed: active ? ids : [], ...(reserve && { reservation: 'reserved' }) });
       }
       throw new Error(route);
@@ -143,6 +145,10 @@ test('a focused launchpad claims immediately, a supported resident desktop waits
   }
 });
 
+test('a preference outage does not lose the unread badge or ignore a possible desktop opt-out', async () => {
+  assert.deepEqual(await sync({ permission: 'granted', failPreferences: true }), { receipts: [false], alerts: [] });
+});
+
 test('a rejected resident desktop post leaves the reservation unconfirmed for Web Push', async () => {
   assert.deepEqual(await sync({ permission: 'granted', shown: false }), {
     receipts: [false, 'reserve'], alerts: ['approval'],
@@ -150,11 +156,11 @@ test('a rejected resident desktop post leaves the reservation unconfirmed for We
 });
 
 test('notification destinations are scoped to the current account and the Web alternative uses the notification ID', async () => {
-  await sync({ focused: true, inspect: async ({ request, account, vscode, switchAccount }) => {
+  const { receipts } = await sync({ focused: true, inspect: async ({ request, account, vscode, switchAccount }) => {
     const studio = [], web = [];
     account.openNotificationSettings = destination => studio.push(destination);
     vscode.env.openExternal = async value => { web.push(value); return true; };
-    assert.equal(await request('alice', { kind: 'studio', destination: 'overview' }), true);
+    assert.equal(await request('alice', { kind: 'studio', destination: 'overview', id: 'receipt' }), true);
     assert.equal(await request('alice', { kind: 'studio', destination: 'https://other.example.test' }), false);
     assert.deepEqual(studio, ['overview']);
     assert.equal(await request('alice', { kind: 'settings', id: 'receipt' }), true);
@@ -165,6 +171,7 @@ test('notification destinations are scoped to the current account and the Web al
     assert.equal(studio.length, 1);
     assert.equal(web.length, 1);
   } });
+  assert.deepEqual(receipts, [true, { acted: true, ids: ['receipt'] }]);
 });
 
 test('only the displayed revision is read and a settled local alert is dismissed across windows', async (t) => {

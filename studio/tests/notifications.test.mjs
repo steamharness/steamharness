@@ -268,6 +268,29 @@ test('desktop alert cooldown is bounded, scoped and does not silence high-priori
   assert.equal(gate.groups([ordinary], 15100).length, 1);
 });
 
+test('the local preview follows other writers and presentation does not mutate its cached rows', async t => {
+  const root = await dir(t);
+  const reader = new LocalNotifications(root), writer = new LocalNotifications(root);
+  const uri = pathToFileURL(root).href;
+  const send = (id, at) => writer.add({ key: id, kind: 'failed', detail: id, uri, target: { type: 'run', ref: 'p', id } }, at);
+  send('first', 10);
+  const first = reader.preview();
+  first.summary.latest.title = 'overwritten';
+  first.items[0].target = undefined;
+  assert.equal(reader.preview().summary.latest.title, 'Run failed');
+  assert.equal(reader.preview().items[0].target.id, 'first');
+  send('second', 10);
+  const current = reader.preview();
+  assert.equal(current.summary.unread, 1);
+  assert.equal(current.items[0].target.id, 'second');
+  assert.equal(current.summary.version, current.items[0].version);
+  writer.change({ action: 'read', through: first.summary.version });
+  assert.equal(reader.preview().items.length, 1);
+  writer.change({ action: 'read', through: current.summary.version });
+  assert.equal(reader.preview().items.length, 0);
+  assert.equal(reader.preview().summary.latest.read, true);
+});
+
 test('a pre-grouping local inbox retains its history and archived states after upgrade', async (t) => {
   const root = await dir(t);
   const { DatabaseSync } = await import('node:sqlite');
@@ -281,6 +304,7 @@ test('a pre-grouping local inbox retains its history and archived states after u
   const db = new DatabaseSync(path.join(root, 'notifications.sqlite'));
   try {
     db.exec(`DROP VIEW inbox_feed; DROP TABLE project_foreground; DROP INDEX project_history;
+      DROP INDEX project_feed; DROP INDEX active_notices; DROP INDEX ungrouped_feed;
       ALTER TABLE inbox DROP COLUMN project; DROP TABLE inbox_group_keys; DROP TABLE inbox_groups;`);
   } finally {
     db.close();
@@ -356,6 +380,7 @@ test('opening an IM conversation removes only its unread badge and tray row, not
   for (const query of [{ filter: 'unread' }, { filter: 'pending' }, { filter: 'archived' }, { origin: 'local' }, { category: 'store' }]) {
     assert.equal((await list(read, query)).items.length, 0);
   }
+  assert.equal((await list(read, { filter: 'all' })).heads.chat, after.heads.chat);
   const edited = snapshot(empty, empty, conversations([{ ...thread, count: 0, detail: 'Edited' }]), [], false);
   assert.notEqual(edited.heads.chat, after.heads.chat, 'an edited read message must invalidate the warm list');
   const next = conversations([{ ...thread, time: 1000, count: 1 }]);

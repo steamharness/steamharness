@@ -96,20 +96,37 @@ const schema = `
 `;
 const fields = '*, (SELECT total FROM inbox_groups WHERE notice=inbox.id) AS quantity';
 const groupId = "CASE WHEN project IS NULL THEN id WHEN archived=1 THEN project || '-archived' ELSE project END";
-const partition = `PARTITION BY ${groupId}`;
 const pending = 'topic IS NOT NULL AND resolved=0';
 const projectSchema = `
   ALTER TABLE inbox ADD COLUMN project TEXT;
   CREATE INDEX project_history ON inbox(project,created DESC,revision DESC) WHERE project IS NOT NULL;
   CREATE TABLE project_foreground(lease TEXT PRIMARY KEY,project TEXT NOT NULL,expires INTEGER NOT NULL);
   CREATE INDEX foreground_expiry ON project_foreground(project,expires);
+`;
+// Aggregate small indexed values first. Only the latest row in each project needs its
+// title, target and history metadata, even if the project has thousands of runs.
+const feedSchema = `
+  CREATE INDEX IF NOT EXISTS project_feed ON inbox(archived,project,created DESC,revision DESC,seen,(${pending})) WHERE project IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS active_notices ON inbox(project,alerted) WHERE archived=0 AND seen=0;
+  CREATE INDEX IF NOT EXISTS ungrouped_feed ON inbox(archived,created DESC,id DESC) WHERE project IS NULL;
+  DROP VIEW IF EXISTS inbox_feed;
   CREATE VIEW inbox_feed AS
-    SELECT ${fields}, ${groupId} AS notice_id,
-      row_number() OVER (${partition} ORDER BY created DESC, revision DESC) AS position,
-      min(seen) OVER (${partition}) AS notice_seen,
-      max(${pending}) OVER (${partition}) AS notice_pending,
-      max(revision) OVER (${partition}) AS notice_revision
-    FROM inbox;
+    SELECT ${fields}, id AS notice_id, 1 AS position, seen AS notice_seen,
+      (${pending}) AS notice_pending, revision AS notice_revision
+    FROM inbox WHERE project IS NULL
+    UNION ALL
+    SELECT inbox.*, (SELECT total FROM inbox_groups WHERE notice=inbox.id),
+      CASE WHEN g.archived=1 THEN g.project || '-archived' ELSE g.project END, 1,
+      g.notice_seen, g.notice_pending, g.notice_revision
+    FROM (
+      SELECT archived,project,min(seen) AS notice_seen,max(${pending}) AS notice_pending,max(revision) AS notice_revision
+      FROM inbox WHERE project IS NOT NULL GROUP BY archived,project
+    -- Keep groups on the outer side. A filter on notice_seen can otherwise probe
+    -- every project group for every run, including those outside the visible page.
+    ) g CROSS JOIN inbox ON inbox.rowid=(
+      SELECT head.rowid FROM inbox head WHERE head.project=g.project AND head.archived=g.archived
+      ORDER BY head.created DESC,head.revision DESC LIMIT 1
+    );
 `;
 const projectIdPattern = /^(local-project-[a-f0-9]{64})(-archived)?$/;
 
@@ -144,7 +161,7 @@ export class LocalNotifications {
     if (current && !current.isFile()) throw new Error('Unsafe notification file');
     const db = new DatabaseSync(sqliteFilename(file), { timeout: 500 });
     try {
-      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='inbox_feed'").get()) {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='project_feed'").get()) {
         db.exec('BEGIN IMMEDIATE');
         db.exec(schema);
         if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='inbox_feed'").get()) {
@@ -156,6 +173,7 @@ export class LocalNotifications {
           }
           this.bump(db);
         }
+        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='project_feed'").get()) db.exec(feedSchema);
         db.exec('COMMIT');
       }
       db.exec(write ? 'BEGIN IMMEDIATE' : 'BEGIN');
@@ -310,13 +328,33 @@ export class LocalNotifications {
       return { items, next: rows.length > items.length && last ? position(last, String(last.version)) : undefined };
     });
   }
+  private readSummary(db: DatabaseSync, version: number): Summary {
+    const latest = db.prepare('SELECT * FROM inbox_feed WHERE archived=0 ORDER BY created DESC,notice_id DESC LIMIT 1').get();
+    const unread = Number(db.prepare('SELECT count(DISTINCT coalesce(project,id)) n FROM inbox WHERE seen=0 AND archived=0').get()?.n);
+    return { version, unread, counts: { library: unread }, latest: latest && this.feedNotice(latest) };
+  }
   summary(): Summary {
-    return this.use(false, (db) => {
-      const latest = db
-        .prepare('SELECT * FROM inbox_feed WHERE position=1 AND archived=0 ORDER BY created DESC,notice_id DESC LIMIT 1')
-        .get();
-      const unread = Number(db.prepare('SELECT count(DISTINCT coalesce(project,id)) n FROM inbox WHERE seen=0 AND archived=0').get()?.n);
-      return { version: this.value(db), unread, counts: { library: unread }, latest: latest && this.feedNotice(latest) };
+    return this.use(false, db => this.readSummary(db, this.value(db)));
+  }
+
+  private cachedPreview?: { summary: Summary; items: LocalNotice[] };
+
+  /** One consistent snapshot per revision across all writers. Presentation only mutates copies. */
+  preview() {
+    return this.use(false, db => {
+      const version = this.value(db);
+      if (this.cachedPreview?.summary.version !== version) {
+        const summary = this.readSummary(db, version);
+        const items = summary.unread ? db.prepare(
+          'SELECT * FROM inbox_feed WHERE archived=0 AND notice_seen=0 ORDER BY created DESC,notice_id DESC LIMIT 12',
+        ).all().map(row => this.feedNotice(row)) : [];
+        this.cachedPreview = { summary, items };
+      }
+      const { summary, items } = this.cachedPreview;
+      return {
+        summary: { ...summary, latest: summary.latest && { ...summary.latest } },
+        items: items.map(row => ({ ...row })),
+      };
     });
   }
   page(query: NotificationQuery = {}): Page {

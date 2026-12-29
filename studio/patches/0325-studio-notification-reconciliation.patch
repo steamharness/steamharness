@@ -1,0 +1,68 @@
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index 4d18588350379a620fdf20f9cecac6487d4d8d02..ceb44a6d8815fe40dd6a2c39d55728eaf02b8b2e 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -559,7 +559,7 @@ export class StudioLaunchpadView extends Disposable {
+ 
+ 	private async openNotification(row: StudioNotice, destination: NoticeDestination): Promise<boolean> {
+ 		const target = row.target;
+-		if (!target) {
++		if (!target || (row.origin === 'online' && row.task === 'done')) {
+ 			if (this.active !== 'notifications') { this.showNotifications(); }
+ 			this.center?.expand(row.id);
+ 			return false;
+@@ -568,15 +568,11 @@ export class StudioLaunchpadView extends Disposable {
+ 		if (target.type === 'im-group' && target.id) { void this.openChat({ conversation: 'group_' + target.id, title: row.detail }); return false; }
+ 		if (target.type === 'friend') { this.showSocial('people'); return false; }
+ 		if (target.type === 'join' && target.ref) { void this.openChat({ conversation: 'group_' + target.ref, title: row.detail }); return false; }
+-		if (row.origin === 'online' && row.kind === 'ai.welcome-pack' && target.type === 'account') {
+-			void this.commands.executeCommand('studio.openSettings', { section: 'account', target: 'user' });
+-			return false;
+-		}
+ 		if (row.origin === 'online') {
+ 			const web = destination === 'web' || destination === 'native';
+ 			const scope = this.actions.center?.scope;
+ 			try {
+-				const request = web ? { kind: 'settings', id: row.id } : { kind: 'studio', destination };
++				const request = web ? { kind: 'settings', id: row.id } : { kind: 'studio', id: row.id, destination };
+ 				if (await this.actions.center?.request(request)) { return web; }
+ 			} catch { /* The session can expire between a preview and its activation. */ }
+ 			if (scope === this.actions.center?.scope) { this.notifications.warn(this.t('Could not open this notification.', '无法打开这条通知。')); }
+diff --git a/src/vs/workbench/browser/studioNotificationInbox.ts b/src/vs/workbench/browser/studioNotificationInbox.ts
+index aee57529ca3b2d3da1cbda639679eab4519ff2dc..d8d99505ae7cf79e592e71e2e52fa47e54c77390 100644
+--- a/src/vs/workbench/browser/studioNotificationInbox.ts
++++ b/src/vs/workbench/browser/studioNotificationInbox.ts
+@@ -46,6 +46,7 @@ export function noticeDestinations(item: StudioNotice): readonly [NoticeDestinat
+ 		case 'im-group':
+ 			return ['native'];
+ 		case 'account':
++			if (item.kind === 'ai.welcome-pack') { return ['account']; }
+ 			return item.kind === 'security.admin' || item.kind === 'permissions.project' ? ['web'] : ['account', 'web'];
+ 		case 'plans':
+ 			return item.kind === 'plan.expired' ? ['web', 'plans'] : ['plans', 'web'];
+@@ -202,6 +203,12 @@ export class StudioNotificationInbox extends Disposable {
+ 		const chatsChanged = !!previous && (previous.chatUnread !== summary.chatUnread || previous.heads.chat !== summary.heads.chat ||
+ 			!equals(previous.previews.filter(item => item.origin === 'chat'), summary.previews.filter(item => item.origin === 'chat')));
+ 		if (chatsChanged) { ++this.chatRevision; }
++		// A page may have warmed before IM finished restoring the first account snapshot.
++		if (!previous) {
++			for (const [key, { query, value }] of [...this.pages]) {
++				if (withChat(query) && value.heads.chat !== summary.heads.chat) { this.pages.delete(key); }
++			}
++		}
+ 		this.advance(summary.heads, chatsChanged);
+ 		// Coalesce bursts and avoid a speculative read per poll.
+ 		const first = pageKey(firstPage);
+@@ -257,9 +264,11 @@ export class StudioNotificationInbox extends Disposable {
+ 		// A push can overtake a slow list. Retry once if the page missed a newer snapshot.
+ 		for (let attempt = 0; attempt < 2; attempt++) {
+ 			const revision = this.chatRevision;
++			const awaitingSummary = !this.snapshot;
+ 			const value = await this.request<NotificationPage>({ kind: 'page', query });
+ 			if (loads !== this.loads || !Array.isArray(value.items) || !value.heads) { break; }
+-			if (this.outdated(value, query) || (withChat(query) && revision !== this.chatRevision)) { continue; }
++			const missedInitialChats = awaitingSummary && this.snapshot && value.heads.chat !== this.snapshot.heads.chat;
++			if (this.outdated(value, query) || (withChat(query) && (revision !== this.chatRevision || missedInitialChats))) { continue; }
+ 			this.advance(value.heads);
+ 			if (!value.offline) { this.pages.set(key, { value, query, fetched: Date.now() }); }
+ 			return value;

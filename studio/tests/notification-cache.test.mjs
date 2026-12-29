@@ -35,6 +35,7 @@ test('online notices prefer the surface that can show or act on their result', (
   assert.deepEqual(routes('plans', 'plan.expired'), ['web', 'plans']);
   assert.deepEqual(routes('models', 'model.updated'), ['models', 'web']);
   assert.deepEqual(routes('account', 'announcement'), ['account', 'web']);
+  assert.deepEqual(routes('account', 'ai.welcome-pack'), ['account']);
   assert.deepEqual(routes('account', 'security.admin'), ['web']);
   assert.deepEqual(routes('account', 'permissions.project'), ['web']);
   assert.deepEqual(routes('review', 'store.submitted'), ['web']);
@@ -122,6 +123,27 @@ test('first-page warmup overlaps a slow summary and never marks, opens or delive
   await setImmediate();
   assert.equal(inbox.page({ ...all, q: '   ' }).pending, undefined);
   assert.equal(inbox.cachedNotice('notice').detail, 'Project');
+});
+
+test('a first IM snapshot invalidates only preloaded pages missing its conversations', async t => {
+  const { inbox, host, change, state, page } = await fixture(t);
+  const summary = Promise.withResolvers(), slow = Promise.withResolvers();
+  host.summary = () => summary.promise;
+  change('b');
+  const before = { ...page(), heads: { ...state.heads, chat: 0 } };
+  host.page = () => before;
+  await inbox.page(all).pending;
+  await inbox.page(local).pending;
+  const collab = { ...all, category: 'collaboration' };
+  host.page = () => slow.promise;
+  const loading = inbox.page(collab);
+  summary.resolve(structuredClone(state));
+  await setImmediate();
+  assert.equal(inbox.cachedPage(all), undefined);
+  assert.ok(inbox.cachedPage(local));
+  host.page = () => page('current');
+  slow.resolve(before);
+  assert.equal((await loading.pending).items[0].id, 'current');
 });
 
 test('same query shares a request, fresh pages render synchronously, stale pages refresh once and then expire', async (t) => {

@@ -61,6 +61,7 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
   let reading: Promise<void> | undefined,
     streaming = false;
   let dirty = 0;
+  let localStore: LocalNotifications | undefined;
   let presenter: RunNoticePresenter | undefined;
   const browser = vscode.env.uiKind === vscode.UIKind.Web;
   const live = new Set<string>();
@@ -82,6 +83,7 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
   function reset() {
     lifetime.abort();
     presenter = undefined;
+    localStore = undefined;
     lifetime = new AbortController();
     lastRead = 0;
     server = empty();
@@ -220,28 +222,35 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
     if (!account.getAccountScopeKey()) return;
     void stream(signal);
     if (reading) return reading;
-    if (Date.now() - lastRead < (offline ? 5000 : 45_000)) return;
+    if (Date.now() - lastRead < (offline || !preferences ? 5000 : 45_000)) return;
     const revision = dirty;
     const api = connect(signal);
     reading = (async () => {
       try {
-        const [state, prefs] = await Promise.all([api<Summary>('/summary'), api<Preferences>('/preferences')]);
+        // A preferences outage must not hide the inbox, nor opt a user back in to desktop alerts.
+        const [state, prefs] = await Promise.all([
+          api<Summary>('/summary'),
+          api<Preferences>('/preferences').catch(() => undefined),
+        ]);
         signal.throwIfAborted();
         const feed = await refreshOnline(api, server, unread, state);
         signal.throwIfAborted();
         if (!Array.isArray(feed) || !state.counts) throw new Error();
         server = state;
         unread = feed;
-        preferences = prefs;
+        preferences = prefs ?? preferences;
         offline = false;
         const ids = unread.map((n) => n.id);
         if (ids.length) {
           const active = vscode.window.state.focused;
           const background = !browser && vscode.workspace.getConfiguration('studio').get('notifications.desktop', true);
-          const alerts = unread.filter((n) => n.level !== 'info' && allowsAlert(n, prefs, 'desktop', Date.now()));
+          const settings = preferences;
+          const alerts = settings ? unread.filter((n) => n.level !== 'info' && allowsAlert(n, settings, 'desktop', Date.now())) : [];
           const claim = async (selected: string[], reserve = false) => {
+            // The visible badge covers the full snapshot, even if the unread preview stops at 40.
+            // A hidden tray may only reserve the messages it can actually display.
             const result = await api<{ claimed: string[]; reservation?: string }>('/receipt', {
-              ids: selected, active: true, ...(reserve && { reserve: true }),
+              ids: selected, active: true, ...(reserve ? { reserve: true } : { through: state.version }),
             });
             if (signal.aborted) return;
             const delivered = await alert(alerts.filter((n) => result.claimed.includes(n.id)), signal);
@@ -316,7 +325,7 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
       if (!request || owner !== select()) throw new Error('Notification account changed');
       const signal = lifetime.signal;
       const workspace = account.workspace();
-      const local = workspace && new LocalNotifications(workspace.runs, zh);
+      const local = workspace && (localStore ??= new LocalNotifications(workspace.runs, zh));
       const display = workspace && (presenter ??= new RunNoticePresenter(
         join(context.extensionUri?.fsPath ?? '', 'dist', 'project-usage-worker.cjs'), workspace.runs, vscode.env.language, signal,
         () => workspace.readHistory().recent));
@@ -329,8 +338,7 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
         case 'summary': {
           const [chats] = await Promise.all([chatRows(), sync(signal)]);
           signal.throwIfAborted();
-          const saved = local?.summary() ?? empty();
-          const previews = local?.page({ filter: 'unread', limit: 12 }).items ?? [];
+          const { summary: saved, items: previews } = local?.preview() ?? { summary: empty(), items: [] };
           const claimed = !browser && local ? local.claim() : [];
           await display?.present([...(saved.latest ? [saved.latest] : []), ...previews, ...claimed]);
           signal.throwIfAborted();
@@ -441,7 +449,12 @@ export function registerNotifications(context: vscode.ExtensionContext, account:
           if (destination !== 'account' && destination !== 'models' && destination !== 'overview' &&
               destination !== 'plans' && destination !== 'orders') return false;
           await account.openNotificationSettings(destination);
-          return !signal.aborted;
+          if (signal.aborted) return false;
+          // Match Console action reports without making the opened settings wait for the network.
+          if (id && simpleId.test(id)) {
+            void api?.('/receipt', { ids: [id], active: true, acted: true }).catch(() => undefined);
+          }
+          return true;
         }
         case 'settings': {
           const connection = account.getConnection();

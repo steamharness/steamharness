@@ -2323,6 +2323,7 @@ try {
           {id:'receipt',title:'Top-up completed',detail:'CNY 100',kind:'order.completed',target:{type:'orders'}},
           {id:'plan',title:'Plan activated',detail:'Monthly plan',kind:'order.completed',target:{type:'orders',ref:'plans'}},
           {id:'model',title:'Model prices updated',detail:'System model',kind:'model.updated',category:'models',target:{type:'models'}},
+          {id:'welcome',title:'Welcome pack',kind:'ai.welcome-pack',category:'models',task:'open',target:{type:'account'}},
           {id:'pending-order',title:'Payment is due',detail:'CNY 70',kind:'order.pending',target:{type:'orders'}},
         ]));
         const receipt = rows.filter({ hasText: 'Top-up completed' });
@@ -2342,7 +2343,7 @@ try {
         await receipt.locator('.lp-notice-main').click();
         await checkStudio('account', 'overview');
         assert.equal(await details.isVisible(), false);
-        assert.deepEqual(await opened(), { kind: 'studio', destination: 'overview' });
+        assert.deepEqual(await opened(), { kind: 'studio', id: 'receipt', destination: 'overview' });
         await unreadDot(receipt).waitFor({state:'detached'});
         await showDetails(receipt);
         assert.ok(await inStudio.evaluate(button => button.classList.contains('lp-primary')));
@@ -2356,6 +2357,13 @@ try {
         await checkStudio('account', 'plans');
         await rows.filter({hasText:'Model prices updated'}).locator('.lp-notice-main').click();
         await checkStudio('models');
+        await showDetails(rows.filter({ hasText: 'Welcome pack' }));
+        await inStudio.waitFor();
+        assert.equal(await inWeb.count(), 0);
+        await inStudio.click();
+        await checkStudio('account');
+        assert.deepEqual(await opened(), { kind: 'studio', id: 'welcome', destination: 'account' });
+        await page.keyboard.press('Escape');
         const pending = rows.filter({hasText:'Payment is due'});
         await pending.locator('.lp-notice-main').click();
         assert.deepEqual(await opened(), { kind: 'settings', id: 'pending-order' });
