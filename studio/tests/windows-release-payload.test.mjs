@@ -130,12 +130,14 @@ test('the Windows release package managers preserve archive paths with spaces an
   }
 });
 
-test('desktop packages must include library filters, inboxes and welcome packs in both renderers', async t => {
+test('desktop packages include library filters, inboxes, welcome packs and assistant tools in both renderers', async t => {
   const root = await fixture(t);
   const tray = 'out/vs/platform/windows/electron-browser';
   const center = 'lp-tab-notifications studio.internalNotifications lp-notice-mark Open in Studio Open in Web';
   const library = 'lp-filter-types lp-filter-copies lp-filter-statuses studio.library.filter.reset';
   const welcome = 'lp-home-gift studio.internalClaimWelcomePack';
+  const assistant = 'studio.createToolInstance studio.tool.assistant';
+  assert.equal(capabilities.workbenchAssistant.besideAssistant, true);
   const ipc = 'vscode:studioTray:preview vscode:studioTray:open vscode:studioTray:center vscode:studioTray:readAll';
   assert.equal(capabilities.notifications.trayLinks, true);
   assert.equal(capabilities.notifications.trayCenter, true);
@@ -156,7 +158,7 @@ test('desktop packages must include library filters, inboxes and welcome packs i
   await write(root, `${tray}/preload-studioTrayPreview.js`, ipc + ' data:image/png;base64,');
   await write(root, 'out/mainImpl.js', ipc + ' studioTrayPreview.html');
   const renderers = ['out/vs/workbench/workbench.desktop.main.js', 'vendor/studio-web/out/vs/code/browser/workbench/workbench.js'];
-  const complete = [center, library, welcome].join(' ');
+  const complete = [center, library, welcome, assistant].join(' ');
   for (const renderer of renderers) await write(root, renderer, complete);
   await verifyLaunchpadPayload(root);
   for (const renderer of renderers) {
@@ -166,6 +168,8 @@ test('desktop packages must include library filters, inboxes and welcome packs i
     await assert.rejects(verifyLaunchpadPayload(root), /missing Open in Studio/);
     await write(root, renderer, center + ' ' + library);
     await assert.rejects(verifyLaunchpadPayload(root), /missing lp-home-gift/);
+    await write(root, renderer, complete.replace('studio.tool.assistant', ''));
+    await assert.rejects(verifyLaunchpadPayload(root), /missing studio.tool.assistant/);
     await write(root, renderer, complete);
   }
   await write(root, `${tray}/preload-studioTrayPreview.js`, 'vscode:studioTray:readAll');

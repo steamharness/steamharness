@@ -9,6 +9,7 @@ export type InstanceTool = keyof typeof toolTitles;
 export interface ToolInstanceOptions {
   viewColumn?: vscode.ViewColumn;
   projectUri?: string;
+  workbench?: true;
   folderPath?: string;
   folderName?: string;
 }

@@ -234,7 +234,9 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const available = vscode.workspace.isTrusted && (folder || !!headerProject);
       void vscode.commands.executeCommand('setContext', 'studio.steamAvailable', available);
       mode.update(available, headerProject?.uri, folder || !!headerWorkspace?.running && headerWorkspace.loaded, !!releaseProject,
-        headerProject ? appearance(headerProject) : undefined,
+        headerProject ? { ...appearance(headerProject),
+          ...(releaseProject && launcher.isBuiltinProjectDirectory?.(releaseProject.folderPath) && releaseProject.id === DEVELOPER_ASSISTANT_PROJECT_ID && { builtinAssistant: true }),
+        } : undefined,
         lockedWindow && !releaseProject ? releaseIssue : undefined, folder ? 'folder' : 'project');
     }
   };
@@ -1033,18 +1035,19 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const fixedFolder = options?.folderPath
         ? { uri: vscode.Uri.file(options.folderPath).toString(), folderPath: options.folderPath, name: options.folderName || options.folderPath.split(/[\\/]/).filter(Boolean).pop() || options.folderPath }
         : undefined;
+      const workbench = options?.workbench === true || fixedFolder ? { folder: fixedFolder } : undefined;
       const instance = new AssistantViewProvider(context, launcher, output,
         async (project, view, signal) => {
-          if (fixedFolder) { sidebarProjects.add(project); }
+          if (workbench) { sidebarProjects.add(project); }
           try {
             const running = await createWorkspace(project, undefined, view, undefined, signal, false, restored ? 'restore' : 'new');
-            if (fixedFolder) { void running.closed.then(() => sidebarProjects.delete(project)); }
+            if (workbench) { void running.closed.then(() => sidebarProjects.delete(project)); }
             return running;
           } catch (error) {
-            if (fixedFolder) { sidebarProjects.delete(project); }
+            if (workbench) { sidebarProjects.delete(project); }
             throw error;
           }
-        }, false, subscriptions, false, fixedFolder);
+        }, false, subscriptions, false, workbench);
       return { update() {}, resolve: view => instance.resolveWebviewView(view) };
     }
     throw new Error(t('The project entry has changed or is no longer available.'));

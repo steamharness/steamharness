@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { t } from './localization';
-export interface StudioProjectIdentity { name: string; avatarUrl: string }
+export interface StudioProjectIdentity { name: string; avatarUrl: string; builtinAssistant?: boolean }
 export interface ReleaseStartupIssue { message: string; action?: string; installing?: boolean }
 
 /** Publish inspected project availability and host-localized labels to the native workbench. */
