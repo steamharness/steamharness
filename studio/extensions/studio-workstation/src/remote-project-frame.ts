@@ -39,6 +39,7 @@ export function remoteProjectFrame(url: URL, name: string, language: string, the
           // VS Code hides the embedding window by assigning window.parent = window.
           if(event.origin!==window.origin||message?.type!=='workflow-host')return;
           if(message.theme==='light'||message.theme==='dark')theme=message.theme;
+          if(kind==='kanban'&&ready&&message.stopKanban===true){send({stopKanban:true});return;}
           if(kind&&kind!=='kanban'&&message[field]){
             if(!ready)return;
             const {action,id,requestId,pinned,title,avoidOccupied}=message[field];
@@ -55,8 +56,14 @@ export function remoteProjectFrame(url: URL, name: string, language: string, the
           sync();return;
         }
         if(event.origin!==origin||message?.version!==1)return;
+        if(kind==='kanban'){
+          if(message.type==='workflow-kanban'&&['open','starting','running','failed'].includes(message.phase)){
+            host.postMessage({type:'workflow-kanban',phase:message.phase});
+          }
+          return;
+        }
         if(kind){
-          if(kind==='kanban'||message.type!==(kind==='bot'?'workflow-bot-chat':'workflow-workbench'))return;
+          if(message.type!==(kind==='bot'?'workflow-bot-chat':'workflow-workbench'))return;
           if((kind==='bot'||message.id!==undefined)&&!valid(message.id))return;
           show();
           host.postMessage({type:message.type,version:1,id:message.id,busy:message.busy===true,

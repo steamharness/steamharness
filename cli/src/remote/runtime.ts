@@ -36,7 +36,7 @@ const enabledMessages = new Set([
   'project-ai-catalog', 'project-configuration', 'project-reload', 'trace', 'logs', 'export-message', 'conversation-takeover', 'conversation-fork',
   'agent-open', 'agent-command', 'queue-edit', 'queue-remove', 'queue-promote', 'queue-cancel-edit', 'queue-run', 'queue-reorder',
   'resource', 'resource-data', 'resource-refresh', 'resource-select', 'resource-bridge', 'resource-method-state', 'resource-method-reply', 'resource-method-close',
-  'kanban-refresh', 'kanban-bridge', 'kanban-method-state', 'kanban-method-reply', 'kanban-method-close', 'kanban-methods', 'kanban-diagnostics',
+  'kanban-refresh', 'kanban-bridge', 'kanban-method-state', 'kanban-method-reply', 'kanban-method-close', 'kanban-page-close', 'kanban-methods', 'kanban-diagnostics',
   'workflow-history', 'workflow-select', 'workflow-output-page', 'workflow-trace', 'workflow-export', 'workflow-run', 'workflow-start', 'workflow-stop',
   'workflow-rename', 'workflow-pin', 'workflow-draft', 'workflow-resume', 'workflow-params', 'workflow-resolve', 'workflow-delete', 'workflow-history-delete', 'workflow-rerun', 'workflow-fork',
   'parameters', 'param-options', 'upload', 'session-action',

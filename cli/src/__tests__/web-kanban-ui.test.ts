@@ -193,6 +193,20 @@ it('starts a matching card navigation once, including when it arrives before the
   expect(app.dataset.kanbanState).toBe('starting');
 });
 
+it('waits for user intent in remote Studio frames without adding fields to the preview ticket', async () => {
+  vi.spyOn(window, 'parent', 'get').mockReturnValue({ postMessage: vi.fn() } as unknown as Window);
+  document.body.dataset.remoteViewer = 'true';
+  cleanup.push(() => { delete document.body.dataset.remoteViewer; });
+  const { sendState } = await fixture('en');
+  sendState(1);
+  await vi.waitFor(() => expect(document.getElementById('kanban-launch')!.hidden).toBe(false));
+  expect(document.getElementById('kanban-preview')).toBeNull();
+  document.getElementById('start-kanban')!.click();
+  expect(document.querySelector<HTMLIFrameElement>('#kanban-preview')!.src).toContain('/kanban/first/');
+  document.getElementById('stop-kanban')!.click();
+  expect(document.getElementById('kanban-preview')).toBeNull();
+});
+
 it('leaves the account entry to the Studio title bar when embedded', async () => {
   vi.spyOn(window, 'parent', 'get').mockReturnValue({ postMessage: vi.fn() } as unknown as Window);
   const { sendState } = await fixture('en');

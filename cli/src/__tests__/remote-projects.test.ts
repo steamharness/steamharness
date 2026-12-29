@@ -12,7 +12,7 @@ it('relays the project page, runtime events, Workflow actions, Bot requests, and
   for (const path of ['/', '/entries/agent/', '/entries/workflow/api/events?client=123', '/entries/board/kanban/asset.png']) {
     expect(relayPath({ path, method: 'GET' })).toBe(path);
   }
-  for (const type of ['workflow-run', 'project-reload', 'navigate', 'conversation-draft', 'send', 'stop', 'kanban-bridge', 'bot-credential-input']) {
+  for (const type of ['workflow-run', 'project-reload', 'navigate', 'conversation-draft', 'send', 'stop', 'kanban-bridge', 'kanban-page-close', 'bot-credential-input']) {
     expect(relayPath(message(type))).toBe('/entries/agent/api/message');
   }
 });

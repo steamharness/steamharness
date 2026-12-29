@@ -61,6 +61,35 @@ test('task list enforces account, link, registration, entry and kind before and 
   assert.equal(await pending, undefined);
 });
 
+test('remote boards exchange only their own lifecycle phase and the stop action', async t => {
+  const f = fixture(), lifetime = new AbortController(), view = { webview: {} };
+  f.account.workspace().updateRemoteProjects(() => [{ ...project, entries: [{ type: 'kanban', entryId: 'board' }] }]);
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    assert.deepEqual(JSON.parse(init.body), { workbench: { kind: 'kanban', entryId: 'board' } });
+    return Response.json({ errCode: 0, data: { url: origin + '/_connect?ticket=board' } });
+  });
+  assert.equal(await f.workbench.mount('kanban', { ...target, entryId: 'board' }, view, lifetime.signal, () => {}), true);
+  const received = [], sent = [];
+  const { window } = new JSDOM(view.webview.html, { url: 'https://wrapper.example.test/', runScripts: 'dangerously',
+    beforeParse(window) { window.acquireVsCodeApi = () => ({ postMessage: data => received.push(JSON.parse(JSON.stringify(data))) }); } });
+  try {
+    const frame = window.document.querySelector('iframe');
+    frame.contentWindow.postMessage = (data, to) => { assert.equal(to, origin); sent.push(JSON.parse(JSON.stringify(data))); };
+    const post = (data, source = frame.contentWindow, from = origin) => window.dispatchEvent(new window.MessageEvent('message', { source, origin: from, data }));
+    const phase = { type: 'workflow-kanban', version: 1, phase: 'running', configuration: 'private' };
+    const stop = { type: 'workflow-host', stopKanban: true, path: 'private' };
+    post(stop, window, issuer);
+    post(phase, window); post(phase, frame.contentWindow, issuer);
+    post({ ...phase, phase: 'unknown' }); post({ ...phase, type: 'workflow-path-picker' });
+    assert.deepEqual([received, sent], [[], []]);
+    frame.dispatchEvent(new window.Event('load'));
+    post(phase);
+    post(stop, window, window.origin);
+    assert.deepEqual(received, [{ type: 'workflow-frame-ready' }, { type: 'workflow-kanban', phase: 'running' }]);
+    assert.deepEqual(sent.at(-1), { type: 'workflow-host', stopKanban: true });
+  } finally { window.close(); lifetime.abort(); }
+});
+
 test('a ticket mounts exactly the selected task and bridges only validated workbench messages', async t => {
   const f = fixture(), lifetime = new AbortController();
   const view = { webview: {} };

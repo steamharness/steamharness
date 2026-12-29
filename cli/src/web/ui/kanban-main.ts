@@ -32,7 +32,9 @@ async function copyText(text: string): Promise<boolean> {
 interface KanbanState { revision: number; configurations: {id:string;name:string}[]; activeConfigurationId?: string; configuration: KanbanInjectedConfiguration; params: Project['fields']; preview: { url: string; nonce: string; webApp?: boolean; permissions?: string[]; accountUrl?: string }; }
 const app = document.querySelector<HTMLElement>('#app')!, host = acquireProjectHost({ conversationPage: true });
 // Studio project entries wait for intent. Standalone previews and hosted tools keep their direct view.
-const launchMode = new URLSearchParams(location.search).get('studioKanban');
+// The remote ticket selects the entry and strips unrelated query parameters.
+const launchMode = document.body.dataset.remoteViewer === 'true' && window.parent !== window
+  ? '1' : new URLSearchParams(location.search).get('studioKanban');
 const manualLaunch = launchMode === '1' || launchMode === 'legacy';
 app.classList.add('kanban-app');
 app.innerHTML = `
