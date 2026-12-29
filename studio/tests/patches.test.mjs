@@ -46,6 +46,22 @@ async function receipt(root, upstream) {
   }));
 }
 
+test('large CRLF patch files replay twice from normalized bytes without touching the index', async t => {
+  const { root, upstream, core, index } = await fixture(t);
+  const expected = original + 'large patch content across pipe buffers\n'.repeat(18000);
+  await patch(root, upstream, '0001.patch', expected);
+  const file = path.join(root, 'patches', '0001.patch');
+  const windows = (await fs.readFile(file, 'utf8')).replaceAll('\n', '\r\n');
+  await fs.writeFile(file, windows);
+  const before = await fs.readFile(index);
+  for (let i = 0; i < 2; i++) {
+    await applyPatches(root, upstream);
+    assert.equal(await fs.readFile(core, 'utf8'), expected);
+    assert.deepEqual(await fs.readFile(index), before);
+    assert.equal(await fs.readFile(file, 'utf8'), windows);
+  }
+});
+
 test('the pinned kernel skips superseded historical patches even in a shallow checkout with local edits', async t => {
   const files = ['src/vs/workbench/browser/parts/studioMode.ts', 'src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts', 'src/vs/workbench/contrib/studioStart/browser/studioProjectUploadDialog.ts', 'src/vs/workbench/browser/parts/titlebar/media/titlebarpart.css',
     'src/vs/workbench/browser/parts/titlebar/titlebarActions.ts', 'src/vs/workbench/browser/parts/titlebar/titlebarPart.ts',

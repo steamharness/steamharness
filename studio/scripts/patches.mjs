@@ -4,15 +4,15 @@ import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 
-function git(upstream, args, env = {}, input) {
+function git(upstream, args, env = {}) {
   return execFileSync('git', args, {
     cwd: upstream, env: { ...process.env, ...env }, encoding: 'utf8',
-    input, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024,
   });
 }
 
 function apply(upstream, patch, flags, env) {
-  return git(upstream, ['apply', ...flags, '-'], env, patch.content);
+  return git(upstream, ['apply', ...flags, patch.file], env);
 }
 
 async function integratedPatches(root, upstream, head, patches) {
@@ -73,10 +73,16 @@ export async function applyPatches(root, upstream) {
   // Their implementation may since have evolved beyond reverse-applicability.
   const applied = await integratedPatches(root, upstream, head, patches);
   if (applied.size === patches.length) { return; }
-  const paths = patchPaths(upstream, patches);
   const scratch = await fs.mkdtemp(path.join(tmpdir(), 'studio-patch-index-'));
   const env = { GIT_INDEX_FILE: path.join(scratch, 'index') };
   try {
+    // Replay the same normalized bytes that were hashed. A large patch piped
+    // through execFileSync can stall git apply under concurrent test load.
+    await Promise.all(patches.map(async (patch, index) => {
+      patch.file = path.join(scratch, index + '.patch');
+      await fs.writeFile(patch.file, patch.content);
+    }));
+    const paths = patchPaths(upstream, patches);
     git(upstream, ['read-tree', head], env);
     recognizePatches(upstream, patches, env, applied);
     git(upstream, ['read-tree', head], env);
