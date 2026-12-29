@@ -109,3 +109,5 @@ Workflow 结果在最新页自动滚动到底部，图片加载改变高度时�
 嵌入 CLI Web 的宿主可从 `--json` 启动信息的 `restrictedConfigurationEntries` 数组识别声明了角色限制的入口，再通过宿主协议传入项目账号。该列表不授予权限；可见配置仍由 Server 校验的当前项目角色决定。
 
 通过 `--host-stdio` 启动时，`ready` 中的 `studioPreviewProtocolVersion: 1` 表示 CLI 支持 Studio Web 的预览地址。该字段不改变独立 CLI Web 的访问方式。
+
+在 Studio 宿主下，`ready` 中的 `studioKanbanLaunchVersion: 1` 表示该 CLI 支持[单独启动和停止看板](/guides/studio/run-debug#启动停止和关闭看板)。直接从终端启动 CLI Web 时，看板仍会自动加载。

@@ -67,6 +67,8 @@ Local hosts can use `--folder-context` to run a Bot that supports [folder contex
 
 See [Use CLI Web](/en/cli/web).
 
+When you open a Kanban entry with `steamharness web .`, the browser loads the board immediately. When you open the same entry in Studio’s Workbench or Steam mode, select **Start Kanban** to run it.
+
 Ask a Bot, “What runtime am I using?” to check the Core, CLI and project versions. The [`runtime_info` tool](/en/core-api/agent/context#your-own-tools) distinguishes direct CLI runs, CLI Web, and Studio. Agents also report the working directory; [LLM Bots](/en/core-api/define-bot) omit local paths.
 
 ## Bind a local dependency

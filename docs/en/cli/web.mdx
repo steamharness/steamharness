@@ -113,3 +113,5 @@ Platform credentials are not read by default. Use `--online project` for protect
 Hosts embedding CLI Web can read `restrictedConfigurationEntries` in the `--json` startup response to identify entries with role restrictions, then supply a project account through the host protocol. The list grants no permissions; visible configurations still depend on the current project role verified by Server.
 
 When CLI Web starts with `--host-stdio`, `studioPreviewProtocolVersion: 1` in the `ready` response indicates support for Studio Web preview URLs. The field does not change how standalone CLI Web is accessed.
+
+When Studio hosts CLI Web, `studioKanbanLaunchVersion: 1` in the `ready` response indicates support for [starting and stopping individual boards](/en/guides/studio/run-debug#start-stop-and-close-a-board). Boards still load automatically when you launch CLI Web from a terminal.

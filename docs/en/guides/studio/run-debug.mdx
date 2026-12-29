@@ -15,10 +15,24 @@ The Hello workflow completed and displays its local output.
 
 1. Open the project root and install its dependencies.
 2. Select **Run Project** in the title bar or start page.
-3. For Workflow, choose an operation, fill parameters, and run. For Bot, send a message. For Kanban, open the page.
+3. For Workflow, choose an operation, enter the parameters, and run it. For Bot, send a message. For Kanban, select **Start Kanban**.
 4. Inspect the output and status; open Trace when you need diagnostics.
 
 Successful background checks stay silent. A failed check shows guidance and **Check again**. The guidance disappears after a successful retry.
+
+## Start, stop, and close a board
+
+Open a board in Workbench or in the editor’s Steam mode. A blue dot and **Board open** indicate that you’re on the launch page. Select **Current configuration** to review or switch configurations. Select **Start Kanban** and wait for **Running** before using the board. If it fails to load, select **Retry**.
+
+Boards keep running when you switch projects. To find active projects that include a board, select both **Kanban** and **Running** in **Library**. A task in another entry of the same project can also make the project appear in the results.
+
+| Goal | Action |
+| --- | --- |
+| Stop the current board and return to its launch page | Select **Stop** in the toolbar. In Workbench, you can also right-click the running board and select **Stop Kanban**. |
+| Close a board and keep its Workbench entry | After stopping it, right-click the entry and select **Close Kanban**. |
+| Close a board in the editor | Close its editor tab. |
+
+You can run the same board in several windows or tabs. Stopping one page leaves the others running. The project keeps its green dot while another page is running.
 
 ## Open another entry
 
