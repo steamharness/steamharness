@@ -118,7 +118,8 @@ export async function verifyLaunchpadPayload(app) {
   const channels = ['vscode:studioTray:preview', 'vscode:studioTray:open', 'vscode:studioTray:center', 'vscode:studioTray:readAll'];
   const renderer = ['lp-tab-notifications', 'studio.internalNotifications', 'lp-notice-mark', 'Open in Studio', 'Open in Web',
     'lp-filter-types', 'lp-filter-copies', 'lp-filter-statuses', 'studio.library.filter.reset',
-    'lp-home-gift', 'studio.internalClaimWelcomePack', 'studio.createToolInstance', 'studio.tool.assistant'];
+    'lp-home-gift', 'studio.internalClaimWelcomePack', 'studio.createToolInstance', 'studio.tool.assistant',
+    'studio.internalGetSignInFolder', 'studio.internalResumeSignInFolder'];
   for (const [name, required] of [
     [`${tray}/studioTrayPreview.html`, ['Content-Security-Policy', "default-src 'none'", 'img-src data:', '#open-center']],
     [`${tray}/preload-studioTrayPreview.js`, [...channels, 'data:image/png;base64,']],

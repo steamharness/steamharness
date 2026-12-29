@@ -61,6 +61,7 @@
   ],
   "accountAndModels": {
     "singleAccount": true,
+    "continueActiveGuestFolder": true,
     "desktopProfileEnv": "STEAMHARNESS_STUDIO_PROFILE",
     "welcomePack": ["launchpadHome", "firstBot", "account", "models", "notifications"],
     "usageHover": ["launchpadAccount", "projectAvatar", "balance", "monthlyLimits", "creditPacks"],
@@ -122,6 +123,8 @@
     "/api/ai/welcome-pack",
     "studio.internalClaimWelcomePack",
     "studio.internalGetAccountBilling",
+    "studio.internalGetSignInFolder",
+    "studio.internalResumeSignInFolder",
     "store-open-account",
     "studio.store.search",
     "studio.store.get",

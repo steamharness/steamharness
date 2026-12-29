@@ -193,7 +193,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       start.state.recent = setProjectPinned(start.state.recent, record, pinned);
       startEvent.fire(); return true;
     }
-    if (id === 'studio.internalEditWorkspaceHistory' && window.testLibraryPreview) {
+    if (id === 'studio.internalEditWorkspaceHistory' && (window.testLibraryPreview || start.state?.workspaceOwner === 'local')) {
       const [owner, action, uris] = args;
       if (owner !== start.state.workspaceOwner || action !== 'import') return false;
       const recent = uris.map(raw => ({ uri:raw, kind:'folder', artwork:{}, label:URI.parse(raw).path.split('/').pop(), lastOpened:Date.now() }));
@@ -486,6 +486,18 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     start.state = { ...state, workspaceRestoring: restoring, workspaceOwner: owner,
       recent: owner ? paths.map(path => ({ uri: URI.file(path).toString(), kind: 'folder', label: 'Account project', distribution: 'source', lastOpened: 1 })) : [] };
     startEvent.fire();
+  };
+  window.finishFolderSignIn = () => {
+    window.updateAccount({status:'checking'});
+    const uri = kernelCommand('GetSignInFolder');
+    const owner = 'd'.repeat(64);
+    const recent = start.state.recent.filter(row => row.uri === uri);
+    kernelCommand('SetLibraryPreviewScope',{key:'f'.repeat(64),owner});
+    window.updateAccount({status:'authenticated',hasAccount:true,scopeKey:owner,workspaceOwner:owner});
+    kernelCommand('ResumeSignInFolder',owner,uri);
+    start.state = {...state,workspaceOwner:owner,workspaceRestoring:false,recent};
+    startEvent.fire();
+    return uri;
   };
   const windows = [{ id:23, dirty:false, workspace:{id:'folder',uri:folders[0]} },{id:24,dirty:true,workspace:{id:'bot',uri:folders[2]}},{id:25,dirty:false,workspace:{id:'third',uri:folders[3]}}];
   window.setScopedProjectWindow = (id, owner, opened, path = '/projects/account-project', notify = true) => {
@@ -1366,6 +1378,29 @@ async function checkAccountProjectLoading(page, language, hasAccountService) {
   await local.waitFor();
   assert.equal(await projects.filter({ hasText: 'Account project' }).count(), 0);
   assert.ok(await importProject.isEnabled());
+  if (hasAccountService) {
+    await page.evaluate(() => {
+      window.holdStartVisibility = false;
+      window.updateAccount({status:'signed-out',hasAccount:false,scopeKey:undefined,workspaceOwner:'local'});
+      window.publishProjectScope(false,'local',[]);
+      window.selectedPaths = ['/projects/Current', '/projects/Unopened'];
+    });
+    await importProject.click();
+    await page.locator('.lp-dialog').getByRole('button',{name:t('Add folder','添加文件夹')}).click();
+    await page.locator('.lp-dialog .lp-primary').click();
+    await browseImportedFolder(page, language, true, 'Current');
+    await page.locator('.lp-account').click();
+    const back = page.locator('.studio-launchpad-app-close');
+    await back.waitFor();
+    assert.equal(await page.evaluate(() => window.finishFolderSignIn()), 'file:///projects/Current');
+    await back.click();
+    await page.locator('.lp-current-project').getByText('Current',{exact:true}).waitFor();
+    assert.equal(await page.locator('.lp-chat-tree .lp-index-row').filter({hasText:'Unopened'}).count(),0);
+    assert.equal(await page.locator('.lp-dialog[open]').count(),0);
+    await page.locator('#lp-tab-library').click();
+    await page.locator('.lp-recent .lp-library-card').filter({hasText:'Current'}).waitFor();
+    assert.equal(await page.locator('.lp-library-card').filter({hasText:/Current|Unopened/}).count(),1);
+  }
 }
 
 async function checkProjectWindowActions(page, language, hasAccountService, screenshot) {

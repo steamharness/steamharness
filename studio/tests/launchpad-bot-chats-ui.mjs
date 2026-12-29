@@ -474,6 +474,22 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     view.update({...state,account:{workspaceOwner:'slow'},recent:folders,builtinProjects:[board]});
     view.select('workbench');
   };
+  window.signInFixture=web=>{
+    const folder=name=>({name,path:'/'+name,kind:'folder',uri:(web?'vscode-remote://host/':'file:///')+name,artwork:{}});
+    const first=folder('One'), second=folder('Two'), earlier=folder('Earlier');
+    const account=(owner,recent,flags={})=>view.update({...state,platform:true,builtinProjects:[],recent,workbenchScope:owner,
+      account:{workspaceOwner:owner,scopeKey:owner==='local'?undefined:owner,hasAccount:owner!=='local',signedIn:owner!=='local'},...flags});
+    const command=(id,...args)=>CommandsRegistry.getCommand(id).handler({},...args);
+    window.currentGuestFolder=()=>command('studio.internalGetSignInFolder');
+    window.signInSettings=visible=>view.setVisible(!visible);
+    window.beginSignIn=owner=>account(owner,[],{libraryLoading:true,workbenchScope:undefined});
+    window.resumeFolder=(owner,uri)=>command('studio.internalResumeSignInFolder',owner,uri);
+    window.showFolders=owner=>account(owner,[first,second,earlier]);
+    window.addAutomaticFolder=()=>command('studio.internalAddToWorkbench','local','file:///Earlier',true);
+    window.joinedFolders=owner=>storage.getObject('studio.launchpad.folders.joined:'+JSON.stringify(owner),StorageScope.PROFILE,[]).map(key=>JSON.parse(key)[0]);
+    window.showFolders('local');
+    view.addProjects(['file:///One','file:///Two'],true,'folderImport');
+  };
   window.importFixture=()=>{
     groups[0].sessions=[];
     const project={...source,name:'Downloaded',entries:[...source.entries].reverse(),artwork:{}};
@@ -803,7 +819,7 @@ async function checkWorkbenchOrder(page) {
 
 const browser = await chromium.launch({ headless: true, executablePath: process.env.STUDIO_START_TEST_BROWSER_PATH });
 try {
-  for (const lang of ['assistant-zh', 'order-zh', 'instances-zh', 'orbit-zh', 'update-zh', 'update', 'zh-cn', 'en', 'warm', 'warm-zh', 'folder-reload']) {
+  for (const lang of ['sign-in-zh', 'sign-in', 'assistant-zh', 'order-zh', 'instances-zh', 'orbit-zh', 'update-zh', 'update', 'zh-cn', 'en', 'warm', 'warm-zh', 'folder-reload']) {
     const warm = lang.startsWith('warm'), zh = lang.endsWith('-zh');
     const page = await browser.newPage({ viewport: { width: 1280, height: 780 }, deviceScaleFactor: lang==='orbit-zh'||lang==='instances-zh'?2:1 });
     page.setDefaultTimeout(4000);
@@ -816,6 +832,47 @@ try {
     // Exercise foreground-only navigation on memory-constrained devices.
     await page.evaluate(memory => Object.defineProperty(navigator, 'deviceMemory', {value:memory, configurable:true}),warm?8:2);
     await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text });
+    if (lang.startsWith('sign-in')) {
+      const browse=page.locator('.lp-dialog[open]').getByRole('button',{name:zh?'直接浏览':'Browse folder'});
+      const current=name=>page.locator('.lp-chat-surface:not([inert]) .sf-crumbs').getByText(name,{exact:true});
+      const row=name=>page.locator('.lp-chat-tree .lp-index-projects .lp-index-row').filter({hasText:name});
+      await page.evaluate(web=>signInFixture(web),!zh);
+      await browse.click();
+      await current('One').waitFor();
+      await page.evaluate(()=>addAutomaticFolder());
+      await browse.click();
+      await current('Earlier').waitFor();
+      assert.equal(await page.evaluate(()=>currentGuestFolder()),undefined,'an internal add is not a manual import');
+      await row('Two').click();
+      await browse.click();
+      await current('Two').waitFor();
+      await page.locator('#lp-tab-library').click();
+      assert.equal(await page.evaluate(()=>currentGuestFolder()),undefined,'a background folder is not an active selection');
+      await row('Two').click();
+      await current('Two').waitFor();
+      const uri=await page.evaluate(()=>{signInSettings(true);return currentGuestFolder();});
+      assert.equal(uri,'file:///Two','settings may cover the selected folder');
+      await page.evaluate(uri=>{
+        beginSignIn('A');
+        resumeFolder('B','file:///One');
+        resumeFolder('A',uri);
+        showFolders('A');
+      },uri);
+      assert.deepEqual(await page.evaluate(()=>joinedFolders('A')),['file:///Two'],'membership survives closing Studio from settings');
+      await page.evaluate(()=>signInSettings(false));
+      await current('Two').waitFor();
+      assert.deepEqual(await page.evaluate(()=>joinedFolders('A')),['file:///Two']);
+      assert.equal(await browse.count(),0,'sign-in must not repeat the folder Bot prompt');
+      await page.evaluate(()=>showFolders('local'));
+      await current('Two').waitFor();
+      assert.equal(await page.evaluate(()=>currentGuestFolder()),undefined,'restoring a guest selection after logout must not re-arm it');
+      await page.evaluate(()=>{beginSignIn('B');resumeFolder('B','file:///Two');showFolders('C');});
+      await row('Two').waitFor({state:'detached'});
+      assert.deepEqual(await page.evaluate(()=>[joinedFolders('B'),joinedFolders('C')]),[[],[]]);
+      assert.deepEqual(errors,[]);
+      console.log('Only the active, manually imported guest folder follows sign-in ('+(zh?'desktop':'web')+')');
+      await page.evaluate(()=>stopChat());await page.close();continue;
+    }
     if (lang==='assistant-zh') {
       assert.deepEqual(inventory.workbenchAssistant, {besideAssistant:true,automaticFolder:['folder','source','folderBot']});
       await page.evaluate(()=>assistantToolsFixture());

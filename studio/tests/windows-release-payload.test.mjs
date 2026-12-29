@@ -61,6 +61,7 @@ test('Windows packaging requires the complete command inventory in addition to e
   await write(extension, 'package.json', await readFile(new URL('../extensions/studio-workstation/package.json', import.meta.url)));
   const names = [...capabilities.commands, ...capabilities.settings, ...capabilities.services, capabilities.accountAndModels.desktopProfileEnv];
   for (const missing of ['/api/ai/preferences', '/api/ai/welcome-pack', 'studio.internalClaimWelcomePack', 'studio.internalGetAccountBilling',
+    'studio.internalGetSignInFolder', 'studio.internalResumeSignInFolder',
     '/api/store/publisher/developer', 'studio.internalReadListingAppearance', 'STEAMHARNESS_STUDIO_PROFILE']) {
     assert.ok(names.includes(missing));
     await write(extension, 'dist/extension.js', names.filter(name => name !== missing).join('\n'));
@@ -158,7 +159,9 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
   await write(root, `${tray}/preload-studioTrayPreview.js`, ipc + ' data:image/png;base64,');
   await write(root, 'out/mainImpl.js', ipc + ' studioTrayPreview.html');
   const renderers = ['out/vs/workbench/workbench.desktop.main.js', 'vendor/studio-web/out/vs/code/browser/workbench/workbench.js'];
-  const complete = [center, library, welcome, assistant].join(' ');
+  const folders = ['studio.internalGetSignInFolder', 'studio.internalResumeSignInFolder'];
+  assert.equal(capabilities.accountAndModels.continueActiveGuestFolder, true);
+  const complete = [center, library, welcome, assistant, ...folders].join(' ');
   for (const renderer of renderers) await write(root, renderer, complete);
   await verifyLaunchpadPayload(root);
   for (const renderer of renderers) {
@@ -170,6 +173,10 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
     await assert.rejects(verifyLaunchpadPayload(root), /missing lp-home-gift/);
     await write(root, renderer, complete.replace('studio.tool.assistant', ''));
     await assert.rejects(verifyLaunchpadPayload(root), /missing studio.tool.assistant/);
+    for (const marker of folders) {
+      await write(root, renderer, complete.replace(marker, ''));
+      await assert.rejects(verifyLaunchpadPayload(root), error => error.message.includes(`missing ${marker}`));
+    }
     await write(root, renderer, complete);
   }
   await write(root, `${tray}/preload-studioTrayPreview.js`, 'vscode:studioTray:readAll');

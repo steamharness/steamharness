@@ -13,7 +13,7 @@ import { activateStudioServices } from './studio-services';
 import { registerRemoteProjectLibrary } from './remote-project-library';
 import { registerHostedServices } from './hosted-services';
 import { openProjectFolder } from './project-window';
-import { bindProjectHistory, isMissingProject, pruneMissingProjectHistory, readProjectHistory, updateProjectHistory } from './project-history';
+import { bindProjectHistory, continueSignInFolder, isMissingProject, pruneMissingProjectHistory, readProjectHistory, recentFolder, updateProjectHistory } from './project-history';
 import { ProjectSidebar } from './project-sidebar';
 import { ProjectDependencyProgress } from './project-dependency-progress';
 
@@ -76,6 +76,15 @@ export async function activate(
   bindProjectHistory(context, () => account.workspace());
   const icons = new ProjectIcons(launcher, message => output.appendLine(message), [], () => readProjectHistory(context).imported);
   const recent = new RecentProjectsProvider(context, icons, () => !!account.workspace());
+  account.continueSignInFolder = (guest, uri) => {
+    const target = account.workspace();
+    if (!target) return;
+    void continueSignInFolder(context, guest, uri, launcher.isBuiltinProjectDirectory, folder => icons.inspect(folder)).then(async accepted => {
+      if (!accepted || account.workspace() !== target) return;
+      recent.refresh();
+      await vscode.commands.executeCommand('studio.internalResumeSignInFolder', target.owner, uri);
+    }).catch(error => output.appendLine(`Sign-in folder: ${String(error)}`));
+  };
   context.subscriptions.push(recent.onDidChangeTreeData(() => account.refreshProjectDependencies()));
   const recentLimit = () => account.workspace() ? 50 : vscode.workspace.getConfiguration('studio').get<number>('recentProjects.limit', 12);
   context.subscriptions.push(output, recent, icons, icons.onDidChange(updates => {
@@ -159,7 +168,7 @@ export async function activate(
         try { if (!((await vscode.workspace.fs.stat(uri)).type & vscode.FileType.Directory)) continue; }
         catch (error) { if (isMissingProject(error)) continue; throw error; }
       }
-      rows.push({ uri: uri.toString(), label: uri.fsPath.split(/[\\/]/).filter(Boolean).at(-1) ?? uri.fsPath, kind: 'folder', lastOpened: Date.now() });
+      rows.push(recentFolder(uri));
     }
     if (!rows.length || account.workspace() !== holder) return false;
     const selected = new Set(rows.map(row => row.uri));

@@ -26,7 +26,7 @@ import type { AccountWorkspace } from './account-workspace-data';
 import { publicServiceUrls, serviceChannelFromServerUrl } from '../../../../shared/service-urls/index';
 import {
   Account, AuthError, ServerClient, normalizeProjectServerUrl,
-  type AccountState, type Connection,
+  type AccountState, type Connection, type LoginSession,
 } from './workflow-auth-client';
 
 const SECRET_KEY = `studio.project.account.${studioAuthChannel}`;
@@ -57,6 +57,7 @@ export class AccountController implements vscode.Disposable {
   private previousSession?: vscode.AuthenticationSession;
   private panel?: SettingsSurface;
   private launchpad = false;
+  continueSignInFolder?: (guest: AccountWorkspace, uri: string) => void;
   archiveSettings?: (input: Record<string, unknown>) => Promise<unknown>;
   private loginPanel?: vscode.WebviewPanel;
   private loginAction?: { message: string; finish(connection?: Connection): void };
@@ -660,6 +661,10 @@ export class AccountController implements vscode.Disposable {
     const client = new ServerAuthClient(serverUrl, fetch, locale());
     const desktop = vscode.env.uiKind === vscode.UIKind.Desktop;
     const state = desktop ? base64State() : undefined;
+    const before = this.account.getState();
+    const guest = this.launchpad && !this.workspaceRestoring && !before.user && (before.status === 'signed-out' || before.status === 'error')
+      ? this.workspace() : undefined;
+    let verified: LoginSession | undefined, folder: string | undefined;
     await this.account.login(serverUrl, async () => {
       const started = await client.start({
         clientName: desktop ? 'SteamHarness Studio' : 'SteamHarness Studio Web',
@@ -674,9 +679,19 @@ export class AccountController implements vscode.Disposable {
         if (!await vscode.env.openExternal(vscode.Uri.parse(started.verificationUriComplete))) throw new Error(t('Sign-in cancelled.'));
         const token = await client.poll(started, signal);
         const session = await new ServerClient(client.serverUrl).verify({ serverUrl: client.serverUrl, accessToken: token.accessToken }, signal);
-        signal.throwIfAborted(); return session;
+        // Saving the session can immediately replace the guest workbench. Ask only the window that authorized it.
+        if (guest?.owner === 'local' && guest === this.workspace() && !signal.aborted) {
+          folder = await vscode.commands.executeCommand<string>('studio.internalGetSignInFolder').then(value => value, () => undefined);
+        }
+        verified = session;
+        // Account.login revokes this verified session if it was cancelled while reading the selection.
+        return session;
       } catch (error) { await client.cancel(started.deviceCode).catch(() => undefined); throw error; }
     }, signal);
+    // A cancelled or superseded login can return without committing its session.
+    if (guest && folder && verified && this.account.getSession() === verified && !signal.aborted && !this.lifetime.signal.aborted) {
+      this.continueSignInFolder?.(guest, folder);
+    }
   }
 
   private runtimeStatus?: SettingsState['nodeRuntime'];

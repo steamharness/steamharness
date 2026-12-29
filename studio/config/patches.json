@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "e7fadc712507452c37ba9858274ff5c682779a2f",
+  "commit": "7990d6c1118074015a192567ab6e357606d39b39",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -325,6 +325,7 @@
     "0325-studio-notification-reconciliation.patch": "b8d4b5642f13e026b58d6d1e6d0aa7468fb2d31d0b7b7865f442371b1d60ca9c",
     "0326-studio-workbench-assistant.patch": "33c5cf6328874265c8f290e17511589092497a61403774c2accea6a700e46bba",
     "0327-studio-launchpad-macos-fullscreen.patch": "24beb342ac501e19aba3ae57db38d8ed81ef12d6bd21ed08e0f2509a3296594a",
-    "0328-studio-conversation-navigation.patch": "4bdabaf860913448c3ac72a81a77811539ab1abc40444e746bb1be658c6506cc"
+    "0328-studio-conversation-navigation.patch": "4bdabaf860913448c3ac72a81a77811539ab1abc40444e746bb1be658c6506cc",
+    "0329-studio-sign-in-folder.patch": "9e6fb37fc06bb38622ee5ad635b73aa9810bdfecf872528db29e2f4ed69999a9"
   }
 }

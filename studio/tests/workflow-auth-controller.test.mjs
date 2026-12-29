@@ -608,6 +608,63 @@ test('desktop launchpad signs in, restores, and signs out across windows without
   } finally { await rm(localStoragePath, { recursive: true, force: true }); }
 });
 
+for (const uiKind of [1, 2]) {
+  test(`only a committed ${uiKind === 1 ? 'desktop' : 'web'} launchpad sign-in continues the selected guest folder`, async t => {
+    const f = await fixture(t, { launchpad: true, signedIn: false, uiKind, workspaceFactory: owner => ({ owner }) });
+    await f.controller.waitForWorkspaceAccount();
+    const guest = f.controller.workspace(), actions = [];
+    const execute = f.vscode.commands.executeCommand;
+    f.vscode.commands.executeCommand = async (id, ...args) => {
+      if (id !== 'studio.internalGetSignInFolder') return execute(id, ...args);
+      actions.push(['capture', f.controller.workspace().owner]);
+      return 'file:///documents';
+    };
+    f.controller.continueSignInFolder = (from, uri) => {
+      assert.equal(from, guest);
+      actions.push(['continue', f.controller.workspace().owner, uri]);
+    };
+    await f.commands.get('studio.launchpadSignIn')();
+    const owner = f.controller.workspace().owner;
+    assert.match(owner, /^[a-f0-9]{64}$/);
+    await f.commands.get('studio.refreshAccount')();
+    await f.commands.get('studio.launchpadSignIn')();
+    const saved = f.saved.get(f.sessionKey);
+    await f.commands.get('studio.logout')();
+    f.saved.set(f.sessionKey, saved);
+    f.secretChanged(f.sessionKey);
+    await until(() => f.controller.getState().status === 'authenticated');
+    assert.deepEqual(actions, [['capture', 'local'], ['continue', owner, 'file:///documents']]);
+  });
+}
+
+for (const action of ['cancelled', 'superseded']) test(`a login ${action} while reading the guest selection cannot import into the next session`, async t => {
+  const f = await fixture(t, { launchpad: true, signedIn: false, workspaceFactory: owner => ({ owner }) });
+  await f.controller.waitForWorkspaceAccount();
+  const reading = Promise.withResolvers(), selection = Promise.withResolvers();
+  const execute = f.vscode.commands.executeCommand;
+  f.vscode.commands.executeCommand = async (id, ...args) => {
+    if (id !== 'studio.internalGetSignInFolder') return execute(id, ...args);
+    reading.resolve();
+    return selection.promise;
+  };
+  const continued = [];
+  f.controller.continueSignInFolder = (...args) => continued.push(args);
+  const login = f.commands.get('studio.launchpadSignIn')();
+  await reading.promise;
+  if (action === 'cancelled') {
+    await f.commands.get('studio.logout')();
+  } else {
+    f.saved.set(f.sessionKey, JSON.stringify({ serverUrl: f.controller.getState().serverUrl, accessToken: 'other', user: f.profile }));
+    f.secretChanged(f.sessionKey);
+    await until(() => f.controller.getConnection()?.accessToken === 'other');
+  }
+  selection.resolve('file:///not-for-the-other-account');
+  if (action === 'cancelled') await assert.rejects(login, { name: 'AbortError' });
+  else await login;
+  assert.ok(f.requestUrls.some(url => url.endsWith('/api/auth/logout')), 'the abandoned verified session was revoked');
+  assert.deepEqual(continued, []);
+});
+
 test('hosts without a Studio protocol keep the standalone build channel and server', async t => {
   const f = await fixture(t, { uriScheme: 'vscode', buildChannel: 'main', signedIn: false });
   assert.equal(f.sessionKey, 'studio.project.account.main');

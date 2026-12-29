@@ -1,0 +1,209 @@
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index bbcec6e35bbf69311ac7e1581a79152dd2b176f6..b94512b928477b9937475b935a6197e96d96f805 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -24,7 +24,7 @@ import { entryKinds, workbenchEntries, WorkbenchCatalogue, type Chat, type Entry
+ import { LaunchpadFolderFrame } from './studioLaunchpadFolderFrame.js';
+ import { BotChatActions, BotChatFrame, entryWorkbenches, type BotChatRequest, type WorkbenchKind } from './studioLaunchpadBotChatFrame.js';
+ import type { EntryNavigation, BotChatPreview, BotChatToolsContext, BotChatToolsFolder } from './studioLaunchpadBotChatTools.js';
+-import { edition, LaunchpadProject, projectMark, typeLabel } from './studioLaunchpadCards.js';
++import { edition, isPlainFolder, LaunchpadProject, projectMark, typeLabel } from './studioLaunchpadCards.js';
+ import { STEAMHARNESS_ICON_DATA_URI } from '../common/studioBranding.js';
+ import { studioBotIcon } from '../common/studioProjectIcons.js';
+ import { WorkbenchHover, tipLine } from './studioWorkbenchHover.js';
+@@ -240,7 +240,8 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	private back?: { key: string; uri: string; id?: string; destination: string };
+ 	private sourceRequest = 0;
+ 	private pending?: { kind: EntryKind; uri: string; entryId?: string; newTask?: boolean; preview?: LaunchpadProject; navigation?: EntryNavigation; complete?(result?: EntryOpenResult): void };
+-	private readonly imports = new Map<string, { added: number; reveal: boolean }>();
++	private readonly imports = new Map<string, { added: number; reveal: boolean; source?: 'folderImport' | 'signIn' }>();
++	private readonly guestFolderImports = new Set<string>();
+ 	private readonly retryImports = this._register(new RunOnceScheduler(() => this.applyImports(), 0));
+ 
+ 	constructor(private readonly t: LaunchpadLabel, sidebarScroll: HTMLElement, private readonly commands: ICommandService, private readonly picker: LaunchpadPicker, private readonly commandCenter: LaunchpadSearch, private readonly contextMenu: IContextMenuService,
+@@ -389,6 +390,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		if (!this.sources.size || owner !== this.owner || this.suspended !== suspended || scopeChanged && (suspended || !!this.scope)) {
+ 			if (owner !== this.owner || scopeChanged && this.scope !== undefined) {
+ 				this.imports.clear();
++				this.guestFolderImports.clear();
+ 				this.retryImports.cancel();
+ 			}
+ 			this.persist.cancel();
+@@ -439,6 +441,8 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 				this.load.cancel(); this.reload.cancel(); this.navigation++; this.cancelPending();
+ 				for (const source of this.sources.values()) { source.invalidate(); }
+ 			}
++			// Settings may remain open until shutdown. Persist a confirmed folder without mounting a hidden frame.
++			if (!suspended && this.imports.size) { this.applyImports(state.recent); }
+ 			return;
+ 		}
+ 		this.projects.clear();
+@@ -446,6 +450,10 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			const uri = this.actions.localUri(project);
+ 			if (uri && workbenchEntries(project).length && (project.builtin || !this.projects.has(uri))) { this.projects.set(uri, project); }
+ 		}
++		for (const uri of this.guestFolderImports) {
++			const project = this.projects.get(uri);
++			if (!project || !isPlainFolder(project)) { this.guestFolderImports.delete(uri); }
++		}
+ 		if (this.imports.size) { this.applyImports(); }
+ 		this.linked = new Set(state.libraryCategory?.projectUris);
+ 		const key = JSON.stringify([[...this.projects], [...this.linked]]);
+@@ -458,12 +466,21 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		}
+ 	}
+ 
++	/** Never recover a sign-in candidate from saved selection, history or a different window. */
++	signInFolder(): string | undefined {
++		const target = this.selected;
++		if (this.owner !== 'local' || target?.kind !== 'folder' || this.pending || !this.guestFolderImports.has(target.uri)) { return undefined; }
++		const project = this.projects.get(target.uri);
++		return project && isPlainFolder(project) && this.sources.get('folder')?.isJoined(target.uri, project) ? target.uri : undefined;
++	}
++
+ 	/** Only explicit opens and committed imports can add projects. History refreshes never undo a removal. */
+-	addProjects(uris: readonly string[], reveal: boolean): void {
++	addProjects(uris: readonly string[], reveal: boolean, source?: 'folderImport' | 'signIn'): void {
+ 		if (!uris.length) { return; }
++		if (source === 'signIn' && (this.selected || this.pending || this.intent || !this.restoring)) { reveal = false; }
+ 		if (reveal) { this.cancelReveal(); this.cancelPending(); }
+ 		for (const uri of new Set(uris)) {
+-			this.imports.set(uri, { added: Date.now(), reveal: reveal && uri === uris[0] });
++			this.imports.set(uri, { added: Date.now(), reveal: reveal && uri === uris[0], source });
+ 		}
+ 		this.applyImports();
+ 		if (reveal && this.contentVisible) {
+@@ -491,13 +508,14 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		if (folder) { this.actions.storage.remove(this.folderPromptKey(folder), StorageScope.PROFILE); }
+ 	}
+ 
+-	private applyImports(): void {
+-		if (!this.visible) { return; }
++	private applyImports(hiddenRecent?: readonly LaunchpadProject[]): void {
++		if (!this.visible && !hiddenRecent) { return; }
+ 		const changed = new Set<WorkbenchCatalogue>();
+ 		const now = Date.now();
+ 		let retry = Infinity;
+ 		for (const [uri, request] of this.imports) {
+-			const project = this.projects.get(uri);
++			if (hiddenRecent && request.source !== 'signIn') { continue; }
++			const project = hiddenRecent ? hiddenRecent.find(row => this.actions.localUri(row) === uri) : this.projects.get(uri);
+ 			const age = now - request.added;
+ 			// A native history event can precede both the manifest and the account's managed Bot catalogue.
+ 			if (!project || !project.artwork && !project.managed && !project.entries?.length && !project.projectType) {
+@@ -510,14 +528,16 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 				continue;
+ 			}
+ 			this.imports.delete(uri);
++			if (request.source === 'signIn' && (!isPlainFolder(project) || project.storeImported || project.projectId)) { continue; }
+ 			const entries = workbenchEntries(project);
+ 			const entry = entries.find(e => e.primary) ?? entries[0];
+ 			if (!entry) { continue; }
+ 			const source = this.sources.get(entry.type)!;
++			if (request.source === 'folderImport' && this.owner === 'local' && entry.type === 'folder') { this.guestFolderImports.add(uri); }
+ 			this.dismissFolderPrompt(project);
+ 			if (!source.isJoined(uri, project, entry.entryId)) {
+ 				source.setJoined(uri, project, entry.entryId, true);
+-				if (entry.type === 'folder' && this.folderBotsAvailable) {
++				if (entry.type === 'folder' && this.folderBotsAvailable && request.source !== 'signIn') {
+ 					// Batch imports can be opened individually, even after restarting Studio.
+ 					this.actions.storage.store(this.folderPromptKey(project), true, StorageScope.PROFILE, StorageTarget.MACHINE);
+ 				}
+@@ -526,6 +546,8 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			if (request.reveal && this.contentVisible) {
+ 				this.cancelPending();
+ 				this.pending = { kind: entry.type, uri, entryId: entry.entryId };
++			} else if (request.reveal && hiddenRecent) {
++				this.saveSelection({ kind: 'folder', uri, projectId: '', entryId: '' });
+ 			}
+ 		}
+ 		if (retry < Infinity) { this.retryImports.schedule(retry); }
+@@ -662,7 +684,10 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 
+ 	private remember(target: Selection, group: Group): void {
+ 		if (this.selected !== target || target.pending || this._store.isDisposed || !this.isJoinedGroup(group, target.uri)) { return; }
+-		const selection: WorkbenchLocation = { kind: target.kind, uri: target.uri, projectId: group.projectId, entryId: group.entryId, id: target.id, shortcut: target.shortcut };
++		this.saveSelection({ kind: target.kind, uri: target.uri, projectId: group.projectId, entryId: group.entryId, id: target.id, shortcut: target.shortcut });
++	}
++
++	private saveSelection(selection: WorkbenchLocation): void {
+ 		const value = JSON.stringify(selection);
+ 		if (this.actions.storage.get(this.selectionKey, StorageScope.PROFILE) === value) { return; }
+ 		this.actions.storage.store(this.selectionKey, value, StorageScope.PROFILE, StorageTarget.MACHINE);
+@@ -1382,7 +1407,10 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			removeSnapshotEntry(this.actions.storage, this.scope, kind, uri, entryId);
+ 			this.preview = [];
+ 		}
+-		if (kind === 'folder') { this.actions.storage.remove(this.folderPromptKey(latest), StorageScope.PROFILE); }
++		if (kind === 'folder') {
++			this.guestFolderImports.delete(uri);
++			this.actions.storage.remove(this.folderPromptKey(latest), StorageScope.PROFILE);
++		}
+ 		if (this.pending?.uri === uri && this.pending.kind === kind && this.pending.entryId === entryId) { this.cancelPending(); }
+ 		this.membershipChanged();
+ 		this.updateTargets(source);
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index ceb44a6d8815fe40dd6a2c39d55728eaf02b8b2e..58c5258666c8f824e18bef48841b6eb80e54c305 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -233,6 +233,21 @@ export class StudioLaunchpadView extends Disposable {
+ 				this.addProjects([uri], !!reveal && !this.element.hidden);
+ 				return true;
+ 			}));
++			this._register(CommandsRegistry.registerCommand('studio.internalGetSignInFolder', () => {
++				// Account settings cover the workbench while the user signs in.
++				if (this.active === 'workbench' && this.state?.platform && !this.state.account?.hasAccount && !this.state.libraryLoading && !this.state.libraryPreview) {
++					return this.workbench?.signInFolder();
++				}
++				return undefined;
++			}));
++			this._register(CommandsRegistry.registerCommand('studio.internalResumeSignInFolder', (_accessor, owner: string, uri: string) => {
++				const account = this.state?.account;
++				if (account?.signedIn && account.workspaceOwner === owner && account.scopeKey === owner && typeof uri === 'string' && uri.startsWith('file:///')) {
++					// The account menu can arrive before its library. Queue against the new owner only.
++					this.workbench?.addProjects([uri], this.active === 'workbench', 'signIn');
++					if (this.element.hidden) { this.updateLibraryVisibility(); }
++				}
++			}));
+ 			const { storage } = actions.botChats;
+ 			this.active = storage.isNew(StorageScope.PROFILE) && !storage.getBoolean(homeSeenKey, StorageScope.PROFILE) ? 'home' : 'workbench';
+ 		}
+@@ -787,10 +802,10 @@ export class StudioLaunchpadView extends Disposable {
+ 	showSocial(section: 'activity' | 'people' | 'favorites'): void { if (this.profile) { this.select('profile'); this.profile.select(section); } }
+ 	showImportedProjects(): void { this.library.resetFilters(); this.select('library'); }
+ 
+-	addProjects(uris: readonly string[], reveal = true): void {
++	addProjects(uris: readonly string[], reveal = true, source?: 'folderImport'): void {
+ 		if (!this.workbench || !uris.length) { return; }
+ 		if (reveal) { this.library.resetFilters(); this.select('workbench'); }
+-		this.workbench.addProjects(uris, reveal);
++		this.workbench.addProjects(uris, reveal, source);
+ 	}
+ 
+ 	private remoteOwner(): string | undefined {
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index a917a959cd3fd629f46e430866bde00ba5e43d57..38eeccde4c89c683fbaa341a9d014396d7296fe3 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -606,7 +606,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 				.map(uri => uri.with({ scheme: Schemas.file, authority: '' }).toString());
+ 			if (!await this.commands.executeCommand<boolean>('studio.internalEditWorkspaceHistory', owner, 'import', local)) { return; }
+ 		} else { await this.workspaces.addRecentlyOpened(uris.map(folderUri => ({ folderUri }))); }
+-		if (current()) { this.view.addProjects(uris.flatMap(uri => this.localUri(uri)?.toString() ?? [])); }
++		if (current()) { this.view.addProjects(uris.flatMap(uri => this.localUri(uri)?.toString() ?? []), true, 'folderImport'); }
+ 	}
+ 
+ 	private async pickAndOpen(kind: 'folder' | 'workspace'): Promise<void> {
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index 5c0fdde4e4507af3caa6014a29a221076c027dd3..943258478ab6e624677f94764a44e5ca7081cee9 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -680,7 +680,7 @@ export class StudioLaunchpad extends Disposable {
+ 			if (this._store.isDisposed || owner !== this.account?.workspaceOwner) { return; }
+ 			for (const { folderUri } of folders) { this.missing.delete(folderUri.toString()); }
+ 			this.paint();
+-			this.view.addProjects(folders.map(({ folderUri }) => folderUri.toString()));
++			this.view.addProjects(folders.map(({ folderUri }) => folderUri.toString()), true, 'folderImport');
+ 		} else {
+ 			const zh = this.language.startsWith('zh');
+ 			await this.view.message({ type: 'warning', message: zh ? '没有可导入的项目文件夹' : 'No project folders could be imported',
