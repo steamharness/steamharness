@@ -155,3 +155,5 @@
 `0325-studio-remote-steam-window.patch` 让桌面版在独立的 Steam 窗口中打开远程项目。同一账号再次打开同一项目时，Studio 会切回已有窗口。Studio Web 仍在浏览器中打开远程项目。
 
 `0326-studio-remote-execution-indicator.patch` 在远程项目窗口左上角的项目名下方显示「远程执行」。标识说明项目在哪里运行，连接中断时也会保留。
+
+`0329-studio-remote-workbench.patch` 让你从项目仓库或工作台导入远程项目。工作台用远程图标标明执行位置。展开项目即可查看任务和运行状态，主机离线时可重试。

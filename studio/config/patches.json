@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "e8ef35044e039f0268392d4fb3a5e3c52d2a0226",
+  "commit": "428c9bf6bdb0695b8d69271ca259a512b0bfcb1e",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -319,6 +319,7 @@
     "0319-studio-workbench-order-motion.patch": "867a419818c1d218ee67ead819469861d7eb82a9cbd46be29fcc1652bd46efe7",
     "0320-studio-welcome-pack.patch": "285248c77a6f8647e600ed4c96e0bf68f09be554b324959dcbe0ed94bb151d92",
     "0325-studio-remote-steam-window.patch": "cfae9711da8e660053c22361ace876075a27ec375518a20fdedb2e10d751e221",
-    "0326-studio-remote-execution-indicator.patch": "cd0c09658367f81c50fc9024dabf3552b16cec9577fcaffadbdb30bb86dcd89f"
+    "0326-studio-remote-execution-indicator.patch": "cd0c09658367f81c50fc9024dabf3552b16cec9577fcaffadbdb30bb86dcd89f",
+    "0329-studio-remote-workbench.patch": "f001745dcf3e4fd2e4bc4b5956766f8f4169db4cd83e787b3046f89211512b26"
   }
 }
