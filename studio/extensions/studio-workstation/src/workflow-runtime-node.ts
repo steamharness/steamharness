@@ -9,7 +9,7 @@ import { ProjectExecutionHost } from './project-execution-host';
 import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { userHomeDirectory } from '@steamharness/project-manifest/filesystem';
-import { readFile, realpath } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createHmac, randomUUID } from 'node:crypto';
 import { inspectProjectCli, resolveProjectCli, startProjectCli, requestProjectCliConfiguration, type StudioControlConfiguration } from './workflow-cli-process';
@@ -364,17 +364,17 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     return pending;
   };
   const credentialOwner = () => account.workspace?.()?.owner ?? null;
-  const credentialFolderTrusted = (directory: string) => vscode.commands.executeCommand<boolean>(browser ? 'studio.internalIsWebBotFolderTrusted'
-    : 'studio.internalSidebarProjectTrust', vscode.Uri.file(directory).toString(), false);
+  const folderTrusted = (directory: string, interactive = false) => vscode.commands.executeCommand<boolean>(browser ? 'studio.internalIsWebBotFolderTrusted'
+    : 'studio.internalSidebarProjectTrust', vscode.Uri.file(directory).toString(), interactive);
   const chatTarget = { assistantId: DEVELOPER_ASSISTANT_PROJECT_ID, isBuiltinProjectDirectory, localAssistantDirectory: assistantDirectory,
     resolveManaged: account.platform ? (uri: string) => vscode.commands.executeCommand<ManagedUsageTarget | undefined>('studio.internalResolveFolderBotUsage', uri) : undefined,
-    trusted: credentialFolderTrusted };
+    trusted: folderTrusted };
   if (desktop || browser) context.subscriptions.push(registerBotManagementView(context, { captureScope,
     currentOwner: credentialOwner, target: chatTarget,
   }));
   const resolveCredentialTarget = createBotCredentialTargetResolver({ isBuiltinProjectDirectory, localAssistantDirectory: assistantDirectory,
     resolveManaged: account.platform ? uri => vscode.commands.executeCommand<ManagedUsageTarget | undefined>('studio.internalResolveFolderBotUsage', uri) : undefined,
-    trusted: credentialFolderTrusted,
+    trusted: folderTrusted,
   });
   if (desktop) context.subscriptions.push(vscode.commands.registerCommand('studio.internalUseRemoteProjectCredential', async (input: unknown, raw: unknown, lifetime: AbortSignal) => {
     const credentialsUnavailable = { status: 'failed', reason: 'storage-unavailable' } as const;
@@ -400,9 +400,9 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     if (!target) throw new Error('The Bot credential target is unavailable.');
     const workdir = !project.folderBot && project.assistant?.workdir;
     return workdir ? { ...target, scope: { ...target.scope, workdir }, recheck: async () => {
-      try { assertAssistantWorkspace(project.assistant!); }
+      try { await assertAssistantWorkspace(project.assistant!); }
       catch { return false; }
-      return await credentialFolderTrusted(workdir) && await target.recheck();
+      return await folderTrusted(workdir) && await target.recheck();
     } } : target;
   };
   const openCredentials = !desktop && !browser ? undefined : async (input: unknown, owner: unknown, outlet?: string) => {
@@ -430,7 +430,12 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     if (requiresWorkspaceTrust && !vscode.workspace.isTrusted) { throw new Error(t("Trust the current workspace first.")); }
     if (controller.signal.aborted) { throw new Error('Workflow host has stopped.'); }
   };
-  const assertAssistantWorkspace = (assistant: NonNullable<Project['assistant']>): void => {
+  // Only scopes issued by this host can use a workbench root outside the editor workspace.
+  const workbenchScopes = new WeakMap<NonNullable<Project['assistant']>, () => Promise<void>>();
+  const workbenchSessions = new Map<WebSession, () => Promise<void>>();
+  const assertAssistantWorkspace = async (assistant: NonNullable<Project['assistant']>): Promise<void> => {
+    const check = workbenchScopes.get(assistant);
+    if (check) return check();
     const folders = (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file')
       .map(folder => ({ uri: folder.uri.toString(), folderPath: folder.uri.fsPath, name: folder.name }));
     if (!assistantWorkspaceAvailable(assistant, folders)) { throw new Error(t("steamharness assistant workspace is no longer available.")); }
@@ -621,15 +626,47 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       if (lifetime.aborted) return;
       await webCredentials.open(target, owner, lifetime);
     } : undefined,
-    inspectAssistant: async (target, folders, signal) => {
+    recheckWorkbenchAssistants() {
+      for (const [lease, check] of workbenchSessions) void check().catch(() => lease.close());
+    },
+    inspectAssistant: async (target, folders, signal, origin) => {
       const lifetime = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
       lifetime.throwIfAborted();
       assertAvailable();
-      const assistant = { standalone: true, workdir: target.folderPath, roots: [target, ...folders.filter(folder => folder.uri !== target.uri)] };
-      assertAssistantWorkspace(assistant);
+      const unavailable = () => new Error(t("steamharness assistant workspace is no longer available."));
+      const workbench = origin === 'workbench';
+      if (!workbench && !target || workbench && (!localProjectHost || folders.length !== (target ? 1 : 0) || folders[0]?.uri !== target?.uri)) throw unavailable();
+      let check: ((interactive?: boolean) => Promise<void>) | undefined;
+      if (workbench && target) {
+        if (!path.isAbsolute(target.folderPath) || vscode.Uri.file(target.folderPath).toString() !== target.uri) throw unavailable();
+        const canonical = await realpath(target.folderPath);
+        check = async (interactive = false) => {
+          assertAvailable();
+          if (await realpath(canonical) !== canonical || !(await stat(canonical)).isDirectory()) throw unavailable();
+          if (!await folderTrusted(canonical, interactive)) throw new Error(t('Trust this project folder before running it.'));
+          assertAvailable();
+        };
+        lifetime.throwIfAborted();
+        await check(true);
+        target = { ...target, folderPath: canonical, uri: vscode.Uri.file(canonical).toString() };
+      }
       const directory = await assistantDirectory();
       lifetime.throwIfAborted();
-      assertAvailable(); assertAssistantWorkspace(assistant);
+      if (!target) {
+        // A tool opened beside the built-in Assistant has no installation folder to edit.
+        target = { uri: vscode.Uri.file(directory).toString(), folderPath: directory, name: t('steamharness assistant') };
+        check = async () => {
+          assertAvailable();
+          if (vscode.workspace.workspaceFolders?.length || directory !== await assistantDirectory()) throw unavailable();
+        };
+      }
+      const primary = target;
+      const roots = workbench ? [primary] : [primary, ...folders.filter(folder => folder.uri !== primary.uri)];
+      const assistant = { standalone: true, workdir: primary.folderPath, roots,
+        ...(workbench && folders.length && { workspaceBound: true as const }) };
+      if (check) workbenchScopes.set(assistant, check);
+      assertAvailable(); await assertAssistantWorkspace(assistant);
+      lifetime.throwIfAborted();
       try {
         const runtime = await selectedRuntime();
         lifetime.throwIfAborted();
@@ -638,7 +675,11 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         if (result.errors.length || !result.projects.some(project => project.id === DEVELOPER_ASSISTANT_PROJECT_ID && project.projectType === 'bot')) {
           applications.delete(JSON.stringify([currentData(), DEVELOPER_ASSISTANT_PROJECT_ID]));
         }
-        return { ...result, projects: result.projects.map(project => createAssistantProject({ ...project, uri: '', assistant }, target, folders)) };
+        return { ...result, projects: result.projects.map(project => {
+          const prepared = createAssistantProject({ ...project, uri: '', assistant }, primary, roots);
+          if (check) workbenchScopes.set(prepared.assistant!, check);
+          return prepared;
+        }) };
       } catch (error) {
         if (!lifetime.aborted) applications.delete(JSON.stringify([currentData(), DEVELOPER_ASSISTANT_PROJECT_ID]));
         throw error;
@@ -658,6 +699,9 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       const backgroundCredentialHost = backgroundCredentials && !backgroundCredentials.signal.aborted && desktop && !options?.embedded && surface === 'editor'
         && !project.assistant && project.folderBot?.background !== false && await canAccessBotCredentialStorage(context) ? backgroundCredentials : undefined;
       const projectDirectory = await realpath(project.folderPath);
+      const checkWorkbench = project.assistant && workbenchScopes.get(project.assistant);
+      // A warm pooled host does not run the start callback again.
+      if (project.assistant) await assertAssistantWorkspace(project.assistant);
       scopeSignal.throwIfAborted();
       // Keep unattended callers separate. Browser vault requests must also go
       // back to their originating workbench, not the first client of a shared CLI.
@@ -673,7 +717,6 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       key, project,
       async (port, hostSignal) => {
       assertAvailable();
-      if (project.assistant) { assertAssistantWorkspace(project.assistant); }
       const roots = (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file')
         .map(folder => ({ uri: folder.uri.toString(), folderPath: folder.uri.fsPath, name: folder.name }));
       // A launch from the library uses the release's own folder, never an unrelated open workspace.
@@ -691,8 +734,9 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       };
       if (project.assistant?.standalone) {
         if (project.folderPath !== await assistantDirectory()) { throw new Error('Invalid standalone assistant scope.'); }
-        assertAvailable(); assertAssistantWorkspace(project.assistant);
+        assertAvailable(); await assertAssistantWorkspace(project.assistant);
       }
+      if (assistant && checkWorkbench) workbenchScopes.set(assistant, checkWorkbench);
       const theme = vscode.window.activeColorTheme.kind;
       const runSignal = AbortSignal.any([hostSignal, controller.signal, scope.lifetime.signal]);
       let bridge: StudioControlBridge | undefined;
@@ -713,9 +757,9 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
           const directory = project.assistant ? await assistantDirectory() : project.folderPath;
           const assistantScope = (managed ? workspaceAssistant : assistant) ?? { workdir: directory, roots };
           const launchpad = managed && !!options?.embedded && !vscode.workspace.workspaceFolders?.length;
-          if (!launchpad && !studioControlWorkspaceAvailable(assistantScope, roots)) { throw new Error(t('Studio Control workspace is no longer available.')); }
+          if (!launchpad && !checkWorkbench && !studioControlWorkspaceAvailable(assistantScope, roots)) { throw new Error(t('Studio Control workspace is no longer available.')); }
           bridge = await startStudioControlBridge(createStudioControlHandler(assistantScope, runSignal, context, {
-            ...configurationService, projectCreation: {
+            ...configurationService, checkWorkbench, projectCreation: {
               parentDirectory: defaultProjectParentDirectory(), templates: templates.templates,
               create: async (input, signal) => {
                 const created = await templates.create(input, signal);
@@ -922,6 +966,11 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         return session;
       } catch (error) { await bridge?.close(); throw error; }
     }, scopeSignal);
+      if (checkWorkbench) {
+        workbenchSessions.set(lease, checkWorkbench);
+        void lease.closed.then(() => workbenchSessions.delete(lease));
+        try { await checkWorkbench(); } catch (error) { await lease.close(); throw error; }
+      }
       if (options?.watchForeground) {
         const storageScope = runNoticeScope(scope.data, project.id, project.entryId, project.folderBot ? { instanceId: project.folderBot.id }
           : project.assistant && !managedWorkspace(project.assistant) ? { workdir: project.assistant.workdir } : undefined);

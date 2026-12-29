@@ -2,7 +2,7 @@ import { writeProjectFixture } from '../../scripts/test-project-fixture.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildStudioNode as build } from '../scripts/node-extension-build.mjs';
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -84,7 +84,7 @@ test('an installed extension symlink uses monorepo dependencies with tools scope
   const linked = path.join(directory, 'vscode/extensions/studio-workstation');
   await mkdir(path.dirname(linked), { recursive: true });
   await symlink(extension, linked, process.platform === 'win32' ? 'junction' : 'dir');
-  const storage = path.join(directory, 'storage');
+  const storage = path.join(directory, '.steamharness', 'accounts', 'local');
   const holder = { owner: 'local', runs: storage, prepare() {} };
   const workdir = path.join(directory, 'opened'); await mkdir(workdir);
   const target = { uri: pathToFileURL(workdir).href, folderPath: workdir, name: 'Opened folder' };
@@ -98,7 +98,7 @@ test('an installed extension symlink uses monorepo dependencies with tools scope
   };
   const module = { exports: {} };
   runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports,
-    require: name => name === 'vscode' ? vscode : require(name),
+    require: name => name === 'vscode' ? vscode : name === 'node:os' ? { ...require(name), homedir: () => directory } : require(name),
     process: { ...process, env: { ...process.env, STUDIO_STEAMHARNESS_SOURCE: source.root } },
     structuredClone, fetch, AbortController, AbortSignal, URL, Buffer, setTimeout, clearTimeout, queueMicrotask,
   });
@@ -169,6 +169,53 @@ test('an installed extension symlink uses monorepo dependencies with tools scope
   vscode.workspace.workspaceFolders = [];
   await assert.rejects(runtime.inspectAssistant(target, [target]), /workspace is no longer available/);
   await assert.rejects(runtime.start(assistant, 'assistant'), /workspace is no longer available/);
+
+  const canonical = await realpath(workdir);
+  let trusted = false;
+  const checks = [];
+  vscode.commands.executeCommand = async (command, uri, interactive) => {
+    assert.equal(command, 'studio.internalSidebarProjectTrust');
+    assert.equal(uri, pathToFileURL(canonical).href);
+    checks.push(interactive);
+    return trusted;
+  };
+  const inspectTool = () => runtime.inspectAssistant(target, [target], undefined, 'workbench');
+  await assert.rejects(inspectTool(), /Trust this project folder/);
+  assert.deepEqual(checks, [true]);
+  trusted = true;
+  await assert.rejects(runtime.inspectAssistant(target, [target, { ...target, uri: 'file:///other' }], undefined, 'workbench'), /no longer available/);
+  const tool = (await inspectTool()).projects[0];
+  assert.equal(tool.assistant.workdir, canonical);
+  assert.equal(tool.assistant.workspaceBound, true);
+  assert.equal(tool.assistant.roots.length, 1);
+  assert.equal(tool.folderPath, assistant.folderPath);
+  await assert.rejects(runtime.start(structuredClone(tool), 'assistant'), /workspace is no longer available/);
+  const side = await runtime.start(tool, 'assistant');
+  closeSession = () => side.close();
+  const toolConfig = JSON.parse(await readFile(path.join(source.projectDir, 'assistant.json'), 'utf8'));
+  assert.equal(toolConfig.assistant.workdir, canonical);
+  assert.equal(toolConfig.assistant.workspaceBound, true);
+  const stateUrl = new URL('/studio-control-state', side.ready.url);
+  assert.equal((await (await fetch(stateUrl)).json()).value.workdir, canonical);
+  await assert.rejects(runtime.start(structuredClone(tool), 'assistant'), /workspace is no longer available/);
+  trusted = false;
+  assert.notEqual((await fetch(stateUrl)).status, 200);
+  await assert.rejects(runtime.start(tool, 'assistant'), /Trust this project folder/);
+  assert.equal(checks.filter(Boolean).length, 2, 'Rechecks never prompt for trust');
+  runtime.recheckWorkbenchAssistants();
+  await side.closed;
+
+  const unbound = (await runtime.inspectAssistant(undefined, [], undefined, 'workbench')).projects[0];
+  const independent = await runtime.start({ ...unbound, distribution: 'release' }, 'assistant');
+  closeSession = () => independent.close();
+  const home = path.join(storage, 'projects', manifest.id);
+  const unboundConfig = JSON.parse(await readFile(path.join(source.projectDir, 'assistant.json'), 'utf8'));
+  assert.equal(unboundConfig.assistant.workspaceBound, undefined);
+  assert.equal(unboundConfig.assistant.storageScope, 'managed-project');
+  assert.equal(unboundConfig.assistant.workdir, home);
+  assert.equal((await (await fetch(new URL('/studio-control-state', independent.ready.url))).json()).value.workdir, await realpath(home));
+  await independent.close();
   vscode.workspace.isTrusted = false;
+  await assert.rejects(inspectTool(), /Trust the current workspace/);
   await assert.rejects(runtime.inspectAssistant(target, [target]), /Trust the current workspace/);
 });

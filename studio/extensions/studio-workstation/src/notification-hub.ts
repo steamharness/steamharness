@@ -48,6 +48,13 @@ export function conversations(chats: ChatCount[]): Notice[] {
     )
     .sort(compareNotices);
 }
+function chatVersion(chats: Notice[]) {
+  // Read summaries can change below the tray's twelve newest rows without changing any badge.
+  return chats.length ? Number.parseInt(createHash('sha256')
+    .update(JSON.stringify(chats.map(n => [n.id, n.time, n.count, n.title, n.detail])))
+    .digest('hex').slice(0, 12), 16) : 0;
+}
+
 export function snapshot(
   online: Summary,
   local: Summary,
@@ -56,17 +63,13 @@ export function snapshot(
   offline: boolean,
 ): Snapshot {
   const chat = summarize(chats);
-  // Read summaries can change below the tray's twelve newest rows without changing any badge.
-  const chatVersion = chats.length ? Number.parseInt(createHash('sha256')
-    .update(JSON.stringify(chats.map(n => [n.id, n.time, n.count, n.title, n.detail])))
-    .digest('hex').slice(0, 12), 16) : 0;
   const result: Snapshot = {
     unread: 0,
     chatUnread: chat.unread,
     byOrigin: { online: online.counts, local: local.counts },
     counts: {},
     version: online.version,
-    heads: { online: online.version, local: local.version, chat: chatVersion },
+    heads: { online: online.version, local: local.version, chat: chatVersion(chats) },
     previews: [...previews, ...chats.filter(item => !item.read)].sort(compareNotices).slice(0, 12),
     offline,
   };
@@ -132,7 +135,7 @@ export async function mergePage(
         matchesNotice(n, { ...query, origin: 'chat' }) &&
         (!before || n.time < before.time || (n.time === before.time && n.id < before.id)),
     );
-    pages.chat = { items, version: 0 };
+    pages.chat = { items, version: chatVersion(chats) };
   }
   if (includeOnline) pages.online = hosted ?? { items: [], version: 0 };
   return combine(pages, query, positions);

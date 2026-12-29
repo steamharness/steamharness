@@ -112,13 +112,13 @@ export async function verifyDesktopWorkbench(app) {
   return { im: {version:im.version,protocol:im.protocol,sha256:im.sha256}, capabilities: digest(JSON.stringify(inventory)) };
 }
 
-// Both renderers ship the library and notification center. Only the native shell handles tray actions.
+// Both renderers ship the library, notification center and workbench tools.
 export async function verifyLaunchpadPayload(app) {
   const tray = 'out/vs/platform/windows/electron-browser';
   const channels = ['vscode:studioTray:preview', 'vscode:studioTray:open', 'vscode:studioTray:center', 'vscode:studioTray:readAll'];
   const renderer = ['lp-tab-notifications', 'studio.internalNotifications', 'lp-notice-mark', 'Open in Studio', 'Open in Web',
     'lp-filter-types', 'lp-filter-copies', 'lp-filter-statuses', 'studio.library.filter.reset',
-    'lp-home-gift', 'studio.internalClaimWelcomePack'];
+    'lp-home-gift', 'studio.internalClaimWelcomePack', 'studio.createToolInstance', 'studio.tool.assistant'];
   for (const [name, required] of [
     [`${tray}/studioTrayPreview.html`, ['Content-Security-Policy', "default-src 'none'", 'img-src data:', '#open-center']],
     [`${tray}/preload-studioTrayPreview.js`, [...channels, 'data:image/png;base64,']],

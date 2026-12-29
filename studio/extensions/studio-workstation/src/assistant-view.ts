@@ -30,7 +30,7 @@ export class AssistantViewProvider implements vscode.WebviewViewProvider, vscode
     private readonly openConversation: (project: Project, view: vscode.WebviewView, signal: AbortSignal) => Promise<AssistantConversation>,
     private readonly register = true, subscriptions: vscode.Disposable[] = context.subscriptions,
     registerView = register,
-    private readonly fixedFolder?: AssistantWorkspaceFolder,
+    private readonly workbench?: { folder?: AssistantWorkspaceFolder },
   ) {
     subscriptions.push(this,
       ...(registerView ? [vscode.window.registerWebviewViewProvider('studio.developerAssistant', this, { webviewOptions: { retainContextWhenHidden: true } })] : []),
@@ -121,14 +121,14 @@ export class AssistantViewProvider implements vscode.WebviewViewProvider, vscode
   }
 
   private scope() {
-    const folders: AssistantWorkspaceFolder[] = this.fixedFolder
-      ? [this.fixedFolder]
+    const folders: AssistantWorkspaceFolder[] = this.workbench
+      ? this.workbench.folder ? [this.workbench.folder] : []
       : (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file')
         .map(folder => ({ uri: folder.uri.toString(), folderPath: folder.uri.fsPath, name: folder.name }));
-    const active = this.fixedFolder ? undefined : vscode.window.activeTextEditor?.document.uri;
+    const active = this.workbench ? undefined : vscode.window.activeTextEditor?.document.uri;
     const activeFolder = active && vscode.workspace.getWorkspaceFolder(active);
     const previous = folders.find(folder => folder.uri === this.targetUri);
-    const target = this.fixedFolder ?? folders.find(folder => folder.uri === this.preferredUri) ?? (this.register ? undefined : previous) ?? folders.find(folder => folder.uri === activeFolder?.uri.toString()) ?? previous ?? folders[0];
+    const target = folders.find(folder => folder.uri === this.preferredUri) ?? (this.register ? undefined : previous) ?? folders.find(folder => folder.uri === activeFolder?.uri.toString()) ?? previous ?? folders[0];
     const available = this.runtime.available, trusted = vscode.workspace.isTrusted;
     return { key: JSON.stringify([available, trusted, target?.uri, folders]), target, folders, available, trusted };
   }
@@ -155,11 +155,12 @@ export class AssistantViewProvider implements vscode.WebviewViewProvider, vscode
     this.needsRetry = false;
     this.targetUri = target?.uri ?? '';
     view.description = target?.name;
+    const hasScope = !!target || !!this.workbench;
     if (!available) {
       renderWelcome(this.context, view, t("Node extension host is unavailable"));
-    } else if (!target || !trusted) {
+    } else if (!hasScope || !trusted) {
       renderWelcome(this.context, view,
-        target ? t("Trust the current workspace first.") : t("Open a folder to use steamharness assistant."), target ? undefined : 'assistant-open-folder');
+        hasScope ? t("Trust the current workspace first.") : t("Open a folder to use steamharness assistant."), hasScope ? undefined : 'assistant-open-folder');
     } else {
       renderWelcome(this.context, view, retry ? t("Retrying steamharness assistant...") : t("Starting steamharness assistant..."),
         retry ? 'assistant-retry' : undefined, undefined, true);
@@ -169,15 +170,17 @@ export class AssistantViewProvider implements vscode.WebviewViewProvider, vscode
       if (!current()) return;
       await this.closeConversation();
       if (!current()) return;
-      if (!available || !target || !trusted) {
+      if (!available || !hasScope || !trusted) {
         this.boundKey = key;
         return;
       }
-      const result = await this.runtime.inspectAssistant(target, folders, controller.signal);
+      const result = await this.runtime.inspectAssistant(target, folders, controller.signal, this.workbench ? 'workbench' : undefined);
       if (!current()) return;
       const project = result.projects.find((project) => project.id === DEVELOPER_ASSISTANT_PROJECT_ID && project.projectType === 'bot' && project.assistant?.standalone);
       if (!project) { throw new Error(result.errors.join('\n') || t("The standalone steamharness assistant project did not load correctly. Update its @steamharness/cli.")); }
-      const conversation = await this.openConversation(createAssistantProject({ ...project, uri: '' }, target, folders), view, controller.signal);
+      // Workbench scopes are issued by the host after resolving and trusting the real directory.
+      const scoped = target && !this.workbench ? createAssistantProject(project, target, folders) : project;
+      const conversation = await this.openConversation(scoped, view, controller.signal);
       if (!current()) { await conversation.dispose(); return; }
       this.conversation = conversation;
       this.deliverReveal();

@@ -294,6 +294,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     .then(document=>localProjectCopyKey(projectDir,project.id,document.storeInstall as {origin:string;entryId:string}|undefined)).catch(()=>undefined);
   const localWorkingFolders = project.projectType === 'bot' && !options.host && !options.remoteViewer;
   const canChooseWorkdir = project.conversation?.folderSelection?.enabled === true && project.assistant?.workspaceBound !== true;
+  const instanceWorkdir = folderBot?.background === false ? folderBot.directory : undefined;
   const conversationWorkspaceOptions = (): ConversationWorkspaceOption[] => {
     const paths = [...new Set([folderBot?.directory ?? project.folderPath, ...resourceProjects])].filter(value => typeof value === 'string' && path.isAbsolute(value));
     return paths.map(value => ({ id: value, name: path.basename(value) || value, path: value }));
@@ -301,6 +302,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   let rememberedWorkdir: string | null | undefined;
   let resolvedRememberedWorkdir: string | undefined;
   let rememberedWorkdirEpoch = 0;
+  // Only supply the host folder implicitly while it is the active default.
+  const initialInstanceWorkdir = () => resolvedRememberedWorkdir === instanceWorkdir ? instanceWorkdir : undefined;
   // Keep the declared capability on the controller so saved conversations retain their folders.
   const publicProject = () => project.conversation?.folderSelection?.enabled
     ? { ...project, conversation: { ...project.conversation, folderSelection: canChooseWorkdir
@@ -322,7 +325,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     }
     return undefined;
   };
-  const resolveConversationWorkdir = async (value: unknown): Promise<string | undefined> => {
+  const resolveConversationWorkdir = async (value: unknown = initialInstanceWorkdir()): Promise<string | undefined> => {
     if (!canChooseWorkdir || value === undefined) return;
     if (typeof value !== 'string' || !path.isAbsolute(value) || value.length > 4096) throw new Error(t('Choose a valid folder.'));
     const candidate = await realpath(value);
@@ -334,7 +337,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     await cp(candidate, destination, { recursive: true, verbatimSymlinks: true, errorOnExist: true });
     return await realpath(destination);
   };
-  const resolveRegisteredConversationWorkdir = async (value: unknown): Promise<string | undefined> => {
+  const resolveRegisteredConversationWorkdir = async (value: unknown = initialInstanceWorkdir()): Promise<string | undefined> => {
     if (!canChooseWorkdir || typeof value !== 'string' || !path.isAbsolute(value) || value.length > 4096) return;
     const candidate = await realpath(value).catch(() => undefined);
     if (!candidate || !(await stat(candidate).catch(() => undefined))?.isDirectory()) return;
@@ -354,6 +357,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   const computeRememberedWorkdir = async (value: string | null | undefined): Promise<string | undefined> => {
     if (!canChooseWorkdir || value === null) return undefined;
     if (typeof value === 'string') return resolveAllowedRememberedWorkdir(value);
+    // Prefer the folder opened by the host over a guess from older conversations.
+    if (instanceWorkdir) return instanceWorkdir;
     const sessions = [...(conversationController?.sessions ?? [])]
       .filter(session => !session.origin && typeof session.workdir === 'string' && session.workdir)
       .sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0));

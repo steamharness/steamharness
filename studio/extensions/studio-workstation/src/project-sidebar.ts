@@ -54,6 +54,7 @@ export class ProjectSidebar implements vscode.Disposable {
     context.subscriptions.push(this, vscode.workspace.onDidChangeConfiguration(event => {
       if (event.affectsConfiguration(`studio.${setting}`)) void this.sync();
     }), vscode.commands.registerCommand('studio.internalSidebarTrustChanged', () => {
+      this.launcher.recheckWorkbenchAssistants?.();
       for (const mount of this.mounts.values()) void mount.recheck();
     }), vscode.commands.registerCommand('studio.internalReleaseHostedLaunchpadApp', key => {
       if (typeof key === 'string' && this.resident?.key === key) this.resident.close();

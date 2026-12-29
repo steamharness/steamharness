@@ -53,7 +53,7 @@ function fixture(t, options = {}) {
     const session = { closed, finish, openConversation: (id, turn) => messages.push({ id, turn }), disposed: false, dispose: async () => { session.disposed = true; await options.close?.(); finish(); } };
     sessions.push(session);
     return session;
-  }, options.register ?? true);
+  }, options.register ?? true, [], options.register ?? true, options.workbench);
   t.after(() => provider.dispose());
   const view = { webview: { options: {}, cspSource: 'https://test.vscode-webview.net', asWebviewUri: uri => uri,
     onDidReceiveMessage: callback => { receivers.add(callback); return { dispose: () => receivers.delete(callback) }; }, postMessage: async message => { messages.push(message); } },
@@ -141,6 +141,32 @@ test('an assistant panel pins its own workspace folder while the IDE assistant c
   f.vscode.workspace.workspaceFolders = [folder('/other-project')];
   await f.events.folders();
   assert.equal(f.sessions[0].disposed, true); assert.equal(f.projects.at(-1).assistant.workdir, '/other-project');
+});
+
+test('workbench assistant pins the tool folder independently of the active editor', async t => {
+  const target = { uri: 'file:///files', name: 'files', folderPath: '/files' };
+  const project = { ...descriptor(), assistant: { standalone: true, workdir: '/files', roots: [target] } };
+  const f = fixture(t, { register: false, workbench: { folder: target }, folders: [], inspect: () => ({ projects: [project], errors: [] }) });
+  await f.provider.resolveWebviewView(f.view);
+  assert.equal(f.inspections[0][3], 'workbench');
+  assert.equal(f.inspections[0][0], target);
+  assert.equal(f.projects[0], project);
+  assert.equal(f.projects[0].assistant.workdir, target.folderPath);
+  assert.equal(f.projects[0].assistant.roots.length, 1);
+  assert.equal(f.view.description, 'files');
+  f.vscode.workspace.workspaceFolders.push(folder('/elsewhere'));
+  await f.events.folders();
+  assert.equal(f.inspections.length, 1);
+});
+
+test('the workbench can open an independent assistant without an editor or a selected folder', async t => {
+  const f = fixture(t, { register: false, workbench: {}, folders: [] });
+  await f.provider.resolveWebviewView(f.view);
+  assert.equal(f.inspections[0][0], undefined);
+  assert.equal(f.inspections[0][1].length, 0);
+  assert.equal(f.inspections[0][3], 'workbench');
+  assert.equal(f.sessions.length, 1);
+  assert.doesNotMatch(f.view.webview.html, /Open a folder/);
 });
 
 test('removing workspace folders stops the assistant and empty workspaces offer Open Folder', async t => {

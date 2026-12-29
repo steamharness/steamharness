@@ -1,0 +1,153 @@
+diff --git a/src/vs/workbench/browser/parts/studioMode.ts b/src/vs/workbench/browser/parts/studioMode.ts
+index 6e5c48b0fc3c5ca8e8548c23e98475cfa8b037f7..ee9b489fcc4215c4f4bf41544eba28e394a9a1b0 100644
+--- a/src/vs/workbench/browser/parts/studioMode.ts
++++ b/src/vs/workbench/browser/parts/studioMode.ts
+@@ -74,7 +74,7 @@ export interface StudioModeState {
+ 	kind?: 'folder' | 'project';
+ 	releaseIssue?: { message: string; action?: string; installing?: boolean };
+ 	platform?: boolean;
+-	project?: { name: string; avatarUrl: string };
++	project?: { name: string; avatarUrl: string; builtinAssistant?: boolean };
+ 	releaseOnly?: boolean;
+ 	available: boolean;
+ 	projectUri?: string;
+@@ -85,7 +85,8 @@ export interface StudioModeState {
+ export function isStudioSteamToolAvailable(id: string | undefined): boolean {
+ 	if (id === 'info') { return false; } // Retired tool in an older workspace memento.
+ 	if (id === 'login' && !studioModeState.state.platform) { return false; }
+-	return !studioModeState.state.releaseOnly || id !== 'editor' && id !== 'assistant';
++	if (studioModeState.state.releaseOnly && id === 'assistant') { return studioModeState.state.project?.builtinAssistant === true; }
++	return !studioModeState.state.releaseOnly || id !== 'editor';
+ }
+ 
+ const stateChange = new Emitter<StudioModeState>();
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts b/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
+index c726e78d7990c5235ef809294df3daf8e04c19ec..c08cfe38b2476bb2faefe95654334f5077d157ef 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
+@@ -51,7 +51,7 @@ export interface BotChatToolsContext {
+ 	readonly projectUri: string;
+ 	readonly entryId?: string;
+ 	readonly isPlatform: () => boolean;
+-	readonly folderTarget: () => BotChatToolsFolder | undefined;
++	readonly folderTarget: (tool?: LaunchpadToolId) => BotChatToolsFolder | undefined;
+ 	readonly owner: () => string | null;
+ 	readonly instantiation: IInstantiationService;
+ 	readonly contextMenu: IContextMenuService;
+@@ -277,8 +277,8 @@ export class BotChatTools extends Disposable {
+ 		this.layout();
+ 	}
+ 
+-	private activeFolder(): BotChatToolsFolder | undefined {
+-		return this.folderOverride ?? this.ctx.folderTarget();
++	private activeFolder(tool?: LaunchpadToolId): BotChatToolsFolder | undefined {
++		return this.folderOverride ?? this.ctx.folderTarget(tool);
+ 	}
+ 
+ 	private toolTitle(id: LaunchpadToolId): string {
+@@ -318,7 +318,7 @@ export class BotChatTools extends Disposable {
+ 			case 'login':
+ 				return this.ctx.isPlatform();
+ 			case 'assistant':
+-				return !!CommandsRegistry.getCommand('studio.createToolInstance') && !!this.activeFolder()?.fsPath;
++				return !!CommandsRegistry.getCommand('studio.createToolInstance');
+ 			case 'trace':
+ 				// Plain boards have no history. Only offer the tool after an embedded entry opened it.
+ 				return (this.ctx.kind === 'bot' || this.ctx.kind === 'workflow' || this.ctx.kind === 'kanban' && (opening || this.tools.has('trace')))
+@@ -701,12 +701,10 @@ export class BotChatTools extends Disposable {
+ 			return;
+ 		}
+ 		if (id === 'assistant') {
+-			const folder = this.activeFolder();
+-			if (!folder?.fsPath) { return; }
+ 			const entry = this.ensurePart('assistant');
+ 			await entry.part.whenReady;
+-			if (this._store.isDisposed) { return; }
+-			if (!forceNew && entry.part.activeGroup.editors.length) {
++			if (this._store.isDisposed || !this.visible) { return; }
++			if (!forceNew && (entry.part.activeGroup.editors.length || this.openingTool === 'assistant')) {
+ 				this.paneOpen = true;
+ 				this.tools.add('assistant');
+ 				this.active = 'assistant';
+@@ -721,10 +719,11 @@ export class BotChatTools extends Disposable {
+ 			this.layout();
+ 			this.openingTool = 'assistant';
+ 			try {
++				const folder = this.activeFolder('assistant');
+ 				await this.ctx.commands.executeCommand('studio.createToolInstance', 'assistant', {
+ 					viewColumn: editorGroupToColumn(this.ctx.groups, entry.part.activeGroup) + 1,
+-					folderPath: folder.fsPath,
+-					folderName: folder.name,
++					workbench: true,
++					...(folder?.fsPath && { folderPath: folder.fsPath, folderName: folder.name }),
+ 				});
+ 			} finally {
+ 				if (this.openingTool === 'assistant') { this.openingTool = undefined; }
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index b8d40bb8b6e8ebd6cd74077bd4690330e19d594f..f13f2a5fd01b5f6c8e0f94a9f503a807f031fd2b 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -2310,10 +2310,13 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		this.updateToolsToggle();
+ 	}
+ 
+-	private toolsFolderTarget(target: Selection): BotChatToolsFolder | undefined {
++	private toolsFolderTarget(target: Selection, assistant = false): BotChatToolsFolder | undefined {
+ 		const project = this.projects.get(target.uri);
+ 		if (!project) { return undefined; }
+-		if (target.kind === 'bot') {
++		// A source project owns its tool workspace even when an older chat used another directory.
++		const folder = project.kind === 'folder' && !project.builtin && !project.managed;
++		const useSource = assistant && folder && (!project.distribution || project.distribution === 'source');
++		if (target.kind === 'bot' && !useSource) {
+ 			const group = this.groups.find(g => g.key === target.key);
+ 			const chat = group?.sessions.find(item => item.id === target.id);
+ 			const folderPath = this.chatFolderPath(project, chat);
+@@ -2322,7 +2325,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 				return { uri, name: basename(uri) || folderPath, fsPath: folderPath };
+ 			}
+ 		}
+-		if (project.kind === 'folder' && !project.builtin) {
++		if (useSource || !assistant && folder) {
+ 			const uri = URI.parse(project.uri);
+ 			return { uri, name: project.name, fsPath: uri.scheme === 'file' ? uri.fsPath : project.path };
+ 		}
+@@ -2342,7 +2345,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			projectUri: target.uri,
+ 			entryId,
+ 			isPlatform: () => this.platform,
+-			folderTarget: () => this.toolsFolderTarget(target),
++			folderTarget: tool => this.toolsFolderTarget(target, tool === 'assistant'),
+ 			owner: () => this.owner,
+ 			instantiation: this.actions.instantiation,
+ 			contextMenu: this.contextMenu,
+diff --git a/src/vs/workbench/browser/studioWebBotCredentials.ts b/src/vs/workbench/browser/studioWebBotCredentials.ts
+index 86fd2e1fa11ba6306b87f69594a4c79a985d02e5..917842fb7a97ba3fd584dc90cd7817f3ad264e42 100644
+--- a/src/vs/workbench/browser/studioWebBotCredentials.ts
++++ b/src/vs/workbench/browser/studioWebBotCredentials.ts
+@@ -10,7 +10,7 @@ import { Schemas } from '../../base/common/network.js';
+ import { URI } from '../../base/common/uri.js';
+ import { CommandsRegistry, ICommandService } from '../../platform/commands/common/commands.js';
+ import { ISecretStorageService } from '../../platform/secrets/common/secrets.js';
+-import { IWorkspaceTrustEnablementService, IWorkspaceTrustManagementService } from '../../platform/workspace/common/workspaceTrust.js';
++import { IWorkspaceTrustEnablementService, IWorkspaceTrustManagementService, IWorkspaceTrustRequestService } from '../../platform/workspace/common/workspaceTrust.js';
+ import { getNLSLanguage } from '../../nls.js';
+ import type { WebBotCredentialAccess, WebBotCredentialCapture, WebBotCredentialReceipt } from '../common/studioBotCredentialShape.js';
+ import { IWorkbenchLayoutService } from '../services/layout/browser/layoutService.js';
+@@ -48,11 +48,14 @@ export class StudioWebBotCredentials extends Disposable {
+ 			return trust.isWorkspaceTrusted() && this.secrets.type === 'persisted' && typeof this.secrets.keys === 'function' && !!navigator.locks;
+ 		}));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalWebBotCredentialLeaseKey', () => this.leaseKey ??= this.claimLeaseKey()));
+-		this._register(CommandsRegistry.registerCommand('studio.internalIsWebBotFolderTrusted', async (_accessor, resource: string) => {
++		this._register(CommandsRegistry.registerCommand('studio.internalIsWebBotFolderTrusted', async (accessor, resource: string, interactive?: boolean) => {
+ 			const uri = URI.parse(resource);
+ 			if (uri.scheme !== Schemas.file || uri.authority || uri.query || uri.fragment) { return false; }
++			const request = interactive === true ? accessor.get(IWorkspaceTrustRequestService) : undefined;
++			const folder = uri.with({ scheme: Schemas.vscodeRemote, authority });
+ 			await trust.workspaceTrustInitialized;
+-			return !enablement.isWorkspaceTrustEnabled() || (await trust.getUriTrustInfo(uri.with({ scheme: Schemas.vscodeRemote, authority }))).trusted;
++			return !enablement.isWorkspaceTrustEnabled() || (await trust.getUriTrustInfo(folder)).trusted ||
++				await request?.requestResourcesTrust({ uri: folder }) === true;
+ 		}));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalShowWebBotCredentials', (_accessor, id: string, name: string, outlet?: string) => this.show(id, name, undefined, outlet)));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalRunWebBotCredential', (_accessor, id: string) => this.run(id)));

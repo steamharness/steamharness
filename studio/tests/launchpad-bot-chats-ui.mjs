@@ -334,6 +334,19 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     window.openOrbit(false);
     return [orbit,helper];
   };
+  window.assistantToolsFixture=()=>{
+    const owner='assistant-tools';
+    const files={kind:'folder',uri:'file:///files',path:'/files',name:'files',artwork:{}};
+    window.createdTools=[];
+    CommandsRegistry.registerCommand('studio.createToolInstance',()=>{});
+    for(const group of groups) group.sessions=[];
+    const save=(name,value)=>storage.store('studio.launchpad.'+name+':'+JSON.stringify(owner),value,StorageScope.PROFILE,StorageTarget.MACHINE);
+    save('folders.joined',[JSON.stringify([files.uri,'',''])]);
+    save('botChats.joined',[source,folder].map(p=>JSON.stringify([p.uri,p.projectId,'main'])));
+    save('selection',{kind:'folder',uri:files.uri,entryId:'',projectId:''});
+    view.update({...state,workbenchScope:owner,account:{workspaceOwner:owner},recent:[files,source,folder],builtinProjects:[assistant]});
+    view.select('workbench');
+  };
   window.folderReloadFixture=()=>{
     window.folderReads=[];
     const owner='folder-restore', scope='folder-snapshot';
@@ -784,7 +797,7 @@ async function checkWorkbenchOrder(page) {
 
 const browser = await chromium.launch({ headless: true, executablePath: process.env.STUDIO_START_TEST_BROWSER_PATH });
 try {
-  for (const lang of ['order-zh', 'instances-zh', 'orbit-zh', 'update-zh', 'update', 'zh-cn', 'en', 'warm', 'warm-zh', 'folder-reload']) {
+  for (const lang of ['assistant-zh', 'order-zh', 'instances-zh', 'orbit-zh', 'update-zh', 'update', 'zh-cn', 'en', 'warm', 'warm-zh', 'folder-reload']) {
     const warm = lang.startsWith('warm'), zh = lang.endsWith('-zh');
     const page = await browser.newPage({ viewport: { width: 1280, height: 780 }, deviceScaleFactor: lang==='orbit-zh'||lang==='instances-zh'?2:1 });
     page.setDefaultTimeout(4000);
@@ -797,6 +810,30 @@ try {
     // Exercise foreground-only navigation on memory-constrained devices.
     await page.evaluate(memory => Object.defineProperty(navigator, 'deviceMemory', {value:memory, configurable:true}),warm?8:2);
     await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text });
+    if (lang==='assistant-zh') {
+      assert.deepEqual(inventory.workbenchAssistant, {besideAssistant:true,automaticFolder:['folder','source','folderBot']});
+      await page.evaluate(()=>assistantToolsFixture());
+      const toggle=page.locator('.lp-chat-tools-toggle:visible');
+      for (const [key,directory] of [['files','/files'],['source','/source'],['review.code-workspace','/Documents/Project'],['assistant',undefined]]) {
+        const row=page.locator('.lp-index-row[data-uri="file:///'+key+'"]');
+        if (key!=='files') await row.click();
+        await page.locator('.lp-index-row[data-selected=true][data-uri="file:///'+key+'"]').waitFor();
+        await toggle.click();
+        const tools=page.locator('.lp-chat-tools:visible');
+        await tools.locator('.lp-tools-card[data-tool=assistant]').click();
+        await tools.locator('.lp-tools-tab.active[data-tool=assistant]').waitFor();
+        const request=await page.evaluate(()=>createdTools.at(-1));
+        assert.equal(request.kind,'assistant');
+        assert.equal(request.workbench,true);
+        assert.equal(request.folderPath,directory);
+        assert.ok(request.viewColumn>1);
+        await tools.locator('.lp-tools-close').click();
+      }
+      assert.equal(await page.evaluate(()=>createdTools.length),4);
+      assert.deepEqual(errors,[]);
+      console.log('Workbench assistant opens from folders, sources, folder Bots and the built-in assistant');
+      await page.evaluate(()=>stopChat());await page.close();continue;
+    }
     if(lang==='order-zh'){
       await checkWorkbenchOrder(page);
       assert.deepEqual(errors,[]);

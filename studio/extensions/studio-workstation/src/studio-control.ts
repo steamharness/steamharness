@@ -35,6 +35,7 @@ export function studioControlWorkspaceAvailable(scope: NonNullable<Project['assi
 
 export function createStudioControlHandler(assistant: NonNullable<Project['assistant']>, signal: AbortSignal, context: Pick<vscode.ExtensionContext, 'globalState'>, services?: {
   store?: StoreControlServices;
+  checkWorkbench?(): Promise<void>;
   projectCreation?: {
     parentDirectory: string;
     templates(): Promise<StartTemplate[]>;
@@ -61,11 +62,12 @@ export function createStudioControlHandler(assistant: NonNullable<Project['assis
     const folders = (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file')
       .map(folder => ({ uri: folder.uri.toString(), folderPath: folder.uri.fsPath, name: folder.name }));
     // A trusted launchpad session has a synthetic root, never an editor folder that was later removed.
-    if (managedLaunchpad && !vscode.workspace.workspaceFolders?.length) return;
+    if (managedLaunchpad && !vscode.workspace.workspaceFolders?.length || services?.checkWorkbench) return;
     if (!studioControlWorkspaceAvailable(assistant, folders)) { throw new Error(t('Studio Control workspace is no longer available.')); }
   };
 
   return async (operation: string, input: Record<string, unknown>, permissionPolicy: StudioControlPermissionPolicy = 'workspace', requestSignal = signal): Promise<unknown> => {
+    await services?.checkWorkbench?.();
     assertAvailable();
     requestSignal.throwIfAborted();
     if (managedProjectDir && (await realpath(managedProjectDir) !== managedProjectDir

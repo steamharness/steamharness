@@ -516,7 +516,11 @@ export class AccountController implements vscode.Disposable {
       void this.userModels.refreshCatalog(true).catch(() => undefined);
       return this.open({ section: 'models' });
     }
-    if (destination === 'account') return this.open({ section: 'account' }, false);
+    if (destination === 'account') {
+      // A welcome notification can arrive before the next periodic offer refresh.
+      void this.welcomePack.sync(true);
+      return this.open({ section: 'account' }, false);
+    }
     this.sections.invalidateBilling();
     return this.open({ section: 'account', reveal: destination }, false);
   }
