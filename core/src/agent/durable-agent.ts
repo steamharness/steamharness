@@ -77,6 +77,7 @@ export interface DurableAgentState {
 }
 
 export interface DurableAgentOptions {
+  inputCheckpoint?: import("./bot-input-checkpoint").BotInputCheckpoint;
   botGuidance?: string;
   instanceGuidance?: string;
   builtinSkills?: boolean;
@@ -671,6 +672,27 @@ export class DurableAgent {
     else await root.configure(change, context);
     if (this.session) await this.session.start(this.state.systemPrompt);
     if (this.options.interruptSession) await this.session?.interrupt();
+    const checkpoint = this.options.inputCheckpoint;
+    // Recover failed bootstrap inputs as history, never as runnable tasks.
+    // A submission receipt deduplicates a crash between either store's commits.
+    if (checkpoint?.history.length && !this.options.resumeSession) await root.commit(async tx => {
+      if (await tx.submissionByRequest(root.id, requestId)) return;
+      const missing = [];
+      for (const turn of checkpoint.history) {
+        if (!await tx.submissionByRequest(root.id, turn.requestId)) missing.push(turn);
+      }
+      for (const turn of missing) {
+        const content = turn.images?.length
+          ? [...(turn.prompt ? [{ type: "text" as const, text: turn.prompt }] : []),
+              ...turn.images.map(({ data, mimeType }) => ({ type: "image" as const, data, mimeType }))]
+          : turn.prompt;
+        const entry = await tx.appendEntry(root.id, { kind: "project.input", data: { requestId: turn.requestId, mode: "reject" },
+          model: [{ role: "user", content, timestamp: turn.timestamp }] });
+        const prior = await tx.createSubmission({ conversationId: root.id, requestId: turn.requestId,
+          type: "input", status: "placed", entry: entry.id });
+        tx.settleSubmission(prior.id, { status: "unanswered", reason: "startup_failed" });
+      }
+    }, context);
     const view = await root.context(context);
     const resuming = this.options.resumeSession === true && this.session !== undefined;
     const run = resuming ? { cutoff: Math.max(0, ...view.entries.map(entry => entry.id)), end: 0, usage: {} as JsonObject } : await root.commit(async tx => {
@@ -707,6 +729,7 @@ export class DurableAgent {
       }, context);
       const submission = resuming ? undefined : await root.submit({ type: "input", content, requestId, whenBusy: "reject",
         ...(this.session ? { entry: { kind: "project.input", data: { requestId, mode: "reject", ...(this.state.planMode && { planMode: true }) } } } : {}) }, context);
+      if (submission) await checkpoint?.acknowledge();
       this.commandReady.resolve();
       harness.resume();
       if (resuming) {

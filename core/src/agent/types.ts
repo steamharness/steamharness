@@ -486,9 +486,9 @@ export interface AgentRuntime {
   close(): Promise<void>;
   /** Run one prompt, yielding normalized stream events. */
   run(input: AgentInput, host?: AgentHost): AsyncIterable<AgentStreamEvent>;
-  /** Current context occupancy, including the assistant message still streaming. */
+  /** Latest reported context usage, including streaming counts, with an estimate only when unavailable. */
   getContextUsage(): AgentContextUsage | undefined;
-  /** Supply an absolute measurement; ongoing estimates grow from it until the next valid model usage. */
+  /** Supply an absolute measurement until the next valid model count or context reset. */
   updateContextUsage(usage: AgentContextUsage): void;
   /** Replace the caller-supplied tools for subsequent runs. */
   setExternalTools(tools: readonly AgentTool[], catalogs?: readonly import("./extensions").AgentToolCatalog[]): void;

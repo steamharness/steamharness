@@ -1,8 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { deflate, inflateSync } from "node:zlib";
-import { RuntimeStorageError, type RuntimeHistoryRecord } from "./contract";
+import { RuntimeStorageError, type RuntimeHistoryRecord, type TokenUsageEntry } from "./contract";
 import type { ConversationChanges, ConversationTraceBatch } from "./history";
+import type { AgentSessionSnapshot } from "../agent/session-types";
 
 // Keep the history row useful to Studio's read-only SQL readers. Polling, searching,
 // archiving and saving drafts must not parse the Agent state or replay the trace.
@@ -159,6 +160,38 @@ export function conversationRevisions(db: DatabaseSync): Entry[] {
     LEFT JOIN conversation_drafts d ON d.key=h.key WHERE h.kind='conversation' AND h.deleted=0 ORDER BY h.key`).all() as Entry[];
 }
 
+/** Old rings deducted reasoning from the last answer. Repair only a matching
+ * per-request receipt in the live view, leaving stored checkpoints and exports alone. */
+function restoreReportedContext(db: DatabaseSync, record: RuntimeHistoryRecord): void {
+  const agent = record.state.agent as AgentSessionSnapshot | undefined;
+  if (!Array.isArray(agent?.contexts) || !Array.isArray(agent.turns) || !Array.isArray(agent.history)) return;
+  for (const scope of agent.contexts) {
+    const count = scope.contextUsage;
+    if (scope.foreground || !count || count.source && count.source !== "estimate" || !Array.isArray(scope.outputs)) continue;
+    const ring = scope.outputs.find(item => item.display?.type === "ring" && /^agent-context[-:]/.test(item.id ?? "")
+      && (item.title === "上下文窗口（估算）" || item.title === "Context window (estimate)"));
+    const content = ring?.content as { value?: number; total?: number; unit?: string } | undefined;
+    if (!content || content.unit !== "tokens" || content.value !== count.used || content.total !== count.total) continue;
+    const turn = agent.turns.filter(item => item.conversationId === scope.conversationId && item.epoch === scope.epoch &&
+      item.mode !== "steer" && item.entryId !== undefined).sort((a, b) => b.entryId! - a.entryId!)[0];
+    if (turn?.status !== "done" || !turn.answerId || agent.records?.some(item => item.conversationId === scope.conversationId &&
+      item.id > turn.answerId! && (item.kind === "pi.compaction" || item.kind === "pi.reset"))) continue;
+    const task = agent.history.find(item => item.conversationId === scope.conversationId && item.kind === "pi.generation" &&
+      item.status === "completed" && (item.details as { result?: { entryId?: number } } | undefined)?.result?.entryId === turn.answerId);
+    if (!task || !Number.isSafeInteger(task.id)) continue;
+    // Attempt IDs use the generation task ID as a prefix. A turn can contain
+    // many generations, retries, and tool calls, so its aggregate is unsuitable.
+    const row = db.prepare("SELECT record FROM usage WHERE conversation_id=? AND id GLOB ? ORDER BY rowid DESC LIMIT 1")
+      .get(record.scope, `${task.id}:*`);
+    if (!row) continue;
+    const usage = JSON.parse(String(row.record)) as TokenUsageEntry;
+    if (usage.reasoningTokens > 0 && usage.totalTokens - usage.reasoningTokens === count.used) {
+      count.used = content.value = usage.totalTokens;
+      count.source = "provider";
+    }
+  }
+}
+
 export function conversationChanges(db: DatabaseSync, known: ReadonlyMap<string, number>): ConversationChanges {
   const result: ConversationChanges = { changed: [], drafts: [], removed: [] };
   const rows = conversationRevisions(db);
@@ -172,7 +205,9 @@ export function conversationChanges(db: DatabaseSync, known: ReadonlyMap<string,
       result.drafts.push({ key, ...readDraft(db, key)! });
     } else {
       const index: Header = JSON.parse(String(get.get(key)!.record));
-      result.changed.push({ record: checkpoint(db, index), journaled: index.bodyRevision !== undefined });
+      const record = checkpoint(db, index);
+      restoreReportedContext(db, record);
+      result.changed.push({ record, journaled: index.bodyRevision !== undefined });
     }
   }
   result.removed = [...remaining];

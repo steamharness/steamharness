@@ -63,7 +63,7 @@ Optional `startedAt` / `endedAt` in `turns[].items[].metadata` provide Unix mill
 
 `turns[].usage` totals returned model responses for that turn, including tool rounds, failed retries and compaction responses during the turn. It contains `inputTokens`, `outputTokens`, `totalTokens`, `cachedInputTokens`, `cacheCreationTokens`, `reasoningTokens` and `calls`. Inherited fork history, other turns and other conversations are not charged to this answer again. Idle background compaction remains in per-conversation `usage` without changing completed answers.
 
-`contexts[].contextUsage` tracks current occupancy as `{ used, total, source? }`, including streamed content. It updates after follow-ups, forks, compaction and resets. See [getContextUsage()](../create-agent.mdx) for count sources.
+`contexts[].contextUsage` tracks current occupancy as `{ used, total, source? }`, using the latest valid count from a streamed or completed response. Core recalculates it after a fork, compaction or reset. See [getContextUsage()](../create-agent.mdx) for count sources.
 
 Look for items with `metadata.partType` set to `compaction` in `turns[].items`. The `content.auto` flag distinguishes automatic compaction from a manual request. For automatic compaction, `metadata.reason` can be `threshold` or `overflow`. A successful item appears only after the summary is committed. Expand it to read `content.summary`. Idle compaction appears after the preceding reply without changing that turn’s usage.
 

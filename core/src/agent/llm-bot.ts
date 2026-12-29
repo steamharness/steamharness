@@ -12,6 +12,7 @@ import { defineProject, runStreamNode } from "../workflow/index";
 import { HarnessError } from "../workflow/errors";
 import { deepFreezeBotOutput, replayBotOutput, type BotDefinition, type BotLLMOptions } from "./bot";
 import { withBotRequest } from "./bot-lifecycle";
+import { BotInputCheckpoint } from "./bot-input-checkpoint";
 import { botArtifactChunks } from "./bot-artifact";
 import { createLLMBotToolRunner, llmBotTools } from "./llm-bot-tools";
 import { assertFolderBotModel, selectConfiguredConversationModel } from "./model-resolution";
@@ -52,9 +53,12 @@ export function createLLMBot<Input extends AgentInput>(
         const output = await active;
         return replayBotOutput(output, input, context);
       }
-      const run = withBotRequest(requestId, () => runTurn(requestId, input, context), context);
+      const checkpoint = host ? undefined : new BotInputCheckpoint(context, "llm", requestId);
+      const run = withBotRequest(requestId, () => runTurn(requestId, input, context, checkpoint), context);
       pending.set(key, run);
-      try { return await run; } finally { pending.delete(key); }
+      try { return await run; }
+      catch (error) { await checkpoint?.failed(error); throw error; }
+      finally { pending.delete(key); }
     },
   });
   const definition: BotExecutorDefinition<Input> = {
@@ -78,7 +82,7 @@ export function createLLMBot<Input extends AgentInput>(
   inheritConversationModelParams(definition, params, llm.modelSource);
   return definition;
 
-  async function runTurn(requestId: string, input: AgentInput, context: NodeContext): Promise<AgentOutputPayload> {
+  async function runTurn(requestId: string, input: AgentInput, context: NodeContext, checkpoint?: BotInputCheckpoint): Promise<AgentOutputPayload> {
     context.abortSignal?.throwIfAborted();
     const turnId = `${TURN}${requestId}`;
     const runId = context.metadata?.runId;
@@ -106,12 +110,16 @@ export function createLLMBot<Input extends AgentInput>(
       assertFolderBotModel(finalInput, { modelSource: llm.modelSource }, profile?.modelId);
       if (Array.isArray(profile?.skills)) throw new HarnessError({ type: "input_validation", message: "The skills selected in this folder Bot profile are unavailable for the source project." });
       const effort = toThinkingLevel(parseAgentEffort(finalInput.effort) ?? llm.effort ?? "off");
+      await checkpoint?.stage(finalInput);
+      const recorded = new Set(state.messages.map(message => message.id));
+      const previous = checkpoint?.history.filter(turn => !recorded.has(`${TURN}${turn.requestId}:user`)) ?? [];
       const route = await resolveProvider({ ...finalInput, effort }, llm, context.abortSignal);
       const provider = route.provider;
       if (!(provider instanceof PiAiLLMProvider)) throw new HarnessError({ type: "provider_call", message: "LLM Bots require a pi-ai provider." });
       const current = userMessage(finalInput.prompt, finalInput.images);
       const host = readOpenAIConversationHostInput({ hostInput: input.hostInput });
-      const messages = host ? hostHistory(host, current) : [...completedHistory(state.messages), current];
+      const messages = host ? hostHistory(host, current) : [...conversationHistory(state.messages),
+        ...previous.map(turn => userMessage(turn.prompt, turn.images)), current];
       // The ordinary node input is reported even when private model diagnostics are off.
       const nodeInput = { errCode: finalInput.errCode, errMessage: finalInput.errMessage, prompt: finalInput.prompt, requestId,
         provider: finalInput.provider, model: finalInput.model, images: finalInput.images?.map(({ mimeType }) => ({ mimeType })) };
@@ -184,10 +192,13 @@ export function createLLMBot<Input extends AgentInput>(
       context.abortSignal?.throwIfAborted();
       const item = output.items.find(item => item.id === AGENT_ANSWER_ITEM_ID)!;
       await context.conversation.appendMessages([
+        ...previous.map(turn => ({ id: `${TURN}${turn.requestId}:user`, role: "user" as const, content: turn.prompt,
+          metadata: { images: turn.images, unanswered: true } })),
         { id: `${turnId}:user`, role: "user", content: finalInput.prompt, metadata: { images: finalInput.images } },
         { id: `${turnId}:assistant`, role: "assistant", content: String(item.content),
           metadata: { usage: usages, runId, provider: route.id, model: route.model, ...(effort !== "off" && { effort }), finishReason: item.metadata?.finishReason, toolCallCount: executed } },
       ]);
+      await checkpoint?.acknowledge();
     }
     // A replay in another run has no new usage. Retrying the original run upserts its receipt.
     const receipt = createHash("sha256").update(JSON.stringify([context.conversation.conversationId, requestId])).digest("hex");
@@ -228,11 +239,12 @@ async function resolveProvider(input: AgentInput, options: Pick<BotLLMOptions, "
   return { provider: credential.createProvider({ model }), id: credential.id, model };
 }
 
-function completedHistory(messages: ConversationMessageContract[]): LLMMessage[] {
+function conversationHistory(messages: ConversationMessageContract[]): LLMMessage[] {
   const turns = new Set(messages.filter(message => message.id.startsWith(TURN) && message.id.endsWith(":assistant") && message.role === "assistant")
     .map(message => message.id.slice(0, -":assistant".length)));
   return messages.flatMap((message): LLMMessage[] => {
-    if (message.role === "user" && message.id.endsWith(":user") && turns.has(message.id.slice(0, -":user".length))) {
+    if (message.role === "user" && message.id.startsWith(TURN) && message.id.endsWith(":user") &&
+      (message.metadata?.unanswered === true || turns.has(message.id.slice(0, -":user".length)))) {
       return [userMessage(message.content, message.metadata?.images as AgentInput["images"])];
     }
     if (message.role === "assistant" && message.id.endsWith(":assistant") && turns.has(message.id.slice(0, -":assistant".length))) {

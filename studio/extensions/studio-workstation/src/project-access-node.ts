@@ -108,6 +108,21 @@ interface AccessOptions {
   fetcher?: typeof fetch;
 }
 
+interface ServerModelGrant {
+  id: string;
+  name: string;
+  models: string[];
+  modelDetails: unknown;
+  providerType: string;
+  protocols?: string[];
+  platform: string;
+  defaultModelId?: string;
+  proxyPath: string;
+  credentialToken: string;
+  expiresAt: string;
+  revalidateOnUse?: boolean;
+}
+
 async function readBody(req: IncomingMessage) {
   const chunks: Buffer[] = [];
   let size=0;
@@ -125,7 +140,7 @@ export async function projectAccess(options: AccessOptions) {
   const signal = AbortSignal.any([options.signal,lifetime.signal]);
   const fetcher = options.fetcher ?? fetch;
   const custom = new Map<string,{model:Custom; key:string}>();
-  const system = new Map<string,{key:string;id:string;models:string[];providerType:string;protocols:string[]}>();
+  const system = new Map<string,{key:string;id:string;models:string[];protocols:string[];grant?:ServerModelGrant}>();
   let project: Connection | undefined, ai: Connection | undefined;
   let projectKey=nonce(), aiKey=nonce(), requests = new AbortController();
   const invalidate = () => { requests.abort(); requests = new AbortController(); };
@@ -171,7 +186,17 @@ export async function projectAccess(options: AccessOptions) {
       throw new ModelServiceError(error instanceof Error && error.name === 'TimeoutError' ? 504 : 502);
     }
   }
-  async function catalog(connection: Connection, abort: AbortSignal) {
+  async function catalog(connection: Connection, signal: AbortSignal) {
+    const deadline = AbortSignal.timeout(15_000);
+    const abort = AbortSignal.any([signal, deadline]);
+    try {
+      return await fetchCatalog(connection, abort);
+    } catch (error) {
+      if (!signal.aborted && deadline.aborted) throw new ModelServiceError(504);
+      throw error;
+    }
+  }
+  async function fetchCatalog(connection: Connection, abort: AbortSignal) {
     const response = await modelFetch(endpoint(connection.serverUrl,'/api/ai/catalog'), {redirect:'error',credentials:'omit',signal:abort,
       headers:{Authorization:`Bearer ${connection.accessToken}`}});
     if (!response.ok) {
@@ -182,8 +207,7 @@ export async function projectAccess(options: AccessOptions) {
     const payload = await response.json().catch(() => {
       if (abort.aborted) return forbidden();
       throw new ModelServiceError(502);
-    }) as {errCode:number;data:{credentials:Array<{id:string; name:string; models:string[]; modelDetails:unknown;
-      providerType:string;protocols?:string[];platform:string;defaultModelId?:string;proxyPath:string;credentialToken:string;expiresAt:string}>}};
+    }) as {errCode:number;data:{credentials:ServerModelGrant[]}};
     if (payload?.errCode!==0) return forbidden();
     if (!Array.isArray(payload.data?.credentials)) throw new ModelServiceError(502);
     return payload.data.credentials;
@@ -232,7 +256,9 @@ export async function projectAccess(options: AccessOptions) {
           const {id,name,models,modelDetails,platform,providerType,defaultModelId,expiresAt}=item;
           const protocols=allowedProtocols(item);
           const key = system.get(id)?.key ?? nonce();
-          system.set(id,{key,id,models,providerType,protocols});
+          // Only the host retains the server credential. Reuse is opt-in:
+          // the server must check the originating login on every model POST.
+          system.set(id,{key,id,models,protocols,grant:item.revalidateOnUse === true ? item : undefined});
           return {id,name,models,modelDetails,platform,providerType,protocols,defaultModelId,expiresAt,proxyPath:'/system/v1',credentialToken:key};
         });
         return json({credentials,fetchedAt:new Date().toISOString(),warnings:[]});
@@ -242,7 +268,7 @@ export async function projectAccess(options: AccessOptions) {
       if (req.method!=='POST'||url.search||!/^application\/json(?:;|$)/i.test(req.headers['content-type']??'')) return forbidden();
       const input=JSON.parse((await readBody(req)).toString()), model=input.model;
       if (typeof model!=='string' || !model) return forbidden();
-      let targetUrl: URL, key: string, anthropic: boolean;
+      let targetUrl: URL, key: string, anthropic: boolean, systemId: string | undefined;
       const entry = Array.from(custom.values()).find(item=>item.key===token);
       if (entry) {
         const item=entry.model;
@@ -265,8 +291,12 @@ export async function projectAccess(options: AccessOptions) {
         anthropic=protocol==='anthropic';
         const suffix=path.slice('/system/v1'.length);
         const connection=ai;
-        const live=(await catalog(connection,requestSignal)).find(item=>item.id===record.id && allowedProtocols(item).includes(protocol) && item.models.includes(model));
-        if (!live || !await current() || requestSignal.aborted || connection!==ai || !stillGranted() ||
+        systemId = record.id;
+        const cached = system.get(record.id)?.grant;
+        const live = cached && Date.parse(cached.expiresAt) - Date.now() > 60_000 ? cached
+          : (await catalog(connection,requestSignal)).find(item=>item.id===record.id);
+        if (!live || !allowedProtocols(live).includes(protocol) || !live.models.includes(model) ||
+          !await current() || requestSignal.aborted || connection!==ai || !stillGranted() ||
           !/^\/api\/[a-z0-9/-]+\/v1$/.test(live.proxyPath)) return forbidden();
         targetUrl=endpoint(connection.serverUrl,live.proxyPath+suffix);
         key=live.credentialToken;
@@ -276,6 +306,21 @@ export async function projectAccess(options: AccessOptions) {
       else headers.Authorization=`Bearer ${key}`;
       if (requestSignal.aborted) return forbidden();
       response=await modelFetch(targetUrl,{method:'POST',body:JSON.stringify(input),headers,redirect:'error',credentials:'omit',signal:requestSignal});
+      if (systemId && (response.status === 401 || response.status === 403)) {
+        const scoped = system.get(systemId);
+        if (scoped?.grant?.credentialToken === key) scoped.grant = undefined;
+      }
+      if (systemId && response.status === 502) {
+        const detail = await readModelError(response, requestSignal);
+        if (requestSignal.aborted) return forbidden();
+        if (detail?.code === 'AI_GATEWAY_AUTH_REJECTED') {
+          res.writeHead(502,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+          res.end(JSON.stringify({error:{code:detail.code,message:t('The model gateway rejected its request credential.')}}));
+        } else {
+          res.writeHead(502); res.end();
+        }
+        return;
+      }
       if ([400,403,422].includes(response.status) &&
         (input.reasoning?.experimental?.persistent || input.reasoning?.effort === 'disabled')) {
         const code = persistentRejection(response.status, await readModelError(response, requestSignal));
@@ -293,10 +338,13 @@ export async function projectAccess(options: AccessOptions) {
         return;
       }
       if (response.status === 429) {
-        const quota = modelQuotaError(await readModelError(response, requestSignal));
+        const detail = await readModelError(response, requestSignal);
+        const quota = modelQuotaError(detail);
         if (requestSignal.aborted) return forbidden();
         const delay = retryAfterHeader(response.headers.get('retry-after'));
-        const error = quota ? {code:'insufficient_quota', ...quota}
+        const error = systemId && detail?.code === 'AI_ADMISSION_BUSY'
+          ? {code:'AI_ADMISSION_BUSY',message:t('Model capacity is still busy.')}
+          : quota ? {code:'insufficient_quota', ...quota}
           : {code:'rate_limit_exceeded', message:t('Too many model requests. Try again later.')};
         res.writeHead(429, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...(delay && {'Retry-After':delay})});
         res.end(JSON.stringify({error}));

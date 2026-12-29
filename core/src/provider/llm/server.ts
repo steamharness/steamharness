@@ -320,7 +320,24 @@ class ServerLLMCredentialManager {
     targetUrl?: string,
   ): typeof fetch {
     return async (input, init) => {
-      const token = await this.readCredentialToken(credentialId, init?.signal ?? undefined);
+      let token: string;
+      try {
+        token = await this.readCredentialToken(credentialId, init?.signal);
+      } catch (error) {
+        init?.signal?.throwIfAborted();
+        // Direct callers can handle HarnessError. A loopback client needs a
+        // safe HTTP envelope, or a catalog failure turns into a generic 502
+        // and spends the model retry budget on another full catalog refresh.
+        if (targetUrl !== undefined || !(error instanceof HarnessError)) throw error;
+        const status = error.metadata?.status;
+        const denied = status === 401 || status === 403;
+        const timeout = error.metadata?.timedOut === true || status === 504;
+        return Response.json({ error: {
+          code: "AI_CREDENTIAL_LOOKUP_FAILED",
+          message: denied ? "System AI credential access was denied." : timeout
+            ? "System AI credential lookup timed out." : "System AI credentials are unavailable.",
+        } }, { status: denied ? status : timeout ? 504 : 503 });
+      }
       const headers = new Headers(input instanceof Request ? input.headers : undefined);
       new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
       headers.delete("authorization");
@@ -401,6 +418,7 @@ class ServerLLMCredentialManager {
     const url = joinServerUrl(this.connection.serverUrl, "/api/ai/catalog");
     for (let attempt = 0; ; attempt++) {
       const timeout = Math.min(CATALOG_ATTEMPT_TIMEOUT_MS, Math.ceil(deadline - performance.now()));
+      const attemptSignal = AbortSignal.timeout(Math.max(1, timeout));
       let response: Response;
       let payload: ApiResponse<ServerLLMCredentialCatalog> | undefined;
       try {
@@ -409,15 +427,19 @@ class ServerLLMCredentialManager {
             Accept: "application/json",
             Authorization: `Bearer ${this.connection.token}`,
           },
-          signal: AbortSignal.timeout(Math.max(1, timeout)),
+          signal: attemptSignal,
         });
         payload = await readApiResponse<ServerLLMCredentialCatalog>(response);
       } catch (error) {
         if (await waitForCatalogRetry(attempt, deadline)) continue;
+        const timedOut = attemptSignal.aborted || error instanceof Error && error.name === "TimeoutError";
         throw new HarnessError({
           type: "provider_call",
-          message: `Could not connect to the private AI service to load credentials: ${this.connection.serverUrl}`,
+          message: timedOut
+            ? "System AI credential lookup timed out."
+            : `Could not connect to the private AI service to load credentials: ${this.connection.serverUrl}`,
           metadata: {
+            timedOut,
             cause: redactConnectionSecret(error instanceof Error ? error.message : String(error), this.connection.token),
             steamHarnessI18n: createI18nDescriptor("serverAiCredentialsConnectionFailed", {
               url: this.connection.serverUrl,

@@ -285,6 +285,7 @@ class ProjectAccessProxy {
 
     try {
       const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await readHttpBody(req);
+      requestSignal.throwIfAborted();
       const headers: Record<string, string> = {};
       if (apiKeyHeader && !bearer) headers['x-api-key'] = upstreamToken;
       else headers.Authorization = `Bearer ${upstreamToken}`;
@@ -301,12 +302,17 @@ class ProjectAccessProxy {
         signal: requestSignal,
       });
 
-      if (requestSignal.aborted) { await upstream.body?.cancel().catch(() => undefined); return; }
+      // Detaching a window cancels the upstream request while the shared
+      // CLI can still be connected. Always settle that downstream response.
+      if (requestSignal.aborted) {
+        void upstream.body?.cancel().catch(() => undefined);
+        requestSignal.throwIfAborted();
+      }
 
       const responseHeaders = forwardResponseHeaders(upstream);
       if (captureCatalog) {
         const buffer = Buffer.from(await upstream.arrayBuffer());
-        if (requestSignal.aborted) return;
+        requestSignal.throwIfAborted();
         if (upstream.ok && aiTokenForCatalog && this.authByClient.get(socket)?.ai?.token === aiTokenForCatalog) {
           try {
             const parsed = JSON.parse(buffer.toString('utf8')) as { errCode?: number; data?: { credentials?: Array<{ credentialToken?: unknown }> } };

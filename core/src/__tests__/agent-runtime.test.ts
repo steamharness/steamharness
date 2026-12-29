@@ -281,8 +281,8 @@ for (const durable of [false, true]) test(`context is visible before the model s
   t.mock.timers.tick(100);
   partial = { ...partial, content: [ai.fauxText("x".repeat(400))], usage: { ...partial.usage, output: 110, totalTokens: 460 } };
   stream.push({ type: "text_delta", contentIndex: 0, delta: "x".repeat(200), partial });
-  await until(() => received.some(event => event.type === "context_usage" && event.usage.used === 550));
-  assert.deepEqual(runtime.getContextUsage(), { used: 550, total: 2_000, source: "estimate" }, "estimates continue growing from the external measurement");
+  await until(() => received.some(event => event.type === "context_usage" && event.usage.used === 460));
+  assert.deepEqual(runtime.getContextUsage(), { used: 460, total: 1_000, source: "provider" }, "a fresh model count replaces the external measurement without extrapolation");
 
   partial.usage = { ...partial.usage, input: 200, output: 30, cacheRead: 40, cacheWrite: 10, reasoning: 0, totalTokens: 280 };
   partial.stopReason = "stop";
@@ -382,7 +382,7 @@ test("context uses the latest valid provider usage plus trailing messages, never
   assert.ok(imageEstimate >= 1_200 && imageEstimate < 1_210, "image estimates must not count base64 as prompt text");
 });
 
-test("only an unchanged provider count is attributed to the model", async () => {
+test("the composer uses full reported usage including reasoning and falls back only without a valid count", async () => {
   const { ai } = await createFauxRuntime([]);
   const answer = ai.fauxAssistantMessage("Done");
   answer.usage = { ...answer.usage, input: 120, cacheRead: 800, cacheWrite: 40, output: 20, totalTokens: 980 };
@@ -390,15 +390,17 @@ test("only an unchanged provider count is attributed to the model", async () => 
   answer.usage.totalTokens = 0;
   assert.deepEqual(measureAgentContextOccupancy([answer]), { used: 980, source: "provider" });
   answer.usage.reasoning = 10;
-  assert.deepEqual(measureAgentContextOccupancy([answer]), { used: 970, source: "estimate" });
-  answer.usage.reasoning = 0;
+  assert.deepEqual(measureAgentContextOccupancy([answer]), { used: 980, source: "provider" });
+  answer.usage.totalTokens = 995;
+  assert.deepEqual(measureAgentContextOccupancy([answer]), { used: 995, source: "provider" }, "reported total takes precedence over components");
   const followUp = { role: "user" as const, content: "Go on", timestamp: 2 };
-  assert.equal(measureAgentContextOccupancy([answer, followUp]).source, "estimate");
+  assert.deepEqual(measureAgentContextOccupancy([answer, followUp]), { used: 995, source: "provider" });
+  assert.deepEqual(measureAgentContextOccupancy([followUp]), { used: estimateAgentContextTokens([followUp]), source: "estimate" });
   assert.equal(measureAgentContextOccupancy([{ ...followUp, projectContextUsageReset: 1 } as AgentMessage, answer]).source, "estimate");
   assert.equal(measureAgentContextOccupancy([{ ...answer, stopReason: "aborted" }]).source, "estimate");
 });
 
-test("composer estimates carried-forward output without billing the previous reasoning as context", async () => {
+test("the composer keeps the latest model count while preflight includes unsent tool results", async () => {
   const { ai } = await createFauxRuntime([]);
   const previous = ai.fauxAssistantMessage([ai.fauxToolCall("inspect", {})], { stopReason: "toolUse" });
   previous.usage = { ...previous.usage, input: 380, cacheRead: 30_720, output: 513, reasoning: 319, totalTokens: 31_613 };
@@ -406,7 +408,7 @@ test("composer estimates carried-forward output without billing the previous rea
   const history = [previous, trailing];
 
   assert.equal(estimateAgentContextTokens(history), 31_646, "the automatic compaction guard remains conservative");
-  assert.deepEqual(measureAgentContextOccupancy(history), { used: 31_327, source: "estimate" });
+  assert.deepEqual(measureAgentContextOccupancy(history), { used: 31_613, source: "provider" });
   assert.equal(previous.usage.totalTokens, 31_613, "the accounting record is unchanged");
 
   const current = ai.fauxAssistantMessage([], { stopReason: "pending" });
@@ -414,10 +416,14 @@ test("composer estimates carried-forward output without billing the previous rea
   assert.deepEqual(measureAgentContextOccupancy([...history, current]), { used: 31_345, source: "provider" }, "the current request's measured input replaces the projection");
   current.usage.output = 1;
   current.content = [ai.fauxText("a".repeat(80))];
-  assert.ok(measureAgentContextOccupancy([...history, current]).used > 31_346, "a stale output counter does not freeze streaming growth");
-  assert.equal(measureAgentContextOccupancy([...history, current]).source, "estimate");
+  assert.deepEqual(measureAgentContextOccupancy([...history, current]), { used: 31_345, source: "provider" }, "local text estimates never override a reported count");
+  current.usage.totalTokens = 31_346;
+  assert.deepEqual(measureAgentContextOccupancy([...history, current]), { used: 31_346, source: "provider" });
+  const outputOnly = ai.fauxAssistantMessage("Unmeasured", { stopReason: "pending" });
+  outputOnly.usage = { ...outputOnly.usage, output: 3, totalTokens: 3 };
+  assert.deepEqual(measureAgentContextOccupancy([...history, outputOnly]), { used: 31_613, source: "provider" });
   const failed = { ...current, stopReason: "error" as const, content: [], usage: { ...current.usage, input: 80_000 } };
-  assert.ok(measureAgentContextOccupancy(withStreamingMessage(history, failed)).used < 32_000, "a failed attempt cannot calibrate the context");
+  assert.deepEqual(measureAgentContextOccupancy(withStreamingMessage(history, failed)), { used: 31_613, source: "provider" });
 });
 
 test("uncalibrated context includes durable system sections and tool declarations", () => {
@@ -508,7 +514,8 @@ test("model usage is reported before tools finish and each response is counted o
   }
   assert.equal(usageBeforeTool, true);
   assert.equal(reported.length, 2);
-  assert.ok(contexts.length > 3, "user, assistant, and tool messages must update the occupancy");
+  assert.ok(contexts.includes(reported[0]!.totalTokens), "the tool call reports its own usage");
+  assert.equal(contexts.at(-1), reported[1]!.totalTokens);
   assert.equal(runtime.getContextUsage()?.used, reported.at(-1)?.totalTokens);
 });
 

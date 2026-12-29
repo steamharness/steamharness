@@ -55,6 +55,32 @@ test("a draft advances only its own row, and a poll reads no unchanged bodies or
   } finally { db.close(); }
 });
 
+test("legacy rings recover only the last generation's matching usage without mutating backups or crossing compaction", async t => {
+  const { store, other, lease, record } = await fixture(t);
+  const billing = await store.acquire("core:session");
+  const receipt = { projectId: "project", runId: "run", conversationId: "session", sequence: 1, createdAt: new Date().toISOString(),
+    inputTokens: 100, outputTokens: 50, cachedInputTokens: 800, cacheCreationTokens: 0, reasoningTokens: 20, totalTokens: 950 };
+  await billing.usage({ ...receipt, id: "15:retry", totalTokens: 200 });
+  await billing.usage({ ...receipt, id: "15:answer", sequence: 2 });
+  await billing.usage({ ...receipt, id: "16:other", sequence: 3, totalTokens: 970, reasoningTokens: 40 });
+  await billing.close();
+  const scope = { conversationId: 1, epoch: 0, foreground: false, contextUsage: { used: 930, total: 5000, source: "estimate" },
+    outputs: [{ id: "agent-context-agent", title: "Context window (estimate)", display: { type: "ring" },
+      content: { value: 930, total: 5000, unit: "tokens" } }] };
+  const agent = { contexts: [scope], turns: [{ conversationId: 1, epoch: 0, status: "done", entryId: 13, answerId: 17, usage: { totalTokens: 1150 } }],
+    history: [{ id: 15, conversationId: 1, kind: "pi.generation", status: "completed", details: { result: { entryId: 17 } } }],
+    records: [] as { conversationId: number; id: number; kind: string }[] };
+  record.state.agent = agent;
+  const revision = await lease.writeConversation!(record, []);
+  const view = async () => ((await other.readConversationChanges!(new Map())).changed[0]!.record.state.agent as typeof agent).contexts[0]!;
+  assert.deepEqual((await view()).contextUsage, { used: 950, total: 5000, source: "provider" });
+  assert.equal((await view()).outputs[0]!.content.value, 950);
+  assert.deepEqual((await store.list("conversation"))[0]!.state.agent, agent);
+  agent.records.push({ conversationId: 1, id: 18, kind: "pi.compaction" });
+  await lease.writeConversation!({ ...record, revision }, []);
+  assert.deepEqual(await view(), scope);
+});
+
 test("trace pages follow message IDs through insertions, replacement, backup and deletion", async t => {
   const { store, other, lease, record } = await fixture(t);
   const first = [{ value: "first" }], next = [{ value: "second" }];

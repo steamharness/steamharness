@@ -47,7 +47,8 @@ import {
   checkedPlanDecision,
   readRuntimeLocaleSafe,
 } from "./plan";
-import { createAgentRuntime, resolveAgentWorkdir, type AgentRuntimeInternalOptions } from "./runtime";
+import { createAgentRuntime, isCompactionInput, resolveAgentWorkdir, type AgentRuntimeInternalOptions } from "./runtime";
+import { BotInputCheckpoint } from "./bot-input-checkpoint";
 import { createSkillTools } from "./skills";
 import { botResourcesDirectory, botResourcesPath } from "../project-resources";
 import { BOT_SETTINGS_GUIDANCE, BOT_SETTINGS_TOOLS, botSettingsTools } from "./bot-settings";
@@ -255,6 +256,20 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
     input: AgentInput,
     context: NodeContext,
   ): AsyncIterable<OutputItemStreamChunk> {
+    const checkpoint = botNodeLifecycle(this) && context.conversation.enabled && input.requestId &&
+      !agentSessionResuming(context.conversation.conversationId!) && !isCompactionInput(input) &&
+      input.hostInput === undefined && !input.planResume && !input.askResume
+      ? new BotInputCheckpoint(context, "agent", input.requestId, readSessionKey(this.options, context)) : undefined;
+    await checkpoint?.stage(input);
+    try {
+      yield* this.executeTurn(input, context, checkpoint);
+    } catch (error) {
+      await checkpoint?.failed(error);
+      throw error;
+    }
+  }
+
+  private async *executeTurn(input: AgentInput, context: NodeContext, checkpoint?: BotInputCheckpoint): AsyncIterable<OutputItemStreamChunk> {
     // Resolve the connection before creating the runtime: a project whose
     // provider and model come from the host's catalogue names a credential,
     // not a provider the SDK knows, so building the runtime from the raw input
@@ -297,7 +312,7 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
         credentialTool = createBotCredentialTool(context);
         credentialUseTool = createBotCredentialUseTool(context, permissionPolicy, this.options.tools);
       }
-      runtime = await this.resolveRuntime(runInput, context, botFiles, !!delivery, !!credentialTool, !!credentialUseTool);
+      runtime = await this.resolveRuntime(runInput, context, botFiles, !!delivery, !!credentialTool, !!credentialUseTool, checkpoint);
     } catch (error) {
       await closeIgnoringFailure(system.close);
       throw error;
@@ -743,7 +758,7 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
     };
   }
 
-  private async resolveRuntime(input: AgentInput, context: NodeContext, botFiles?: BotFileWorkspace, canDeliver = false, canRequestCredential = false, canUseCredential = false): Promise<AgentRuntime> {
+  private async resolveRuntime(input: AgentInput, context: NodeContext, botFiles?: BotFileWorkspace, canDeliver = false, canRequestCredential = false, canUseCredential = false, checkpoint?: BotInputCheckpoint): Promise<AgentRuntime> {
     const key = readSessionKey(this.options, context);
     const persistence = context.metadata?.["runtimePersistence"] as import("../runtime-storage/history").RuntimePersistence | undefined;
     const durable = context.conversation?.enabled && input.hostInput === undefined;
@@ -754,6 +769,7 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
     const memoryEnabled = bot && isBotMemoryEnabled(context, bot.memoryDefaultEnabled);
     const runtimeOptions: AgentRuntimeInternalOptions = {
       ...this.options,
+      inputCheckpoint: checkpoint,
       runtimeInfo: context.runtimeInfo,
       botGuidance: [
         localOutputPathGuidance(context.runtimeInfo),
@@ -1000,13 +1016,9 @@ async function resolvePlanResume(
 function createContextUsageItem(usage: AgentContextUsage, sessionKey: string): RunOutputItemInput {
   const contextId = /^[A-Za-z0-9_.:-]*$/.test(sessionKey) ? `context-${sessionKey}`
     : `context:${Buffer.from(sessionKey, "utf16le").toString("base64url")}`;
-  const en = readRuntimeLocaleSafe() === "en";
-  const title = usage.source === "provider" ? (en ? "Context window (model-reported)" : "上下文窗口（模型回报）")
-    : usage.source === "external" ? (en ? "Context window (external measurement)" : "上下文窗口（外部测量）")
-    : en ? "Context window (estimate)" : "上下文窗口（估算）";
   return {
     id: createAgentOutputItemId(contextId),
-    title,
+    title: readRuntimeLocaleSafe() === "en" ? "Context window" : "上下文窗口",
     content: { value: usage.used, total: usage.total, unit: "tokens" } satisfies RingContent,
     contentType: "json", display: { type: "ring", placement: "composer-right" },
   };

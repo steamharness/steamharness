@@ -757,7 +757,7 @@ test("session context updates after follow-up, compaction and reset without usin
   const { instance, faux, lease, snapshot } = session({ compaction: { enabled: false, keepRecentTokens: 1 } });
   const response = (text: string, tokens: number) => {
     const message = ai.fauxAssistantMessage(text);
-    message.usage = { ...message.usage, input: tokens - 100, output: 100, totalTokens: tokens }; return message;
+    message.usage = { ...message.usage, input: tokens - 100, output: 100, reasoning: 65, totalTokens: tokens }; return message;
   };
   const responses = [response("First answer", 3755), response("Follow-up answer", 8000), response("Short summary", 6000)];
   reportScriptedUsage(instance, responses); faux.setResponses(responses);

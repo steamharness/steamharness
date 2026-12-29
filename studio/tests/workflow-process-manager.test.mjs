@@ -464,6 +464,10 @@ test('shared managed CLI routes projectAccess prompts, credentials, and control 
       fetcher: async (url, init) => {
         if (url.pathname === '/api/auth/me') return Response.json({ errCode: 0, data: { profile: { userId: 'u1', email: null, displayName: label } } });
         if (url.pathname === '/api/ai/catalog') {
+          if (holdCatalog && label === 'dev-window') {
+            catalogStarted.resolve();
+            await resumeCatalog.promise;
+          }
           return Response.json({ errCode: 0, data: { credentials: [{
             id: 'sys', name: 'System', models: ['deepseek-v4'], modelDetails: [], platform: 'steamharness',
             providerType: 'openai-responses', proxyPath: '/api/ai/proxy/v1', credentialToken: `upstream-${label}`, expiresAt: new Date(Date.now() + 3600_000).toISOString(),
@@ -489,6 +493,8 @@ test('shared managed CLI routes projectAccess prompts, credentials, and control 
     };
   };
 
+  const catalogStarted = Promise.withResolvers(), resumeCatalog = Promise.withResolvers();
+  let holdCatalog = false;
   const dev = await createWindow('dev-window', true);
   const until = async read => {
     for (;;) {
@@ -552,7 +558,12 @@ test('shared managed CLI routes projectAccess prompts, credentials, and control 
   assert.equal(JSON.parse((await api('/control')).text).value, 'dev-window');
 
   // Closing the first-attached dev window leaves workbench fully functional (never hitting dev's closed relay port).
+  holdCatalog = true;
+  const interrupted = api('/catalog');
+  await catalogStarted.promise;
   await dev.close();
+  resumeCatalog.resolve();
+  assert.ok([403,502].includes((await interrupted).status), 'detaching an owner must settle a pending lookup');
   await delay(50, undefined, { signal });
   const catalogAfterClose = await api('/catalog');
   assert.equal(catalogAfterClose.status, 200);

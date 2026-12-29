@@ -17,6 +17,7 @@ import type { AgentSessionCommand, AgentSessionReceipt } from "./session-types";
 import {
   compactAgentMessages,
   DEFAULT_AGENT_COMPACTION_SETTINGS,
+  estimateAgentContextTokens,
   measureAgentContextOccupancy,
   findCompactionSplitIndex,
   readAgentContextUsage,
@@ -76,10 +77,15 @@ import {
 /** Prompts that replace the turn with a compaction instead of calling the model. */
 const COMPACT_COMMANDS = new Set(["/compact", "/summarize"]);
 
+export function isCompactionInput(input: AgentInput): boolean {
+  return input.compact === true || typeof input.prompt === "string" && COMPACT_COMMANDS.has(input.prompt.trim().toLowerCase());
+}
+
 type PiAgent = DurableAgent;
 type PiAgentTool = PiAgent["state"]["tools"][number];
 
 export interface AgentRuntimeInternalOptions extends AgentRuntimeOptions {
+  inputCheckpoint?: import("./bot-input-checkpoint").BotInputCheckpoint;
   runtimeInfo?: ProjectRuntimeInfo;
   /** Core-owned guidance retained alongside custom and prepared personas. */
   botGuidance?: string;
@@ -208,7 +214,7 @@ class ProjectAgentRuntime implements AgentRuntime {
    */
   private restored: readonly AgentMessage[] | undefined;
   private contextWindow: number | undefined;
-  private contextMeasurement: { usage: AgentContextUsage; estimated: number } | undefined;
+  private contextMeasurement: { usage: AgentContextUsage; baseline: number; reported?: number } | undefined;
   private publishContextUsage: (() => void) | undefined;
   private suspended = false;
 
@@ -265,12 +271,14 @@ class ProjectAgentRuntime implements AgentRuntime {
   }
 
   getContextUsage(): AgentContextUsage | undefined {
-    const occupancy = this.readContextOccupancy();
+    const occupancy = measureAgentContextOccupancy(this.contextMessages());
     const measurement = this.contextMeasurement;
+    if (measurement && (occupancy.source !== "provider" || occupancy.used === measurement.reported)) {
+      return { ...measurement.usage, source: "external" };
+    }
     return readAgentContextUsage({
-      used: measurement === undefined ? occupancy.used : measurement.usage.used + occupancy.used - measurement.estimated,
-      source: measurement === undefined ? occupancy.source : measurement.estimated === occupancy.used ? "external" : "estimate",
-      contextWindow: measurement?.usage.total ?? this.contextWindow ?? this.agent?.state.model.contextWindow ?? this.pi.model.contextWindow,
+      ...occupancy,
+      contextWindow: this.contextWindow ?? this.agent?.state.model.contextWindow ?? this.pi.model.contextWindow,
     });
   }
 
@@ -278,7 +286,10 @@ class ProjectAgentRuntime implements AgentRuntime {
     if (!Number.isFinite(usage.used) || usage.used < 0 || !Number.isFinite(usage.total) || usage.total <= 0) {
       throw new HarnessError({ type: "input_validation", message: "Context usage requires finite used >= 0 and total > 0." });
     }
-    this.contextMeasurement = { usage: { used: Math.round(usage.used), total: usage.total }, estimated: this.readContextOccupancy().used };
+    const messages = this.contextMessages();
+    const current = measureAgentContextOccupancy(messages);
+    this.contextMeasurement = { usage: { used: Math.round(usage.used), total: usage.total },
+      baseline: estimateAgentContextTokens(messages), reported: current.source === "provider" ? current.used : undefined };
     this.publishContextUsage?.();
   }
 
@@ -290,10 +301,10 @@ class ProjectAgentRuntime implements AgentRuntime {
     }
   }
 
-  private readContextOccupancy() {
+  private contextMessages(): readonly AgentMessage[] {
     const messages = this.agent?.state.contextMessages ?? this.readTranscript();
     const streaming = this.agent?.state.streamingMessage;
-    return measureAgentContextOccupancy(withStreamingMessage(messages, streaming));
+    return withStreamingMessage(messages, streaming);
   }
 
   async *run(input: AgentInput, host?: AgentHost): AsyncIterable<AgentStreamEvent> {
@@ -412,6 +423,7 @@ class ProjectAgentRuntime implements AgentRuntime {
   private ensureAgent(): PiAgent {
     if (this.agent === undefined) {
       this.agent = new DurableAgent({
+        inputCheckpoint: this.options.inputCheckpoint,
         initialState: {
           systemPrompt: defaultAgentSystemPrompt(),
           model: this.pi.model,
@@ -438,8 +450,13 @@ class ProjectAgentRuntime implements AgentRuntime {
         botMemoryRecall: this.options.botMemoryRecall,
         retryDelayMs: this.options.retryDelayMs,
         compaction: this.compactionSettings(),
-        // Only an explicit host measurement overrides the conservative compaction estimate.
-        contextUsage: () => this.contextMeasurement === undefined ? undefined : this.getContextUsage(),
+        // Keep the request guard sensitive to new input even when the ring holds an exact count.
+        contextUsage: () => {
+          const measurement = this.contextMeasurement;
+          if (!measurement) return undefined;
+          const delta = estimateAgentContextTokens(this.contextMessages()) - measurement.baseline;
+          return { used: Math.max(0, measurement.usage.used + delta), total: measurement.usage.total };
+        },
         isToolEnabled: this.options.isToolEnabled,
       });
       this.catalogsChanged = false;
@@ -971,7 +988,7 @@ export function parseAgentInput(
   options: AgentRuntimeOptions,
 ): AgentParsedInput {
   const rawPrompt = typeof input.prompt === "string" ? input.prompt : "";
-  const compact = input.compact === true || COMPACT_COMMANDS.has(rawPrompt.trim().toLowerCase());
+  const compact = isCompactionInput(input);
   const workdir = resolveAgentWorkdir(input, options);
 
   return {

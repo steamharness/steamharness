@@ -33,9 +33,38 @@ it.each([
     else await controller.runQueued();
     await controller.idle();
     const prompts = vi.mocked(runtime.run).mock.calls.map(([run]) => run.args?.at(-1));
+    if (durable) {
+      const ids = vi.mocked(runtime.run).mock.calls.map(([run]) => run.runId);
+      expect(ids[1] === ids[0]).toBe(action === 'retry');
+      expect(controller.current.messages.filter(message => message.content === 'Original')).toHaveLength(1);
+    }
     expect(prompts.slice(0, 2)).toEqual(['Original', action === 'send' ? 'Explicit new input' : action === 'retry' ? 'Original' : 'Queued one']);
     expect(controller.current.recoveryPaused).not.toBe(true);
     if (action !== 'send') expect(controller.current.draft?.text).toBe('Keep my draft');
+  } finally { controller.dispose(); }
+});
+
+it('a crash after restoring unanswered history resumes the current request without replaying the old task', async () => {
+  const {controller, runtime} = fixture({}, false, true);
+  const entry = controller.current;
+  entry.messages.push(
+    {role:'assistant', id:'old', runId:'old', args:['--message','Old task'], content:'', status:'failed'},
+    {role:'assistant', id:'current', runId:'current', args:['--message','Continue'], content:'', status:'running', recovering:true},
+  );
+  entry.agent = {
+    version: 1, ownerId: 'worker', revision: 1, conversationId: 1, foreground: false, backgroundCount: 0, epoch: 0,
+    configuration: { version: 0, provider: 'fixture', model: 'one', effort: 'off' }, prompt: { hash: 'digest', version: 1 },
+    plan: { version: 0, items: [] }, tasks: [], history: [], receipts: [], records: [], usage: [], contexts: [],
+    conversations: [{ id: 1, title: 'Main', background: false }],
+    turns: [{ requestId: 'old', conversationId: 1, mode: 'reject', prompt: 'Old task', epoch: 0,
+      status: 'unanswered', reason: 'startup_failed', entryId: 1, items: [] }],
+  };
+  vi.mocked(runtime.run).mockResolvedValue({status:'success'});
+  try {
+    controller.recover();
+    await controller.idle();
+    expect(vi.mocked(runtime.run).mock.calls.map(([run]) => [run.runId, run.resumeAgent])).toEqual([['current',false]]);
+    expect(entry.messages[0].status).toBe('failed');
   } finally { controller.dispose(); }
 });
 

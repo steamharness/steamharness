@@ -3,6 +3,7 @@ import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messag
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { HarnessError } from "../../workflow/errors";
+import { systemModelFailure } from "../../agent/stream-error";
 import { ASTRA_63_THINKING_LEVELS, isAstra63 } from "@steamharness/project-configuration";
 import { persistentFailure, PersistentResponse, supportsPersistentModel, unsupportedPersistent, type PersistentTurn } from "../../agent/persistent-reasoning";
 import type { AgentThinkingLevel } from "../../agent/effort";
@@ -185,6 +186,11 @@ export class PiAiLLMProvider implements LLMProvider {
   private finish(message: AssistantMessage, call: ReturnType<PiAiLLMProvider["prepare"]>): LLMChatOutput {
     call.options.signal?.throwIfAborted();
     if (message.stopReason !== "stop" && message.stopReason !== "length" && message.stopReason !== "toolUse") {
+      const failure = systemModelFailure(message);
+      if (failure && !call.options.signal?.aborted) {
+        call.state.credentialError = new HarnessError({ type: "provider_call",
+          message: `API error (${failure.status}): ${JSON.stringify({ code: failure.code })}`, metadata: failure });
+      }
       throw this.failure(call);
     }
     if (this.options.type === "openai-completion" && !call.state.finished) throw this.failure(call);

@@ -24,7 +24,7 @@ export const executor = steamharness.defineBot({
 export default executor;
 ```
 
-LLM Bot 把当前会话已完成的问答和本轮输入交给模型，流式返回答案。OpenAI Responses 入口只使用请求提供的历史。LLM Bot 支持文本、图片、排队和停止，不启动 Agent，也不使用 Plan、子 Agent、项目记忆或内置联网搜索。
+LLM Bot 会把已完成的问答、此前未获答复的输入和当前消息交给模型，流式返回答案。OpenAI Responses 入口只使用请求提供的历史。LLM Bot 支持文本、图片、排队和停止，不启动 Agent，也不使用 Plan、子 Agent、项目记忆或内置联网搜索。
 
 模型不调用工具时，每轮只请求一次。模型需要工具时，Core 校验参数和权限，将工具结果发回同一个模型继续作答。答复的用量包含本轮所有模型请求；工具的调用和返回不会带入下一轮。
 
@@ -39,6 +39,8 @@ LLM Bot 把当前会话已完成的问答和本轮输入交给模型，流式返
 | `temperature` | `number` | 可选的非负采样温度，端点须支持。 |
 | `maxOutputTokens` | `number` | 可选的输出 token 上限，须为正整数。 |
 | `createTools` | 返回 `AgentTool[]` 或 `AgentToolSet` 的函数，可异步 | 创建本轮的项目工具，接收 `context` 和 `prepareInput` 处理后的输入。若返回 `close()`，Core 在本轮结束时调用。 |
+
+在本地对话里，两个引擎都会在输入准备完成后、获取模型凭据前保存用户文本和图片。启动失败后发送新消息，Core 会按原顺序补入未获答复的输入。Agent 将这些输入标为 `unanswered`，不会为它们重新启动任务或调用 `onCompleted`。同一个 `requestId` 只保留一份输入。
 
 答复完整返回后，Core 先按 `requestId` 保存问答，再调用 `onCompleted`。回调报错时，重试只重放已保存的答复并补跑回调。模型流中断时，Core 不保存半截答复，也不自动重发。手动重试前，先确认本轮工具是否已产生副作用。
 

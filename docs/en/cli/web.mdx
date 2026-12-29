@@ -45,7 +45,12 @@ After a forced host exit, ordinary conversations recover using their original ru
 
 You can explicitly resume the queue or send new input; successful new input then advances the retained queue in order.
 
-If the first model connection or tool initialization fails, an idle conversation still accepts **Retry**, a new message, or an explicit queue continuation. Retry preserves the composer draft; failure alone never resends old input. `recovery.startup: "manual"` requires an explicit action for unfinished execution restored after reopening the host, without blocking new sends after a failure.
+If the Bot accepted your task but failed to load credentials or initialize tools, wait until the conversation is idle.
+
+- Select **Retry** under the failed reply to try that task again. Your draft stays in the composer.
+- Send more details in the same conversation. Even if you just say “continue,” the model can see the unanswered input. Start a new conversation for a fresh context.
+
+A failure never automatically resends the original task. You can also resume the queue manually. `recovery.startup: "manual"` requires an explicit action for unfinished execution restored after reopening the host, without blocking new sends after a failure.
 
 When reopening a conversation or synchronizing history from another window, persisted Agent turn outcomes correct stale responding and recovery flags. Completed, failed and stopped replies stop counting elapsed time and are not executed again because of old flags. Unfinished turns continue through normal recovery. Each reply keeps its final duration after completion, including after refreshing or reopening history. Follow-ups are timed independently from when their execution starts.
 
