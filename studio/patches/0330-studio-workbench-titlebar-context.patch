@@ -1,0 +1,65 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index f79c8f857879b52860960f5d8cd34120115c1d44..c1bf2694226ef8fef4340761074989819317070b 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -58,7 +58,7 @@
+ }
+ .lp-window-controls,.lp-location,.lp-window-actions { display: flex; align-items: center; min-width: 0; gap: 6px; }
+ .lp-window-controls { padding-inline-start: 10px; gap: 4px; }
+-.lp-location { gap: 3px; padding-inline: 10px 8px; font-size: 13px; color: var(--lp-muted); }
++.lp-location { container: lp-location / inline-size; gap: 3px; padding-inline: 10px 8px; font-size: 13px; color: var(--lp-muted); }
+ .lp-location::before { content: ''; height: 16px; width: 1px; margin-inline-end: 5px; background: var(--lp-line); flex: none; }
+ .lp-location > .codicon { font-size: 12px; opacity: .75; flex: none; }
+ .lp-location button { min-width: 0; height: 28px; border-radius: 6px; color: var(--lp-strong); font-weight: 550; }
+@@ -90,22 +90,27 @@
+ 	.lp-window-actions .lp-open-folder-bot > span:last-child { display: none; }
+ }
+ .studio-launchpad .lp-window-actions .lp-chat-workspace { width: 28px; height: 28px; }
+-.studio-launchpad .lp-window-actions .lp-chat-working-folder {
+-	width: auto; max-width: min(180px,24vw); height: 28px; padding-inline: 8px;
++.studio-launchpad .lp-location :is(.lp-chat-git,.lp-chat-working-folder) {
++	width: auto; height: 28px; margin-inline-start: 3px; padding-inline: 8px; font-weight: 400;
+ }
+-.studio-launchpad .lp-window-actions .lp-chat-git {
+-	width: auto; height: 28px; gap: 5px; border-radius: 7px; padding-inline: 8px; background: var(--lp-hover);
++.studio-launchpad .lp-location .lp-chat-working-folder {
++	flex: 0 1 auto; min-width: 32px; max-width: min(180px,24vw);
++}
++.studio-launchpad .lp-location .lp-chat-git {
++	gap: 5px; border-radius: 7px; background: var(--lp-hover);
+ 	font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap;
+ }
+-.studio-launchpad .lp-window-actions .lp-chat-git:hover { background: var(--lp-active,var(--vscode-list-activeSelectionBackground)); }
++.studio-launchpad .lp-location .lp-chat-git:hover { background: var(--lp-active,var(--vscode-list-activeSelectionBackground)); }
+ .lp-chat-git .lp-git-branch { max-width: min(128px,12vw); overflow: hidden; text-overflow: ellipsis; }
+ .lp-chat-git > .codicon { font-size: 14px; }
+ .lp-chat-git .codicon-diff,.lp-chat-git .codicon-sync { margin-inline-start: 3px; }
+-@media (max-width: 900px) {
+-	.lp-chat-git :is(.codicon-git-branch,.lp-git-branch) { display: none; }
++@container lp-location (width < 500px) {
++	.lp-location .lp-chat-git > :is(.codicon-git-branch,.lp-git-branch) { display: none; }
++	.lp-location .lp-chat-git .codicon-diff { margin-inline-start: 0; }
+ }
+-@media (max-width: 660px) {
+-	.lp-chat-git :is(.codicon-sync,.lp-git-sync),.lp-window-actions:has(.lp-chat-git:not([hidden])) .lp-chat-working-folder-name { display: none; }
++@container lp-location (width < 380px) {
++	.lp-location .lp-chat-git > :is(.codicon-sync,.lp-git-sync),
++	.lp-chat-git:not([hidden]) + .lp-chat-working-folder .lp-chat-working-folder-name { display: none; }
+ }
+ .lp-chat-working-folder > .codicon { flex: none; }
+ .lp-chat-working-folder-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index 82ee2849c1b4dce76de8c3e42ea941bf89cd8670..99f14ffa8be6d96993c71c4ea8d46fc4e3babd37 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -423,8 +423,8 @@ export class StudioLaunchpadView extends Disposable {
+ 		foot.append(this.latestNotice, this.settingsButton);
+ 		if (this.workbench) {
+ 			location.insertBefore(this.workbench.returnToSource, this.pageButton);
+-			location.append(icon('chevron-right'), this.workbench.currentName);
+-			commandsBar.append(this.workbench.folderBot, this.workbench.gitPreview, this.workbench.workingFolder, this.workbench.workspace);
++			location.append(icon('chevron-right'), this.workbench.currentName, this.workbench.gitPreview, this.workbench.workingFolder);
++			commandsBar.append(this.workbench.folderBot, this.workbench.workspace);
+ 		}
+ 		chrome.append(commandsBar);
+ 		this.sidebar.append(this.workbench?.rail ?? sidebarScroll, foot);
