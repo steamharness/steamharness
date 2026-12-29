@@ -80,6 +80,58 @@ it('ignores stale repository replies, scopes choices and defers linked worktrees
   expect(report).toHaveBeenLastCalledWith(undefined);
 });
 
+it('reuses branch choices while the popup stays open and only refreshes on relevant events', () => {
+  const post = vi.fn(), report = vi.fn();
+  const git = new ConversationGit(post, report);
+  document.body.append(git.button);
+  git.update(context);
+  const reply = (repo: GitRepository) => git.receive({
+    type: 'bot-git-repository-result', requestId: post.mock.calls.at(-1)![0].requestId, repository: repo,
+  });
+  expect(post.mock.calls[0][0].listBranches).toBe(true);
+  reply(repository);
+  git.button.click();
+  const input = document.querySelector<HTMLInputElement>('.git-branches input')!;
+  const list = document.querySelector<HTMLElement>('#git-branch-list')!;
+  input.value = 'origin'; input.dispatchEvent(new Event('input'));
+  const row = list.querySelector('button');
+  list.scrollTop = 45;
+  git.setVisible(true);
+  vi.advanceTimersByTime(90_000);
+  expect(post).toHaveBeenCalledTimes(1);
+  for (let i = 0; i < 3; i++) window.dispatchEvent(new Event('focus'));
+  vi.advanceTimersByTime(200);
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(document.querySelector('.git-settings [role=status]')!.textContent).toBe('');
+  reply({ ...structuredClone(repository), changed: 3 });
+  expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ changed: 3 }));
+  expect(list.querySelector('button')).toBe(row);
+  expect(list.scrollTop).toBe(45);
+  git.refresh();
+  reply({ ...repository, branches: [{ name: 'origin/dev', ref: 'refs/remotes/origin/dev', commit: 'other' }, ...repository.branches] });
+  expect(input.value).toBe('origin');
+  expect(document.activeElement).toBe(input);
+  expect(list.querySelector('[data-active=true]')?.textContent).toBe('origin/main');
+  expect(list.scrollTop).toBe(45);
+  git.button.click(); git.button.click();
+  expect(post).toHaveBeenCalledTimes(3);
+  git.setVisible(false);
+  window.dispatchEvent(new Event('focus'));
+  vi.advanceTimersByTime(60_000);
+  expect(post).toHaveBeenCalledTimes(3);
+  git.setVisible(true); git.setVisible(true);
+  git.update({ ...context, running: true, locked: true });
+  vi.advanceTimersByTime(200);
+  expect(post).toHaveBeenCalledTimes(4);
+  expect(post.mock.calls.at(-1)![0].listBranches).toBe(false);
+  git.update({ ...context, locked: true });
+  vi.advanceTimersByTime(200);
+  reply({ ...repository, branches: [] });
+  vi.advanceTimersByTime(60_000);
+  expect(post).toHaveBeenCalledTimes(5);
+  expect(post.mock.calls.at(-1)![0].listBranches).toBe(false);
+});
+
 it('requests a saved comparison only on click and displays text, line numbers and binary notices safely', () => {
   const post = vi.fn(), card = new ConversationGitReview(post, vi.fn());
   const root = document.createElement('section'); document.body.append(root);

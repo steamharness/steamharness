@@ -30,6 +30,7 @@ export class ConversationGit {
   private context?: Context;
   private repository?: GitRepository;
   private requestId?: string;
+  private refreshPending = false;
   private readonly choices = new Map<string, GitStart | undefined>();
   private active = 0;
   private visible = true;
@@ -91,21 +92,14 @@ export class ConversationGit {
       this.search.value = '';
       this.popup.showPopover(); this.button.setAttribute('aria-expanded', 'true');
       this.render();
-      this.refresh();
       if (this.popup.dataset.fixed !== 'true') this.search.focus();
     };
     this.popup.addEventListener('toggle', () => {
       if (!this.popup.matches(':popover-open')) this.button.setAttribute('aria-expanded', 'false');
     });
     window.addEventListener('resize', () => this.position());
-    window.addEventListener('focus', () => this.schedule());
+    window.addEventListener('focus', () => { if (!this.requestId) this.schedule(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) this.schedule(); });
-    if (this.report) {
-      const poll = setInterval(() => {
-        if (this.repository && this.visible && !document.hidden) this.refresh();
-      }, 12_000);
-      window.addEventListener('pagehide', event => { if (!event.persisted) clearInterval(poll); });
-    }
     window.addEventListener('pagehide', () => { clearTimeout(this.timer); this.close(); });
   }
 
@@ -125,15 +119,16 @@ export class ConversationGit {
     if (next?.scope !== previous?.scope) {
       this.close(); this.requestId = this.repository = undefined; this.button.hidden = true;
       clearTimeout(this.timer);
+      this.status.textContent = '';
       this.lastReport = '';
       this.report?.(undefined);
     }
     if (!next) return;
     this.button.disabled = !next.ready || !!next.creating;
     this.button.setAttribute('aria-busy', String(!!next.creating));
-    if (!next.ready) { this.requestId = undefined; this.close(); return; }
+    if (!next.ready) { clearTimeout(this.timer); this.requestId = undefined; this.close(); return; }
     if (next.scope !== previous?.scope || !previous.ready) this.refresh();
-    else if (previous.running && !next.running) this.schedule();
+    else if ((previous.running && !next.running) || (previous.locked && !next.locked)) this.schedule();
     if (previous?.locked !== next.locked || previous?.creating !== next.creating) { this.close(); this.render(); }
   }
 
@@ -142,30 +137,42 @@ export class ConversationGit {
     this.timer = setTimeout(() => this.refresh(), 160);
   }
 
-  setVisible(visible: boolean) { this.visible = visible; if (visible) this.schedule(); }
+  setVisible(visible: boolean) {
+    if (visible === this.visible) return;
+    this.visible = visible;
+    if (visible) this.schedule();
+    else clearTimeout(this.timer);
+  }
 
+  // Opening the picker only reads the snapshot. Refresh on navigation, return to
+  // the conversation, turn completion and explicit Git actions, never on a timer.
   refresh() {
-    if (!this.context?.ready || this.requestId) return;
+    clearTimeout(this.timer);
+    if (!this.context?.ready || !this.visible || document.hidden) return;
+    this.refreshPending = !!this.requestId;
+    if (this.requestId) return;
     this.requestId = crypto.randomUUID();
-    this.status.textContent = t('Reading Git branches…');
-    this.post({ type: 'bot-git-repository', requestId: this.requestId, workdir: this.context.workdir, listBranches: this.popup.matches(':popover-open') || !this.repository });
+    this.post({ type: 'bot-git-repository', requestId: this.requestId, workdir: this.context.workdir, listBranches: !this.context.locked });
   }
 
   receive(message: Record<string, any>): boolean {
     if (message.type !== 'bot-git-repository-result' && !(message.type === 'error' && message.requestType === 'bot-git-repository')) return false;
     if (!this.context || !this.requestId || this.requestId !== message.requestId) return true;
     this.requestId = undefined;
-    this.status.textContent = '';
+    if (this.refreshPending) this.schedule();
     if (message.type === 'error') { this.status.textContent = message.message; return true; }
+    this.status.textContent = '';
     const repo: GitRepository | undefined = message.repository;
-    if (repo && !repo.branches.length && repo.id === this.repository?.id && !this.popup.matches(':popover-open')) {
-      repo.branches = this.repository.branches;
-    }
+    const previous = this.repository;
     this.repository = repo;
     const report = repo && { branch: branchName(repo), changed: repo.changed, ahead: repo.ahead, behind: repo.behind };
     const signature = JSON.stringify(report ?? null);
     if (signature !== this.lastReport) { this.report?.(report); this.lastReport = signature; }
-    this.render();
+    // A new file count may update the Studio toolbar without changing any option.
+    if (repo?.id !== previous?.id || repo?.head !== previous?.head || repo?.branch !== previous?.branch ||
+        repo?.dirty !== previous?.dirty || JSON.stringify(repo?.branches) !== JSON.stringify(previous?.branches)) {
+      this.render(true);
+    }
     return true;
   }
 
@@ -176,7 +183,7 @@ export class ConversationGit {
     this.render();
   }
 
-  private render() {
+  private render(preserveSelection = false) {
     const repo = this.repository, context = this.context;
     if (!repo || !context) { this.button.hidden = true; this.close(); return; }
     const choice = this.start;
@@ -198,8 +205,8 @@ export class ConversationGit {
         : choice?.local ? t('Copy local changes to a new worktree on first send.')
           : choice ? t('Start from the selected commit in a new worktree on first send.')
             : t('Use the current folder. Choosing another branch creates a new worktree.');
-    if (!fixed) this.renderChoices();
-    this.position();
+    if (!fixed) this.renderChoices(preserveSelection);
+    else this.position();
   }
 
   private position() {
@@ -223,7 +230,9 @@ export class ConversationGit {
     }
   }
 
-  private renderChoices() {
+  private renderChoices(preserveSelection = false) {
+    const activeRef = preserveSelection ? this.rows()[this.active]?.dataset.ref : undefined;
+    const scrollTop = this.list.scrollTop;
     const repo = this.repository!;
     const query = this.search.value.toLocaleLowerCase().trim();
     const selected = this.start;
@@ -236,6 +245,7 @@ export class ConversationGit {
     };
     const row = (label: string, start: GitStart | undefined, current: boolean, detail?: string) => {
       const button = document.createElement('button');
+      button.dataset.ref = start?.ref ?? 'HEAD';
       button.id = 'git-ref-' + count; button.type = 'button'; button.tabIndex = -1;
       button.setAttribute('role', 'option'); button.setAttribute('aria-selected', String(current));
       button.innerHTML = iconHtml('git-branch');
@@ -267,7 +277,9 @@ export class ConversationGit {
       row(branch.name, { repository: repo.id, ref: branch.ref, commit: branch.commit }, ref === branch.ref);
     }
     if (!count) caption(t('No matching branches'));
-    this.highlight(checked, true);
+    const active = activeRef ? this.rows().findIndex(row => row.dataset.ref === activeRef) : -1;
+    this.highlight(active < 0 ? checked : active, !preserveSelection);
+    if (preserveSelection) this.list.scrollTop = scrollTop;
     this.position();
   }
 }

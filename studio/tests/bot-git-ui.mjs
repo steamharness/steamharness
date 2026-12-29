@@ -55,7 +55,11 @@ try {
           const { type, requestId } = message;
           if (type === 'ready') emit(state);
           if (type === 'navigate') emit({ type: 'navigated', requestId, activeId: id, projectUri });
-          if (type === 'bot-git-repository') emit({ type: type + '-result', requestId, repository });
+          if (type === 'bot-git-repository') {
+            const reply = () => emit({ type: type + '-result', requestId, repository });
+            if (window.deferGit) window.replyGit = reply;
+            else reply();
+          }
           if (type === 'bot-git-review') emit({ type: type + '-result', requestId, review });
           if (type === 'bot-git-workspace') emit({ type: type + '-result', requestId, workspace: { repository, review, target: 'origin/dev',
             incoming: [], outgoing: ['abc Update search results'], ticket: crypto.randomUUID(), actions: ['fetch', 'push'] } });
@@ -83,6 +87,29 @@ try {
     await capture('branches');
     const input = popup.locator('input');
     await input.fill('origin');
+    const geometry = () => popup.evaluate(node => {
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return [x, y, width, height];
+    });
+    const before = await geometry();
+    await popup.evaluate(node => {
+      const owner = node.ownerDocument.defaultView;
+      owner.selectedBranch = node.querySelector('[data-active=true]');
+      owner.deferGit = true;
+      owner.dispatchEvent(new Event('focus'));
+    });
+    await page.waitForFunction(() => Array.from(window.frames).concat(window).some(frame => !!frame.replyGit));
+    assert.equal(await popup.locator('.git-settings [role=status]').textContent(), '');
+    assert.deepEqual(await geometry(), before);
+    await popup.evaluate(async node => {
+      const owner = node.ownerDocument.defaultView;
+      owner.deferGit = false;
+      owner.replyGit();
+      await new Promise(resolve => owner.requestAnimationFrame(() => owner.requestAnimationFrame(resolve)));
+    });
+    assert.deepEqual(await geometry(), before);
+    assert.ok(await popup.evaluate(node => node.querySelector('[data-active=true]') === node.ownerDocument.defaultView.selectedBranch));
+    assert.equal(await input.inputValue(), 'origin');
     await input.press('Enter');
     assert.match(await git.textContent(), /origin\/main/);
     await view.locator('#message').fill(zh ? '只显示可见的搜索结果，并补充测试。' : 'Show only visible search results and add a test.');

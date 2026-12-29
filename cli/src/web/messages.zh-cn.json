@@ -15,7 +15,6 @@
   "Search to narrow the branch list.": "输入关键词查找更多分支。",
   "No commits": "尚无提交",
   "Create a commit before starting a new worktree.": "请先创建一次提交，再新建工作树。",
-  "Reading Git branches…": "正在读取 Git 分支…",
   "Use the current folder. Choosing another branch creates a new worktree.": "当前使用原目录。选择其他分支会自动开启新工作树。",
   "Start from the selected commit in a new worktree on first send.": "首次发送时，从所选提交创建独立工作树。",
   "Copy local changes to a new worktree on first send.": "首次发送时，将本地修改复制到新工作树。",
