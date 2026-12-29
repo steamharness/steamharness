@@ -22,6 +22,11 @@ export class ProjectConfigurations {
     return this.connectionIdentity()===this.publicationIdentity?value:{...value,publication:undefined,publicationPreview:undefined,canManagePublication:false};
   }
   get signature(): string { return signature(this.state); }
+  /** Opening the configuration dialog can fetch publication metadata without changing the board. */
+  get kanbanSignature(): string {
+    const { publication, publicationPreview, canManagePublication, ...configuration } = this.state;
+    return signature(configuration);
+  }
   private poll?: ReturnType<typeof setInterval>;
   private reading = false;
   error?: string;

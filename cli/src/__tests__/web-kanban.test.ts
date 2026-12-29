@@ -1,7 +1,7 @@
 import { testDataDirectory } from './test-data-directory';
 import { writeProjectFixture } from '../../scripts/test-project-fixture.mjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, mkdir, readFile, writeFile, symlink, rm, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, writeFile, symlink, rm, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,7 @@ import * as core from 'steamharness';
 import { startEntryWebServer as startWebServer, startWebServer as startAggregateWeb } from './web-test-storage';
 import { createServer } from 'node:http';
 import { configurationTemplatePath } from '@steamharness/project-configuration';
+import { KanbanController } from '../web/kanban-controller';
 import { webProjectDataDirectory } from '../web/project-data-directory';
 import type { Project, Runtime } from '../web/workflow-types';
 import { resolveHarnessRoot, resolveHarnessVersion } from './harness-source';
@@ -123,6 +124,69 @@ async function fixture(options: { server?: boolean; artifact?: boolean; noParams
 }
 
 describe('Kanban CLI Web workspace', () => {
+  it('cancels only bridge requests owned by the stopped page and ignores their late completion', async () => {
+    const { app, runtime, dataDir } = await fixture();
+    const calls = new Map<string, { signal?: AbortSignal; finish(): void }>();
+    const controller = new KanbanController(app.project, {
+      ...runtime, kanbanBridge: async (_project, call, signal) => new Promise<void>(resolve => {
+        calls.set(call.requestId, { signal, finish: resolve });
+      }),
+    }, dataDir, { changed() {}, emit() {}, connection: () => undefined, log() {} });
+    controller.configurationChanged(app.kanbanController!.workspace);
+    controller.preview = app.kanbanController!.preview;
+    const nonce = controller.preview.nonce;
+    const start = (clientId: string) => {
+      controller.methods.connect(clientId);
+      return controller.handle({ type: 'kanban-bridge', nonce, clientId, pageRevision: 1,
+        call: { operation: 'entries.list', requestId: clientId, input: {} } });
+    };
+    try {
+      const first = start('first'), second = start('second');
+      await controller.handle({ type: 'kanban-page-close', nonce, clientId: 'first', pageRevision: 2 });
+      expect([...calls.values()].map(call => call.signal?.aborted)).toEqual([true, false]);
+      for (const call of calls.values()) call.finish();
+      expect((await first)[0]).toMatchObject({ ok: false, error: { code: 'KANBAN_BRIDGE_SESSION_INVALID' } });
+      expect((await second)[0].ok).toBe(true);
+    } finally { await controller.close(); }
+  });
+  it('reports only ready root pages as running and retires each window independently', async () => {
+    const { app, dataDir, state, post } = await fixture();
+    const board = app.kanbanController!;
+    const directory = path.join(webProjectDataDirectory(dataDir, app.project.id, 'main'), 'activity');
+    const lease = async () => {
+      const file = (await readdir(directory)).find(name => name.endsWith('.json'))!;
+      return JSON.parse(await readFile(path.join(directory, file), 'utf8'));
+    };
+    const first = board.methods.connect('first');
+    const second = board.methods.connect('second');
+    const { preview, configuration } = (await state()).kanban;
+    const publish = (clientId: string, pageRevision: number, ready = true) => post({
+      type: 'kanban-method-state', clientId, instanceId: clientId + pageRevision, ready, nonce: preview.nonce,
+      configurationId: configuration.id, presentation: { mode: 'fullscreen' }, methods: [], pageRevision,
+    });
+    const stop = (clientId: string, pageRevision: number) => post({ type: 'kanban-page-close', clientId, nonce: preview.nonce, pageRevision });
+    expect((await publish('first', 1, false)).ok).toBe(true);
+    expect(app.running).toBe(false);
+    expect((await lease()).kanbanRunning).toBeUndefined();
+    await publish('first', 1);
+    expect(app.running).toBe(true);
+    await vi.waitFor(async () => expect(await lease()).toMatchObject({ kanbanRunning: true, runs: [] }));
+    await publish('second', 1);
+    await stop('first', 2);
+    await publish('first', 1);
+    expect(board.methods.list().map(item => item.instanceId)).toEqual(['second1']);
+    expect(app.running).toBe(true);
+    await publish('first', 3);
+    await stop('first', 2);
+    second();
+    expect(board.methods.list().map(item => item.instanceId)).toEqual(['first3']);
+    expect(app.running).toBe(true);
+    await stop('first', 4);
+    expect(app.running).toBe(false);
+    expect(board.methods.list()).toEqual([]);
+    await vi.waitFor(async () => expect((await lease()).kanbanRunning).toBeUndefined());
+    first();
+  });
   it('keeps hosted app assets and its scoped API under the Studio preview mount', async () => {
     const { directory, dataDir, runtime } = await fixture({ noParams: true, webApp: true });
     const app = await startAggregateWeb({ projectDir: directory, dataDir: path.join(dataDir, 'studio-web'), runtime,

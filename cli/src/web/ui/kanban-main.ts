@@ -4,17 +4,18 @@ import './style.css';
 import './kanban-style.css';
 import { acquireProjectHost } from './host';
 import { mountProjectConfigurations } from './project-configurations';
-import { requestAction } from './action-dialog';
+import { entryIconSource } from './entry-icon';
+import { windowEntryName } from './studio-project-appearance';
 import { ConversationTools } from './conversation-tools';
 import { updateProjectAvatar } from './avatar';
 import { iconHtml, iconButton } from './ui';
-import { bindProjectReload, bindStoreUpdate, narrowMenuDismiss, projectToolbarButtons } from './toolbar';
+import { bindProjectReload, bindStoreUpdate, projectToolbarButtons } from './toolbar';
 import {
   createKanbanMethodSession, parseKanbanBridgeCall, createKanbanBridgeError,
   KANBAN_BRIDGE_MAX_PENDING_REQUESTS, KANBAN_PREVIEW_READY_MESSAGE, KANBAN_BRIDGE_REQUEST_MESSAGE, KANBAN_BRIDGE_RESPONSE_MESSAGE, KANBAN_ENTRY_BRIDGE_REQUEST_TIMEOUT_MS,
   type KanbanInjectedConfiguration, type KanbanPresentationMode,
 } from '@steamharness/kanban-project';
-import { projectParamValue, type Project, type ParamValues } from '../workflow-types';
+import type { Project } from '../workflow-types';
 import { StateRevisions } from './state-revisions';
 import { createBoardPorts } from './board-ports';
 
@@ -30,10 +31,26 @@ async function copyText(text: string): Promise<boolean> {
 }
 interface KanbanState { revision: number; configurations: {id:string;name:string}[]; activeConfigurationId?: string; configuration: KanbanInjectedConfiguration; params: Project['fields']; preview: { url: string; nonce: string; webApp?: boolean; permissions?: string[]; accountUrl?: string }; }
 const app = document.querySelector<HTMLElement>('#app')!, host = acquireProjectHost({ conversationPage: true });
+// Studio project entries wait for intent. Standalone previews and hosted tools keep their direct view.
+const launchMode = new URLSearchParams(location.search).get('studioKanban');
+const manualLaunch = launchMode === '1' || launchMode === 'legacy';
 app.classList.add('kanban-app');
 app.innerHTML = `
-<header class="toolbar"><div class="project-title"><h1 id="kanban-title">Kanban</h1></div><div class="toolbar-actions"><div id="preview-modes" class="kanban-modes" role="group" aria-label="${t("Preview size")}"></div><button id="dimensions" class="icon-button" title="${t("Resize preview")}" aria-label="${t("Resize preview")}" hidden>${iconHtml('settings')}</button><button id="methods" class="icon-button" title="${t("Page methods")}" aria-label="${t("Page methods")}">${iconHtml('wrench')}</button>${projectToolbarButtons()}</div></header>
-<main><div id="error" class="error" hidden role="alert"></div><div id="preview-stage"><div id="preview-viewport"><iframe id="kanban-preview" title="Kanban" sandbox="allow-scripts"></iframe><button id="resize-preview" class="kanban-resize" title="${t("Resize preview")}" aria-label="${t("Resize preview")}" hidden>${iconHtml('arrow-both')}</button></div><div id="preview-status" class="kanban-status" role="status" data-error="false">${iconHtml('loading')}<span>${t("Loading Kanban")}</span><button id="retry-preview" class="icon-button" title="${t("Retry")}" aria-label="${t("Retry")}" hidden>${iconHtml('refresh')}</button></div><div id="preview-offline" hidden></div></div></main>
+<header class="toolbar"><div class="project-title"><h1 id="kanban-title">${t("Kanban")}</h1><span id="kanban-state" hidden></span></div>
+<div class="toolbar-actions">
+<button id="stop-kanban" class="workflow-stop-button" title="${t('Stop Kanban')}" aria-label="${t('Stop Kanban')}" hidden>${iconHtml('debug-stop')}<span>${t('Stop')}</span></button>
+<div id="preview-modes" class="kanban-modes" role="group" aria-label="${t("Preview size")}"></div><button id="dimensions" class="icon-button" title="${t("Resize preview")}" aria-label="${t("Resize preview")}" hidden>${iconHtml('settings')}</button><button id="methods" class="icon-button" title="${t("Page methods")}" aria-label="${t("Page methods")}">${iconHtml('wrench')}</button>${projectToolbarButtons()}</div></header>
+<main><div id="error" class="error" hidden role="alert"></div><section id="kanban-launch" aria-labelledby="kanban-name" hidden>
+  <div class="kanban-start-content">
+    <img id="kanban-avatar" alt="" draggable="false">
+    <h2 id="kanban-name" dir="auto"></h2>
+    <button id="kanban-configuration" aria-haspopup="dialog" title="${t('Project configurations')}">${iconHtml('settings-gear')}<span>${t('Current configuration')}</span><strong dir="auto"></strong>${iconHtml('chevron-right')}</button>
+    <button id="start-kanban" class="workflow-run-button" disabled>${iconHtml('play')}<span>${t('Start Kanban')}</span></button>
+    <p id="kanban-help">${t('The board keeps running when you switch projects.')}<br>${t('Select Stop in the toolbar to return here.')}</p>
+    <p id="kanban-elsewhere" hidden>${t('This board is running in another tab or window.')}<br>${t('Stop it there to end that session.')}</p>
+  </div>
+</section>
+<div id="preview-stage"><div id="preview-viewport"><iframe id="kanban-preview" title="Kanban" sandbox="allow-scripts"></iframe><button id="resize-preview" class="kanban-resize" title="${t("Resize preview")}" aria-label="${t("Resize preview")}" hidden>${iconHtml('arrow-both')}</button></div><div id="preview-status" class="kanban-status" role="status" data-error="false">${iconHtml('loading')}<span>${t("Loading Kanban")}</span><button id="retry-preview" class="icon-button" title="${t("Retry")}" aria-label="${t("Retry")}" hidden>${iconHtml('refresh')}</button></div><div id="preview-offline" hidden></div></div></main>
 <dialog id="dimensions-dialog" class="conversation-dialog"><header><h2>${t("Preview size")}</h2><button id="close-dimensions" class="icon-button" title="${t("Close")}" aria-label="${t("Close")}">${iconHtml('close')}</button></header><form class="dialog-body"><label>${t("Width")}<input id="preview-width" type="number" min="160" max="4096" required></label><label>${t("Height")}<input id="preview-height" type="number" min="96" max="4096" required></label><div class="dimension-actions"><button id="reset-dimensions" type="button">${iconHtml('discard')}${t("Reset")}</button><button type="submit">${iconHtml('check')}${t("Apply")}</button></div></form></dialog>
 <dialog id="methods-dialog" class="conversation-dialog"><header><h2>${t("Page methods")}</h2><button id="close-methods" class="icon-button" title="${t("Close")}" aria-label="${t("Close")}">${iconHtml('close')}</button></header><div class="dialog-body"><select id="method-name" aria-label="${t("Page methods")}"></select><p id="method-description"></p><pre id="method-schema"></pre><label class="method-input">${t("Parameters JSON")}<textarea id="method-args" rows="5">{}</textarea></label><button id="invoke-method" type="button">${iconHtml('play')}${t("Execute")}</button><pre id="method-result" role="status"></pre></div></dialog>`;
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id)! as T;
@@ -52,21 +69,33 @@ const dialogs = new ConversationTools({
 });
 const pending = new Map<string, { resolve(value: Message): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>();
 const narrow = matchMedia('(max-width: 820px)');
-const saved = host.getState() as { menuOpen?: boolean; mode?: KanbanPresentationMode; sizes?: Record<string, { width: number; height: number }> } | undefined;
+const saved = host.getState() as { mode?: KanbanPresentationMode; sizes?: Record<string, { width: number; height: number }> } | undefined;
 const defaults = { phone: { width: 390, height: 844 }, tablet: { width: 768, height: 1024 }, card: { width: 360, height: 200 } };
 let sizes = { ...defaults, ...saved?.sizes }, mode: KanbanPresentationMode = saved?.mode ?? 'fullscreen';
 if (!['fullscreen', 'phone', 'tablet', 'card'].includes(mode)) { mode = 'fullscreen'; }
-let menuOpen = false, state: KanbanState | undefined, project: Project | undefined;
+let state: KanbanState | undefined, project: Project | undefined;
+type BoardPhase = 'open' | 'starting' | 'running' | 'failed';
+let phase: BoardPhase = manualLaunch ? 'open' : 'starting';
+let pageRevision = 0;
+let lastNavigation: string | undefined;
+const startButton = element<HTMLButtonElement>('start-kanban');
+const stopButton = element<HTMLButtonElement>('stop-kanban');
+const configurationButton = element<HTMLButtonElement>('kanban-configuration');
+if (manualLaunch) frame.remove();
 let usageAvailable = false;
-let connected = false, working = false, methodWorking = false, transitioning = false, dirty = false, editing = 0, signature = '', previewKey = '', configurationKey = '', mountedViewRevision = -1;
+let connected = false, working = false, methodWorking = false, previewKey = '', configurationKey = '', mountedViewRevision = -1;
 const stateRevisions = new StateRevisions();
 let serverInstanceId: string | undefined;
-let values: ParamValues = {}, saveTimer: ReturnType<typeof setTimeout> | undefined, readyTimer: ReturnType<typeof setTimeout> | undefined, pendingBridge = 0;
+let authenticationRevision: number | undefined;
+let readyTimer: ReturnType<typeof setTimeout> | undefined, pendingBridge = 0;
 let methodSession: ReturnType<typeof createKanbanMethodSession> | undefined;
 let methodPublishTimer: ReturnType<typeof setTimeout> | undefined;
+let methodHeartbeat: ReturnType<typeof setInterval> | undefined;
 const methodCalls = new Map<string, AbortController>();
 function persist(): void { host.setState({ mode, sizes }); }
-function menu(_open: boolean): void { app.classList.remove('menu-open'); layoutPreview(); }
+function pageIdentity() {
+  return launchMode === '1' ? { nonce: state?.preview.nonce, pageRevision } : {};
+}
 function request(message: Message): Promise<Message> {
   if (!connected) { return Promise.reject(Object.assign(new Error(t("Connection interrupted.")), { code: 'KANBAN_BRIDGE_UNAVAILABLE' })); }
   const requestId = crypto.randomUUID();
@@ -75,7 +104,7 @@ function request(message: Message): Promise<Message> {
       : ['kanban-native', 'kanban-workflow-native', 'kanban-board'].includes(message.type) || ['entries.project', 'entries.workflow', 'entries.kanban', 'conversations.viewMessage'].includes(message.call?.operation) ? KANBAN_ENTRY_BRIDGE_REQUEST_TIMEOUT_MS
       : message.call?.operation?.startsWith('files.') ? 120_000 : 20_000;
     const timer = setTimeout(() => { pending.delete(requestId); reject(Object.assign(new Error(t("The request timed out. Check the current status.")), { code: 'KANBAN_BRIDGE_TIMEOUT' })); }, timeout);
-    pending.set(requestId, { resolve, reject, timer }); host.postMessage({ projectUri: project?.uri, ...message, requestId });
+    pending.set(requestId, { resolve, reject, timer }); host.postMessage({ projectUri: project?.uri, ...pageIdentity(), ...message, requestId });
   });
 }
 function showError(error: unknown): void { element('error').textContent = (error as Error).message ?? String(error); element('error').hidden = false; }
@@ -84,16 +113,68 @@ function controls(): void {
   element<HTMLButtonElement>('methods').disabled = !connected || !methodSession?.getState().ready;
   element<HTMLButtonElement>('invoke-method').disabled = !connected || methodWorking || !methodSession?.getState().methods.length;
   element('preview-offline').hidden = connected;
-  app.dataset.connection = connected ? 'connected' : 'disconnected'; app.dataset.saving = String(working || dirty);
+  app.dataset.connection = connected ? 'connected' : 'disconnected'; app.dataset.saving = String(working);
+  startButton.disabled = !connected || !state || phase !== 'open';
+  configurationButton.disabled = !connected || !project;
+}
+function reportPhase(): void {
+  if (manualLaunch && window.parent !== window) window.parent.postMessage({ type: 'workflow-kanban', version: 1, phase }, '*');
+}
+function setPhase(next: BoardPhase): void {
+  const changed = app.dataset.kanbanState !== next;
+  phase = next;
+  app.dataset.kanbanState = next;
+  if (!manualLaunch) return;
+  const open = phase === 'open', running = phase === 'running';
+  element('kanban-launch').hidden = !open || !project;
+  element('preview-stage').hidden = open && !!project;
+  element('preview-viewport').inert = !running;
+  element('preview-stage').setAttribute('aria-busy', String(phase === 'starting'));
+  element('preview-modes').hidden = element('methods').hidden = !running;
+  element('dimensions').hidden = !running || mode === 'fullscreen';
+  stopButton.hidden = open;
+  const badge = element('kanban-state');
+  badge.hidden = !project;
+  badge.textContent = running ? t('Running') : phase === 'starting' ? t('Starting…') : t('Board open');
+  controls();
+  if (changed) reportPhase();
+}
+function showIdentity(): void {
+  if (!project) return;
+  const name = windowEntryName(project);
+  element('kanban-title').textContent = name;
+  updateProjectAvatar(element('project-info'), project);
+  if (!manualLaunch) return;
+  element('kanban-name').textContent = name;
+  const image = element<HTMLImageElement>('kanban-avatar');
+  const src = entryIconSource('kanban', project);
+  if (image.getAttribute('src') !== src) image.src = src;
+}
+function startBoard(): void {
+  if (!state || !connected || phase !== 'open' && phase !== 'failed') return;
+  element('error').hidden = true;
+  mountPreview();
+}
+function navigate(): void {
+  const target = entryWindows?.navigation;
+  if (manualLaunch && connected && project && target && target.requestId !== lastNavigation &&
+      target.projectId === project.id && target.entryId === project.entryId && !target.runId && !target.conversationId) {
+    lastNavigation = target.requestId;
+    startBoard();
+  }
 }
 function update(next: KanbanState): void {
   if (state && next.revision < state.revision) { return; }
   state = next;
+  if (manualLaunch) {
+    configurationButton.querySelector('strong')!.textContent = next.configuration.name;
+    if (phase === 'open' || phase === 'failed') { setPhase(phase); navigate(); return; }
+  }
   if (previewKey !== next.preview.url) { mountPreview(); } else { inject(); }
   controls();
 }
 function inject(): void {
-  if (!state) { return; }
+  if (!state || !methodSession) { return; }
   frame.style.colorScheme = document.documentElement.dataset.theme ?? 'normal';
   const nextConfigurationKey = JSON.stringify(state.configuration);
   const configurationChanged = nextConfigurationKey !== configurationKey;
@@ -110,7 +191,7 @@ function publishMethods(): void {
   if (methodPublishTimer || !connected || !state || !methodSession) return;
   methodPublishTimer = setTimeout(() => {
     methodPublishTimer = undefined;
-    if (connected && state && methodSession) host.postMessage({ type: 'kanban-method-state', nonce: state.preview.nonce, instanceId: methodSession.instanceId, ...methodSession.getState() });
+    if (connected && state && methodSession) host.postMessage({ type: 'kanban-method-state', ...pageIdentity(), nonce: state.preview.nonce, instanceId: methodSession.instanceId, ...methodSession.getState() });
   }, 50);
 }
 let methodDocument: string | undefined;
@@ -119,21 +200,78 @@ function resetMethods(nonce: string) {
   methodSession?.close();
   methodSession = createKanbanMethodSession({ nonce, getConfiguration: () => state?.configuration, getPresentation: () => ({ mode }), postMessage: message => frame.contentWindow?.postMessage(message, '*') });
 }
-function mountPreview(): void {
+function releasePreview(stop = false): void {
+  clearTimeout(readyTimer);
+  clearTimeout(methodPublishTimer);
+  clearInterval(methodHeartbeat);
+  methodPublishTimer = undefined;
   frameContextMenu = false;
-  if (!state) { return; }
+  ++traceRequest;
   clearRunPorts();
+  if (manualLaunch) {
+    for (const waiting of pending.values()) {
+      clearTimeout(waiting.timer);
+      waiting.reject(Object.assign(new Error(t('Connection changed.')), { code: 'KANBAN_BRIDGE_SESSION_INVALID' }));
+    }
+    pending.clear();
+  }
   boardPorts.clear();
-  clearTimeout(readyTimer); pendingBridge = 0; previewKey = state.preview.url; configurationKey = '';
+  for (const call of methodCalls.values()) call.abort();
+  methodCalls.clear();
+  methodSession?.close();
+  methodSession = undefined;
+  methodDocument = undefined;
+  pendingBridge = 0;
+  previewKey = configurationKey = '';
+  if (manualLaunch) {
+    frame.remove();
+    frame.removeAttribute('src');
+    entryWindows?.rendered({});
+    pageRevision++;
+    if (connected && state) {
+      if (launchMode === 'legacy') {
+        if (stop) host.replacePage?.();
+      } else void host.postMessage({ type: 'kanban-page-close', ...pageIdentity() });
+    }
+  }
+}
+function stopBoard(): void {
+  if (!manualLaunch || phase === 'open') return;
+  for (const id of ['methods-dialog', 'dimensions-dialog']) {
+    const dialog = element<HTMLDialogElement>(id);
+    if (dialog.open) dialog.close();
+  }
+  if (methodSession) releasePreview(true);
+  element('error').hidden = true;
+  setPhase('open');
+}
+function mountPreview(): void {
+  if (!state) return;
+  if (methodSession) releasePreview();
+  pageRevision++;
+  setPhase('starting');
+  previewKey = state.preview.url; configurationKey = '';
   resetMethods(state.preview.nonce);
+  methodHeartbeat = setInterval(publishMethods, 5_000);
   element('preview-status').hidden = false; element('preview-status').dataset.error = 'false'; element('preview-status').querySelector('span:nth-child(2)')!.textContent = t("Loading Kanban"); element('retry-preview').hidden = true;
-  readyTimer = setTimeout(() => { element('preview-status').dataset.error = 'true'; element('preview-status').querySelector('span:nth-child(2)')!.textContent = t("Failed to load Kanban"); element('retry-preview').hidden = false; }, 10_000);
+  readyTimer = setTimeout(() => {
+    if (manualLaunch) releasePreview(true);
+    setPhase('failed');
+    element('preview-status').dataset.error = 'true';
+    element('preview-status').querySelector('span:nth-child(2)')!.textContent = t("Failed to load Kanban");
+    element('retry-preview').hidden = false;
+  }, 10_000);
   frame.setAttribute('sandbox', `allow-scripts allow-forms allow-downloads${state.preview.webApp ? ' allow-same-origin' : ''}`);
   frame.allow = state.preview.webApp && state.preview.permissions?.includes('microphone') ? 'microphone' : '';
-  frame.src = state.preview.url; frame.title = project?.name ?? 'Kanban'; layoutPreview();
+  frame.src = state.preview.url; frame.title = project?.name ?? t('Kanban');
+  if (!frame.isConnected) element('preview-viewport').prepend(frame);
+  layoutPreview();
 }
 frame.addEventListener('load', () => { configurationKey = ''; inject(); });
-addEventListener('entry-navigation',inject);
+addEventListener('entry-navigation', () => { navigate(); inject(); });
+configurationButton.onclick = () => { if (project) dialogs.projectInfo(project, 'configurations'); };
+startButton.onclick = () => { startBoard(); if (!stopButton.hidden) stopButton.focus(); };
+stopButton.onclick = () => { stopBoard(); startButton.focus(); };
 addEventListener('workflow-keyboard-host-change', inject);
 addEventListener('workflow-edit-host-change', inject);
 addEventListener('pointerdown', event => { if (event.target !== frame) frameContextMenu = false; }, true);
@@ -147,7 +285,7 @@ addEventListener('project-edit-command', event => {
 });
 function layoutPreview(): void {
   const stage = element('preview-stage'), viewport = element('preview-viewport'); app.dataset.previewMode = mode;
-  element('dimensions').hidden = mode === 'fullscreen'; element('resize-preview').hidden = mode === 'fullscreen';
+  element('dimensions').hidden = manualLaunch && phase !== 'running' || mode === 'fullscreen'; element('resize-preview').hidden = mode === 'fullscreen';
   for (const button of Array.from(element('preview-modes').children)) { button.setAttribute('aria-pressed', String((button as HTMLElement).dataset.mode === mode)); }
   if (mode === 'fullscreen') { viewport.style.cssText = ''; frame.style.width = '100%'; frame.style.height = '100%'; frame.style.transform = ''; }
   else {
@@ -166,7 +304,7 @@ async function refreshPreview(): Promise<void> {
   catch (error) { showError(error); }
   finally { working = false; controls(); }
 }
-element('retry-preview').onclick = () => { void refreshPreview(); };
+element('retry-preview').onclick = () => { if (manualLaunch) startBoard(); else void refreshPreview(); };
 bindStoreUpdate();
 bindProjectReload(host, showError);
 element('dimensions').onclick = () => { if (mode === 'fullscreen') { return; } element<HTMLInputElement>('preview-width').value = String(sizes[mode].width); element<HTMLInputElement>('preview-height').value = String(sizes[mode].height); element<HTMLDialogElement>('dimensions-dialog').showModal(); };
@@ -273,7 +411,13 @@ function connectRunView(port: MessagePort, { proof, viewId, entryId }: Message, 
 }
 window.addEventListener('message', event => {
   const message: Message = event.data;
-  if (event.source === window.parent && message?.type === 'workflow-host' && message.traceVersion !== undefined) themeRunViews();
+  if (event.source === window.parent && message?.type === 'workflow-host') {
+    if (message.traceVersion !== undefined) themeRunViews();
+    if (message.projectAppearance) showIdentity();
+    if (message.entryWindowVersion !== undefined) reportPhase();
+    if (message.stopKanban === true) stopBoard();
+  }
+  if (!methodSession && event.source && event.source !== window.parent) return;
   if (message?.type === 'steamharness:board-connect' && event.ports[0] && event.source && event.source !== frame.contentWindow && event.source !== window.parent) {
     void boardPorts.connect(event.source as Window,event.ports[0],message); return;
   }
@@ -312,7 +456,7 @@ window.addEventListener('message', event => {
       });
     return;
   }
-  if (event.source === frame.contentWindow) {
+  if (event.source && event.source === frame.contentWindow) {
     if (!state || message?.nonce !== state.preview.nonce) { return; }
     if (message.type === 'steamharness:kanban-copy' && message.version === 1) {
       if (typeof message.requestId !== 'string' || !message.requestId || message.requestId.length > 128 || typeof message.text !== 'string' || message.text.length > 1000000) return;
@@ -361,7 +505,7 @@ window.addEventListener('message', event => {
     }
     methodSession?.receive(message); controls();
     if (message.type === KANBAN_PREVIEW_READY_MESSAGE || message.type === 'steamharness:kanban-method-catalog') { publishMethods(); }
-    if (message.type === KANBAN_PREVIEW_READY_MESSAGE) { clearTimeout(readyTimer); element('preview-status').hidden = true; inject();
+    if (message.type === KANBAN_PREVIEW_READY_MESSAGE) { clearTimeout(readyTimer); element('preview-status').hidden = true; setPhase('running'); inject();
       if(project) entryWindows?.rendered({projectId:project.id,entryId:project.entryId}); return; }
     if (message.type !== KANBAN_BRIDGE_REQUEST_MESSAGE) { return; }
     const nonce = state.preview.nonce, target = frame.contentWindow, generation = methodSession;
@@ -371,7 +515,7 @@ window.addEventListener('message', event => {
     try { if (Object.keys(message).some(key => !['type', 'nonce', 'requestId', 'operation', 'input'].includes(key))) { throw new Error('Invalid request.'); } call = parseKanbanBridgeCall({ requestId: message.requestId, operation: message.operation, input: message.input }); }
     catch (error) { respond({ ok: false, error: createKanbanBridgeError(error) }); return; }
     pendingBridge++;
-    void request({ type: 'kanban-bridge', nonce, call }).then(reply => respond({ ok: reply.ok, value: reply.value, error: reply.error })).catch(error => respond({ ok: false, error: createKanbanBridgeError(error) })).finally(() => { pendingBridge = Math.max(0, pendingBridge - 1); }); return;
+    void request({ type: 'kanban-bridge', nonce, call }).then(reply => respond({ ok: reply.ok, value: reply.value, error: reply.error })).catch(error => respond({ ok: false, error: createKanbanBridgeError(error) })).finally(() => { if (generation === methodSession) pendingBridge = Math.max(0, pendingBridge - 1); }); return;
   }
   if (event.source !== null && event.source !== window.parent) { return; }
   if (!message || typeof message.type !== 'string') { return; }
@@ -389,6 +533,7 @@ window.addEventListener('message', event => {
       clearRunPorts();
       boardPorts.reconnect();
       publishMethods();
+      navigate();
     } else {
       dialogs.close();
       for (const waiting of pending.values()) {
@@ -404,11 +549,15 @@ window.addEventListener('message', event => {
     for (const view of workflowPorts.values()) view.port.postMessage({ type: 'connection', status: message.status });
     return;
   }
-  if (message.type === 'kanban-method-invoke' && message.instanceId === methodSession?.instanceId) {
+  if (message.type === 'kanban-method-invoke' && methodSession && message.instanceId === methodSession.instanceId) {
     const abort = new AbortController(); methodCalls.set(message.requestId, abort);
-    void methodSession!.invoke({ instanceId: message.instanceId, configurationId: message.configurationId, method: message.method, args: message.args }, abort.signal)
-      .then(value => host.postMessage({ type: 'kanban-method-reply', requestId: message.requestId, instanceId: message.instanceId, ok: true, value }))
-      .catch(error => host.postMessage({ type: 'kanban-method-reply', requestId: message.requestId, instanceId: message.instanceId, ok: false, error: error.message }))
+    const session = methodSession;
+    const respond = (reply: Message) => {
+      if (session !== methodSession || abort.signal.aborted) return;
+      void host.postMessage({ type: 'kanban-method-reply', requestId: message.requestId, instanceId: message.instanceId, ...reply });
+    };
+    void session.invoke({ instanceId: message.instanceId, configurationId: message.configurationId, method: message.method, args: message.args }, abort.signal)
+      .then(value => respond({ ok: true, value }), error => respond({ ok: false, error: error.message }))
       .finally(() => methodCalls.delete(message.requestId)); return;
   }
   if (message.type === 'kanban-method-cancel') { methodCalls.get(message.requestId)?.abort(); return; }
@@ -419,12 +568,20 @@ window.addEventListener('message', event => {
   if (message.requestId && pending.has(message.requestId)) { const waiting = pending.get(message.requestId)!; clearTimeout(waiting.timer); pending.delete(message.requestId); message.type === 'error' ? waiting.reject(Object.assign(new Error(message.message), { code: message.connectionError ? 'KANBAN_BRIDGE_UNAVAILABLE' : message.code })) : waiting.resolve(message); }
   if (message.type === 'state') {
     if (!stateRevisions.accept(message)) return;
-    if (message.serverInstanceId !== serverInstanceId) { state = undefined; previewKey = ''; mountedViewRevision = -1; }
+    if (message.serverInstanceId !== serverInstanceId) { state = undefined; previewKey = ''; mountedViewRevision = -1; dialogs.close(); }
     serverInstanceId = message.serverInstanceId;
-    project = message.project; element('kanban-title').textContent = project!.name;
-    updateProjectAvatar(element('project-info'), project!);
+    project = message.project;
+    showIdentity();
+    element('kanban-elsewhere').hidden = message.otherKanbanRunning !== true;
+    element('kanban-help').hidden = message.otherKanbanRunning === true;
     const viewRevision = message.kanbanViewRevision ?? message.authenticationRevision;
-    if (mountedViewRevision !== viewRevision) { mountedViewRevision = viewRevision; previewKey = ''; dialogs.close(); }
+    if (mountedViewRevision !== viewRevision) {
+      mountedViewRevision = viewRevision;
+      previewKey = '';
+      // A legacy CLI refreshes its board revision on the first configuration read.
+      if (authenticationRevision !== message.authenticationRevision || dialogs.activeSection !== 'configurations') dialogs.close();
+    }
+    authenticationRevision = message.authenticationRevision;
     usageAvailable = !!message.account?.aiConfigured; update(message.kanban);
   }
   if (message.type === 'usage') { dialogs.usageResult(message.requestId, message.usage); }
@@ -433,10 +590,15 @@ window.addEventListener('message', event => {
 });
 new ResizeObserver(layoutPreview).observe(element('preview-stage'));
 new MutationObserver(inject).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-let methodHeartbeat = setInterval(publishMethods, 5_000);
-narrow.addEventListener('change', layoutPreview); menu(menuOpen); controls();
-addEventListener('pagehide', () => { methodSession?.close(); clearTimeout(saveTimer); clearTimeout(readyTimer); clearTimeout(methodPublishTimer); methodPublishTimer = undefined; clearInterval(methodHeartbeat); });
+narrow.addEventListener('change', layoutPreview); layoutPreview(); setPhase(phase); controls();
+addEventListener('pagehide', () => {
+  clearInterval(methodHeartbeat);
+  clearTimeout(readyTimer);
+  clearTimeout(methodPublishTimer);
+  methodPublishTimer = undefined;
+  methodSession?.close();
+});
 addEventListener('pageshow', event => {
   if (!event.persisted) { return; }
-  mountPreview(); clearInterval(methodHeartbeat); methodHeartbeat = setInterval(publishMethods, 5_000);
+  if (phase === 'running' || phase === 'starting') mountPreview();
 });

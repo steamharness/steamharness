@@ -35,9 +35,9 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-async function fixture(language: 'en' | 'zh-CN') {
+async function fixture(language: 'en' | 'zh-CN', launch = false) {
   vi.resetModules(); vi.useFakeTimers();
-  history.replaceState(null, '', '/'); sessionStorage.clear();
+  history.replaceState(null, '', launch ? '/?studioKanban=1' : '/'); sessionStorage.clear();
   document.body.innerHTML = '<div id="app"></div>';
   document.body.dataset.accountHost = 'true';
   document.body.dataset.platform = 'true';
@@ -88,6 +88,110 @@ async function fixture(language: 'en' | 'zh-CN') {
   });
   return { sources, sendState, receive, fetcher };
 }
+
+it.each(['en', 'zh-CN'] as const)('opens Studio Kanban without mounting and can stop and restart the exact page (%s)', async language => {
+  const parent = { postMessage: vi.fn() } as unknown as Window;
+  vi.spyOn(window, 'parent', 'get').mockReturnValue(parent);
+  const { sendState, fetcher } = await fixture(language, true);
+  const zh = language === 'zh-CN';
+  const button = (id: string) => document.getElementById(id) as HTMLButtonElement;
+  const app = document.getElementById('app')!;
+  const frame = () => document.querySelector<HTMLIFrameElement>('#kanban-preview');
+  const notify = (source: Window, data: object) => window.dispatchEvent(new MessageEvent('message', { source, data }));
+  const ready = (source: Window, nonce = 'first') => notify(source, { type: KANBAN_PREVIEW_READY_MESSAGE, nonce, documentId: 'view' });
+  const posts = () => fetcher.mock.calls.flatMap(([, options]) => options?.body ? [JSON.parse(options.body)] : []);
+  expect(button('start-kanban').disabled).toBe(true);
+  sendState(1);
+  expect(app.dataset.kanbanState).toBe('open');
+  expect(frame()).toBeNull();
+  expect(button('kanban-launch').hidden).toBe(false);
+  expect(button('kanban-state').textContent).toBe(zh ? '已打开' : 'Board open');
+  expect(button('start-kanban').textContent).toBe(zh ? '启动看板' : 'Start Kanban');
+  expect(button('stop-kanban').title).toBe(zh ? '停止看板' : 'Stop Kanban');
+  expect(button('kanban-configuration').textContent).toContain('Default');
+  expect(button('methods').hidden).toBe(true);
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(posts().some(m => m.type === 'kanban-method-state')).toBe(false);
+  button('start-kanban').click();
+  const first = frame()!.contentWindow!;
+  expect(app.dataset.kanbanState).toBe('starting');
+  expect(button('preview-viewport').inert).toBe(true);
+  ready(first, 'wrong');
+  expect(button('preview-status').hidden).toBe(false);
+  ready(first);
+  expect(app.dataset.kanbanState).toBe('running');
+  expect(button('kanban-state').textContent).toBe(zh ? '运行中' : 'Running');
+  expect(button('preview-viewport').inert).toBe(false);
+  expect(button('stop-kanban').hidden).toBe(false);
+  await vi.advanceTimersByTimeAsync(51);
+  const published = posts().find(m => m.type === 'kanban-method-state');
+  expect(published).toMatchObject({ ready: true, nonce: 'first', pageRevision: 1 });
+  notify(first, { type: 'workflow-host', stopKanban: true });
+  expect(app.dataset.kanbanState).toBe('running');
+  button('stop-kanban').click();
+  expect(posts().at(-1)).toMatchObject({ type: 'kanban-page-close', pageRevision: 2 });
+  expect(frame()).toBeNull();
+  expect(document.activeElement).toBe(button('start-kanban'));
+  sendState(2, 'second');
+  ready(first);
+  await vi.advanceTimersByTimeAsync(6_000);
+  expect(posts().filter(m => m.type === 'kanban-method-state')).toHaveLength(1);
+  expect(app.dataset.kanbanState).toBe('open');
+  button('start-kanban').click();
+  expect(frame()!.src).toContain('/kanban/second/');
+  ready(first, 'second');
+  expect(app.dataset.kanbanState).toBe('starting');
+  ready(frame()!.contentWindow!, 'second');
+  expect(app.dataset.kanbanState).toBe('running');
+  notify(parent, { type: 'workflow-host', stopKanban: true });
+  expect(frame()).toBeNull();
+  expect(app.dataset.kanbanState).toBe('open');
+  expect(parent.postMessage).toHaveBeenCalledWith({ type: 'workflow-kanban', version: 1, phase: 'running' }, '*');
+});
+
+it('cancels a pending launch, retires a timed-out page and retries without refreshing other windows', async () => {
+  const { sendState, fetcher } = await fixture('en', true);
+  const button = (id: string) => document.getElementById(id) as HTMLButtonElement;
+  const phase = () => button('app').dataset.kanbanState;
+  sendState(1);
+  button('start-kanban').click();
+  button('stop-kanban').click();
+  await vi.advanceTimersByTimeAsync(10_001);
+  expect(phase()).toBe('open');
+  button('start-kanban').click();
+  const stale = document.querySelector('iframe#kanban-preview') as HTMLIFrameElement;
+  const oldWindow = stale.contentWindow!;
+  await vi.advanceTimersByTimeAsync(10_001);
+  expect(phase()).toBe('failed');
+  expect(stale.isConnected).toBe(false);
+  expect(button('retry-preview').hidden).toBe(false);
+  button('retry-preview').click();
+  const ready = (source: Window) => window.dispatchEvent(new MessageEvent('message', { source, data: { type: KANBAN_PREVIEW_READY_MESSAGE, nonce: 'first' } }));
+  ready(oldWindow);
+  expect(phase()).toBe('starting');
+  ready(document.querySelector<HTMLIFrameElement>('#kanban-preview')!.contentWindow!);
+  expect(phase()).toBe('running');
+  expect(fetcher.mock.calls.some(([, options]) => JSON.parse(options?.body ?? '{}').type === 'kanban-refresh')).toBe(false);
+});
+
+it('starts a matching card navigation once, including when it arrives before the first snapshot', async () => {
+  const parent = { postMessage: vi.fn() } as unknown as Window;
+  vi.spyOn(window, 'parent', 'get').mockReturnValue(parent);
+  const { sendState } = await fixture('en', true);
+  const navigate = (requestId: string, entryId = 'board') => window.dispatchEvent(new MessageEvent('message', { source: parent,
+    data: { type: 'workflow-host', entryNavigation: { projectId: 'map', entryId, params: { tab: 'foo' }, requestId } } }));
+  navigate('before');
+  sendState(1);
+  const app = document.getElementById('app')!;
+  expect(app.dataset.kanbanState).toBe('starting');
+  document.getElementById('stop-kanban')!.click();
+  navigate('before');
+  sendState(2);
+  navigate('other', 'other');
+  expect(app.dataset.kanbanState).toBe('open');
+  navigate('again');
+  expect(app.dataset.kanbanState).toBe('starting');
+});
 
 it('leaves the account entry to the Studio title bar when embedded', async () => {
   vi.spyOn(window, 'parent', 'get').mockReturnValue({ postMessage: vi.fn() } as unknown as Window);

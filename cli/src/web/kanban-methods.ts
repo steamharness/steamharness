@@ -9,14 +9,39 @@ export class KanbanMethodHub {
     this.embedded.set(client.instanceId,client);
     return () => { this.embedded.delete(client.instanceId); };
   }
-  private readonly clients = new Map<string, object>();
+  private readonly clients = new Map<string, { revision: number; running: boolean }>();
   private readonly instances = new Map<string, KanbanMethodState & { seen: number; clientId: string }>();
   private readonly pending = new Map<string, { clientId: string; instanceId: string; finish(error?: Error, value?: KanbanJsonValue): void }>();
-  constructor(private readonly configuration: () => KanbanInjectedConfiguration, private readonly emit: (message: Record<string, unknown>, clientId: string) => void) {}
+  constructor(private readonly configuration: () => KanbanInjectedConfiguration, private readonly emit: (message: Record<string, unknown>, clientId: string) => void,
+    private readonly activityChanged?: () => void) {}
+  // A background tab can throttle its method heartbeat. The event stream, not the
+  // shorter method discovery timeout, owns the lifetime of a running board.
+  get running(): boolean { return this.hasRunningPage(); }
+  hasRunningPage(excludeClient?: string): boolean {
+    for (const [id, client] of this.clients) if (id !== excludeClient && client.running) return true;
+    return false;
+  }
+  private setRunning(clientId: string, running: boolean): void {
+    const client = this.clients.get(clientId);
+    if (!client || client.running === running) return;
+    client.running = running;
+    this.activityChanged?.();
+  }
+  /** A late heartbeat or stop from the previous iframe must not replace the new one. */
+  acceptPage(clientId: string, revision: number, release: () => void): boolean {
+    const client = this.clients.get(clientId);
+    if (!client || !Number.isSafeInteger(revision) || revision < 1 || revision < client.revision) return false;
+    if (revision > client.revision) {
+      client.revision = revision;
+      this.unpublish(clientId);
+      release();
+    }
+    return true;
+  }
   connect(clientId: string): () => void {
     if (!/^[a-zA-Z0-9-]{1,200}$/.test(clientId)) { throw new Error('Invalid Kanban client.'); }
     this.disconnect(clientId);
-    const connection = {};
+    const connection = { revision: 0, running: false };
     this.clients.set(clientId, connection);
     return () => { if (this.clients.get(clientId) === connection) { this.disconnect(clientId); } };
   }
@@ -29,7 +54,11 @@ export class KanbanMethodHub {
     }
   }
   private disconnect(clientId: string): void {
+    this.unpublish(clientId);
     this.clients.delete(clientId);
+  }
+  private unpublish(clientId: string): void {
+    this.setRunning(clientId, false);
     for (const [instanceId, instance] of this.instances) { if (instance.clientId === clientId) { this.remove(instanceId); } }
   }
   publish(value: Record<string, any>): void {
@@ -44,6 +73,7 @@ export class KanbanMethodHub {
     }
     this.instances.set(value.instanceId, { ready: value.ready, configurationId: value.configurationId, configurationName: this.configuration().name, presentation: value.presentation,
       methods, seen: Date.now(), clientId: value.clientId });
+    this.setRunning(value.clientId, value.ready);
   }
   list() {
     for (const [id, instance] of this.instances) { if (Date.now() - instance.seen > 15_000) { this.remove(id); } }
@@ -86,6 +116,7 @@ export class KanbanMethodHub {
     else { request.finish(new Error(typeof message.error === 'string' ? message.error.slice(0, 2_000) : 'Kanban method failed.')); }
   }
   clear(): void {
+    for (const clientId of this.clients.keys()) this.setRunning(clientId, false);
     this.embedded.clear();
     for (const id of this.instances.keys()) this.remove(id);
   }

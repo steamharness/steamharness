@@ -188,6 +188,18 @@ export class BrowserConnection {
     }
   }
 
+  /** Older Kanban servers release page methods and nested views only on stream close. */
+  replacePage(): void {
+    if (this.closed) return;
+    if (this.conversationPage) this.presence('leave');
+    this.abortRequests(true);
+    this.disconnect();
+    this.clientId = crypto.randomUUID();
+    this.rememberDocument();
+    this.update('connecting');
+    void this.connect();
+  }
+
   async reconnect(): Promise<void> {
     this.abortRequests();
     this.disconnect();

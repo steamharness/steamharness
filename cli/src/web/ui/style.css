@@ -36,6 +36,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 #app.menu-open { grid-template-areas: "menu toolbar" "menu main"; grid-template-columns: 264px minmax(0, 1fr); }
 .toolbar { grid-area: toolbar; display: flex; min-height: 52px; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--border); }
 .project-title { display: flex; min-width: 0; align-items: center; gap: 8px; }
+.workflow-run-button { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 6px 16px; border: 1px solid transparent; border-radius: var(--control-radius); background: var(--primary); color: var(--on-primary); font-weight: 500; }
+.workflow-run-button:hover:not(:disabled) { background: var(--primary-hover); }
+.workflow-stop-button { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 1px solid var(--vscode-errorForeground); border-radius: var(--control-radius); background: transparent; color: var(--vscode-errorForeground); font-size: 12px; font-weight: 500; cursor: pointer; }
+.workflow-stop-button[hidden] { display: none; }
+.workflow-stop-button:hover:not(:disabled) { background: color-mix(in srgb, var(--vscode-errorForeground) 12%, transparent); }
+.workflow-stop-button:disabled { opacity: 0.5; cursor: default; }
 .project-store-upgrade {
   --update-accent: color-mix(in srgb, var(--vscode-testing-iconPassed) 68%, var(--vscode-textLink-foreground));
   display: inline-flex; align-items: center; gap: 5px; flex: none; min-width: 0; max-inline-size: min(100%, 42vw);

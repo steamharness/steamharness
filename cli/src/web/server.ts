@@ -624,6 +624,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     // Pin open pages before navigation changes the persisted default for new pages.
     if (clientId && selected) rememberSelection(clientId, selected.id);
     return publicState({ stateRevision: ++stateRevision,
+      ...(kanbanController && { otherKanbanRunning: kanbanController.methods.hasRunningPage(clientId) }),
       ...(selected ? { activeId: selected.id, running: sessionRunning(selected), parameterValues: selected.parameterValues ?? {} } : {}),
       ...(ownership && selected && clientId ? { conversationAccess: selectAccess(clientId, selected.id) } : {}) });
   };
@@ -702,7 +703,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   // The built-in assistant has local profiles, not a Server project publication.
   // Its AI connection continues to use the authenticated runtime account.
   const configurations = new ProjectConfigurations(project.assistant ? project.folderPath : projectDir, () => {
-    const signature=configurations.signature;
+    const signature = isKanban ? configurations.kanbanSignature : configurations.signature;
     if(signature!==configurationSignature) {
       configurationSignature=signature;
       viewRevision++;
@@ -719,12 +720,15 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       }
       conversationController?.configurationChanged();
       resources.clear();
+    } else if (kanbanController) {
+      // Keep the settings payload current without invalidating the preview for publication metadata.
+      kanbanController.workspace = configurations.state;
     }
     broadcast();
   }, () => isLocalBuiltinAssistant(project) ? undefined : connection, project.entryId, () => userSettings,
   path.join(localEntryDirectory(localAccountDirectory(options.accountKey), project.id, project.entryId), 'configurations'));
   await configurations.initialize();
-  configurationSignature=configurations.signature;
+  configurationSignature = isKanban ? configurations.kanbanSignature : configurations.signature;
   project.agentModelPolicy = configurations.state.agentModelPolicy;
   applyUserSettings();
   conversationController = isProject || isKanban ? undefined : new ConversationController(project, runtime, saved, {
@@ -1900,7 +1904,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           const credentialAccess = previewCredentialKey ? sameHost && !!mount && typeof proof === 'string' && /^[a-f\d]{64}$/.test(proof)
             && timingSafeEqual(Buffer.from(proof), previewCredentialKey) : local;
           const operation = () => handleMessage(message, local && (!!artifactStore || message.type === 'bot-settings' && localBot), (credentialAccess || !!remoteCredentialHost) && !!credentialHost, page).then(value => { messages = value; });
-          const concurrent = ['stop', 'workflow-stop', 'bot-credential-input', 'bot-credentials-manage', 'navigate', 'conversation-draft', 'conversation-takeover', 'resolve', 'ready', 'project-server-check', 'verify', 'logout', 'usage', 'resource', 'resource-data', 'resource-refresh', 'resource-select', 'resource-bridge', 'resource-method-state', 'resource-method-reply', 'resource-method-close', 'resource-kanban-diagnostics', 'kanban-bridge', 'kanban-board', 'kanban-method-state', 'kanban-method-reply', 'kanban-methods', 'kanban-diagnostics'].includes(message.type)
+          const concurrent = ['stop', 'workflow-stop', 'bot-credential-input', 'bot-credentials-manage', 'navigate', 'conversation-draft', 'conversation-takeover', 'resolve', 'ready', 'project-server-check', 'verify', 'logout', 'usage', 'resource', 'resource-data', 'resource-refresh', 'resource-select', 'resource-bridge', 'resource-method-state', 'resource-method-reply', 'resource-method-close', 'resource-kanban-diagnostics', 'kanban-bridge', 'kanban-board', 'kanban-method-state', 'kanban-page-close', 'kanban-method-reply', 'kanban-methods', 'kanban-diagnostics'].includes(message.type)
             || message.type === 'agent-command' && message.command?.type === 'cancel';
           const task = concurrent ? operation() : mutations.catch(() => undefined).then(operation);
           if (!concurrent) { mutations = task; }
@@ -1939,6 +1943,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     return {
       identity: connection && account.user ? `${connection.serverUrl}\n${account.user.userId}` : '',
       runs: summarizeLocalRuns(projectController?.runs, conversationController?.sessions),
+      kanbanRunning: kanbanController?.methods.running,
       isExecuting: run => projectController?.isExecuting(run.id) ?? (run.sessionId !== undefined && localSessions.has(run.sessionId)),
       queued: sessions.reduce((total, session) => total + (session.queuedInputs?.length ?? 0), 0),
       queuedInputIds: sessions.flatMap(session => (session.queuedInputs ?? []).map(input => input.id)),
@@ -2467,7 +2472,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         };
       } catch (error) { close(); throw error; }
     }) satisfies OpenConversationView,
-    get running() { return projectController?.runs.some(run => run.status === "running") || conversationController?.sessions.some(sessionRunning) || false; },
+    get running() { return projectController?.runs.some(run => run.status === "running") || conversationController?.sessions.some(sessionRunning) || kanbanController?.methods.running || false; },
     get reloadBusy() {
       return browserLogin.busy || !!projectController?.running || !!conversationController?.reloadBusy;
     },

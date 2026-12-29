@@ -38,8 +38,7 @@ html[data-workflow-layout=run] #app { grid-template: 'main' minmax(0,1fr) / minm
 .workflow-form-bottom { display: flex; align-items: center; gap: 8px; margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); }
 .workflow-form-bottom .parameter-actions { flex: 1; flex-wrap: wrap; overflow: visible; }
 .workflow-form-bottom .parameter-status { padding: 0; }
-.workflow-run-button { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 6px 16px; border: 1px solid transparent; border-radius: var(--control-radius); background: var(--primary); color: var(--on-primary); font-weight: 500; margin-left: auto; }
-.workflow-run-button:hover:not(:disabled) { background: var(--primary-hover); }
+.workflow-form-bottom .workflow-run-button { margin-left: auto; }
 #raw-args { border: 1px solid var(--control-border); border-radius: var(--control-radius); background: var(--vscode-input-background); padding: 12px; min-height: 120px; font-family: var(--vscode-editor-font-family); resize: vertical; }
 .workflow-active { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--border); padding: 6px 16px; background: var(--vscode-sideBar-background); }
 .workflow-active[hidden] { display: none; }
@@ -72,10 +71,6 @@ html[data-workflow-layout=run] #app { grid-template: 'main' minmax(0,1fr) / minm
 #run-args-json > div { display: flex; align-items: flex-start; gap: 8px; margin: 0 14px 12px; padding: 8px; background: var(--subtle); border-radius: var(--control-radius); }
 #run-args-text { flex: 1; min-width: 0; line-height: 1.5; }
 .run-heading-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
-.workflow-stop-button { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 1px solid var(--vscode-errorForeground); border-radius: var(--control-radius); background: transparent; color: var(--vscode-errorForeground); font-size: 12px; font-weight: 500; cursor: pointer; }
-.workflow-stop-button[hidden] { display: none; }
-.workflow-stop-button:hover:not(:disabled) { background: color-mix(in srgb, var(--vscode-errorForeground) 12%, transparent); }
-.workflow-stop-button:disabled { opacity: 0.5; cursor: default; }
 .workflow-live-logs { margin-top: 8px; }
 #delete-run:hover:not(:disabled) { color: var(--vscode-errorForeground); }
 .workflow-tabs { margin-bottom: 18px; overflow-x: auto; }

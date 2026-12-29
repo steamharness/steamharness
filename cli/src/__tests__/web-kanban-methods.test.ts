@@ -71,6 +71,9 @@ describe('Kanban page method routing', () => {
       await vi.advanceTimersByTimeAsync(15_000); await checked;
       expect(emit.mock.calls.filter(([message]) => message.type === 'kanban-method-invoke')).toHaveLength(4);
       expect(hub.list()).toHaveLength(1); await vi.advanceTimersByTimeAsync(1); expect(hub.list()).toEqual([]);
+      expect(hub.running).toBe(true); // Hidden pages may throttle discovery while their event stream stays connected.
+      hub.clear();
+      expect(hub.running).toBe(false);
     } finally { vi.useRealTimers(); }
   });
 });

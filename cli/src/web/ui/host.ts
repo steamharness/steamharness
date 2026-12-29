@@ -37,6 +37,7 @@ export interface Host {
   copyText?(text: string): Promise<boolean>;
   downloadPlan?(text: string): void;
   reloadProject?(draft?: Message): Promise<void>;
+  replacePage?(): void;
 }
 interface EditTarget { element: HTMLElement; selection?: { start: number; end: number; direction: 'forward' | 'backward' | 'none'; value: string } }
 
@@ -475,6 +476,7 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
   });
   return {
     keyboard,
+    replacePage: () => connection.replacePage(),
     trace,
     async requestBotSettings(sessionId, collection, input) {
       const replies = await connection.request({ type: 'bot-settings', sessionId, collection, input });

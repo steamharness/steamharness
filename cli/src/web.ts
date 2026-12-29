@@ -101,6 +101,7 @@ export async function main(argv: string[]): Promise<number> {
     studioRuntimeRefreshVersion: studioRuntimeRefresh ? 1 : undefined,
     localStorageVersion: 2, studioDetachProtocolVersion, studioBotChatsVersion: studioDetachProtocolVersion,
     studioProjectWorkbenchVersion: studioDetachProtocolVersion,
+    studioKanbanLaunchVersion: studioDetachProtocolVersion,
     studioProjectWorkbenchNewRun: studioDetachProtocolVersion ? true : undefined,
     botCredentialCaptureReceiptVersion: credentials ? credentialCaptureReceiptVersion : undefined,
     botCredentialPreviewVersion: credentials && host?.botCredentialPreviewKey ? 1 : undefined,

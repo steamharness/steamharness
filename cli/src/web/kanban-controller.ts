@@ -36,7 +36,7 @@ export class KanbanController {
   private timer?: ReturnType<typeof setTimeout>;
   private disposed = false;
   private generation = 0;
-  private readonly requests = new Set<AbortController>();
+  private readonly requests = new Map<AbortController, string | undefined>();
   private readonly diagnostics = new KanbanDiagnostics();
   private readonly viewOwners = new Map<string, { clientId: string; documentId: string; lifetime: AbortController;
     mountId?: number; document?: { ticket?: string; expires: number; proof: string } }>();
@@ -60,7 +60,7 @@ export class KanbanController {
     const call = parseKanbanBridgeCall({ operation:'entries.workflow', requestId,
       input:{action:'call',...mapping,params:input.params ?? {},requestId} });
     const generation = this.generation;
-    const lifetime = new AbortController(); this.requests.add(lifetime);
+    const lifetime = new AbortController(); this.requests.set(lifetime, undefined);
     try {
       // The target owns the declaration, but the original caller owns the request and its permissions.
       const result = await execute(call,AbortSignal.any([signal,lifetime.signal]));
@@ -118,18 +118,20 @@ export class KanbanController {
   }
   private closeViews() {
     this.hooks.boards?.invalidate(this);
-    for (const request of this.requests) request.abort();
+    for (const request of this.requests.keys()) request.abort();
     for (const id of this.viewOwners.keys()) this.closeView(id);
     for (const id of this.workflowViews.keys()) this.releaseRunView(id);
   }
   disconnectClient(clientId: string) {
     this.hooks.boards?.invalidate(this,clientId);
+    for (const [request, owner] of this.requests) if (owner === clientId) request.abort();
     for (const [id, owner] of this.workflowViews) if (owner.clientId === clientId) this.releaseRunView(id);
     for (const [id, owner] of this.viewOwners) if (owner.clientId === clientId) this.closeView(id);
   }
   readonly methods: KanbanMethodHub;
   constructor(readonly project: Project, private readonly runtime: Runtime, private readonly storageDir: string, private readonly hooks: Hooks) {
-    this.methods = new KanbanMethodHub(() => this.configuration(), (message, owner) => hooks.emit(message, owner));
+    this.methods = new KanbanMethodHub(() => this.configuration(), (message, owner) => hooks.emit(message, owner),
+      () => { if (!this.disposed) hooks.changed(); });
   }
   configuration(): KanbanInjectedConfiguration { const snapshot = configurationSnapshot(this.workspace, undefined, false); return { id: snapshot.id, name: snapshot.name, params: snapshot.values }; }
   configurationChanged(state: ProjectConfigurationState): void {
@@ -189,6 +191,13 @@ export class KanbanController {
   }
   private newPreview() { this.generation++; this.closeViews(); this.methods.clear(); this.diagnostics.clear(); this.preview = new KanbanPreview(this.project.folderPath, this.project.kanban!, () => this.configuration(), undefined, this.project.imports); }
   async handle(message: Message): Promise<Message[]> {
+    if (message.pageRevision !== undefined || message.type === 'kanban-page-close') {
+      if (message.nonce !== this.preview.nonce || !this.methods.acceptPage(message.clientId, message.pageRevision, () => this.disconnectClient(message.clientId))) {
+        if (message.type === 'kanban-page-close' || message.type === 'kanban-method-state') return [];
+        throw Object.assign(new Error('Kanban preview changed.'), { code: 'KANBAN_BRIDGE_SESSION_INVALID' });
+      }
+      if (message.type === 'kanban-page-close') return [];
+    }
     if (message.type === 'kanban-board') {
       if (!this.hooks.boards) throw new Error('Embedded Kanban unavailable.');
       return [{type:'kanban-board-result',requestId:message.requestId,value:await this.hooks.boards.receive(this,message)}];
@@ -322,7 +331,7 @@ export class KanbanController {
     const generation = this.generation;
     const configurationId = this.configuration().id, started = Date.now(), attempts: KanbanReadAttempt[] = [];
     const diagnostic = this.diagnostics.start(call, configurationId, started, attempts, diagnosticId);
-    const abort = new AbortController(); this.requests.add(abort);
+    const abort = new AbortController(); this.requests.set(abort, clientId);
     const parent = this.hooks.boards?.signal(clientId);
     const signal = parent ? AbortSignal.any([parent,abort.signal]) : abort.signal;
     try {
@@ -343,7 +352,7 @@ export class KanbanController {
           result = await this.hooks.boards.invoke(this,clientId,call.input,signal);
         } else result = call.operation === 'studio.getLocalAnalysis' ? await requestStudioAnalysis(process.env, signal) : await this.runtime.kanbanBridge!(this.project, call, signal);
       }
-      if (generation !== this.generation || this.disposed) throw Object.assign(new Error('Kanban preview changed.'), { code: 'KANBAN_BRIDGE_SESSION_INVALID' });
+      if (signal.aborted || generation !== this.generation || this.disposed) throw Object.assign(new Error('Kanban preview changed.'), { code: 'KANBAN_BRIDGE_SESSION_INVALID' });
       this.diagnostics.finish(diagnostic);
       return result;
     } catch (error) {
@@ -351,6 +360,6 @@ export class KanbanController {
       throw error;
     } finally { this.requests.delete(abort); }
   }
-  authenticationChanged(clearWebApp = true) { if (clearWebApp && this.project.kanban?.webApp) void this.setWebAppBinding(undefined); this.generation++; this.closeViews(); this.methods.clear(); this.diagnostics.clear(); for (const request of this.requests) request.abort(); }
-  async close() { this.disposed = true; ++this.webAppEpoch; await this.webApp?.close(); this.closeViews(); this.watcher?.close(); clearTimeout(this.timer); this.methods.clear(); this.diagnostics.clear(); for (const request of this.requests) request.abort(); }
+  authenticationChanged(clearWebApp = true) { if (clearWebApp && this.project.kanban?.webApp) void this.setWebAppBinding(undefined); this.generation++; this.closeViews(); this.methods.clear(); this.diagnostics.clear(); }
+  async close() { this.disposed = true; ++this.webAppEpoch; await this.webApp?.close(); this.closeViews(); this.watcher?.close(); clearTimeout(this.timer); this.methods.clear(); this.diagnostics.clear(); }
 }

@@ -310,7 +310,7 @@ document.querySelector('button').onclick=async event=>{event.target.disabled=tru
     // receive another request once Studio has rechecked the replacement.
     beginRuntimeRefresh() {
       if (closing || resetting || replacing || starting.size || activeCalls ||
-        [...entries.values()].some(entry => entry.reloadBusy || entry.pendingMessages.length || entry.hasQueuedInput)) return false;
+        [...entries.values()].some(entry => entry.reloadBusy || entry.kanbanController?.methods.running || entry.pendingMessages.length || entry.hasQueuedInput)) return false;
       replacing = true;
       return true;
     },
