@@ -167,6 +167,56 @@ it('remembers the last selected working folder per project across restarts and c
   }
 });
 
+it('preselects the folder opened by a Bot instance and uses it for file mentions and the first turn', async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'steamharness-folder-instance-')));
+  const projectDir = path.join(root, 'source'), workdir = path.join(root, 'Review notes'), other = path.join(root, 'other');
+  const entry = { entryId: 'main', type: 'bot' as const, root: '.', entry: 'index.ts', name: 'Review Bot', folderContext: true };
+  const project: Project = { id: randomUUID(), entryId: entry.entryId, defaultEntry: entry.entryId, projectType: 'bot', uri: '',
+    folderPath: projectDir, entryRoot: projectDir, name: entry.name, aggregateName: entry.name, entries: [entry], fields: [], entrypoints: [],
+    conversation: { folderSelection: { enabled: true } } };
+  const runtime: Runtime = { available: true, inspect: async () => ({ projects: [project], errors: [] }),
+    resolveParams: vi.fn(), run: vi.fn(async () => ({ status: 'success' })), uploadFiles: vi.fn(), readFile: vi.fn(),
+    deleteFiles: vi.fn(), cancelConversation: vi.fn(), deleteConversation: vi.fn(), cancel: vi.fn(), dispose: vi.fn() };
+  let app: Awaited<ReturnType<typeof startWebServer>> | undefined;
+  vi.stubEnv('STEAMHARNESS_CLI_AUTH_DIR', path.join(root, 'auth'));
+  try {
+    await Promise.all([mkdir(projectDir), mkdir(workdir), mkdir(other)]);
+    await writeProjectFixture(path.join(projectDir, 'package.json'), JSON.stringify({ id: project.id, name: 'review-bot',
+      version: '0.1.0', defaultEntry: entry.entryId, entries: [entry] }));
+    await writeFile(path.join(projectDir, 'index.ts'), 'export {};');
+    const file = path.join(workdir, 'chapter.md');
+    await writeFile(file, 'Review');
+    const folderBot = { id: randomUUID(), projectId: project.id, directory: workdir, background: false };
+    app = await startWebServer({ projectDir, dataDir: path.join(root, 'data'), runtime,
+      host: { surface: 'editor', folderBot, resourceProjects: [other, workdir] } });
+    const url = new URL(app.url);
+    const post = async (body: object) => {
+      const response = await fetch(new URL('api/message', url), { method: 'POST',
+        headers: { Authorization: `Bearer ${url.hash.slice('#session='.length)}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      expect(response.ok).toBe(true);
+      return (await response.json()).messages[0];
+    };
+    const ready = await post({ type: 'ready' });
+    expect(ready.project.conversation.folderSelection).toEqual({ enabled: true, lastWorkdir: workdir, options: [
+      { id: workdir, name: path.basename(workdir), path: workdir }, { id: other, name: path.basename(other), path: other },
+    ] });
+    expect(ready.project.folderPath).toBe(projectDir);
+    expect((await post({ type: 'project-mention-files', sessionId: ready.activeId, requestId: 'files', query: 'chapter' })).value.files)
+      .toEqual([{ name: 'chapter.md', path: file }]);
+    await post({ type: 'send', text: 'Review', params: {}, attachments: [] });
+    expect(app.controller!.current.workdir).toBe(workdir);
+    await vi.waitFor(() => expect(runtime.run).toHaveBeenCalledWith(expect.objectContaining({ workdir }), expect.any(Function)));
+    await post({ type: 'new' });
+    expect((await post({ type: 'ready' })).project.conversation.folderSelection.lastWorkdir).toBe(workdir);
+    expect((await post({ type: 'set-last-workdir', workdir: other })).project.conversation.folderSelection.lastWorkdir).toBe(other);
+    expect((await post({ type: 'set-last-workdir', workdir: null })).project.conversation.folderSelection.lastWorkdir).toBeNull();
+  } finally {
+    await app?.close();
+    await rm(root, { recursive: true, force: true });
+    vi.unstubAllEnvs();
+  }
+});
+
 it('uses the editor workspace for new assistant conversations while retaining saved conversation folders', async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'steamharness-assistant-folder-')));
   const projectDir = path.join(root, 'assistant');

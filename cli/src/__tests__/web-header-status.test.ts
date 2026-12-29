@@ -363,12 +363,14 @@ it('remembers the last selected working folder per project across new conversati
 
   // Restores the server-remembered working folder on an empty conversation.
   expect(label.textContent).toBe('Workspace');
+  expect(current.title).toBe('/workspace');
   expect(clear.hidden).toBe(false);
 
   // Selecting another folder notifies the server and carries over into a new conversation in the same project.
   host.postMessage.mockClear();
   current.click();
   const rows = [...list.querySelectorAll<HTMLButtonElement>('.folder-selection-row')];
+  expect(list.querySelector('[aria-selected="true"]')).toBe(rows[0]);
   rows[1].click();
   expect(label.textContent).toBe('Other project');
   expect(clear.hidden).toBe(false);
