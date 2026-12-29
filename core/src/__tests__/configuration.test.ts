@@ -143,6 +143,21 @@ test("configuration lookup returns only explicitly configured keys", () => {
   });
 });
 
+test("concurrent creators of a run return only the first committed configuration", async () => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), "configuration-snapshots-"));
+  try {
+    const rootDir = path.join(temp, "values");
+    const store = await configurationFixtureStore(temp, { rootDir });
+    const base = await store.snapshot();
+    const runId = "contended";
+    const results = await Promise.all(Array.from({ length: 16 }, (_, index) =>
+      store.snapshot({ runId, configuration: { ...base, values: { index } } })));
+    const committed = await store.snapshot({ runId });
+    assert.equal(typeof committed.values.index, "number");
+    for (const result of results) assert.deepEqual(result, committed);
+  } finally { await rm(temp, { recursive: true, force: true }); }
+});
+
 test("independent local processes enforce the same configuration revision", async () => {
   const temp = await mkdtemp(path.join(os.tmpdir(), "configuration-processes-"));
   try {
