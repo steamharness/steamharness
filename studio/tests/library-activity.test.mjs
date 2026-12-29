@@ -36,6 +36,27 @@ test('the launcher sees runs from any entry and clears them independently on com
   assert.deepEqual(await f.read([project]), [], 'a newer approval wait supersedes an old running snapshot');
 });
 
+test('Kanban activity needs a live, ready page in the matching copy, without synthetic runs', async t => {
+  const f = await fixture(t);
+  const source = { projectId: f.projectId, uri: f.uri('source') };
+  const release = { ...source, uri: f.uri('release') };
+  const rows = [source, release];
+  const first = await f.lease('', 'board'), second = await f.lease('', 'board');
+  const ready = { projectType: 'kanban', projectDirectory: fileURLToPath(release.uri), kanbanRunning: true };
+  for (const invalid of [{ kanbanRunning: false }, { kanbanRunning: 'true' }, { projectType: 'bot' },
+    { updatedAt: f.now - 21_000 }, { projectDirectory: undefined }, { pid: -1 }]) {
+    await first([], { ...ready, ...invalid });
+    assert.deepEqual(await f.read(rows), []);
+  }
+  await first([], ready);
+  await second([], ready);
+  assert.deepEqual(await f.read(rows), [release.uri]);
+  await first([]);
+  assert.deepEqual(await f.read(rows), [release.uri]);
+  await second([]);
+  assert.deepEqual(await f.read(rows), []);
+});
+
 test('assigns green dots to the executing directory even when copies share a project ID', async t => {
   const f = await fixture(t);
   const source = { projectId: f.projectId, uri: f.uri('source'), distribution: 'source' };

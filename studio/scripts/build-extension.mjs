@@ -73,6 +73,7 @@ export async function buildExtension({ watch = false } = {}) {
   // not a second project runtime or any of its account data.
   webviews['bot-chat'] = path.join(directory, 'webview/bot-chat.js');
   webviews['workflow-workbench'] = path.join(directory, 'webview/workflow-workbench.js');
+  webviews['kanban-launch'] = path.join(directory, 'webview/kanban-launch.js');
   const modelIconDirectory = path.join(monorepo, 'shared/model-icons/resources/model-icons');
   for (const [name, entry] of Object.entries(webviews)) {
     const ui = {

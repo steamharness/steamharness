@@ -1,5 +1,7 @@
 import * as vscode from 'vscode';
 import { Worker } from 'node:worker_threads';
+import { localProjectDirectory } from '@steamharness/project-manifest/node';
+import { directoryKey, readEntryActivity } from './library-activity';
 import { readBinding, type TargetInput, type TargetOptions } from './bot-management-target';
 import { chatHistoryKey, type BotChatSource, type ChatSearchHit, type ChatSearchTarget, type readBotChats } from './bot-chat-history';
 import type { ChatArchiveService } from './chat-archive-service';
@@ -70,6 +72,7 @@ export function createBotChatRuntime(worker: string, captureScope: () => Promise
       if (!current(scope, owner) || !Array.isArray(targets)) return;
       const sources: BotChatSource[] = [];
       const names = new Map<string,string>();
+      const runningBoards = new Set<string>();
       const blocked: TargetInput[] = [];
       for (let offset = 0; offset < targets.length; offset += 12) {
         if (!current(scope, owner)) return;
@@ -77,6 +80,13 @@ export function createBotChatRuntime(worker: string, captureScope: () => Promise
           if (!valid(target)) return;
           const binding = await readBinding(target, options, kind).catch(() => undefined);
           if (!binding || binding === 'untrusted') { blocked.push(target); return; }
+          if (kind === 'kanban') {
+            const { projectId, entryId } = binding.bot;
+            const activity = await readEntryActivity(localProjectDirectory(scope.data, projectId), projectId, entryId, Date.now());
+            if (activity.some(lease => lease.kanbanRunning && lease.directory === directoryKey(binding.canonical))) {
+              runningBoards.add(JSON.stringify([target.uri, entryId]));
+            }
+          }
           names.set(JSON.stringify([kind, binding.bot.projectId, binding.bot.entryId, binding.instanceId]), binding.name);
           sources.push({ uri: target.uri, directory: binding.canonical, ...(binding.directory ? { workdir: binding.directory } : {}), ...binding.bot, instanceId: binding.instanceId, kind: kind === 'workflow' ? 'workflow' : 'bot' });
         }));
@@ -85,9 +95,9 @@ export function createBotChatRuntime(worker: string, captureScope: () => Promise
       blocked.sort((a, b) => a.uri.localeCompare(b.uri) || (a.entryId ?? '').localeCompare(b.entryId ?? ''));
       if (!current(scope, owner)) return;
       if (kind === 'kanban') {
-        // A board is the entry itself. It has no conversation or run history to load.
+        // A board has live pages, but no conversation or run history to synthesize.
         const groups = sources.map(({ uri, projectId, entryId }) => ({ key: JSON.stringify([kind, projectId, entryId, uri]),
-          uris: [uri], projectId, entryId, sessions: [] }));
+          uris: [uri], projectId, entryId, sessions: [], kanbanRunning: runningBoards.has(JSON.stringify([uri, entryId])) }));
         return { groups, blocked };
       }
       const cached = history.get(scope);

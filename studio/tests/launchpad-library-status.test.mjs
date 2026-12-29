@@ -34,6 +34,46 @@ function fixture(t, language = 'en', actions = {}) {
   return { library, guide, project, row, status, window, reader: impl => { read = impl; } };
 }
 
+test('an open Workbench board has the same blue/green precedence as an editor window', async t => {
+  const boards = new Map();
+  const f = fixture(t, 'en', { workbenchBoards: () => new Map(boards) });
+  const board = f.project('board', { projectType: 'kanban', projectId: 'local' });
+  f.library.update([board], [], true, 'owner');
+  boards.set(board.uri, 'open');
+  f.library.setVisible(true);
+  assert.deepEqual(f.status(board), ['Open']);
+  f.reader(async () => [board.uri]);
+  await f.library.refreshActivity();
+  assert.deepEqual(f.status(board), ['Task running']);
+  f.reader(async () => []);
+  await f.library.refreshActivity();
+  assert.deepEqual(f.status(board), ['Open']);
+  boards.set(board.uri, 'running');
+  await f.library.refreshActivity();
+  assert.deepEqual(f.status(board), ['Task running']);
+  boards.clear();
+  await f.library.refreshActivity();
+  assert.deepEqual(f.status(board), []);
+});
+
+test('remote boards follow their live Workbench pages even without local activity files', async t => {
+  const boards = new Map();
+  const f = fixture(t, 'en', { workbenchBoards: () => new Map(boards) });
+  const remote = f.project('remote', { uri: 'https://example.test/projects/board', projectType: 'kanban', projectId: 'board', remote: true });
+  f.library.update([remote], [], true, 'owner');
+  const filter = f.library.element.querySelector('.lp-library-title [data-id="running"]');
+  filter.click();
+  assert.equal(f.row(remote), null);
+  boards.set(remote.uri, 'running');
+  await f.library.refreshActivity();
+  assert.deepEqual(f.status(remote), ['Task running']);
+  boards.set(remote.uri, 'open');
+  await f.library.refreshActivity();
+  assert.equal(f.row(remote), null);
+  filter.click();
+  assert.deepEqual(f.status(remote), ['Open']);
+});
+
 for (const language of ['en', 'zh-cn']) {
   test(`library type, copy and status filters compose with search and match every entry (${language})`, async t => {
     let menu;

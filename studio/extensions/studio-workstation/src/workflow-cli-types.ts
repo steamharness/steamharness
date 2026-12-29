@@ -14,6 +14,7 @@ export interface WebReady {
   assistantProtocolVersion?: number;
   studioBotChatsVersion?: number;
   studioProjectWorkbenchVersion?: number;
+  studioKanbanLaunchVersion?: number;
   studioProjectWorkbenchNewRun?: boolean;
   installedCliVersion?: string;
   studioNotificationProtocolVersion?: number;
@@ -134,7 +135,7 @@ export interface Launcher {
     resourceProjects?: string[]; embedded?: boolean; background?: boolean; backgroundBotCredentials?: BackgroundBotCredentialAccess;
     watchForeground?: (update: (active: boolean) => void) => { dispose(): void };
   }): Promise<WebSession>;
-  startLegacyLocalFrame?(origin: URL, options: { hideAccount: boolean; projectAppearance: boolean; botChat?: boolean; workflowWorkbench?: boolean }): Promise<{ port: number; dispose(): void }>;
+  startLegacyLocalFrame?(origin: URL, options: { hideAccount: boolean; projectAppearance: boolean; botChat?: boolean; workflowWorkbench?: boolean; kanban?: Project }): Promise<{ port: number; setBoardRunning?(running: boolean): void; dispose(): void }>;
   cliEntry(projectDir: string): Promise<string>;
   dispose(): void;
 }

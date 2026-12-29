@@ -76,7 +76,7 @@ export async function verifyDesktopWorkbench(app) {
   }
   verifyMarkdownContextMenu(inventory, manifest);
   const bundle = await readFile(path.join(extension,'dist/extension.js'), 'utf8');
-  for (const id of [...inventory.commands, ...inventory.settings, ...inventory.services, inventory.accountAndModels.desktopProfileEnv]) {
+  for (const id of [...inventory.commands, ...inventory.settings, ...inventory.services, inventory.accountAndModels.desktopProfileEnv, 'studioKanban', 'workflow-kanban']) {
     if (!bundle.includes(id)) throw new Error(`Missing Studio capability: ${id}`);
   }
   // These controls live in a separate bundle. Checking only the host would
@@ -119,7 +119,7 @@ export async function verifyLaunchpadPayload(app) {
   const renderer = ['lp-tab-notifications', 'studio.internalNotifications', 'lp-notice-mark', 'Open in Studio', 'Open in Web',
     'lp-filter-types', 'lp-filter-copies', 'lp-filter-statuses', 'studio.library.filter.reset',
     'lp-home-gift', 'studio.internalClaimWelcomePack', 'studio.createToolInstance', 'studio.tool.assistant',
-    'studio.internalGetSignInFolder', 'studio.internalResumeSignInFolder'];
+    'studio.internalGetSignInFolder', 'studio.internalResumeSignInFolder', 'workflow-kanban', 'studio.kanban.stop'];
   for (const [name, required] of [
     [`${tray}/studioTrayPreview.html`, ['Content-Security-Policy', "default-src 'none'", 'img-src data:', '#open-center']],
     [`${tray}/preload-studioTrayPreview.js`, [...channels, 'data:image/png;base64,']],

@@ -33,7 +33,7 @@ function processAlive(pid: unknown): boolean {
 }
 
 interface ActivityRun { id: string; changedAt: number; running: boolean; sessionId?: string; waiting: boolean }
-interface EntryActivity { pid: number; directory?: string; identifiedByRuntime: boolean; runs: ActivityRun[] }
+interface EntryActivity { pid: number; directory?: string; identifiedByRuntime: boolean; runs: ActivityRun[]; kanbanRunning?: boolean }
 type LegacyDirectory = (projectId: string, pid: number) => Promise<string | undefined>;
 
 export function directoryKey(directory: string): string {
@@ -70,7 +70,9 @@ export async function readEntryActivity(root: string, project: string, entry: st
         runs.push({ id: run.id, changedAt: run.changedAt, running: run.status === 'running', waiting: run.status === 'waiting_for_input',
           sessionId: typeof run.sessionId === 'string' && uuid.test(run.sessionId) ? run.sessionId : undefined });
       }
-      if (runs.length) activity.push({ pid: lease.pid, directory: origin === undefined ? undefined : directoryKey(origin), identifiedByRuntime: origin !== undefined, runs });
+      const kanbanRunning = lease.projectType === 'kanban' && lease.kanbanRunning === true && origin !== undefined;
+      if (runs.length || kanbanRunning) activity.push({ pid: lease.pid, directory: origin === undefined ? undefined : directoryKey(origin),
+        identifiedByRuntime: origin !== undefined, runs, ...(kanbanRunning && { kanbanRunning }) });
     } catch { /* A partial, malformed, or retired lease does not prove activity. */ }
   }
   // Completed snapshots alone cannot light up a row and need no IPC lookup.
@@ -104,6 +106,7 @@ function entryRunning(activity: EntryActivity[], directory?: string, allowLegacy
   const latest = new Map<string, ActivityRun>();
   for (const lease of activity) {
     if (directory !== undefined && (lease.directory === undefined ? !allowLegacy : lease.directory !== directory)) continue;
+    if (lease.kanbanRunning) return true;
     for (const run of lease.runs) {
       // Older runtimes can echo a running record from shared history. Only one
       // directory can claim that run, and a runtime's own execution takes priority.

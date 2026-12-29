@@ -36,6 +36,29 @@ test('only a Workflow Workbench frame may publish its own run, idle form and flu
   }
 });
 
+test('Kanban launch opt-in forwards only the current frame’s known phases', () => {
+  const origin = 'http://127.0.0.1:3000';
+  for (const kanbanLaunch of [true, false]) {
+    const html = module.exports.projectFrameHtml(origin + '/entries/board/', 'Board', 'file:///board', 'dark', 'nonce', 'zh-CN',
+      undefined, undefined, false, false, true, undefined, { kanbanLaunch });
+    const posted = [];
+    const dom = new JSDOM(html, { runScripts: 'dangerously', url: 'https://studio.test/', beforeParse(window) {
+      window.acquireVsCodeApi = () => ({ postMessage: message => posted.push(message), setState() {} });
+    } });
+    try {
+      const frame = dom.window.document.querySelector('iframe');
+      assert.equal(new URL(frame.src).searchParams.get('studioKanban'), kanbanLaunch ? '1' : null);
+      const send = (phase, from = origin, source = frame.contentWindow, version = 1) => dom.window.dispatchEvent(new dom.window.MessageEvent('message', {
+        source, origin: from, data: { type: 'workflow-kanban', version, phase, configuration: 'private', busy: true },
+      }));
+      send('running', 'https://foreign.test'); send('running', origin, dom.window); send('unknown'); send('running', origin, frame.contentWindow, 2);
+      for (const phase of capabilities.kanbanLaunch.states) send(phase);
+      assert.deepEqual(posted.filter(m => m.type === 'workflow-kanban').map(m => ({ ...m })),
+        kanbanLaunch ? ['open', 'starting', 'running', 'failed'].map(phase => ({ type: 'workflow-kanban', phase })) : []);
+    } finally { dom.window.close(); }
+  }
+});
+
 test('launchpad only accepts conversation and draft receipts from the selected CLI frame', () => {
   const id = webcrypto.randomUUID(), flushed = webcrypto.randomUUID();
   for (const botChats of [true, false]) {

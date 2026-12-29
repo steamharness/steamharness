@@ -21,11 +21,12 @@ export function projectOpeningHtml(label: string, language: string, nonce: strin
     <body>${openingLabel(label)}</body></html>`;
 }
 
-export function projectFrameHtml(url: string, title: string, projectUri: string, theme: 'light' | 'dark', nonce: string, language = 'en', windowChrome?: ProjectWindowChrome, conversationView?: 'new' | 'restore', projectSetup = false, platform = false, nativeDownload = true, selection?: ConversationSelection, features?: { contextMenuId?: string; botChats?: boolean; workflowWorkbench?: boolean; showScheduledRun?: string; projectDetails?: ProjectFrameDetails; projectAppearance?: WindowAppearance; isolateLegacyAppearance?: boolean; localFilePaths?: boolean; attachmentPreview?: boolean; loadingLabel?: string }): string {
+export function projectFrameHtml(url: string, title: string, projectUri: string, theme: 'light' | 'dark', nonce: string, language = 'en', windowChrome?: ProjectWindowChrome, conversationView?: 'new' | 'restore', projectSetup = false, platform = false, nativeDownload = true, selection?: ConversationSelection, features?: { contextMenuId?: string; botChats?: boolean; workflowWorkbench?: boolean; kanbanLaunch?: boolean | 'legacy'; showScheduledRun?: string; projectDetails?: ProjectFrameDetails; projectAppearance?: WindowAppearance; isolateLegacyAppearance?: boolean; localFilePaths?: boolean; attachmentPreview?: boolean; loadingLabel?: string }): string {
   const address = new URL(url);
   if (address.protocol !== 'http:' && address.protocol !== 'https:') { throw new Error('Invalid SteamHarness Web URL.'); }
   const locale = language.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
   address.searchParams.set('projectLocale', locale);
+  if (features?.kanbanLaunch) address.searchParams.set('studioKanban', features.kanbanLaunch === 'legacy' ? 'legacy' : '1');
   const literal = (value: string | ProjectWindowChrome | ConversationSelection | ProjectFrameDetails | WindowAppearance | undefined): string => (JSON.stringify(value) ?? 'undefined').replace(/</g, '\\u003c');
   const tracksConversation = !!(conversationView || selection);
   const loadingLabel = features?.loadingLabel;
@@ -162,6 +163,9 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
         if(event.source===frame.contentWindow){
           if(event.origin!==origin)return;
           const message=event.data;
+          if(${!!features?.kanbanLaunch}&&message?.type==='workflow-kanban'&&message.version===1&&['open','starting','running','failed'].includes(message.phase)){
+            vscode.postMessage({type:'workflow-kanban',phase:message.phase});return;
+          }
           if(${!!features?.workflowWorkbench}&&message?.type==='workflow-workbench'&&message.version===1&&(message.id===undefined||validId(message.id))){
             vscode.postMessage({type:'workflow-workbench',id:message.id,busy:message.busy===true,flushed:validId(message.flushed)?message.flushed:undefined});return;
           }

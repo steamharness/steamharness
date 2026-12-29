@@ -469,6 +469,13 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     },
     startLegacyLocalFrame: async (origin, options) => {
       const asset = (name: string) => readFile(path.join(context.extensionUri.fsPath, 'dist', name));
+      if (options.kanban) {
+        const scope = await captureScope();
+        return startLegacyLocalFrame(origin, false, undefined, {
+          kanban: { project: options.kanban, storage: scope.data, signal: scope.lifetime.signal },
+          script: await asset('kanban-launch-ui.js'), style: await asset('kanban-launch-ui.css'),
+        });
+      }
       return startLegacyLocalFrame(origin, options.hideAccount, options.projectAppearance ? await asset('project-appearance-ui.js') : undefined,
         options.workflowWorkbench ? { workflow: true, script: await asset('workflow-workbench-ui.js'), style: await asset('workflow-workbench-ui.css') }
           : options.botChat ? { script: await asset('bot-chat-ui.js'), style: await asset('bot-chat-ui.css') } : undefined);

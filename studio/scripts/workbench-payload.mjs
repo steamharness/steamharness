@@ -21,6 +21,7 @@ export async function verifyWorkbenchPayload(extension, { createProjects = false
     'dist/account-ui.js', 'dist/account-ui.css',
     'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css',
     'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css',
+    'dist/kanban-launch-ui.js', 'dist/kanban-launch-ui.css',
     'dist/document-preview/main.js', 'dist/document-preview/main.css', 'dist/developer-assistant/project/steamharness.release.json',
     'dist/analysis/steamharness.release.json'];
   for (const file of new Set(files)) {

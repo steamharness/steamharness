@@ -338,7 +338,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     const ready = new Promise<void>(resolve => { frameReady = resolve; });
     let closed = false;
     let preview: Awaited<ReturnType<NonNullable<Launcher['previewWeb']>>> | undefined;
-    let chatPort: number | undefined;
+    let adapterPort: number | undefined;
     let previewRevision = 0, retiredPreview = Promise.resolve();
     const retirePreview = () => {
       previewRevision++;
@@ -351,7 +351,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       await retiredPreview;
       if (session.ready.studioPreviewProtocolVersion !== 1) throw new Error(t("Update this project's SteamHarness CLI to run it in Studio Web."));
       const source = new URL(session.ready.url);
-      if (chatPort) source.port = String(chatPort);
+      if (adapterPort) source.port = String(adapterPort);
       const mounted = await launcher.previewWeb(source.href, 'project', session.botCredentialPreviewKey);
       if (closed || revision !== previewRevision) { await mounted.dispose(); throw new Error(t('The project is no longer open.')); }
       return preview = mounted;
@@ -378,10 +378,21 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const localAddress = new URL(session.ready.url);
       const botChats = sidebar?.viewType === 'studio.launchpadBotChat';
       const workflowWorkbench = sidebar?.viewType === 'studio.launchpadProjectRuns';
+      const kanbanLaunch = project.projectType === 'kanban' && !project.builtin && (!sidebar || sidebar.viewType === 'studio.launchpadKanban');
+      const legacyKanban = kanbanLaunch && session.ready.studioKanbanLaunchVersion === undefined
+        && session.ready.studioDetachProtocolVersion === 1 && session.ready.projectAppearanceProtocolVersion === 3
+        && !project.entries.some(entry => entry.entryId === project.entryId && entry.webApp);
       const workbenchVersion = workflowWorkbench ? session.ready.studioProjectWorkbenchVersion : session.ready.studioBotChatsVersion;
       // Early v1 Workflow pages can select runs by ID but cannot return to the form from Studio.
       const needsRunForm = workflowWorkbench && workbenchVersion === 1 && session.ready.studioProjectWorkbenchNewRun !== true;
-      if ((botChats || workflowWorkbench) && (workbenchVersion !== 1 || needsRunForm)) {
+      if (legacyKanban && launcher.startLegacyLocalFrame) {
+        const adapter = await launcher.startLegacyLocalFrame(new URL(localAddress), { hideAccount: false, projectAppearance: false, kanban: project });
+        if (closed) { adapter.dispose(); throw new Error('Workflow workspace has closed.'); }
+        listeners.push(adapter, panel.webview.onDidReceiveMessage(message => {
+          if (message?.type === 'workflow-kanban') adapter.setBoardRunning?.(message.phase === 'running');
+        }));
+        adapterPort = adapter.port; localAddress.port = String(adapterPort);
+      } else if ((botChats || workflowWorkbench) && (workbenchVersion !== 1 || needsRunForm)) {
         const ready = session.ready;
         const legacy = workbenchVersion === undefined && ['0.2.20', '0.2.21'].includes(ready.installedCliVersion ?? '');
         if (!launcher.startLegacyLocalFrame || !(legacy || needsRunForm) || ready.studioDetachProtocolVersion !== 1
@@ -389,7 +400,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         const adapter = await launcher.startLegacyLocalFrame(new URL(localAddress), { hideAccount: false, projectAppearance: false, botChat: botChats, workflowWorkbench });
         if (closed) { adapter.dispose(); throw new Error('Workflow workspace has closed.'); }
         listeners.push(adapter);
-        chatPort = adapter.port; localAddress.port = String(chatPort);
+        adapterPort = adapter.port; localAddress.port = String(adapterPort);
       }
       const initialPreview = await mountPreview();
       const hideLegacyAccount = !account.platform && session.ready.systemAiConnectionProtocolVersion !== 2;
@@ -781,7 +792,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         const initialChrome = sidebar?.viewType.startsWith('studio.launchpad')
           ? { active: true, height: 52, left: 0, right: 36, revision: 0, toolsOnly: true }
           : chromeFor(project.uri, panel);
-        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, initialChrome, conversationView, false, account.platform, !launcher.previewWeb, selection, { contextMenuId: webviewContextMenuId(context, panel), botChats, workflowWorkbench, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel, ...(initialRunId && {showScheduledRun:initialRunId}) });
+        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, initialChrome, conversationView, false, account.platform, !launcher.previewWeb, selection, { contextMenuId: webviewContextMenuId(context, panel), botChats, workflowWorkbench, kanbanLaunch: legacyKanban && adapterPort ? 'legacy' : kanbanLaunch, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel, ...(initialRunId && {showScheduledRun:initialRunId}) });
       };
       let pendingConversation: { id: string; turnId?: string } | undefined;
       const openConversation = (id: string, turnId?: string) => {

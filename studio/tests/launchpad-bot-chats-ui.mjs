@@ -49,6 +49,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     if(id==='studio.internalListRemoteLibraryProjects')return window.remoteLibrary;
     if(id==='studio.internalRemoteWorkbenchTasks'){
       window.remoteReads.push([owner,targets]);
+      if(owner==='kanban')return {sessions:[]};
       if(window.holdRemote)await new Promise(resolve=>window.resumeRemote=resolve);
       return structuredClone(window.remoteHistory);
     }
@@ -73,7 +74,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       }
       if(window.failBoardList) throw Error('Board catalogue unavailable');
       const blocked=targets.filter(item=>window.blockedBoards?.includes(item.entryId));
-      return {groups:targets.filter(item=>!blocked.includes(item)).map(({uri,projectId,entryId='main'})=>({key:uri+'#'+entryId,uris:[uri],projectId,entryId,sessions:[]})),blocked};
+      return {groups:targets.filter(item=>!blocked.includes(item)).map(({uri,projectId,entryId='main'})=>({key:uri+'#'+entryId,uris:[uri],projectId,entryId,sessions:[],kanbanRunning:window.editorBoard===uri+'#'+entryId})),blocked};
     }
     if(id==='studio.internalListBotChats'||id==='studio.internalListProjectRuns'){
     if (window.replacing && id==='studio.internalListBotChats') {
@@ -163,9 +164,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       if(providedViewType==='studio.launchpadKanban'){
         return {setContextKeyService(){},onFatalError:Event.None,onDidDispose:Event.None,onMessage:emitter.event,
           mountTo(surface){const input=JSON.parse(this.state);uri=input.uri+'#'+input.entryId;events.push(['boardMount',uri,input.conversationId]);
-            boardPages.set(uri,{request:input.request,surface,chrome:[]});surface.dataset.board=uri;
+            boardPages.set(uri,{request:input.request,surface,chrome:[],phase:phase=>emitter.fire({message:{type:'workflow-kanban',phase}})});surface.dataset.board=uri;
             queueMicrotask(()=>emitter.fire({message:{type:'workflow-frame-ready'}}));},
           postMessage(msg){if(msg?.windowChrome){boardPages.get(uri)?.chrome.push(msg.windowChrome);return;}
+            if(msg.stopKanban){boardPages.get(uri).phase('open');return;}
             if(msg.entryNavigation){emitter.fire({message:{...msg.entryNavigation,type:'workflow-entry-ready',version:1}});return;}
             throw Error('Unexpected history request to a board');},
           dispose(){emitter.dispose();boardPages.delete(uri);}};
@@ -421,7 +423,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     const owner='workbench-owner', projectId=crypto.randomUUID(), uri='https://projects.example.test/remote-projects/'+projectId;
     const remote={uri,projectId,name:'Remote Bot',path:uri,remote:true,kind:'folder',projectType:'bot',
       entries:[{type:'bot',name:'Remote Bot',entryId:'agent',primary:true}]};
-    window.remoteLibrary={owner,projects:[remote]};
+    const boardId=crypto.randomUUID(), boardUri='https://projects.example.test/remote-projects/'+boardId;
+    const board={...remote,uri:boardUri,path:boardUri,projectId:boardId,name:'Remote board',projectType:'kanban',
+      entries:[{type:'kanban',name:'Remote board',entryId:'board',primary:true}]};
+    window.remoteLibrary={owner,projects:[remote,board]};
     window.remoteHistory={sessions:[{id:first,title:'Remote calculation with a long title that must fit on one line',status:'running',updatedAt:230,pinnedAt:0},
       {id:second,title:'Remote input',status:'waiting',updatedAt:220,pinnedAt:0}]};
     window.remoteReads=[];
@@ -429,9 +434,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     window.remoteUpdate=()=>view.update({...state,account:{workspaceOwner:owner,signedIn:true},platform:true,builtinProjects:[assistant]});
     window.remoteUpdate();
     window.remoteOpen=()=>libraryDetail(uri);
-    return {uri,projectId,owner,first,second};
+    return {uri,projectId,owner,first,second,boardUri};
   };
   window.kanbanFixture=()=>{
+    window.editorBoardActivity=key=>{window.editorBoard=key;view.refreshLibraryActivity();};
     const builtin={...assistant,uri:'file:///builtin-board',projectType:'kanban',name:'Builtin board',entries:[{type:'kanban',entryId:'main',name:'Dashboard'}]};
     const mixed={...source,entries:[...source.entries,...['overview','tasks'].map(entryId=>({type:'kanban',entryId,name:entryId})),{type:'kanban',entryId:'offline',name:'Disabled',available:false}]};
     const board={...builtin,builtin:false,uri:'file:///board',name:'Standalone',entries:undefined,projectId:crypto.randomUUID()};
@@ -994,8 +1000,22 @@ try {
       await row.getByText(zh?'不可用':'Unavailable').waitFor();
       assert.equal(await rail.getByText('Back online').count(),0);
       assert.equal(await page.evaluate(uri=>pages.has(uri),target.uri),false);
+      await page.evaluate(uri=>libraryDetail(uri),target.boardUri);
+      await page.locator('[data-key="workbench:'+target.boardUri+'"]').click();
+      const boardRow=rail.locator('.lp-index-row[data-uri="'+target.boardUri+'"]');
+      await boardRow.locator('.lp-index-dot-open').waitFor();
+      await page.evaluate(uri=>boardPages.get(uri+'#board').phase('running'),target.boardUri);
+      await boardRow.locator('.lp-index-dot-running').waitFor();
+      await page.locator('#lp-tab-library').click();
+      await page.evaluate(()=>refreshChats());
+      await page.locator('[data-key="index:'+target.boardUri+'"] .lp-index-dot-running').waitFor({state:'attached'});
+      await boardRow.click({button:'right'});
+      await page.evaluate(()=>chatMenu.find(item=>item.id==='studio.kanban.stop').run());
+      await page.evaluate(()=>refreshChats());
+      await page.locator('[data-key="index:'+target.boardUri+'"] .lp-index-dot-open').waitFor({state:'attached'});
       await page.evaluate(()=>changeOwner());
       await row.waitFor({state:'detached'});
+      assert.equal(await page.evaluate(uri=>boardPages.has(uri+'#board'),target.boardUri),false);
       assert.equal(await page.evaluate(uri=>pages.has(uri),target.uri),false);
       assert.deepEqual(errors,[]);
       console.log('Remote Workbench passed',lang);
@@ -2522,6 +2542,38 @@ try {
     await home.locator('.lp-workbench-project').filter({hasText:'Research · tasks'}).click();
     assert.equal(await activeBoard.getAttribute('data-board'),'file:///source#tasks');
     assert.equal(await page.evaluate(()=>actions.filter(a=>a[0]==='boardMount').length),5,'only the two boards that lost access were remounted');
+    const boardIndex = entry => boardRail.locator('.lp-index-row[data-kind=kanban][data-entry='+entry+']');
+    await boardIndex('tasks').locator('.lp-index-dot-open').waitFor();
+    await page.evaluate(()=>boardPages.get('file:///source#tasks').phase('starting'));
+    assert.equal(await boardIndex('tasks').locator('.lp-index-dot-running').count(),0);
+    await page.evaluate(()=>boardPages.get('file:///source#tasks').phase('running'));
+    await boardIndex('tasks').locator('.lp-index-dot-running').waitFor();
+    await boardIndex('overview').click();
+    await activeBoard.hover();
+    await boardIndex('overview').locator('.lp-index-dot-open').waitFor();
+    await boardIndex('tasks').click({button:'right'});
+    assert.equal(await page.evaluate(()=>chatMenu.find(item=>item.id==='studio.kanban.stop')?.label),lang==='zh-cn'?'停止看板':'Stop Kanban');
+    await page.evaluate(()=>chatMenu.find(item=>item.id==='studio.kanban.stop').run());
+    await activeBoard.hover();
+    await boardIndex('tasks').locator('.lp-index-dot-open').waitFor();
+    assert.equal(await activeBoard.getAttribute('data-board'),'file:///source#overview');
+    await page.evaluate(()=>editorBoardActivity('file:///source#tasks'));
+    await boardIndex('tasks').locator('.lp-index-dot-running').waitFor();
+    assert.equal(await boardIndex('overview').locator('.lp-index-dot-running').count(),0);
+    await page.evaluate(()=>editorBoardActivity(undefined));
+    await boardIndex('tasks').locator('.lp-index-dot-open').waitFor();
+    await boardIndex('tasks').click({button:'right'});
+    await page.evaluate(()=>chatMenu.find(item=>item.id==='studio.kanban.close').run());
+    assert.equal(await page.evaluate(()=>boardPages.has('file:///source#tasks')),false);
+    assert.equal(await boardIndex('tasks').locator('.lp-index-dot-open').count(),0);
+    await boardIndex('tasks').click();
+    await boards.locator('[data-board="file:///source#tasks"]').waitFor();
+    await boardIndex('tasks').click({button:'right'});
+    await page.evaluate(()=>chatMenu.find(item=>item.id==='studio.kanban.close').run());
+    await home.waitFor();
+    assert.equal(await page.evaluate(()=>boardPages.has('file:///source#tasks')),false);
+    await boardIndex('tasks').click();
+    await boards.locator('[data-board="file:///source#tasks"]').waitFor();
     await boardRail.locator('[data-entry=tasks]').click({button:'right'});
     await page.evaluate(()=>{ void chatMenu.find(item=>item.id==='studio.kanban.removeKanban').run(); });
     await clickDialog(removeBtn);

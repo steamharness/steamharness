@@ -331,6 +331,53 @@ function workspaceFixture({ assistant = false, language = 'en' } = {}) {
   return { projects, workspaces, leases, panels, frames, deliveries, launches, errors, logs, pathBases, browserRequests, makePanel, bindings, createWorkspace, openProject: load('openProject', bindings) };
 }
 
+test('only a compatible pre-launch Kanban CLI uses the bundled adapter and reports page state to it', async () => {
+  const f = workspaceFixture(), board = f.projects[2], phases = [];
+  const start = f.bindings.launcher.start;
+  f.bindings.launcher.start = async (...args) => {
+    const lease = await start(...args);
+    Object.assign(lease.ready, { studioDetachProtocolVersion: 1, projectAppearanceProtocolVersion: 3,
+      studioKanbanLaunchVersion: f.leases.length === 1 ? undefined : 1 });
+    return lease;
+  };
+  let mounted = 0;
+  f.bindings.launcher.startLegacyLocalFrame = async (_url, options) => {
+    assert.equal(options.kanban, board); mounted++;
+    return { port: 12345, setBoardRunning: running => phases.push(running), dispose() { mounted--; } };
+  };
+  const panel = f.makePanel('studio.project');
+  const view = await f.createWorkspace(board, panel);
+  assert.equal(new URL(f.frames.at(-1)[0]).port, '12345');
+  assert.equal(f.frames.at(-1).at(-1).kanbanLaunch, 'legacy');
+  for (const phase of ['starting', 'running', 'open']) panel.receive({ type: 'workflow-kanban', phase });
+  assert.deepEqual(phases, [false, true, false]);
+  await view.dispose();
+  assert.equal(mounted, 0);
+  const next = await f.createWorkspace(board, f.makePanel('studio.project'));
+  assert.equal(f.frames.at(-1).at(-1).kanbanLaunch, true);
+  assert.equal(mounted, 0);
+  await next.dispose();
+});
+
+test('Workbench and Steam editor Kanban use the same launch surface without delaying built-in tools', async () => {
+  const f = workspaceFixture();
+  const board = f.projects[2];
+  const mount = async (project, viewType) => {
+    const panel = f.makePanel(viewType);
+    const sidebar = viewType !== 'studio.project';
+    if (sidebar) delete panel.reveal;
+    const view = await f.createWorkspace(project, sidebar ? undefined : panel, sidebar ? panel : undefined);
+    const launch = f.frames.at(-1).at(-1).kanbanLaunch;
+    await view.dispose();
+    return launch;
+  };
+  assert.deepEqual([
+    await mount(board, 'studio.project'), await mount(board, 'studio.launchpadKanban'),
+    await mount({ ...board, builtin: 'analysis' }, 'studio.project'), await mount(board, 'studio.sidebar'),
+    await mount(f.projects[1], 'studio.project'), await mount(f.projects[0], 'studio.project'),
+  ], [true, true, false, false, false, false]);
+});
+
 for (const [index, viewType] of ['studio.launchpadBotChat', 'studio.launchpadProjectRuns', 'studio.launchpadKanban'].entries()) {
   test(`${viewType} sends user settings requests only from the visible workbench project`, async () => {
     const f = workspaceFixture(), view = f.makePanel(viewType), opened = [];

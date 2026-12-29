@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { register } from 'tsx/esm/api';
@@ -7,6 +13,43 @@ import { register } from 'tsx/esm/api';
 register();
 const { projectWindowAppearance, entryAvatar } = await import('../extensions/studio-workstation/src/project-window-appearance.ts');
 const { startLegacyLocalFrame } = await import('../extensions/studio-workstation/src/workflow-legacy-frame.ts');
+const { readRunningLibraryProjects } = await import('../extensions/studio-workstation/src/library-activity.ts');
+
+test('a legacy board adapter serves only its own entry and retires its activity on stop and account switch', async t => {
+  const storage = await realpath(await mkdtemp(path.join(tmpdir(), 'studio-legacy-board-')));
+  t.after(() => rm(storage, { recursive: true, force: true }));
+  const upstream = createServer((_req, res) => res.writeHead(401).end());
+  upstream.listen(0, '127.0.0.1'); await once(upstream, 'listening'); t.after(() => upstream.close());
+  const address = new URL('http://127.0.0.1:' + upstream.address().port + '/entries/board/');
+  const account = new AbortController();
+  const project = { id: randomUUID(), entryId: 'board', folderPath: path.join(storage, 'source') };
+  const adapter = await startLegacyLocalFrame(address, false, undefined, {
+    kanban: { storage, signal: account.signal, project }, script: Buffer.from('board'), style: Buffer.from('styles'),
+  });
+  t.after(() => adapter.dispose());
+  address.port = String(adapter.port);
+  assert.equal(await (await fetch(new URL('assets/kanban-workspace.js', address))).text(), 'board');
+  assert.equal(await (await fetch(new URL('assets/kanban-workspace.css', address))).text(), 'styles');
+  for (const route of ['assets/workflow-workspace.js', '/entries/other/assets/kanban-workspace.js', 'api/message']) {
+    assert.equal((await fetch(new URL(route, address))).status, 401);
+  }
+  const uri = pathToFileURL(project.folderPath).href;
+  const waitForActivity = async running => {
+    for (let i = 0; i < 60; i++) {
+      const active = await readRunningLibraryProjects(storage, [{ uri, projectId: project.id }]);
+      if (active.includes(uri) === running) return;
+      await delay(50);
+    }
+    assert.fail('Expected board activity: ' + running);
+  };
+  await waitForActivity(false);
+  adapter.setBoardRunning(true); await waitForActivity(true);
+  adapter.setBoardRunning(false); await waitForActivity(false);
+  adapter.setBoardRunning(true); await waitForActivity(true);
+  account.abort();
+  await waitForActivity(false);
+  await assert.rejects(fetch(address));
+});
 
 test('a published project keeps its listing artwork across copies while entries can declare their own', () => {
   const card = { icon: 'bot', iconBackgroundColor: '#4a1650' };

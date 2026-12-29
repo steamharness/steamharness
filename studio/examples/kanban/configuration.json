@@ -58,7 +58,8 @@
       "type": "string",
       "control": "checkboxes",
       "label": "标签",
-      "defaultValue": "[\"design\",\"development\",\"test\"]",
+      "multiple": true,
+      "defaultValue": ["design", "development", "test"],
       "options": [
         {
           "value": "design",

@@ -1,20 +1,47 @@
 import { createServer, request, type OutgoingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { localEntryDirectory } from '@steamharness/project-manifest/node';
+import { createLocalActivityWriter } from '../../../../cli/src/web/local-activity';
+import type { Project } from './workflow-types';
 
 // Keep the pinned project runtime and its checks. Adapt only the legacy entry page.
 const appearanceAsset = '/studio-project-appearance.js';
-export async function startLegacyLocalFrame(origin: URL, hideAccount = true, appearanceScript?: Buffer, chat?: { script: Buffer; style: Buffer; workflow?: boolean }): Promise<{ port: number; dispose(): void }> {
+interface EntryPage {
+  script: Buffer;
+  style: Buffer;
+  workflow?: boolean;
+  kanban?: { project: Pick<Project, 'id' | 'entryId' | 'folderPath'>; storage: string; signal: AbortSignal };
+}
+
+export async function startLegacyLocalFrame(origin: URL, hideAccount = true, appearanceScript?: Buffer, page?: EntryPage) {
   if (origin.protocol !== 'http:' || origin.hostname !== '127.0.0.1' || !origin.port) throw new Error('Invalid local CLI address.');
   // The caller remaps its frame URL to this listener after startup.
   const { hostname, port } = origin;
-  const entryAsset = `${origin.pathname}assets/${chat?.workflow ? 'workflow-workspace' : 'workflow-ui'}`;
+  const entryAsset = `${origin.pathname}assets/${page?.kanban ? 'kanban-workspace' : page?.workflow ? 'workflow-workspace' : 'workflow-ui'}`;
+  const board = page?.kanban;
+  const directory = board && localEntryDirectory(board.storage, board.project.id, board.project.entryId);
+  let activity: ReturnType<typeof createLocalActivityWriter> | undefined;
+  let disposed = false;
+  // Pre-launch CLIs do not publish board activity. Keep one account-scoped lease
+  // for this specific view, separate from all the CLI's task leases.
+  const setBoardRunning = (running: boolean) => {
+    if (!running) {
+      void activity?.close().catch(() => undefined);
+      activity = undefined;
+    } else if (!disposed && board && directory && !activity && !board.signal.aborted) {
+      const { id, entryId, folderPath } = board.project;
+      activity = createLocalActivityWriter(directory, { id, entryId, projectType: 'kanban', projectDirectory: folderPath },
+        () => ({ runs: [], queued: 0, kanbanRunning: true }), message => console.warn(message));
+      activity.changed();
+    }
+  };
   const server = createServer((incoming, outgoing) => {
     const pathname = incoming.url?.split('?', 1)[0] ?? '';
-    if (chat && incoming.method === 'GET' && (pathname === `${entryAsset}.js` || pathname === `${entryAsset}.css`)) {
+    if (page && incoming.method === 'GET' && (pathname === `${entryAsset}.js` || pathname === `${entryAsset}.css`)) {
       const script = pathname.endsWith('.js');
       outgoing.writeHead(200, { 'content-type': script ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8',
         'x-content-type-options': 'nosniff', 'cache-control': 'no-store' });
-      outgoing.end(script ? chat.script : chat.style);
+      outgoing.end(script ? page.script : page.style);
       return;
     }
     if (appearanceScript && pathname === appearanceAsset && incoming.method === 'GET') {
@@ -57,5 +84,15 @@ export async function startLegacyLocalFrame(origin: URL, hideAccount = true, app
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => { server.off('error', reject); resolve(); });
   });
-  return { port: (server.address() as AddressInfo).port, dispose: () => { server.close(); server.closeAllConnections(); } };
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    board?.signal.removeEventListener('abort', dispose);
+    setBoardRunning(false);
+    server.close();
+    server.closeAllConnections();
+  };
+  if (board?.signal.aborted) { dispose(); board.signal.throwIfAborted(); }
+  board?.signal.addEventListener('abort', dispose, { once: true });
+  return { port: (server.address() as AddressInfo).port, setBoardRunning, dispose };
 }

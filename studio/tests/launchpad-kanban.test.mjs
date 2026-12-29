@@ -33,7 +33,7 @@ test('Kanban mounts only the trusted board entry without a history worker or a c
   runInNewContext(bundle.text, { module, exports: module.exports, Buffer, URL, process, setTimeout, clearTimeout, AbortController, AbortSignal, DOMException,
     require: name => name === 'vscode' ? vscode : require(name) });
   for (const id of ['studio.internalListKanbanBoards', 'studio.launchpadKanban', 'studio.internalKanbanPreview']) assert.ok(inventory.services.includes(id));
-  const scope = { workspace: { owner: 'a' }, lifetime: new AbortController() };
+  const scope = { data: root, workspace: { owner: 'a' }, lifetime: new AbortController() };
   const runtime = module.exports.createBotChatRuntime('no-history-worker', async () => scope,
     { isBuiltinProjectDirectory: () => false, trusted: async dir => dir === folderPath && trusted }, 'kanban');
   const target = { owner: 'a', uri: pathToFileURL(folderPath).href, projectId, entryId: 'board' };
@@ -47,6 +47,20 @@ test('Kanban mounts only the trusted board entry without a history worker or a c
   assert.equal(catalogue.groups.length, 1);
   assert.equal(catalogue.groups[0].entryId, 'board');
   assert.equal(catalogue.groups[0].sessions.length, 0);
+  assert.equal(catalogue.groups[0].kanbanRunning, false);
+  const activity = path.join(root, 'projects', projectId, 'entries', 'board', 'activity');
+  await mkdir(activity, { recursive: true });
+  const file = path.join(activity, randomUUID() + '.json');
+  const writeActivity = projectDirectory => writeFile(file, JSON.stringify({
+    version: 1, pid: process.pid, updatedAt: Date.now(), projectId, projectDirectory,
+    entryId: 'board', projectType: 'kanban', kanbanRunning: true, runs: [],
+  }));
+  await writeActivity(path.join(root, 'other-copy'));
+  assert.equal((await list('a', [target])).groups[0].kanbanRunning, false);
+  await writeActivity(folderPath);
+  assert.equal((await list('a', [target])).groups[0].kanbanRunning, true);
+  await rm(file);
+  assert.equal((await list('a', [target])).groups[0].kanbanRunning, false);
   assert.equal(catalogue.blocked[0].entryId, 'agent');
   assert.equal(await list('b', [target]), undefined);
   const signal = new AbortController().signal;

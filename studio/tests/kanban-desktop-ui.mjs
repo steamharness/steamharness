@@ -35,7 +35,11 @@ async function frameFor(selector) { for (let attempt = 0; attempt < 200; attempt
   let current = frame, visible = true; while (current.parentFrame()) { if (!await (await current.frameElement()).isVisible()) { visible = false; break; } current = current.parentFrame(); } if (visible) return frame;
 } await pause(100); } throw new Error(`Frame unavailable: ${selector}`); }
 async function command(name) { await page.locator('.part.titlebar').click({ position: { x: 200, y: 5 } }); await page.keyboard.press('F1'); const input = page.locator('.quick-input-widget input'); await input.fill(`>${name}`); await page.locator('.quick-input-widget .monaco-list-row').filter({ has: page.locator('.label-name', { hasText: new RegExp(`^${name}$`) }) }).first().click(); await page.locator('.quick-input-widget').waitFor({ state: 'hidden' }); }
-async function ready(frame) { await frame.locator('#app[data-connection=connected]').waitFor(); await frame.locator('#preview-status').waitFor({ state: 'hidden' }); }
+async function ready(frame) {
+  await frame.locator('#app[data-connection=connected]').waitFor();
+  if (await frame.locator('#start-kanban').isVisible()) await frame.locator('#start-kanban').click();
+  await frame.locator('#preview-status').waitFor({ state: 'hidden' });
+}
 async function screenshot(name) { await page.screenshot({ path: path.join(proofDir, name) }); proof.screenshots.push(name); }
 async function assertLayout(frame) { const bounds = await frame.evaluate(() => ({ viewport: innerWidth, width: document.documentElement.scrollWidth, buttons: [...document.querySelectorAll('.toolbar button, .kanban-configuration-controls button')].filter(button => button.getClientRects().length).map(button => { const rect = button.getBoundingClientRect(); return { left: rect.left, right: rect.right }; }) })); assert.ok(bounds.width <= bounds.viewport, JSON.stringify(bounds)); assert.ok(bounds.buttons.every(button => button.left >= 0 && button.right <= bounds.viewport), JSON.stringify(bounds)); }
 try {

@@ -29,7 +29,7 @@ test('Windows packaging requires the complete command inventory in addition to e
   for (const file of ['dist/extension.js', 'dist/extension-web.js', 'package.nls.json', 'package.nls.zh-cn.json',
     'dist/account-ui.js', 'dist/account-ui.css',
     'l10n/bundle.l10n.json', 'l10n/bundle.l10n.zh-cn.json', 'dist/workflow-process-service.cjs', 'dist/project-usage-worker.cjs',
-    'dist/bot-management-worker.mjs', 'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css', 'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css', 'dist/document-preview/main.js', 'dist/document-preview/main.css',
+    'dist/bot-management-worker.mjs', 'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css', 'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css', 'dist/kanban-launch-ui.js', 'dist/kanban-launch-ui.css', 'dist/document-preview/main.js', 'dist/document-preview/main.css',
     'dist/developer-assistant/project/steamharness.release.json', 'dist/analysis/steamharness.release.json']) {
     await write(source, file, '{}');
   }
@@ -53,15 +53,15 @@ test('Windows packaging requires the complete command inventory in addition to e
   await rm(path.join(extension, bundle));
   await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), /Missing Studio extension payload: dist\/project-templates\.mjs/);
   await write(extension, bundle, await readFile(path.join(source, bundle)));
-  for (const file of ['dist/account-ui.js', 'dist/account-ui.css', 'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css', 'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css']) {
+  for (const file of ['dist/account-ui.js', 'dist/account-ui.css', 'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css', 'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css', 'dist/kanban-launch-ui.js', 'dist/kanban-launch-ui.css']) {
     await rm(path.join(extension, file));
     await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), error => error.message.includes(`Missing Studio extension payload: ${file}`));
     await write(extension, file, await readFile(path.join(source, file)));
   }
   await write(extension, 'package.json', await readFile(new URL('../extensions/studio-workstation/package.json', import.meta.url)));
-  const names = [...capabilities.commands, ...capabilities.settings, ...capabilities.services, capabilities.accountAndModels.desktopProfileEnv];
+  const names = [...capabilities.commands, ...capabilities.settings, ...capabilities.services, capabilities.accountAndModels.desktopProfileEnv, 'studioKanban', 'workflow-kanban'];
   for (const missing of ['/api/ai/preferences', '/api/ai/welcome-pack', 'studio.internalClaimWelcomePack', 'studio.internalGetAccountBilling',
-    'studio.internalGetSignInFolder', 'studio.internalResumeSignInFolder',
+    'studio.internalGetSignInFolder', 'studio.internalResumeSignInFolder', 'studioKanban', 'workflow-kanban',
     '/api/store/publisher/developer', 'studio.internalReadListingAppearance', 'STEAMHARNESS_STUDIO_PROFILE']) {
     assert.ok(names.includes(missing));
     await write(extension, 'dist/extension.js', names.filter(name => name !== missing).join('\n'));
@@ -161,7 +161,9 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
   const renderers = ['out/vs/workbench/workbench.desktop.main.js', 'vendor/studio-web/out/vs/code/browser/workbench/workbench.js'];
   const folders = ['studio.internalGetSignInFolder', 'studio.internalResumeSignInFolder'];
   assert.equal(capabilities.accountAndModels.continueActiveGuestFolder, true);
-  const complete = [center, library, welcome, assistant, ...folders].join(' ');
+  const kanban = ['workflow-kanban', 'studio.kanban.stop'];
+  assert.deepEqual(capabilities.kanbanLaunch.surfaces, ['workbench', 'editor']);
+  const complete = [center, library, welcome, assistant, ...folders, ...kanban].join(' ');
   for (const renderer of renderers) await write(root, renderer, complete);
   await verifyLaunchpadPayload(root);
   for (const renderer of renderers) {
@@ -173,7 +175,7 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
     await assert.rejects(verifyLaunchpadPayload(root), /missing lp-home-gift/);
     await write(root, renderer, complete.replace('studio.tool.assistant', ''));
     await assert.rejects(verifyLaunchpadPayload(root), /missing studio.tool.assistant/);
-    for (const marker of folders) {
+    for (const marker of [...folders, ...kanban]) {
       await write(root, renderer, complete.replace(marker, ''));
       await assert.rejects(verifyLaunchpadPayload(root), error => error.message.includes(`missing ${marker}`));
     }
