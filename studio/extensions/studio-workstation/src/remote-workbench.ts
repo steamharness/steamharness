@@ -34,7 +34,7 @@ export function remoteWorkbench(vscode: typeof VSCode, account: Account, theme: 
     if (!target) return;
     const { connection, project, entryId, current } = target;
     try {
-      const tasks = await requestRemoteProject<ChatSummary[]>(connection, `/${project.id}/workbench/${entryId}`);
+      const tasks = await requestRemoteProject<ChatSummary[]>(connection, `/${project.id}/workbench/${entryId}`, undefined, AbortSignal.timeout(15000));
       if (!current() || !Array.isArray(tasks)) return;
       // Only presentation fields may enter the local history, even when connected to a custom server.
       const sessions = tasks.flatMap(task => {
@@ -45,7 +45,10 @@ export function remoteWorkbench(vscode: typeof VSCode, account: Account, theme: 
       sessions.sort((a, b) => b.pinnedAt - a.pinnedAt || b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
       return { sessions };
     } catch (error) {
-      if (current()) return { unavailable: true, offline: (error as { status?: number }).status === 503, sessions: [] };
+      if (!current()) return;
+      const { status } = error as { status?: number };
+      const retryable = status === undefined || status === 408 || status === 429 || status >= 500;
+      return { unavailable: true, retryable, offline: status === 503, sessions: [] };
     }
   };
   const mount = async (kind: ProjectKind, input: Target, view: VSCode.WebviewView, signal: AbortSignal, fail: () => void) => {

@@ -97,3 +97,18 @@ test('a ticket mounts exactly the selected task and bridges only validated workb
     assert.ok(closed);
   } finally { lifetime.abort(); dom.window.close(); }
 });
+
+test('transient task errors allow the last list, but an authorization loss must purge it', async t => {
+  const { workbench } = fixture();
+  let status;
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (!status) throw new TypeError('Network error');
+    return Response.json({}, { status });
+  });
+  for (status of [0, 408, 429, 502, 503, 504, 401, 403, 404]) {
+    const result = await workbench.list('bot', target);
+    assert.equal(result.unavailable, true);
+    assert.equal(result.offline, status === 503);
+    assert.equal(result.retryable, ![401, 403, 404].includes(status));
+  }
+});
