@@ -1,9 +1,15 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, Message, SystemMessage, Usage } from "@earendil-works/pi-ai";
-import type { ContextView } from "@earendil-works/pi-durable";
+import type { ContextView, EntryRecord } from "@earendil-works/pi-durable";
 
 const ZERO_USAGE: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+
+export function readCompactionSummary(entry: EntryRecord | undefined): string | undefined {
+  const content = entry?.model?.[0]?.content;
+  const text = typeof content === "string" ? content : content?.flatMap(block => block.type === "text" ? [block.text] : []).join("\n");
+  return text?.match(/<summary>\n([\s\S]*)\n<\/summary>/)?.[1];
+}
 
 export function contextUsageStart(messages: readonly AgentMessage[]): number {
   let start = 0;

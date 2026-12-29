@@ -195,6 +195,8 @@ export interface AgentParsedInput {
 export interface AgentContextUsage {
   used: number;
   total: number;
+  /** Origin of the displayed count. Older snapshots and caller-supplied measurements may omit it. */
+  source?: "provider" | "estimate" | "external";
 }
 
 export interface AgentUsage {

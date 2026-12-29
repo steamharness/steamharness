@@ -30,7 +30,7 @@ import { createAgentStreamResumePrompt } from "./plan";
 import type { AgentStorageFactory } from "./storage";
 import { AgentExtensionResources, mergeAgentRegistries, type AgentToolCatalog } from "./extensions";
 import { DurableAgentSession } from "./session";
-import { contextUsageStart, durableContextMessages, hasInvalidContextUsage, insertRequestSystemMessage,
+import { contextUsageStart, durableContextMessages, hasInvalidContextUsage, insertRequestSystemMessage, readCompactionSummary,
   withoutStaleContextUsage } from "./durable-context";
 import { createAssistantErrorMessage, normalizeAssistantError, observeProviderThrottle } from "./stream-error";
 import { AGENT_PROVIDER_MAX_RETRIES, providerRetryDelay, retryAgentConfigurationAccess } from "./provider-retry";
@@ -1270,12 +1270,6 @@ export class DurableAgent {
 
 function json(value: unknown): JsonValue {
   return JSON.parse(JSON.stringify(value)) as JsonValue;
-}
-
-function readCompactionSummary(entry: EntryRecord | undefined): string | undefined {
-  const content = entry?.model?.[0]?.content;
-  const text = typeof content === "string" ? content : content?.flatMap(block => block.type === "text" ? [block.text] : []).join("\n");
-  return text?.match(/<summary>\n([\s\S]*)\n<\/summary>/)?.[1];
 }
 
 type InterruptedMessage = AssistantMessage & { projectInterrupted?: string; projectContextUsageInvalid?: boolean; projectRetryAt?: number };

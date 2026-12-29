@@ -732,7 +732,7 @@ test("turn usage and live context isolate forks, cached tool rounds and temporar
   const initial = first.snapshot().turns[0]!;
   const fork = await first.instance.control({ type: "fork", requestId: "fork", entryId: initial.answerId! });
   await until(() => first.snapshot().contexts.some(scope => scope.conversationId === fork.forkId));
-  assert.deepEqual(first.snapshot().contexts.find(scope => scope.conversationId === fork.forkId)?.contextUsage, { used: 3755, total: 100_000 });
+  assert.deepEqual(first.snapshot().contexts.find(scope => scope.conversationId === fork.forkId)?.contextUsage, { used: 3755, total: 100_000, source: "provider" });
   await first.instance.control({ type: "submit", requestId: "fork-input", targetId: fork.forkId, prompt: "Inspect", mode: "followUp" });
   await until(() => first.snapshot().turns.some(turn => turn.requestId === "fork-input" && turn.status === "done"));
   const root = first.snapshot().turns.find(turn => turn.requestId === "hello")!;
@@ -741,8 +741,8 @@ test("turn usage and live context isolate forks, cached tool rounds and temporar
   assert.equal(child.usage?.totalTokens, 66216); assert.equal(child.usage?.calls, 7);
   assert.equal(child.usage?.cachedInputTokens, 51712);
   assert.equal(root.usage!.totalTokens + child.usage!.totalTokens, 69971);
-  assert.deepEqual(first.snapshot().contexts.find(scope => scope.conversationId === 1)?.contextUsage, { used: 3755, total: 100_000 });
-  assert.deepEqual(first.snapshot().contexts.find(scope => scope.conversationId === fork.forkId)?.contextUsage, { used: 13645, total: 100_000 });
+  assert.deepEqual(first.snapshot().contexts.find(scope => scope.conversationId === 1)?.contextUsage, { used: 3755, total: 100_000, source: "provider" });
+  assert.deepEqual(first.snapshot().contexts.find(scope => scope.conversationId === fork.forkId)?.contextUsage, { used: 13645, total: 100_000, source: "provider" });
   first.lease.resolve(); await running; await first.instance.close();
   const reopened = session({ compaction: { enabled: false } }, database);
   reopened.instance.requestId = "hello"; reopened.lease.resolve();
@@ -766,17 +766,18 @@ test("session context updates after follow-up, compaction and reset without usin
   await until(() => snapshot()?.turns.some(turn => turn.status === "done"));
   await instance.control({ type: "submit", requestId: "follow", prompt: "Continue", mode: "followUp" });
   await until(() => snapshot().turns.some(turn => turn.requestId === "follow" && turn.status === "done"));
-  assert.deepEqual(snapshot().contexts[0]?.contextUsage, { used: 8000, total: 100_000 });
+  assert.deepEqual(snapshot().contexts[0]?.contextUsage, { used: 8000, total: 100_000, source: "provider" });
   assert.equal(snapshot().turns.find(turn => turn.requestId === "first")?.usage?.totalTokens, 3755);
   await instance.control({ type: "compact", requestId: "compact" });
   await until(() => !snapshot().tasks.length && snapshot().records.some(record => record.kind === "pi.compaction"));
   const compacted = snapshot().contexts[0]!.contextUsage!;
+  assert.equal(compacted.source, "estimate");
   assert.ok(compacted.used > 0 && compacted.used < 3755, "the summary request's 6000 billed tokens do not calibrate the compacted history");
   assert.equal(snapshot().turns.find(turn => turn.requestId === "follow")?.usage?.totalTokens, 8000);
   assert.ok(snapshot().records.some(record => record.kind === "project.compaction-usage"));
   await instance.control({ type: "reset", requestId: "reset" });
   await until(() => snapshot().contexts[0]?.contextUsage?.used === 0);
-  assert.deepEqual(snapshot().contexts[0]?.contextUsage, { used: 0, total: 100_000 });
+  assert.deepEqual(snapshot().contexts[0]?.contextUsage, { used: 0, total: 100_000, source: "estimate" });
   assert.equal(snapshot().turns[0]?.usage?.totalTokens, 3755);
 });
 
@@ -879,9 +880,9 @@ test("session commands persist plans, isolate forks and context resets, and reje
   assert.equal(faux.state.callCount, 3);
 });
 
-test("an idle steer is a new answered turn and retains the original answer range", async t => {
-  const { instance, faux, lease, snapshot } = session();
-  faux.setResponses([ai.fauxAssistantMessage("First"), ai.fauxAssistantMessage("Second")]);
+test("an idle steer starts a new turn and owns subsequent compaction without duplicating it on the prior reply", async t => {
+  const { instance, faux, lease, snapshot } = session({ compaction: { keepRecentTokens: 1 } });
+  faux.setResponses([ai.fauxAssistantMessage("First"), ai.fauxAssistantMessage("Second"), ai.fauxAssistantMessage("Summary")]);
   instance.requestId = "first"; const run = instance.prompt("First input");
   t.after(async () => { lease.resolve(); await run; await instance.close(); });
   await until(() => snapshot()?.turns.some(turn => turn.status === "done"));
@@ -890,6 +891,10 @@ test("an idle steer is a new answered turn and retains the original answer range
   const second = snapshot().turns.find(turn => turn.requestId === "idle-steer")!;
   assert.equal(second.mode, "followUp");
   assert.equal(second.items.map(item => item.content).join(""), "Second");
+  await instance.control({ type: "compact", requestId: "later-compact" });
+  await until(() => snapshot().records.some(record => record.kind === "pi.compaction"));
+  assert.deepEqual(snapshot().turns.filter(turn => turn.items.some(item => item.metadata?.partType === "compaction"))
+    .map(turn => turn.requestId), ["idle-steer"]);
   assert.equal(snapshot().turns[0]?.items.map(item => item.content).join(""), "First");
 });
 
@@ -1032,6 +1037,98 @@ test("nested native tools preserve caller restrictions, task ownership and appro
   assert.equal(snapshot().history.find(task => task.id === nested.parentId)?.toolName, "outer");
 });
 
+for (const used of [899_999, 900_000, 901_000]) test(`durable turns show automatic compaction at the million-token window boundary (${used})`, async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), "session-compaction-"));
+  const database = path.join(directory, "agent.sqlite");
+  const { instance, faux, lease, snapshot } = session({}, database);
+  const summary = latch();
+  let summaries = 0;
+  instance.state.contextWindow = 1_000_000;
+  instance.state.messages = [{ role: "user", content: "Old history " + "x".repeat(50_000), timestamp: 1 },
+    ai.fauxAssistantMessage("Earlier work")];
+  instance.state.tools = [{ name: "inspect", label: "Inspect", description: "Inspect", parameters: ai.Type.Object({}),
+    execute: async () => ({ content: [ai.fauxText("ok")], details: {} }) }];
+  instance.models.completeSimple = async () => {
+    summaries++;
+    await summary.promise;
+    return ai.fauxAssistantMessage("Finished inspecting the project.");
+  };
+  const inspect = ai.fauxAssistantMessage([ai.fauxToolCall("inspect", {})], { stopReason: "toolUse" });
+  // The pending "[tool result] ok" contributes another four tokens to the Core check.
+  inspect.usage = { ...inspect.usage, input: 200, cacheRead: used - 304, output: 100, totalTokens: used - 4 };
+  const answer = ai.fauxAssistantMessage("Done");
+  answer.usage = { ...answer.usage, input: 600, output: 10, totalTokens: 610 };
+  reportScriptedUsage(instance, [inspect, answer]);
+  const expected = used >= 900_000;
+  faux.setResponses([inspect, request => {
+    assert.equal(JSON.stringify(request.messages).includes("Finished inspecting the project."), expected);
+    return answer;
+  }]);
+  instance.requestId = "inspect";
+  const run = instance.prompt("Inspect the project");
+  t.after(async () => {
+    summary.resolve(); lease.resolve(); await run; await instance.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const rows = (state?: AgentSessionSnapshot) => state?.turns.find(turn => turn.requestId === "inspect")?.items
+    .filter(item => item.metadata?.partType === "compaction") ?? [];
+  let liveId: string | undefined;
+  if (expected) {
+    await until(() => rows(snapshot()).some(item => item.metadata?.status === "running"));
+    liveId = rows(snapshot())[0]!.id;
+    assert.equal(rows(snapshot())[0]!.metadata?.reason, "threshold");
+  }
+  summary.resolve();
+  await until(() => snapshot()?.turns.some(turn => turn.status === "done"));
+  assert.equal(summaries, Number(expected));
+  assert.equal(faux.state.callCount, 2);
+  const completed = rows(snapshot());
+  assert.equal(completed.length, Number(expected));
+  if (expected) {
+    assert.equal(completed[0]?.id, liveId);
+    assert.deepEqual(completed[0]?.content, { type: "compaction", status: "success", auto: true, summary: "Finished inspecting the project." });
+    assert.deepEqual(snapshot().turns[0]?.items.map(item => item.metadata?.partType), ["tool", "compaction", "text"]);
+    assert.deepEqual(snapshot().contexts[0]?.contextUsage, { used: 610, total: 1_000_000, source: "provider" });
+  }
+  lease.resolve(); await run; await instance.close();
+  const reopened = session({}, database);
+  reopened.instance.requestId = "inspect"; reopened.lease.resolve();
+  t.after(() => reopened.instance.close());
+  await reopened.instance.prompt("Inspect the project");
+  assert.equal(reopened.faux.state.callCount, 0);
+  assert.deepEqual(rows(reopened.snapshot()), completed);
+});
+
+for (const outcome of ["failed", "aborted", "no cut"] as const) test(`durable compaction never reports an uncommitted summary as successful (${outcome})`, async t => {
+  const { instance, faux, lease, snapshot } = session({ compaction: { enabled: false, keepRecentTokens: outcome === "no cut" ? 50_000 : 1 } });
+  faux.setResponses([ai.fauxAssistantMessage("Original answer")]);
+  const release = latch();
+  instance.models.completeSimple = async (_model, _context, options) => {
+    if (outcome === "aborted") {
+      options?.signal?.addEventListener("abort", release.resolve, { once: true });
+      if (!options?.signal?.aborted) await release.promise;
+    }
+    return ai.fauxAssistantMessage("Incomplete summary", { stopReason: "length" });
+  };
+  instance.requestId = "first";
+  const run = instance.prompt("Read the previous task");
+  t.after(async () => { release.resolve(); lease.resolve(); await run; await instance.close(); });
+  await until(() => snapshot()?.turns.some(turn => turn.status === "done"));
+  const before = snapshot().contexts[0]?.contextUsage;
+  const { taskId } = await instance.control({ type: "compact", requestId: "compact" });
+  if (outcome === "aborted") {
+    await until(() => snapshot().turns[0]?.items.some(item => item.metadata?.partType === "compaction" && item.metadata.status === "running"));
+    await instance.control({ type: "cancel", requestId: "stop", scope: "task", taskId });
+  }
+  await until(() => snapshot().history.some(task => task.id === taskId));
+  const rows = snapshot().turns[0]!.items.filter(item => item.metadata?.partType === "compaction");
+  assert.deepEqual(rows.map(item => item.metadata?.status), outcome === "no cut" ? [] : [outcome]);
+  assert.ok(!JSON.stringify(rows).includes("Incomplete summary"));
+  if (outcome === "failed") assert.match(String((rows[0]?.content as { error?: string }).error), /token limit/);
+  assert.deepEqual(snapshot().contexts[0]?.contextUsage, before);
+  assert.ok(!snapshot().records.some(record => record.kind === "pi.compaction"));
+});
+
 test("manual durable compaction is a deduplicated background task and preserves visible answers", async t => {
   const { instance, faux, lease, snapshot } = session({ compaction: { keepRecentTokens: 10, reserveTokens: 100, backgroundTokens: 0 } });
   const longAnswer = "Historical answer. ".repeat(100);
@@ -1047,6 +1144,10 @@ test("manual durable compaction is a deduplicated background task and preserves 
   await until(() => snapshot().history.some(task => task.id === receipt.taskId && task.status === "completed"));
   assert.ok(snapshot().records.some(record => record.kind === "pi.compaction"));
   assert.equal(snapshot().turns[0]?.items.map(item => item.content).join(""), longAnswer);
+  const second = snapshot().turns.find(turn => turn.requestId === "second")!;
+  assert.deepEqual(second.items.map(item => item.content), ["Recent answer",
+    { type: "compaction", status: "success", auto: false, summary: "Historical summary" }]);
+  assert.equal(second.usage?.calls, 1);
   assert.equal(faux.state.callCount, 3);
   assert.ok(JSON.stringify(instance.state.messages).includes("Historical summary"));
 });

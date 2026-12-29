@@ -65,7 +65,11 @@ description: "提交命令、读取快照，并区分任务、轮次和会话用
 
 `turns[].reason` 是未完成轮次的原因码，`turns[].detail` 保留具体错误。`model_error`、`configuration_error`、`execution_error` 分别表示模型、运行配置与宿主执行失败；`aborted` 表示持久取消。宿主即使继续驻留，也应展示失败及其原因。续写耗尽同样报告失败，不当作正常完成。
 
-`turns[].usage` 是该轮已返回模型响应的累计用量，包含工具循环、失败重试和轮内压缩响应，字段为 `inputTokens`、`outputTokens`、`totalTokens`、`cachedInputTokens`、`cacheCreationTokens`、`reasoningTokens`、`calls`。继承的 fork 历史、其他轮次和其他会话不会重复计入该回答。空闲后台压缩的消耗保留在逐会话 `usage` 中，不回写已完成回答。`contexts[].contextUsage` 则是对应会话当前模型上下文的 `{ used, total }`，包括流式内容，在后续输入、fork、压缩和 reset 后更新，与累计消耗独立。
+`turns[].usage` 是该轮已返回模型响应的累计用量，包含工具循环、失败重试和轮内压缩响应，字段为 `inputTokens`、`outputTokens`、`totalTokens`、`cachedInputTokens`、`cacheCreationTokens`、`reasoningTokens`、`calls`。继承的 fork 历史、其他轮次和其他会话不会重复计入该回答。空闲后台压缩的消耗保留在逐会话 `usage` 中，不回写已完成回答。
+
+`contexts[].contextUsage` 记录当前占用 `{ used, total, source? }`，包含流式内容。后续输入、fork、压缩和 reset 都会更新这个值。计数来源见 [getContextUsage()](../create-agent.mdx)。
+
+在 `turns[].items` 中查找 `metadata.partType` 为 `compaction` 的记录。`content.auto` 区分自动压缩和手动请求。自动压缩的 `metadata.reason` 可为 `threshold`（达到阈值）或 `overflow`（模型报告超限）。只有摘要写入上下文后才显示成功，展开记录可查看 `content.summary`。空闲时的压缩显示在上一条回复之后，不改变该轮用量。
 
 `tasks` 仅包含活动任务，`history` 包含终态任务。`stopping` 表示已请求取消、但尚未到达终态；历史任务的 `stopping` 始终为 false，`status` 保留真实结果，包括已完成或已停止。重新打开会话后遵循相同规则。
 

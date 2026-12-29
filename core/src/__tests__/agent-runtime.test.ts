@@ -7,7 +7,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { createAgentRuntime, type AgentRuntimeInternalOptions } from "../agent/runtime";
 import { parseAgentInput } from "../agent/runtime";
 import { withUserSettings } from "../user-settings";
-import { compactAgentMessages, estimateAgentContextOccupancy, estimateAgentContextTokens, estimateAgentTokens, findCompactionSplitIndex } from "../agent/compaction";
+import { compactAgentMessages, measureAgentContextOccupancy, estimateAgentContextTokens, estimateAgentTokens, findCompactionSplitIndex } from "../agent/compaction";
 import { withStreamingMessage } from "../agent/durable-context";
 import { HarnessError } from "../workflow/errors";
 import type { PiRuntime } from "../agent/pi";
@@ -244,7 +244,7 @@ for (const durable of [false, true]) test(`context is visible before the model s
   const runtime = await createAgentRuntime({ pi, ...(durable ? { session: {}, sessionLease: lease } : {}) });
   const events = runtime.run({ prompt: "hello", errCode: 0, errMessage: "" })[Symbol.asyncIterator]();
   const first = await events.next();
-  assert.deepEqual(first.value, { type: "context_usage", usage: { used: 0, total: 1_000 } });
+  assert.deepEqual(first.value, { type: "context_usage", usage: { used: 0, total: 1_000, source: "estimate" } });
   assert.equal(called, false, "the ring must appear without waiting for a provider response");
   const received: AgentStreamEvent[] = [];
   const running = (async () => { for (let next = await events.next(); !next.done; next = await events.next()) received.push(next.value); })();
@@ -262,13 +262,16 @@ for (const durable of [false, true]) test(`context is visible before the model s
   stream.push({ type: "text_delta", contentIndex: 0, delta: "x".repeat(200), partial });
   await until(() => received.some(event => event.type === "context_usage" && event.usage.used === 410));
   assert.equal(runtime.getContextUsage()?.used, 410, "live input includes cached tokens; live output still includes reasoning");
+  assert.equal(runtime.getContextUsage()?.source, "provider");
   if (durable) {
     await runtime.control!({ type: "snapshot", requestId: "provider-measurement" });
     await until(() => received.some(event => event.type === "session" && event.snapshot.contexts[0]?.contextUsage?.used === 410));
   }
 
+  runtime.updateContextUsage({ used: 410, total: 1_000 });
+  await until(() => received.some(event => event.type === "context_usage" && event.usage.source === "external" && event.usage.used === 410));
   runtime.updateContextUsage({ used: 500, total: 2_000 });
-  assert.deepEqual(runtime.getContextUsage(), { used: 500, total: 2_000 });
+  assert.deepEqual(runtime.getContextUsage(), { used: 500, total: 2_000, source: "external" });
   await until(() => received.some(event => event.type === "context_usage" && event.usage.used === 500));
   if (durable) {
     await runtime.control!({ type: "snapshot", requestId: "external-measurement" });
@@ -279,7 +282,7 @@ for (const durable of [false, true]) test(`context is visible before the model s
   partial = { ...partial, content: [ai.fauxText("x".repeat(400))], usage: { ...partial.usage, output: 110, totalTokens: 460 } };
   stream.push({ type: "text_delta", contentIndex: 0, delta: "x".repeat(200), partial });
   await until(() => received.some(event => event.type === "context_usage" && event.usage.used === 550));
-  assert.deepEqual(runtime.getContextUsage(), { used: 550, total: 2_000 }, "estimates continue growing from the external measurement");
+  assert.deepEqual(runtime.getContextUsage(), { used: 550, total: 2_000, source: "estimate" }, "estimates continue growing from the external measurement");
 
   partial.usage = { ...partial.usage, input: 200, output: 30, cacheRead: 40, cacheWrite: 10, reasoning: 0, totalTokens: 280 };
   partial.stopReason = "stop";
@@ -287,9 +290,9 @@ for (const durable of [false, true]) test(`context is visible before the model s
   stream.end();
   release();
   await running;
-  assert.deepEqual(runtime.getContextUsage(), { used: 280, total: 1_000 }, "provider usage replaces the temporary measurement");
+  assert.deepEqual(runtime.getContextUsage(), { used: 280, total: 1_000, source: "provider" }, "provider usage replaces the temporary measurement");
   assert.deepEqual([...received].reverse().find((event) => event.type === "context_usage"),
-    { type: "context_usage", usage: { used: 280, total: 1_000 } });
+    { type: "context_usage", usage: { used: 280, total: 1_000, source: "provider" } });
 });
 
 test("context measurements validate inputs, remain snapshots, and reset with restored state", async () => {
@@ -306,10 +309,10 @@ test("context measurements validate inputs, remain snapshots, and reset with res
   supplied.used = 1;
   const read = runtime.getContextUsage()!;
   read.used = 2;
-  assert.deepEqual(runtime.getContextUsage(), { used: 800, total: 1_000 });
+  assert.deepEqual(runtime.getContextUsage(), { used: 800, total: 1_000, source: "external" });
   runtime.reset();
   assert.deepEqual(runtime.readTranscript?.(), []);
-  assert.deepEqual(runtime.getContextUsage(), { used: 0, total: 1_000 });
+  assert.deepEqual(runtime.getContextUsage(), { used: 0, total: 1_000, source: "estimate" });
 });
 
 test("cancelling after the initial context event prevents the model request", async () => {
@@ -358,7 +361,7 @@ test("returning from a live stream stops the model and settles usage before rele
   assert.equal(usages.length, 1);
   assert.equal(usages[0]?.totalTokens, 110);
   runtime.updateContextUsage({ used: 800, total: 1_000 });
-  assert.deepEqual(runtime.getContextUsage(), { used: 800, total: 1_000 });
+  assert.deepEqual(runtime.getContextUsage(), { used: 800, total: 1_000, source: "external" });
 });
 
 test("context uses the latest valid provider usage plus trailing messages, never accumulated billing", async () => {
@@ -379,6 +382,22 @@ test("context uses the latest valid provider usage plus trailing messages, never
   assert.ok(imageEstimate >= 1_200 && imageEstimate < 1_210, "image estimates must not count base64 as prompt text");
 });
 
+test("only an unchanged provider count is attributed to the model", async () => {
+  const { ai } = await createFauxRuntime([]);
+  const answer = ai.fauxAssistantMessage("Done");
+  answer.usage = { ...answer.usage, input: 120, cacheRead: 800, cacheWrite: 40, output: 20, totalTokens: 980 };
+  assert.deepEqual(measureAgentContextOccupancy([answer]), { used: 980, source: "provider" });
+  answer.usage.totalTokens = 0;
+  assert.deepEqual(measureAgentContextOccupancy([answer]), { used: 980, source: "provider" });
+  answer.usage.reasoning = 10;
+  assert.deepEqual(measureAgentContextOccupancy([answer]), { used: 970, source: "estimate" });
+  answer.usage.reasoning = 0;
+  const followUp = { role: "user" as const, content: "Go on", timestamp: 2 };
+  assert.equal(measureAgentContextOccupancy([answer, followUp]).source, "estimate");
+  assert.equal(measureAgentContextOccupancy([{ ...followUp, projectContextUsageReset: 1 } as AgentMessage, answer]).source, "estimate");
+  assert.equal(measureAgentContextOccupancy([{ ...answer, stopReason: "aborted" }]).source, "estimate");
+});
+
 test("composer estimates carried-forward output without billing the previous reasoning as context", async () => {
   const { ai } = await createFauxRuntime([]);
   const previous = ai.fauxAssistantMessage([ai.fauxToolCall("inspect", {})], { stopReason: "toolUse" });
@@ -387,17 +406,18 @@ test("composer estimates carried-forward output without billing the previous rea
   const history = [previous, trailing];
 
   assert.equal(estimateAgentContextTokens(history), 31_646, "the automatic compaction guard remains conservative");
-  assert.equal(estimateAgentContextOccupancy(history), 31_327);
+  assert.deepEqual(measureAgentContextOccupancy(history), { used: 31_327, source: "estimate" });
   assert.equal(previous.usage.totalTokens, 31_613, "the accounting record is unchanged");
 
   const current = ai.fauxAssistantMessage([], { stopReason: "pending" });
   current.usage = { ...current.usage, input: 369, cacheRead: 30_976, output: 0, totalTokens: 31_345 };
-  assert.equal(estimateAgentContextOccupancy([...history, current]), 31_345, "the current request's measured input replaces the projection");
+  assert.deepEqual(measureAgentContextOccupancy([...history, current]), { used: 31_345, source: "provider" }, "the current request's measured input replaces the projection");
   current.usage.output = 1;
   current.content = [ai.fauxText("a".repeat(80))];
-  assert.ok(estimateAgentContextOccupancy([...history, current]) > 31_346, "a stale output counter does not freeze streaming growth");
+  assert.ok(measureAgentContextOccupancy([...history, current]).used > 31_346, "a stale output counter does not freeze streaming growth");
+  assert.equal(measureAgentContextOccupancy([...history, current]).source, "estimate");
   const failed = { ...current, stopReason: "error" as const, content: [], usage: { ...current.usage, input: 80_000 } };
-  assert.ok(estimateAgentContextOccupancy(withStreamingMessage(history, failed)) < 32_000, "a failed attempt cannot calibrate the context");
+  assert.ok(measureAgentContextOccupancy(withStreamingMessage(history, failed)).used < 32_000, "a failed attempt cannot calibrate the context");
 });
 
 test("uncalibrated context includes durable system sections and tool declarations", () => {

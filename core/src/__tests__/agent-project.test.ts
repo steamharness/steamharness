@@ -29,6 +29,7 @@ import { readAgentToolDefinitions } from "../agent/permission";
 import { createDisabledProjectTokenUsageContext } from "../token-usage/index";
 import type { RunContext } from "../types/index";
 import { withUserSettings } from "../user-settings";
+import { STEAMHARNESS_RUNTIME_LOCALE_ENV } from "../runtime-locale";
 
 /**
  * A project built from one factory call is what every builtin will ship, so the
@@ -882,7 +883,13 @@ test("the agent emits context usage as a standard ring output pinned to the comp
   });
 });
 
-test("the context ring streams before the provider responds and retains its final value", async () => {
+for (const locale of ["zh-CN", "en"]) test(`the context ring distinguishes estimates from reported usage in ${locale}`, async t => {
+  const previous = process.env[STEAMHARNESS_RUNTIME_LOCALE_ENV];
+  process.env[STEAMHARNESS_RUNTIME_LOCALE_ENV] = locale;
+  t.after(() => {
+    if (previous === undefined) delete process.env[STEAMHARNESS_RUNTIME_LOCALE_ENV];
+    else process.env[STEAMHARNESS_RUNTIME_LOCALE_ENV] = previous;
+  });
   const { ai, faux, models, model } = await createFauxModel();
   let called = false;
   faux.setResponses([() => {
@@ -900,6 +907,7 @@ test("the context ring streams before the provider responds and retains its fina
     assert.ok(first.value?.type === "output_item_start");
     assert.deepEqual(first.value.item.display, { type: "ring", placement: "composer-right" });
     assert.deepEqual(first.value.item.content, { value: 0, total: 1_000, unit: "tokens" });
+    assert.equal(first.value.item.title, locale === "en" ? "Context window (estimate)" : "上下文窗口（估算）");
     const chunks: OutputItemStreamChunk[] = [first.value];
     for (let next = await events.next(); !next.done; next = await events.next()) chunks.push(next.value);
     const updates = chunks.filter((chunk) => chunk.type === "output_item_start" && chunk.item.display?.type === "ring");
@@ -908,6 +916,8 @@ test("the context ring streams before the provider responds and retains its fina
     const result = await node.finalize(chunks, context, input);
     const ring = result.items.find((item) => item.display?.type === "ring");
     assert.deepEqual(ring?.content, { value: result.contextUsage?.used, total: 1_000, unit: "tokens" });
+    assert.equal(ring?.title, locale === "en" ? "Context window (model-reported)" : "上下文窗口（模型回报）");
+    assert.equal(result.contextUsage?.source, "provider");
     assert.ok(result.contextUsage!.used > 0);
   });
 });

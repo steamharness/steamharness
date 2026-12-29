@@ -459,7 +459,8 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
       reasoningText = "";
     };
 
-    let compacting = false;
+    let compacting: { id: string; auto: boolean } | undefined;
+    let compactionIndex = 0;
     try {
       for await (const event of runtime.run(runInput, host)) {
         switch (event.type) {
@@ -590,11 +591,12 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
 
           case "compaction": {
             produced = true;
-            const started = compacting;
-            compacting = event.phase === "start";
+            const started = compacting !== undefined;
+            const id = compacting?.id ?? createAgentOutputItemId(`compaction-${outputScopeId}-${compactionIndex++}`);
+            compacting = event.phase === "start" ? { id, auto: event.auto } : undefined;
             yield* closeText();
             yield* createAgentCompactionChunks({
-              itemId: createAgentOutputItemId(`compaction-${outputScopeId}`),
+              itemId: id,
               status: event.phase === "start" ? "running" : "success",
               auto: event.auto,
               ...(event.summary === undefined ? {} : { summary: event.summary }),
@@ -654,8 +656,7 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
       }
     } catch (error) {
       if (compacting && !isAbortedRun(error)) {
-        yield* createAgentCompactionChunks({ itemId: createAgentOutputItemId(`compaction-${outputScopeId}`),
-          status: "failed", auto: false, started: true });
+        yield* createAgentCompactionChunks({ itemId: compacting.id, status: "failed", auto: compacting.auto, started: true });
       }
       // A pause and an abort are outcomes rather than failures: the run ends
       // the way the caller asked it to, with no error row to explain.
@@ -999,9 +1000,13 @@ async function resolvePlanResume(
 function createContextUsageItem(usage: AgentContextUsage, sessionKey: string): RunOutputItemInput {
   const contextId = /^[A-Za-z0-9_.:-]*$/.test(sessionKey) ? `context-${sessionKey}`
     : `context:${Buffer.from(sessionKey, "utf16le").toString("base64url")}`;
+  const en = readRuntimeLocaleSafe() === "en";
+  const title = usage.source === "provider" ? (en ? "Context window (model-reported)" : "上下文窗口（模型回报）")
+    : usage.source === "external" ? (en ? "Context window (external measurement)" : "上下文窗口（外部测量）")
+    : en ? "Context window (estimate)" : "上下文窗口（估算）";
   return {
     id: createAgentOutputItemId(contextId),
-    title: readRuntimeLocaleSafe() === "en" ? "Context window (estimate)" : "上下文窗口（估算）",
+    title,
     content: { value: usage.used, total: usage.total, unit: "tokens" } satisfies RingContent,
     contentType: "json", display: { type: "ring", placement: "composer-right" },
   };

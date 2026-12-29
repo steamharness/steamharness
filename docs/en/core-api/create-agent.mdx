@@ -57,7 +57,7 @@ The returned runtime exposes:
 | --- | --- |
 | `run(input, host?)` | Run once, yielding `AgentStreamEvent` values. |
 | `close()` | Close the Harness and release ownership. Unfinished work remains recoverable when the same store is reopened. Always call it after use. |
-| `getContextUsage()` | Read current context occupancy as `{ used, total }`, including the message still streaming; returns `undefined` when the model window is unavailable. |
+| `getContextUsage()` | Read current context occupancy as `{ used, total, source? }`, including the message still streaming. Returns `undefined` when the model window is unavailable. |
 | `updateContextUsage({ used, total })` | Supply an absolute measurement of the current context. An active run immediately emits the update through `context_usage`; it does not count toward billed usage. |
 | `sessionId` | The session id this runtime uses. |
 | `reset()` | Clear the context projection; the next run checkpoints the new context. Active tasks must be settled first. |
@@ -190,7 +190,9 @@ Durable stores usage returned before a response commits, including failed respon
 
 When the model reports input counts during streaming, Core uses the current request's input, including cache tokens, plus the output generated so far. It estimates from the streamed content when the output count lags. If the current request has no input count, Core estimates from the latest valid response's input, non-reasoning output and subsequent messages. The previous response's reasoning usage does not tell Core how much the next request will retain. The next reported input count supersedes that estimate.
 
-Without a valid count, Core estimates system instructions and named prompt sections, tool declarations and messages. It counts CJK characters individually and approximates image tokens. Responses retained from before compaction do not calibrate the smaller context, even after reopening the conversation. The ring shows an estimate; billing and the automatic compaction threshold are calculated separately.
+Without a valid count, Core estimates system instructions and named prompt sections, tool declarations and messages. It counts CJK characters individually and approximates image tokens. Responses retained from before compaction do not calibrate the smaller context, even after reopening the conversation.
+
+`source` identifies where `used` came from. An unadjusted model count uses `provider`, and a host measurement uses `external`. Adding estimated content or subtracting reasoning tokens changes the source to `estimate`. Older snapshots may omit this field. A change of source emits `context_usage` even if the count stays the same. Billing and automatic compaction use separate calculations.
 
 Call `agent.getContextUsage()` while a response is streaming to query the current value. An external meter can supply a more accurate measurement with `agent.updateContextUsage({ used, total })`; `used` must be finite and nonnegative, and `total` must be finite and positive. Subsequent estimates grow from this measurement until valid model usage or actual compaction recalibrates it. `total` does not configure the model: the next model calibration uses this run's `contextWindow` or the model window. `reset()` clears the measurement and restored transcript.
 

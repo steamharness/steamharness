@@ -327,6 +327,38 @@ export function createAgentToolChunks(options: {
   });
 }
 
+export function createAgentCompactionItem(options: {
+  itemId: string;
+  status: AgentOutputStatus | "aborted";
+  auto: boolean;
+  summary?: string;
+  reason?: "threshold" | "overflow";
+  error?: string;
+  startedAt?: number;
+  endedAt?: number;
+}): RunOutputItemInput {
+  const summary = options.summary?.trim() ?? "";
+  return {
+    id: options.itemId,
+    title: options.status === "running" ? "Summarizing context" : options.status === "failed" ? "Failed context compaction"
+      : options.status === "aborted" ? "Stopped context compaction" : "Completed context compaction",
+    iconPreset: options.status === "failed" ? "error" : "note",
+    contentType: "json",
+    collapsed: true,
+    metadata: { kind: AGENT_OUTPUT_KINDS.part, partType: "compaction", status: options.status,
+      ...(options.reason && { reason: options.reason }),
+      ...(options.startedAt !== undefined && { startedAt: options.startedAt }),
+      ...(options.endedAt !== undefined && { endedAt: options.endedAt }) },
+    content: {
+      type: "compaction",
+      status: options.status,
+      auto: options.auto,
+      ...(summary === "" ? {} : { summary }),
+      ...(options.error && { error: options.error }),
+    },
+  };
+}
+
 export function createAgentCompactionChunks(options: {
   itemId: string;
   status: AgentOutputStatus;
@@ -334,23 +366,7 @@ export function createAgentCompactionChunks(options: {
   summary?: string;
   started?: boolean;
 }): OutputItemStreamChunk[] {
-  const summary = options.summary?.trim() ?? "";
-  return createAgentPartChunks({
-    itemId: options.itemId,
-    partType: "compaction",
-    status: options.status,
-    content: {
-      type: "compaction",
-      status: options.status,
-      auto: options.auto,
-      ...(summary === "" ? {} : { summary }),
-    },
-    patch: {
-      title: options.status === "running" ? "Summarizing context" : options.status === "failed" ? "Failed context compaction" : "Completed context compaction",
-      iconPreset: options.status === "failed" ? "error" : "note",
-    },
-    ...(options.started === undefined ? {} : { started: options.started }),
-  });
+  return agentPartChunks(createAgentCompactionItem(options), options);
 }
 
 /**
@@ -462,6 +478,10 @@ function createAgentPartChunks(options: {
     },
   };
 
+  return agentPartChunks(item, options);
+}
+
+function agentPartChunks(item: RunOutputItemInput, options: { itemId: string; started?: boolean; status: AgentOutputStatus }): OutputItemStreamChunk[] {
   const chunks: OutputItemStreamChunk[] = [];
   if (options.started !== true) {
     chunks.push({ type: "output_item_start", item });
@@ -469,7 +489,7 @@ function createAgentPartChunks(options: {
   chunks.push({
     type: "output_item_delta",
     itemId: options.itemId,
-    delta: options.content,
+    delta: item.content,
     item,
   });
   if (options.status !== "running") {

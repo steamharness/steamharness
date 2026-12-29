@@ -1,6 +1,6 @@
 import type { Api, AssistantMessage, Context, Message, Model, MutableModels, Usage } from "@earendil-works/pi-ai";
 import { clampMaxTokensToContext } from "@earendil-works/pi-ai/api/simple-options";
-import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
+import { calculateContextTokens, estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AgentContextUsage } from "./types";
@@ -82,15 +82,17 @@ export function estimateAgentTokens(value: string): number {
 
 /** Pi's usage-plus-trailing-messages approach, retaining Core's CJK estimate. */
 export function estimateAgentContextTokens(messages: readonly AgentMessage[]): number {
-  return estimateContextTokens(messages, false);
+  return contextTokens(messages, false).used;
 }
 
-/** Presentation estimate: a completed response's reasoning spend is not a measure of replayed input. */
-export function estimateAgentContextOccupancy(messages: readonly AgentMessage[]): number {
-  return estimateContextTokens(messages, true);
+type ContextOccupancy = { used: number; source: "provider" | "estimate" };
+
+/** Only an unmodified model count can be presented as reported usage. */
+export function measureAgentContextOccupancy(messages: readonly AgentMessage[]): ContextOccupancy {
+  return contextTokens(messages, true);
 }
 
-function estimateContextTokens(messages: readonly AgentMessage[], forDisplay: boolean): number {
+function contextTokens(messages: readonly AgentMessage[], forDisplay: boolean): ContextOccupancy {
   const usageStart = contextUsageStart(messages);
   for (let index = messages.length - 1; index >= usageStart; index -= 1) {
     const message = messages[index] as Message;
@@ -99,21 +101,24 @@ function estimateContextTokens(messages: readonly AgentMessage[], forDisplay: bo
     const usage = message.usage;
     const input = usage === undefined ? 0 : usage.input + usage.cacheRead + usage.cacheWrite;
     const measuredInput = forDisplay && Number.isFinite(input) && input > 0;
+    const reported = usage === undefined ? 0 : readTokenCount(calculateContextTokens(usage));
+    const output = readTokenCount(usage?.output);
+    let tokens = reported;
     if (message.stopReason === "pending") {
       if (!measuredInput) continue;
       // Some providers leave the opening output count unchanged until the final frame.
-      const output = Math.max(readTokenCount(usage?.output), message.content.length ? estimateContextMessages([message]) : 0);
-      return Math.round(input) + output + estimateContextMessages(messages.slice(index + 1));
+      tokens = Math.round(input) + Math.max(output, message.content.length ? estimateContextMessages([message]) : 0);
+    } else if (measuredInput) {
+      // A completed response's reasoning spend need not be replayed on the next request.
+      tokens = Math.round(input) + output - Math.min(output, readTokenCount(usage?.reasoning));
     }
-    const output = readTokenCount(usage?.output);
-    // Until the next request reports its real input, estimate only the output other than reasoning.
-    const tokens = measuredInput ? Math.round(input) + output - Math.min(output, readTokenCount(usage?.reasoning))
-      : readAgentUsageTokens(usage);
     if (tokens > 0) {
-      return tokens + estimateContextMessages(messages.slice(index + 1));
+      if (index === messages.length - 1 && tokens === reported && measuredInput &&
+          tokens === Math.round(input) + output) return { used: tokens, source: "provider" };
+      return { used: tokens + estimateContextMessages(messages.slice(index + 1)), source: "estimate" };
     }
   }
-  return estimateContextMessages(messages);
+  return { used: estimateContextMessages(messages), source: "estimate" };
 }
 
 function estimateContextMessages(messages: readonly AgentMessage[]): number {
@@ -127,11 +132,6 @@ function estimateContextMessages(messages: readonly AgentMessage[]): number {
     }
   }
   return estimateAgentTokens(serializeAgentMessages(messages)) + imageTokens;
-}
-
-function readAgentUsageTokens(usage: Usage | undefined): number {
-  if (usage === undefined) return 0;
-  return readTokenCount(usage.totalTokens || usage.input + usage.output + usage.cacheRead + usage.cacheWrite);
 }
 
 function readTokenCount(value: number | undefined): number {
@@ -429,11 +429,12 @@ function readLastTimestamp(messages: readonly AgentMessage[]): number {
 export function readAgentContextUsage(options: {
   used: number;
   contextWindow: number | undefined;
+  source?: AgentContextUsage["source"];
 }): AgentContextUsage | undefined {
   const total = options.contextWindow;
   if (total === undefined || !Number.isFinite(total) || total <= 0 || !Number.isFinite(options.used)) {
     return undefined;
   }
 
-  return { used: Math.max(0, Math.round(options.used)), total };
+  return { used: Math.max(0, Math.round(options.used)), total, ...(options.source && { source: options.source }) };
 }

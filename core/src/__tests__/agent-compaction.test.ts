@@ -6,7 +6,7 @@ import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { DurableAgent } from "../agent/durable-agent";
 import { createAgentRuntime } from "../agent/runtime";
-import type { AgentSessionOptions } from "../agent/session-types";
+import type { AgentSessionOptions, AgentSessionSnapshot } from "../agent/session-types";
 import type { AgentContextUsage, AgentStreamEvent } from "../agent/types";
 import { compactAgentMessages, DEFAULT_AGENT_COMPACTION_SETTINGS, estimateAgentTokens,
   serializeAgentMessages, shouldCompactAgent } from "../agent/compaction";
@@ -39,6 +39,10 @@ for (const session of [false, true]) for (const { resultSize, compactions } of [
     let occupancy: AgentContextUsage | undefined;
     const { instance, faux, models, summaries } = fixture({ session, contextUsage: () => occupancy });
     t.after(() => instance.close());
+    let snapshot: AgentSessionSnapshot | undefined;
+    instance.subscribe(event => {
+      if (event.type === "project_session" as string) snapshot = (event as unknown as { snapshot: AgentSessionSnapshot }).snapshot;
+    });
     instance.state.messages[0] = { role: "user", content: "Earlier instructions: " + "a".repeat(40_000), timestamp: 1 };
     const complete = models.completeSimple.bind(models);
     models.completeSimple = async (...args) => { occupancy = undefined; return complete(...args); };
@@ -60,6 +64,12 @@ for (const session of [false, true]) for (const { resultSize, compactions } of [
     assert.equal(executions, compactions);
     assert.equal(faux.state.callCount, compactions + 1);
     assert.equal(summaries.length, compactions);
+    if (session) {
+      const rows = snapshot?.turns.flatMap(turn => turn.items.filter(item => item.metadata?.partType === "compaction")) ?? [];
+      assert.equal(rows.length, compactions);
+      assert.equal(new Set(rows.map(item => item.id)).size, compactions);
+      assert.ok(rows.every(item => item.metadata?.status === "success" && item.metadata.reason === "threshold"));
+    }
     const prepared = ai.getCurrentTools(requests[0]!.context.messages);
     for (const [index, request] of requests.slice(1).entries()) {
       assert.equal(request.summaries, index + 1);

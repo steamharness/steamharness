@@ -17,7 +17,7 @@ import type { AgentSessionCommand, AgentSessionReceipt } from "./session-types";
 import {
   compactAgentMessages,
   DEFAULT_AGENT_COMPACTION_SETTINGS,
-  estimateAgentContextOccupancy,
+  measureAgentContextOccupancy,
   findCompactionSplitIndex,
   readAgentContextUsage,
   type AgentCompactionResult,
@@ -265,10 +265,11 @@ class ProjectAgentRuntime implements AgentRuntime {
   }
 
   getContextUsage(): AgentContextUsage | undefined {
-    const estimated = this.readContextTokens();
+    const occupancy = this.readContextOccupancy();
     const measurement = this.contextMeasurement;
     return readAgentContextUsage({
-      used: measurement === undefined ? estimated : measurement.usage.used + estimated - measurement.estimated,
+      used: measurement === undefined ? occupancy.used : measurement.usage.used + occupancy.used - measurement.estimated,
+      source: measurement === undefined ? occupancy.source : measurement.estimated === occupancy.used ? "external" : "estimate",
       contextWindow: measurement?.usage.total ?? this.contextWindow ?? this.agent?.state.model.contextWindow ?? this.pi.model.contextWindow,
     });
   }
@@ -277,7 +278,7 @@ class ProjectAgentRuntime implements AgentRuntime {
     if (!Number.isFinite(usage.used) || usage.used < 0 || !Number.isFinite(usage.total) || usage.total <= 0) {
       throw new HarnessError({ type: "input_validation", message: "Context usage requires finite used >= 0 and total > 0." });
     }
-    this.contextMeasurement = { usage: { used: Math.round(usage.used), total: usage.total }, estimated: this.readContextTokens() };
+    this.contextMeasurement = { usage: { used: Math.round(usage.used), total: usage.total }, estimated: this.readContextOccupancy().used };
     this.publishContextUsage?.();
   }
 
@@ -289,10 +290,10 @@ class ProjectAgentRuntime implements AgentRuntime {
     }
   }
 
-  private readContextTokens(): number {
+  private readContextOccupancy() {
     const messages = this.agent?.state.contextMessages ?? this.readTranscript();
     const streaming = this.agent?.state.streamingMessage;
-    return estimateAgentContextOccupancy(withStreamingMessage(messages, streaming));
+    return measureAgentContextOccupancy(withStreamingMessage(messages, streaming));
   }
 
   async *run(input: AgentInput, host?: AgentHost): AsyncIterable<AgentStreamEvent> {
@@ -582,7 +583,8 @@ class ProjectAgentRuntime implements AgentRuntime {
     let sessionContext: string | undefined;
     const publishContextUsage = (): void => {
       const usage = this.getContextUsage();
-      if (usage === undefined || (usage.used === lastContextUsage?.used && usage.total === lastContextUsage.total)) return;
+      if (usage === undefined || (usage.used === lastContextUsage?.used && usage.total === lastContextUsage.total &&
+          usage.source === lastContextUsage.source)) return;
       lastContextUsage = usage;
       queue.push({ type: "context_usage", usage });
       notify?.();

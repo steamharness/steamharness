@@ -12,7 +12,7 @@ import {
 } from "@earendil-works/pi-durable";
 import type { RunOutputItemInput } from "../node/output/index";
 import type { TokenUsageAggregate } from "../token-usage/index";
-import { estimateAgentContextOccupancy, readAgentContextUsage } from "./compaction";
+import { measureAgentContextOccupancy, readAgentContextUsage } from "./compaction";
 import { durableContextMessages, withStreamingMessage } from "./durable-context";
 import { botArtifactItem, BOT_ARTIFACT_TOOL } from "./bot-artifact";
 import { createAgentRetryChunks, formatAgentSearchSources } from "./output-items";
@@ -25,6 +25,7 @@ import { awaitWithContext, withCancel } from "@earendil-works/chord/context";
 import { waitForAgentSleep } from "./tools";
 import { pageJsonResult, RESULT_PAGE_DESCRIPTION, RESULT_PAGE_PROPERTIES, validateResultPageArgs, type ResultPageArgs } from "./result-pages";
 import { SessionDoc, canonical, forkSessionConversation, sessionTarget } from "./session-state";
+import { compactionItem, compactionsByTurn, sessionCompactions, type SessionCompaction } from "./session-compaction";
 import { waitBeforeRetry } from "./provider-retry";
 import { deferAgentNotifications, submitAgentNotification } from "./notifications";
 const initialPlan = () => ({ version: 0, items: [] as { id: string; text: string; status: string }[] });
@@ -117,7 +118,8 @@ export class DurableAgentSession {
   private readonly replays = new Map<string, "safe" | "never">();
   private readonly submissions = new Map<number, SubmissionRecord>();
   private readonly tables = new Map<number, { entries: Map<number, EntryRecord>; tasks: Map<number, TaskRecord<JsonValue, JsonValue, JsonValue>> }>();
-  private readonly contextCache = new Map<number, { signature: string; baseMessages: readonly import("@earendil-works/pi-agent-core").AgentMessage[]; baseTokens: number }>();
+  private readonly contextCache = new Map<number, { signature: string; baseMessages: readonly import("@earendil-works/pi-agent-core").AgentMessage[];
+    occupancy: ReturnType<typeof measureAgentContextOccupancy> }>();
   private readonly settledTurns = new Map<string, AgentSessionTurn>();
   private readonly terminalTaskProgress = new Map<string, { completed: number; total: number; phase?: string } | null>();
   private lastRootContextVersion?: string;
@@ -1159,12 +1161,12 @@ export class DurableAgentSession {
       if (!cachedContext || cachedContext.signature !== entrySignature) {
         const view = await conversation.context(context);
         const baseMessages = durableContextMessages(view);
-        cachedContext = { signature: entrySignature, baseMessages, baseTokens: estimateAgentContextOccupancy(baseMessages) };
+        cachedContext = { signature: entrySignature, baseMessages, occupancy: measureAgentContextOccupancy(baseMessages) };
         this.contextCache.set(record.id, cachedContext);
       }
       const streaming = live.generation?.message as AssistantMessage | undefined;
       const contextUsage = readAgentContextUsage({
-        used: streaming ? estimateAgentContextOccupancy(withStreamingMessage(cachedContext.baseMessages, streaming)) : cachedContext.baseTokens,
+        ...(streaming ? measureAgentContextOccupancy(withStreamingMessage(cachedContext.baseMessages, streaming)) : cachedContext.occupancy),
         contextWindow: agent.model && this.contextWindow(agent.model.provider, agent.model.modelId),
       });
       contexts.push({ conversationId: record.id, foreground: !!live.run, backgroundCount: 0, epoch: entries.filter(entry => entry.kind === "pi.reset").length,
@@ -1223,8 +1225,8 @@ export class DurableAgentSession {
         }
         (task.state.status === "terminal" ? history : tasks).push(descriptor);
       }
-      for (const submission of submitted) {
-        if (submission.type !== "input" || !submission.requestId) continue;
+      const inputs = submitted.flatMap(submission => {
+        if (submission.type !== "input" || !submission.requestId) return [];
         const entry = submission.entry === undefined ? undefined : byId.get(submission.entry);
         const queued = inbox?.items.find(item => item.id === submission.id);
         const data = object(entry?.data ?? queued?.entry?.data ?? (submission.status === "unanswered" ? submission.detail : undefined));
@@ -1232,13 +1234,20 @@ export class DurableAgentSession {
         let mode = ["steer", "followUp", "reject", "report"].includes(String(data.mode)) ? String(data.mode) as AgentSessionTurn["mode"] : "followUp";
         if (mode === "steer" && (submission.status === "done" && !submitted.some(other => other.id < submission.id && other.type === "input" && other.status === "done" && other.answer === submission.answer)
           || submission.status === "placed" && live.run?.inputs[0] === submission.id)) mode = "followUp";
+        return [{ submission, requestId: submission.requestId, entry, data, prompt, mode }];
+      });
+      const activities = sessionCompactions(entries, allTasks, submitted);
+      const compactions = activities.length ? compactionsByTurn(entries, activities,
+        new Set(inputs.flatMap(input => input.mode !== "steer" && input.entry ? [input.entry.id] : []))) : undefined;
+      for (const { submission, requestId, entry, data, prompt, mode } of inputs) {
         const nextInput = entries.find(candidate => candidate.id > (submission.entry ?? Infinity)
           && (["project.input", "project.child-result", "pi.user"].includes(candidate.kind) || typeof object(candidate.data).notificationKey === "string") && object(candidate.data).mode !== "steer");
         const end = submission.status === "done" ? submission.answer : nextInput?.id;
         const visible = submission.entry === undefined ? [] : entries.filter(candidate => candidate.id > submission.entry! && (end === undefined || candidate.id <= end));
+        const turnCompactions = entry ? compactions?.get(entry.id) ?? [] : [];
         const partial = submission.status === "placed" ? live?.generation?.message as unknown as AssistantMessage | undefined : undefined;
         const failure = [...visible].reverse().find(entry => entry.kind === "project.failure" &&
-          (object(entry.data).requestId === undefined || object(entry.data).requestId === submission.requestId));
+          (object(entry.data).requestId === undefined || object(entry.data).requestId === requestId));
         const planAnswer = data.planMode !== true || failure ? undefined
           : submission.status === "done" ? submission.answer : partial ? "partial" : undefined;
         const detail = failure ? object(failure.data).message : submission.status === "unanswered" ? submission.detail : undefined;
@@ -1253,22 +1262,23 @@ export class DurableAgentSession {
         const endedAt = (failure || submission.status === "done" || submission.status === "unanswered") && ends.length ? Math.max(...ends) : undefined;
         const turnTerminal = (submission.status === "done" || submission.status === "unanswered")
           && [...runTaskIds].every(id => tasksById.get(id)?.state.status === "terminal");
-        const turnCacheKey = turnTerminal
-          ? `${record.id}:${submission.id}:${submission.status}:${submission.entry ?? ""}:${end ?? ""}:${visible.length}:${visible.at(-1)?.id ?? ""}:${mode}:${planAnswer ?? ""}:${failure?.id ?? ""}:${endedAt ?? ""}`
+        const activityKey = turnCompactions.map(activity => `${activity.position}-${activity.status}`).join(",");
+        const turnCacheKey = turnTerminal && !turnCompactions.some(activity => activity.status === "running")
+          ? `${record.id}:${submission.id}:${submission.status}:${submission.entry ?? ""}:${end ?? ""}:${visible.length}:${visible.at(-1)?.id ?? ""}:${mode}:${planAnswer ?? ""}:${failure?.id ?? ""}:${endedAt ?? ""}:${activityKey}`
           : undefined;
         const cachedTurn = turnCacheKey ? this.settledTurns.get(turnCacheKey) : undefined;
         if (cachedTurn) {
           turns.push(cachedTurn);
           continue;
         }
-        const turn: AgentSessionTurn = { requestId: submission.requestId, conversationId: record.id, prompt: typeof prompt === "string" ? prompt : prompt.filter(block => block.type === "text").map(block => block.text).join(""), mode, status: failure ? "unanswered" : submission.status,
+        const turn: AgentSessionTurn = { requestId, conversationId: record.id, prompt: typeof prompt === "string" ? prompt : prompt.filter(block => block.type === "text").map(block => block.text).join(""), mode, status: failure ? "unanswered" : submission.status,
           ...(data.hiddenInput === true ? { hiddenInput: true } : {}),
           ...(startedAt === undefined ? {} : { startedAt }), ...(endedAt === undefined ? {} : { endedAt }),
           epoch: entries.filter(entry => entry.kind === "pi.reset" && entry.id < (submission.entry ?? Infinity)).length,
           ...(submission.entry === undefined ? {} : { entryId: submission.entry }), ...(submission.status === "done" ? { answerId: submission.answer } : {}),
           ...(failure ? { reason: typeof object(failure.data).reason === "string" ? String(object(failure.data).reason) : "model_error" } : submission.status === "unanswered" ? { reason: submission.reason } : {}),
-          ...(typeof detail === "string" ? { detail } : {}), items: mode === "steer" ? [] : projectSessionEntries(visible, partial, submission.requestId, allTasks, live?.tools, planAnswer),
-          ...(mode === "steer" ? {} : { usage: projectSessionUsage(visible, submission.requestId) }) };
+          ...(typeof detail === "string" ? { detail } : {}), items: mode === "steer" ? [] : projectSessionEntries(visible, partial, requestId, allTasks, live?.tools, planAnswer, turnCompactions),
+          ...(mode === "steer" ? {} : { usage: projectSessionUsage(visible, requestId) }) };
         if (turnCacheKey) this.settledTurns.set(turnCacheKey, turn);
         turns.push(turn);
       }
@@ -1337,7 +1347,8 @@ function aggregateUsage(usages: readonly Usage[]): TokenUsageAggregate {
 
 /** Reuse the existing output contract: answers stay flat; reasoning and tools stay details. */
 export function projectSessionEntries(entries: readonly EntryRecord[], partial: AssistantMessage | undefined, scope: string,
-  tasks: readonly TaskRecord<JsonValue, JsonValue, JsonValue>[] = [], liveTools: readonly { taskId?: number; details?: unknown }[] = [], planAnswerId?: number | "partial"): RunOutputItemInput[] {
+  tasks: readonly TaskRecord<JsonValue, JsonValue, JsonValue>[] = [], liveTools: readonly { taskId?: number; details?: unknown }[] = [], planAnswerId?: number | "partial",
+  compactions: readonly SessionCompaction[] = sessionCompactions(entries, [], [])): RunOutputItemInput[] {
   const items: RunOutputItemInput[] = [];
   const calls = new Map<string, RunOutputItemInput>();
   const deliveries = new Set<string>();
@@ -1382,7 +1393,14 @@ export function projectSessionEntries(entries: readonly EntryRecord[], partial: 
     if (search?.sources.length) items.push({ id: `agent-session-${scope}-${id}-sources`, title: "Search sources",
       content: formatAgentSearchSources(search.sources), contentType: "markdown", collapsed: false, metadata: { kind: "agent-notice", status: "success" } });
   };
+  let nextCompaction = 0;
+  const appendCompactions = (through: number) => {
+    while (nextCompaction < compactions.length && compactions[nextCompaction]!.position <= through) {
+      items.push(compactionItem(compactions[nextCompaction++]!, scope));
+    }
+  };
   for (const entry of entries) {
+    appendCompactions(entry.id);
     if (entry.kind === "project.retry") {
       const data = object(entry.data), attempt = Number(data.attempt), maxAttempts = Number(data.maxAttempts ?? 10);
       const retry = createAgentStreamRetryText({ attempt, maxAttempts, kind: data.kind as AgentTurnContinuationKind | undefined });
@@ -1405,6 +1423,7 @@ export function projectSessionEntries(entries: readonly EntryRecord[], partial: 
       }
     }
   }
+  appendCompactions(Infinity);
   if (partial) append(partial, "partial", true);
   return items;
 }
