@@ -51,6 +51,11 @@ function agentWorkActive(owner: ConversationSession): boolean {
   const agent = owner.agent;
   return agent ? !!agent.tasks.length || agent.foreground || agent.turns.some(pendingAgentInput) || planHandoffActive(owner) : !!owner.activeRunId;
 }
+function hasAgentOwner(session: ConversationSession): boolean {
+  // A worker may have restored previous input history and stopped before
+  // submitting the current request. History alone has no worker to reattach.
+  return !!session.agent?.turns.some(turn => turn.reason !== 'startup_failed');
+}
 function forkReferences<T>(value: T, result: ForkIsolation): T {
   const replacements = [...result.replacements].sort((a, b) => b.from.length - a.from.length);
   const files = new Map(result.files.map(file => [file.id, file]));
@@ -254,7 +259,7 @@ export class ConversationController {
         continue;
       }
       // Durable replays the original stream under its stable output identities.
-      const anchor = this.project.conversation?.durable?.enabled && entry.agent?.turns.length ? this.agentAnchor(entry) : answer;
+      const anchor = this.project.conversation?.durable?.enabled && hasAgentOwner(entry) ? this.agentAnchor(entry) : answer;
       if (anchor && (!this.options.canRun || this.options.canRun(entry))) this.start(entry, { id: anchor.id!, text: '', params: {}, attachments: [], createdAt: anchor.createdAt ?? Date.now() }, anchor);
     }
   }
@@ -575,7 +580,7 @@ export class ConversationController {
     if (answer?.submittingInput?.request?.metadata?.type === 'agent-plan-approval' && this.project.conversation?.durable?.enabled) {
       answer.planHandoffId = answer.submittingInput.requestId;
     }
-    const resumeAgent = !!answer && this.project.conversation?.durable?.enabled === true && !!entry.agent?.turns.length
+    const resumeAgent = !!answer && this.project.conversation?.durable?.enabled === true && hasAgentOwner(entry)
       && !answer.pendingInput && !answer.submittingInput && !answer.planHandoffId;
     const parameters = projectParameters(this.project, input.entrypointId);
     const args = projectParamArgs(parameters.fields, input.params, input.states);
@@ -1006,7 +1011,7 @@ export class ConversationController {
     const anchors = owner.messages.filter(message => message.role === 'assistant' && message.runId && message.args);
     // A rejected bootstrap has no admitted turn and must never become the
     // historical input used to reconnect an existing durable owner.
-    return [...anchors].reverse().find(message => owner.agent?.turns.some(turn => turn.entryId !== undefined && (turn.requestId === (message.agentAnchorRequestId ?? message.runId) || turn.requestId.startsWith(`${message.agentAnchorRequestId ?? message.runId}:`))))
+    return [...anchors].reverse().find(message => owner.agent?.turns.some(turn => turn.reason !== 'startup_failed' && turn.entryId !== undefined && (turn.requestId === (message.agentAnchorRequestId ?? message.runId) || turn.requestId.startsWith(`${message.agentAnchorRequestId ?? message.runId}:`))))
       ?? anchors.find(message => message.status !== 'failed') ?? anchors[0];
   }
   async openAgentConversation(sessionId: string, conversationId: number): Promise<string> {
@@ -2021,15 +2026,26 @@ export class ConversationController {
     }
     const user = [...entry.messages.slice(0, index)].reverse().find((message) => message.role === 'user' && message.status !== 'steer');
     if (!user || entry.activeRunId && !entry.agent) { return; }
-    if (this.project.conversation?.engine === 'llm' && answer?.runId && user.input) {
+    // A failed bootstrap has a durable input checkpoint but no Agent receipt.
+    // Retrying that row must reuse its identity. A later follow-up gets a new
+    // request ID and imports the original input as unanswered history.
+    const bootstrap = this.project.conversation?.durable?.enabled && !entry.agent && !entry.agentOwnerId &&
+      !entry.activeRunId && entry.messages.at(-1) === answer && !answer.sessionRequestId && answer.status === 'failed';
+    if ((this.project.conversation?.engine === 'llm' || bootstrap) && answer?.runId && user.input) {
       if (answer.status !== 'failed' && answer.status !== 'aborted' && answer.status !== 'timed_out') return;
       const prior = { ...answer };
+      const parameters = entry.agentParameters;
       answer.items = []; answer.content = ''; answer.recovering = false;
       answer.userSettings = this.currentUserSettings();
       answer.folderBotProfile = this.options.folderBotProfile?.();
       answer.allowBotArtifactPublish = allowBotArtifactPublish;
+      answer.allowBotCredentialInput = allowBotCredentialInput;
+      if (bootstrap && parameters) {
+        entry.agentParameters = { ...parameters, userSettings: answer.userSettings,
+          folderBotProfile: answer.folderBotProfile, allowBotArtifactPublish, allowBotCredentialInput };
+      }
       try { this.start(entry, { ...user.input, id: answer.id!, createdAt: user.createdAt ?? Date.now() }, answer); }
-      catch (error) { Object.assign(answer, prior); throw error; }
+      catch (error) { Object.assign(answer, prior); entry.agentParameters = parameters; throw error; }
       await this.persist(); return;
     }
     if (user.input) { await this.send({ ...user.input, allowBotArtifactPublish, allowBotCredentialInput }, entry, true); return; }

@@ -47,7 +47,8 @@ import {
   checkedPlanDecision,
   readRuntimeLocaleSafe,
 } from "./plan";
-import { createAgentRuntime, resolveAgentWorkdir, type AgentRuntimeInternalOptions } from "./runtime";
+import { createAgentRuntime, isCompactionInput, resolveAgentWorkdir, type AgentRuntimeInternalOptions } from "./runtime";
+import { BotInputCheckpoint } from "./bot-input-checkpoint";
 import { createSkillTools } from "./skills";
 import { botResourcesDirectory, botResourcesPath } from "../project-resources";
 import { BOT_SETTINGS_GUIDANCE, BOT_SETTINGS_TOOLS, botSettingsTools } from "./bot-settings";
@@ -255,6 +256,20 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
     input: AgentInput,
     context: NodeContext,
   ): AsyncIterable<OutputItemStreamChunk> {
+    const checkpoint = botNodeLifecycle(this) && context.conversation.enabled && input.requestId &&
+      !agentSessionResuming(context.conversation.conversationId!) && !isCompactionInput(input) &&
+      input.hostInput === undefined && !input.planResume && !input.askResume
+      ? new BotInputCheckpoint(context, "agent", input.requestId, readSessionKey(this.options, context)) : undefined;
+    await checkpoint?.stage(input);
+    try {
+      yield* this.executeTurn(input, context, checkpoint);
+    } catch (error) {
+      await checkpoint?.failed(error);
+      throw error;
+    }
+  }
+
+  private async *executeTurn(input: AgentInput, context: NodeContext, checkpoint?: BotInputCheckpoint): AsyncIterable<OutputItemStreamChunk> {
     // Resolve the connection before creating the runtime: a project whose
     // provider and model come from the host's catalogue names a credential,
     // not a provider the SDK knows, so building the runtime from the raw input
@@ -297,7 +312,7 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
         credentialTool = createBotCredentialTool(context);
         credentialUseTool = createBotCredentialUseTool(context, permissionPolicy, this.options.tools);
       }
-      runtime = await this.resolveRuntime(runInput, context, botFiles, !!delivery, !!credentialTool, !!credentialUseTool);
+      runtime = await this.resolveRuntime(runInput, context, botFiles, !!delivery, !!credentialTool, !!credentialUseTool, checkpoint);
     } catch (error) {
       await closeIgnoringFailure(system.close);
       throw error;
@@ -743,7 +758,7 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
     };
   }
 
-  private async resolveRuntime(input: AgentInput, context: NodeContext, botFiles?: BotFileWorkspace, canDeliver = false, canRequestCredential = false, canUseCredential = false): Promise<AgentRuntime> {
+  private async resolveRuntime(input: AgentInput, context: NodeContext, botFiles?: BotFileWorkspace, canDeliver = false, canRequestCredential = false, canUseCredential = false, checkpoint?: BotInputCheckpoint): Promise<AgentRuntime> {
     const key = readSessionKey(this.options, context);
     const persistence = context.metadata?.["runtimePersistence"] as import("../runtime-storage/history").RuntimePersistence | undefined;
     const durable = context.conversation?.enabled && input.hostInput === undefined;
@@ -754,6 +769,7 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
     const memoryEnabled = bot && isBotMemoryEnabled(context, bot.memoryDefaultEnabled);
     const runtimeOptions: AgentRuntimeInternalOptions = {
       ...this.options,
+      inputCheckpoint: checkpoint,
       runtimeInfo: context.runtimeInfo,
       botGuidance: [
         localOutputPathGuidance(context.runtimeInfo),

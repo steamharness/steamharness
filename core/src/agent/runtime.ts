@@ -77,10 +77,15 @@ import {
 /** Prompts that replace the turn with a compaction instead of calling the model. */
 const COMPACT_COMMANDS = new Set(["/compact", "/summarize"]);
 
+export function isCompactionInput(input: AgentInput): boolean {
+  return input.compact === true || typeof input.prompt === "string" && COMPACT_COMMANDS.has(input.prompt.trim().toLowerCase());
+}
+
 type PiAgent = DurableAgent;
 type PiAgentTool = PiAgent["state"]["tools"][number];
 
 export interface AgentRuntimeInternalOptions extends AgentRuntimeOptions {
+  inputCheckpoint?: import("./bot-input-checkpoint").BotInputCheckpoint;
   runtimeInfo?: ProjectRuntimeInfo;
   /** Core-owned guidance retained alongside custom and prepared personas. */
   botGuidance?: string;
@@ -418,6 +423,7 @@ class ProjectAgentRuntime implements AgentRuntime {
   private ensureAgent(): PiAgent {
     if (this.agent === undefined) {
       this.agent = new DurableAgent({
+        inputCheckpoint: this.options.inputCheckpoint,
         initialState: {
           systemPrompt: defaultAgentSystemPrompt(),
           model: this.pi.model,
@@ -982,7 +988,7 @@ export function parseAgentInput(
   options: AgentRuntimeOptions,
 ): AgentParsedInput {
   const rawPrompt = typeof input.prompt === "string" ? input.prompt : "";
-  const compact = input.compact === true || COMPACT_COMMANDS.has(rawPrompt.trim().toLowerCase());
+  const compact = isCompactionInput(input);
   const workdir = resolveAgentWorkdir(input, options);
 
   return {
