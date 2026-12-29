@@ -5,7 +5,7 @@ import { projectWithUserSettings, type Project } from '../web/workflow-types';
 
 afterEach(() => vi.unstubAllGlobals());
 
-function fixture() {
+function fixture(projectModel?: (id: string) => { name: string; model: string } | undefined) {
   class Element extends EventTarget {
     hidden = false; id = ''; className = ''; textContent = ''; title = ''; ariaLabel = ''; ariaHidden = '';
     type = ''; tabIndex = 0; disabled = false; clientWidth = 400;
@@ -78,7 +78,7 @@ function fixture() {
   });
   const onConfigureModel = vi.fn(), onOpenUserSetting = vi.fn();
   const actions = new ParameterActions(container as unknown as HTMLElement, { current: () => state,
-    fieldRoot: () => new Element() as unknown as HTMLElement, onChange, onReset, onConfigureModel, onOpenUserSetting });
+    fieldRoot: () => new Element() as unknown as HTMLElement, onChange, onReset, onConfigureModel, onOpenUserSetting, projectModel });
   const flush = () => { for (const callback of frames.splice(0)) { callback(0); } };
   const resize = (width: number) => {
     container.clientWidth = width;
@@ -254,6 +254,50 @@ describe('Quick parameter menus', () => {
     f.container.children[0].dispatchEvent(new Event('click'));
     f.popup.querySelector('[data-focus-key=manage-models]')!.dispatchEvent(new Event('click'));
     expect(f.onOpenUserSetting).toHaveBeenCalledWith('agent.model');
+  });
+
+  it('renders project model brands in the trigger and list without a host settings binding', () => {
+    const f = fixture();
+    const trigger = f.container.children[0];
+    f.state.states.model = { resolvedOptions: [
+      { value: 'long', label: 'Research', description: 'deepseek-flash' },
+      { value: 'short', label: 'Another alias', description: 'gpt-5.6' },
+      { value: 'other', label: 'deepseek-alias', description: 'unknown-model' },
+    ] };
+    f.actions.update();
+    expect(trigger.children[0].className).toBe('model-brand model-brand-deepseek');
+    expect(trigger.title).toBe('AI: Research');
+    trigger.dispatchEvent(new Event('click'));
+    const options = f.popup.querySelectorAll('[role=option]');
+    expect(options.map(row => row.children[0].className)).toEqual([
+      'model-brand model-brand-deepseek', 'model-brand model-brand-openai', 'codicon codicon-sparkle',
+    ]);
+    expect(f.popup.querySelector('[data-focus-key=manage-models]')).toBeNull();
+    options[1].dispatchEvent(new Event('click'));
+    expect(f.onChange).toHaveBeenCalledWith('model', 'short');
+    expect(trigger.children[0].className).toBe('model-brand model-brand-openai');
+    f.state.values.model = 'other'; f.actions.update();
+    expect(trigger.children[0].className).toBe('codicon codicon-sparkle');
+  });
+
+  it('shows the saved project model while parameter resolution is paused without changing the selection', () => {
+    const f = fixture(id => id === 'long' || !id ? { name: 'DeepSeek Flash', model: 'deepseek-flash' } : undefined);
+    f.parameters.fields[0].options = [];
+    f.state.disabled = true;
+    f.actions.render(f.parameters);
+    const trigger = f.container.children[0];
+    for (const id of ['long', '']) {
+      f.state.values.model = id; f.actions.update();
+      expect(trigger.disabled).toBe(true);
+      expect(trigger.title).toBe('AI: DeepSeek Flash');
+      expect(trigger.children[0].className).toBe('model-brand model-brand-deepseek');
+      expect(f.state.values.model).toBe(id);
+    }
+    f.state.values.model = 'deleted'; f.actions.update();
+    expect(trigger.children[0].className).toBe('codicon codicon-sparkle');
+    f.state.values.model = 'long'; f.state.states.model = { resolvedOptions: [] }; f.actions.update();
+    expect(trigger.children[0].className).toBe('codicon codicon-sparkle');
+    expect(f.onChange).not.toHaveBeenCalled();
   });
 
   it('uses the same model brand icons as Settings while keeping an unknown-model fallback', () => {

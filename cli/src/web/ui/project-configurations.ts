@@ -16,6 +16,7 @@ export interface ProjectConfigurationsPanel {
   activate(): void;
   deactivate(): void;
   needsAgentModels(): boolean;
+  projectModel(id: string): { name: string; model: string } | undefined;
   openAgentModels(): void;
 }
 export function projectConfigurationsButton(): string {
@@ -94,6 +95,7 @@ export function mountProjectConfigurations(host: Host, embedded?: { open(): void
   const readers = new Map<string, () => unknown>(), overrides = new Set<string>(), resets = new Map<string, HTMLButtonElement>();
   const modelControls: ReturnType<typeof createAgentModelsControl>[] = [];
   const modelSelectors = new Set<HTMLSelectElement>();
+  const activeModels = new Map<string, { name: string; model: string }>();
   function refreshModelSelectors() {
     let models: ReturnType<typeof parseAgentModels>;
     try { models = parseAgentModels(readers.get(AGENT_MODELS_CONFIGURATION_KEY)?.() ?? []); }
@@ -454,6 +456,14 @@ export function mountProjectConfigurations(host: Host, embedded?: { open(): void
       const models = field && current ? applyTemplateValues(next, current, {
         [field.name]: Object.hasOwn(current.values, field.name) ? current.values[field.name]! : field.defaultValue ?? [],
       })[field.name] ?? [] : undefined;
+      activeModels.clear();
+      if (Array.isArray(models)) {
+        for (const entry of models) {
+          if (!entry || typeof entry !== 'object' || Array.isArray(entry) || field?.allowThirdParty === false && entry.source !== 'system') continue;
+          const { id, model, name } = entry;
+          if (typeof id === 'string' && typeof model === 'string' && typeof name === 'string') activeModels.set(id, { model, name });
+        }
+      }
       missingAgentModels = Array.isArray(models) && !models.some(model => field?.allowThirdParty !== false || !!model && typeof model === 'object' && !Array.isArray(model) && model.source === 'system');
     }
     latest = next;
@@ -591,5 +601,7 @@ export function mountProjectConfigurations(host: Host, embedded?: { open(): void
     }
     if(message?.type==='project-configurations-open') reveal();
   });
-  return { element: dialog, activate: () => { if(!revealing)void open(); }, deactivate: () => { ++opening; hideMenus(); profileEditor?.abort(); modelControls.forEach(control => control.dispose()); if(fieldEditor?.open)fieldEditor.close(); }, needsAgentModels: () => missingAgentModels, openAgentModels: () => reveal(AGENT_MODELS_CONFIGURATION_KEY) };
+  return { element: dialog, activate: () => { if(!revealing)void open(); }, deactivate: () => { ++opening; hideMenus(); profileEditor?.abort(); modelControls.forEach(control => control.dispose()); if(fieldEditor?.open)fieldEditor.close(); }, needsAgentModels: () => missingAgentModels,
+    projectModel: id => id ? activeModels.get(id) : activeModels.values().next().value,
+    openAgentModels: () => reveal(AGENT_MODELS_CONFIGURATION_KEY) };
 }

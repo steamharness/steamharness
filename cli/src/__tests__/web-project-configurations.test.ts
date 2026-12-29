@@ -203,8 +203,12 @@ it('derives missing models from the current effective configuration without vali
  state.configurations[0]!.values.limit='Old string';
  state.conflicts=[{configurationId:'profile',key:'limit',value:'Old string',reason:'Field type changed'}];
  message({type:'state',configurations:state});expect(panel.needsAgentModels()).toBe(false);
+ expect(panel.projectModel('saved')).toEqual({name:'Saved',model:'example'});
+ expect(panel.projectModel('')).toEqual(panel.projectModel('saved'));
+ expect(panel.projectModel('unknown')).toBeUndefined();
  state={...state,revision:2,configurations:state.configurations!.map(profile=>({...profile,values:{...profile.values,[AGENT_MODELS_CONFIGURATION_KEY]:[]}}))};
  message({type:'state',configurations:state});expect(panel.needsAgentModels()).toBe(true);
+ expect(panel.projectModel('saved')).toBeUndefined();
  panel.openAgentModels();await settle();
  expect(document.querySelector<HTMLElement>('.configuration-body')!.hidden).toBe(false);
  expect(document.querySelector('.configuration-footer > .configuration-status')!.textContent).toContain('Some field types changed');
