@@ -10,7 +10,9 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import './src/vs/workbench/browser/media/studioLaunchpad.css';
   import './src/vs/workbench/browser/media/floatingPanels.css';
   import ${JSON.stringify(icons)};
-  import { registerStudioSourceControl } from './src/vs/workbench/browser/studioSourceControl.ts';
+  import { DecorationsService } from './src/vs/workbench/services/decorations/browser/decorationsService.ts';
+  import { getEditorOpenTarget } from './src/vs/workbench/services/editor/common/editorOpenTarget.ts';
+  import { registerStudioFolderGit, registerStudioSourceControl } from './src/vs/workbench/browser/studioSourceControl.ts';
   import { StudioLaunchpadView } from './src/vs/workbench/browser/studioLaunchpadView.ts';
   import { studioProjectCardIcon } from './src/vs/workbench/common/studioProjectIcons.ts';
   import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
@@ -47,6 +49,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const workflows=window.workflows=[],workflowRequests=window.workflowRequests=[],workflowPages=window.workflowPages=new Map();
   const boardPages=window.boardPages=new Map(),boardRequests=window.boardRequests=[];
   const commands={async executeCommand(id,owner,targets,ids){
+    if (id==='git.openChange') {
+      const diff={original:{resource:owner.with({scheme:'git'})},modified:{resource:owner}};
+      getEditorOpenTarget(diff)?.open(diff);return;
+    }
     if (id==='studio.createToolInstance') {
       window.createdTools.push({kind:owner,...targets});
       groupsService.getGroups()[targets.viewColumn-1].open({viewType:'studio.tool.'+owner});
@@ -142,14 +148,33 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     createWatcher:()=>({onDidChange:Event.None,dispose(){}}),onDidFilesChange:Event.None,
     async stat(){return {mtime:1700000000000,size:512};}
   };
+  const fileMarks=new DecorationsService({extUri},{});
+  fileMarks.registerDecorationsProvider({label:'Git',onDidChange:Event.None,provideDecorations:uri=>
+    uri.path==='/docs/plans.txt'?{letter:'M',tooltip:'Modified',color:'gitDecoration.modifiedResourceForeground'}:undefined});
   const instantiation={
     invokeFunction:fn=>fn({get:id=>services.get(id)}),
     createInstance:(Browser,...args)=>Browser===FolderOperations
       ? new Browser(...args,folderFiles,clipboard,{},{},{},{},{},{canUndo:()=>false,canRedo:()=>false},{extUri})
       : new Browser(...args,folderFiles,services.get(IEditorService),storage,
         {onDidFileIconThemeChange:Event.None,getFileIconTheme:()=>({})},{getModel:()=>undefined},{guessLanguageIdByFilepathOrFirstLine:()=>''},
-        contextMenu,clipboard,commands,{},{getUriLabel:uri=>uri.path},{error:e=>events.push(['folderError',e.message])},instantiation)
+        contextMenu,clipboard,commands,{},{getUriLabel:uri=>uri.path},{error:e=>events.push(['folderError',e.message])},instantiation,
+        fileMarks,{getValue:()=>true,onDidChangeConfiguration:Event.None})
   };
+  registerStudioFolderGit(folder=>{
+    const changed=new Emitter();
+    const git={onDidChange:changed.event,refresh(){},dispose:()=>changed.dispose(),
+      setVisible(visible){
+        if(!visible || folder.path!=='/docs')return;
+        git.status={branch:'main',changed:1};changed.fire();
+      },
+      hasChange:uri=>uri.path==='/docs/plans.txt',openChange:uri=>commands.executeCommand('git.openChange',uri),
+      createPane(parent){
+        const pane=document.createElement('div');pane.textContent=folder.path;pane.className='native-folder-scm';parent.append(pane);
+        return {setVisible:v=>pane.hidden=!v,dispose:()=>pane.remove()};
+      }
+    };
+    return git;
+  });
   const folderOpens=window.folderOpens=[];
   registerStudioSourceControl((parent, target)=>{
     const panel=document.createElement('div');panel.className='native-scm';panel.textContent=target.folder.fsPath;parent.append(panel);
@@ -835,7 +860,7 @@ try {
     await page.route('http://localhost/**', route => route.fulfill({ contentType: 'text/html', body: `<!DOCTYPE html><html lang="${zh ? 'zh-cn' : lang}"><body class="monaco-workbench studio-launchpad-window ${lang === 'en' ? 'floating-panels' : ''}"></body></html>` }));
     await page.goto('http://localhost/');
     await page.addStyleTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.css')).text });
-    await page.addStyleTag({ content: `body{--vscode-foreground:#303030;--vscode-descriptionForeground:#6c7075;--vscode-editor-background:white;--vscode-sideBar-background:#f7f8fb;--vscode-textLink-foreground:#006bca;--vscode-charts-green:#1a914c;--vscode-editorWarning-foreground:#946000;--vscode-errorForeground:#b42318}` });
+    await page.addStyleTag({ content: `body{--vscode-gitDecoration-modifiedResourceForeground:#d6ab70;--vscode-foreground:#303030;--vscode-descriptionForeground:#6c7075;--vscode-editor-background:white;--vscode-sideBar-background:#f7f8fb;--vscode-textLink-foreground:#006bca;--vscode-charts-green:#1a914c;--vscode-editorWarning-foreground:#946000;--vscode-errorForeground:#b42318}` });
     // Exercise foreground-only navigation on memory-constrained devices.
     await page.evaluate(memory => Object.defineProperty(navigator, 'deviceMemory', {value:memory, configurable:true}),warm?8:2);
     await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text });
@@ -2537,6 +2562,27 @@ try {
     assert.ok(inventory.launchpadWorkbench.folderFileOperations && inventory.launchpadWorkbench.folderExplorerMenu);
     const folderAction = id=>page.evaluate(id=>chatMenu.find(action=>action.id===id).run(),id);
     const plans=folderView.locator('.sf-item').filter({hasText:'plans.txt'});
+    assert.equal(await plans.locator('.sf-decoration').evaluate(e=>getComputedStyle(e,'::after').content),'"M"');
+    await gitTitle.waitFor();
+    assert.equal(await gitTitle.locator('.lp-git-branch').textContent(),'main');
+    assert.equal(await gitTitle.locator('.lp-git-count').textContent(),'1');
+    assert.ok(await gitTitle.locator('.lp-git-sync').isHidden());
+    assert.match(await gitTitle.getAttribute('aria-label'),lang==='zh-cn'?/打开源代码管理/:/Open Source Control/);
+    await gitTitle.click();
+    await toolsPane.locator('.native-folder-scm').waitFor();
+    assert.equal(await toolsPane.locator('.native-folder-scm').textContent(),'/docs');
+    await toolsPane.locator('.lp-tools-tab[data-tool=git] .lp-tools-tab-close').click();
+    await toolsPane.waitFor({state:'hidden'});
+    await plans.click({button:'right'});
+    assert.equal(await page.evaluate(()=>chatMenu.find(a=>a.id==='studio.folder.openGitChanges').label),lang==='zh-cn'?'查看更改':'Open Changes');
+    await folderAction('studio.folder.openGitChanges');
+    await toolsPane.locator('.lp-tools-tab.active[data-tool=editor]').waitFor();
+    assert.deepEqual(await page.evaluate(()=>{
+      const diff=previewParts.at(-1).activeGroup.editors[0];
+      return [diff.original.resource.scheme,diff.modified.resource.path];
+    }),['git','/docs/plans.txt']);
+    await toolsPane.locator('.lp-tools-tab[data-tool=editor] .lp-tools-tab-close').click();
+    await toolsPane.waitFor({state:'hidden'});
     await plans.click({button:'right'});
     await folderAction('studio.folder.copy');
     assert.deepEqual(await page.evaluate(()=>copiedFiles),['/docs/plans.txt']);
@@ -2582,6 +2628,7 @@ try {
     assert.equal(await addFolder.textContent(),joinBot);
     await addFolder.click();
     await folderView.locator('.sf-crumbs').getByText('Web files').waitFor();
+    assert.ok(await gitTitle.isHidden(),'a different folder must not retain the Git state');
     await folderView.locator('.sf-item').filter({hasText:'plans.txt'}).dblclick();
     await tools.waitFor();
     assert.equal(await page.evaluate(()=>previewParts.at(-1).activeGroup.editors[0].resource.toString()),'vscode-remote://host/web/plans.txt');

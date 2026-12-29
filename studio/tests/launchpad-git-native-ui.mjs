@@ -6,13 +6,19 @@ import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
 import { settingsThemeCss } from './settings-ui-fixture.mjs';
 
 const kernel = fileURLToPath(new URL('../upstream/vscode/', import.meta.url));
+const icons = fileURLToPath(new URL('../node_modules/@vscode/codicons/dist/codicon.css', import.meta.url));
 const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents: `
+  import ${JSON.stringify(icons)};
   import './src/vs/workbench/browser/media/studioLaunchpad.css';
   import './src/vs/workbench/browser/media/studioLaunchpadBotChats.css';
   import './src/vs/workbench/browser/parts/views/media/views.css';
   import './src/vs/workbench/contrib/scm/browser/media/scm.css';
   import './src/vs/workbench/contrib/scm/browser/studioGitSCM.ts';
-  import { createStudioSourceControl } from './src/vs/workbench/browser/studioSourceControl.ts';
+  import { FolderBrowser } from './src/vs/workbench/browser/studioFolderBrowser.ts';
+  import { DecorationsService } from './src/vs/workbench/services/decorations/browser/decorationsService.ts';
+  import { IDecorationsService } from './src/vs/workbench/services/decorations/common/decorations.ts';
+  import { IConfigurationService } from './src/vs/platform/configuration/common/configuration.ts';
+  import { createStudioFolderGit, createStudioSourceControl } from './src/vs/workbench/browser/studioSourceControl.ts';
   import { workbenchInstantiationService } from './src/vs/workbench/test/browser/workbenchTestServices.ts';
   import { TestConfigurationService } from './src/vs/platform/configuration/test/common/testConfigurationService.ts';
   import { IUserInteractionService, MockUserInteractionService } from './src/vs/platform/userInteraction/browser/userInteractionService.ts';
@@ -41,7 +47,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
   });
   services.stub(IWorkspaceTrustManagementService, {isWorkspaceTrusted:()=>window.trusted, onDidChangeTrust:Event.None});
   const files=services.get(IFileService);
-  files.realpath=async uri=>uri; files.exists=async uri=>uri.path.endsWith('/.git');
+  files.realpath=async uri=>uri; files.exists=async uri=>uri.path.endsWith('/.git') && !uri.path.startsWith('/plain/');
   const added=store.add(new Emitter()), removed=store.add(new Emitter()), resources=store.add(new Emitter());
   const createRepo=name=>{
     const rootUri=URI.file('/'+name);
@@ -50,7 +56,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
       onDidChangeResources:resources.event, onDidChangeResourceGroups:Event.None, activeRepositoryName:constObservable(name),
       contextValue:constObservable(undefined), count:constObservable(1), commitTemplate:constObservable(''),
       actionButton:constObservable({command:{id:'git.commit',title:'Commit',arguments:[]},enabled:true}),
-      statusBarCommands:constObservable([]),artifactProvider:constObservable(undefined), historyProvider:constObservable(undefined)};
+      statusBarCommands:constObservable([{id:'git.checkout',title:'$(git-branch) main'}, {id:'git.sync', title:'$(sync) 2↓ 1↑'}]),artifactProvider:constObservable(undefined), historyProvider:constObservable(undefined)};
     const repository={id:name,provider,onDidFocusRepository:Event.None};
     repository.input={repository,value:'',setValue(){}, placeholder:'Message',enabled:true,visible:true,
       onDidChange:Event.None,onDidChangePlaceholder:Event.None,onDidChangeEnablement:Event.None,onDidChangeVisibility:Event.None,
@@ -68,9 +74,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
   const commands={onWillExecuteCommand:Event.None,onDidExecuteCommand:Event.None};
   services.stub(ICommandService,commands);
   commands.executeCommand=async(id,path)=>{
-    calls.push([id,path]);
+    if(id==='git.openChange') { calls.push([id,path.resourceGroup.id,path.sourceUri.path]); return; }
+    calls.push([id,path?.path ?? path]);
     if(id==='git.openRepository') {
-      const repository=createRepo('current');repositories.push(repository);added.fire(repository);
+      const repository=createRepo(path.slice(1));repositories.push(repository);added.fire(repository);
     }
   };
   window.mount=async (trusted,matching,draft=false)=>{
@@ -90,7 +97,57 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
       repositories.push(repo); added.fire(repo);
     }
   };
-  window.closeRepo=()=>removed.fire(repositories.find(r=>r.id==='current'));
+  window.closeRepo=(name='current')=>removed.fire(repositories.splice(repositories.findIndex(r=>r.id===name),1)[0]);
+  window.folderCheck=async(name,trusted)=>{
+    window.trusted=trusted;
+    window.session?.dispose();
+    const session=window.session=store.add(createStudioFolderGit(URI.file('/'+name),services));
+    session.setVisible(true);
+    await new Promise(resolve=>setTimeout(resolve,100));
+    return session.status;
+  };
+  window.mountFolder=async()=>{
+    window.session.dispose(); window.native.dispose(); window.trusted=true;
+    const folder=URI.file('/example');
+    files.getProvider=()=>({readdir:async()=>[['src',2],['example.ts',1],['new.ts',1],['README.md',1]]});
+    files.createWatcher=()=>({onDidChange:Event.None,dispose(){}});
+    files.stat=async()=>({mtime:1700000000000,size:512});
+    files.hasCapability=()=>false;
+    const marks=store.add(new Emitter()),config=services.get(IConfigurationService);
+    const decorations=store.add(services.createInstance(DecorationsService));
+    services.stub(IDecorationsService,decorations);
+    const values=new Map([
+      ['/example/example.ts',{letter:'M',color:'gitDecoration.modifiedResourceForeground',tooltip:'Modified',bubble:true}],
+      ['/example/new.ts',{letter:'U',color:'gitDecoration.untrackedResourceForeground',tooltip:'Untracked',bubble:true}],
+      ['/example/src/util.ts',{letter:'A',color:'gitDecoration.addedResourceForeground',tooltip:'Added',bubble:true}],
+    ]);
+    store.add(decorations.registerDecorationsProvider({label:'Git',onDidChange:marks.event,provideDecorations:uri=>values.get(uri.path)}));
+    const labels={name:'Name',type:'Type',modified:'Date Modified',size:'Size',back:'Back',forward:'Forward',up:'Up',refresh:'Refresh',
+      filter:'Filter',list:'List',grid:'Icons',folder:'Folder',file:'File',loading:'Loading',oneItem:'1 item',itemCount:'{0} items',readError:'Error'};
+    const target=document.querySelector('#source');
+    const browser=window.folderBrowser=store.add(services.createInstance(FolderBrowser,target,{uri:folder,name:'example'},{labels,translate:en=>en}));
+    await browser.ready;
+    const repo=repositories.find(r=>r.id==='example'),tree=repo.provider.groups[0];
+    const staged={...tree,id:'index',label:'Staged Changes',resources:[]};
+    for (const [group,name] of [[tree,'new.ts'],[staged,'example.ts'],[staged,'src/util.ts']]) {
+      group.resources.push({...tree.resources[0],resourceGroup:group,sourceUri:URI.joinPath(folder,name)});
+    }
+    repo.provider.groups.push(staged);
+    resources.fire(); marks.fire([...values.keys()].map(path=>URI.file(path)));
+    window.openChange=name=>browser.git.openChange(URI.joinPath(folder,name));
+    window.updateMarks=()=>{
+      values.delete('/example/example.ts');
+      for(const group of repo.provider.groups) group.resources=group.resources.filter(r=>!r.sourceUri.path.endsWith('/example.ts'));
+      resources.fire(); marks.fire([URI.file('/example/example.ts')]);
+    };
+    window.changeSetting=async (setting,value)=>{
+      await config.setUserConfiguration(setting,value);
+      config.onDidChangeConfigurationEmitter.fire({affectsConfiguration:section=>setting.startsWith(section)});
+    };
+    window.showFolderSCM=()=>{
+      const native=window.native=store.add(browser.git.createPane(document.querySelector('#scm'),en=>en)); native.setVisible(true);
+    };
+  };
   window.cleanup=()=>{window.native.dispose();store.dispose();};
 ` }, tsconfig: kernel + '/src/tsconfig.json', bundle: true, write: false, outdir: 'out', target: 'es2022', format:'esm',
   loader: { '.svg':'dataurl', '.ttf':'dataurl', '.png':'dataurl' } });
@@ -101,9 +158,9 @@ try {
   page.setDefaultTimeout(4000);
   page.on('pageerror', error => { errors.push(error.message); console.error(error.stack); });
   page.on('console', msg => { if(msg.type()==='error') console.error(msg.text().slice(0,800)); });
-  await page.route('http://localhost/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><body class="monaco-workbench studio-launchpad-window"><main class="studio-launchpad" id="launch"><div id="source"></div></main></body></html>'}));
+  await page.route('http://localhost/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><body class="monaco-workbench studio-launchpad-window"><main class="studio-launchpad" id="launch"><div id="source"></div><div id="scm"></div></main></body></html>'}));
   await page.goto('http://localhost/');
-  await page.addStyleTag({content:settingsThemeCss('light')+'body{margin:0;font:13px sans-serif}#launch{display:block;pointer-events:auto}#source{width:540px;height:650px;background:var(--vscode-editor-background)}'+bundle.outputFiles.find(f=>f.path.endsWith('.css')).text});
+  await page.addStyleTag({content:settingsThemeCss('light')+'body{margin:0;font:13px sans-serif}#launch{display:block;pointer-events:auto}#source{width:860px;height:650px;background:var(--vscode-editor-background);--studio-window-chrome-left:0px;--vscode-gitDecoration-modifiedResourceForeground:#95640e;--vscode-gitDecoration-untrackedResourceForeground:#187544;--vscode-gitDecoration-addedResourceForeground:#187544}#scm{position:absolute;top:0;left:862px;width:440px;height:650px}'+bundle.outputFiles.find(f=>f.path.endsWith('.css')).text});
   await page.addScriptTag({type:'module',content:bundle.outputFiles.find(f=>f.path.endsWith('.js')).text});
   await page.waitForFunction(()=>typeof window.mount==='function');
   for(const [trust,match] of [[false,true],[true,false]]) {
@@ -137,9 +194,70 @@ try {
   assert.equal(await page.getByText('sibling.ts').count(),0);
   assert.equal(await page.getByText('external.ts').count(),0);
   if(process.env.STUDIO_GIT_NATIVE_SCREENSHOT) await page.screenshot({path:process.env.STUDIO_GIT_NATIVE_SCREENSHOT});
+  assert.equal((await page.evaluate(()=>window.folderCheck('current',true))).changed,2,
+    'Count the current root and registered submodule, excluding worktrees and unrelated paths');
   await page.evaluate(()=>window.closeRepo());
   await page.getByText('Retry').waitFor();
+  assert.equal(await page.evaluate(()=>window.folderCheck('plain',true)),undefined);
+  assert.equal(await page.evaluate(()=>window.folderCheck('example',false)),undefined);
+  assert.equal(await page.evaluate(()=>window.gitCalls.filter(c=>c[0]==='git.openRepository').length),1);
+  await page.setViewportSize({width:1302,height:650});
+  await page.evaluate(()=>window.mountFolder());
+  const git=page.locator('.sf-git'), modified=page.locator('.sf-item').filter({hasText:'example.ts'});
+  await git.waitFor();
+  await page.waitForFunction(()=>window.folderBrowser.git.status?.changed===3);
+  assert.deepEqual(await page.evaluate(()=>window.folderBrowser.git.status),{branch:'main',changed:3,behind:2,ahead:1});
+  assert.ok((await git.getAttribute('aria-label')).includes('3 changed files'));
+  assert.ok(await git.getByText('main',{exact:true}).isVisible());
+  assert.ok(await git.getByText('↓2 ↑1',{exact:true}).isVisible());
+  await git.click();
+  assert.deepEqual(await page.evaluate(()=>window.gitCalls.at(-1)),['studio.internalOpenSteamTool','git']);
+  await page.evaluate(()=>window.openChange('example.ts'));
+  assert.deepEqual(await page.evaluate(()=>window.gitCalls.at(-1)),['git.openChange','workingTree','/example/example.ts']);
+  await page.evaluate(()=>window.openChange('src/util.ts'));
+  assert.deepEqual(await page.evaluate(()=>window.gitCalls.at(-1)),['git.openChange','index','/example/src/util.ts']);
+  const badge=row=>row.locator('.sf-decoration').evaluate(e=>getComputedStyle(e,'::after').content);
+  await modified.locator('.sf-decoration').waitFor();
+  assert.equal(await badge(modified),'"M"');
+  assert.equal(await modified.getAttribute('aria-description'),'Modified');
+  assert.equal(await modified.locator('.sf-label').evaluate(e=>getComputedStyle(e).color),'rgb(149, 100, 14)');
+  assert.equal(await badge(page.locator('.sf-item').filter({hasText:'new.ts'})),'"U"');
+  await page.locator('.sf-item').filter({hasText:'src'}).locator('.sf-decoration').waitFor();
+  assert.equal(await page.locator('.sf-item').filter({hasText:'README.md'}).locator('.sf-decoration').count(),0);
+  await page.evaluate(()=>window.showFolderSCM());
+  await page.locator('.lp-native-scm .scm-input').waitFor();
+  await page.locator('.lp-native-scm').getByText('new.ts').first().waitFor();
+  assert.equal(await page.locator('.lp-native-scm').getByText('other.ts').count(),0);
+  if(process.env.STUDIO_FOLDER_GIT_SCREENSHOT) await page.screenshot({path:process.env.STUDIO_FOLDER_GIT_SCREENSHOT});
+  await page.evaluate(()=>document.querySelector('#source').style.width='375px');
+  await page.locator('.sf-folderOptions').waitFor();
+  assert.ok(await git.isHidden());
+  await page.evaluate(()=>document.querySelector('#source').style.width='860px');
+  await git.waitFor();
+  await page.locator('.sf-grid').click();
+  assert.equal(await badge(modified),'"M"');
+  await page.evaluate(()=>window.changeSetting('explorer.decorations.badges',false));
+  await page.locator('.sf-decoration').first().waitFor({state:'detached'});
+  assert.equal(await modified.getAttribute('aria-description'),'Modified');
+  await page.evaluate(()=>window.changeSetting('explorer.decorations.badges',true));
+  await modified.locator('.sf-decoration').waitFor();
+  await page.locator('.sf-refresh').click();
+  await page.waitForFunction(()=>window.gitCalls.some(c=>c[0]==='git.refresh' && c[1]==='/example'));
+  const row=await modified.elementHandle();
+  await page.evaluate(()=>window.updateMarks());
+  await modified.locator('.sf-decoration').waitFor({state:'detached'});
+  assert.equal(await row.evaluate(e=>e.isConnected),true);
+  assert.equal(await modified.getAttribute('aria-description'),null);
+  await page.waitForFunction(()=>window.folderBrowser.git.status.changed===2);
+  await page.evaluate(()=>window.changeSetting('git.enabled',false));
+  await git.waitFor({state:'hidden'});
+  await page.evaluate(()=>window.changeSetting('git.enabled',true));
+  await git.waitFor();
+  await page.evaluate(()=>{window.closeRepo('example');window.folderBrowser.git.setVisible(false);window.folderBrowser.git.setVisible(true);});
+  await git.waitFor({state:'hidden'});
+  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(()=>window.gitCalls.filter(c=>c[0]==='git.openRepository').length),2);
   await page.evaluate(()=>window.cleanup());
   assert.deepEqual(errors,[]);
-  console.log('Native Git SCM view, repository isolation, visibility and disposal passed');
+  console.log('Native SCM, folder decorations, scoped changes, diff routing, visibility and disposal passed');
 } finally {await browser.close();}

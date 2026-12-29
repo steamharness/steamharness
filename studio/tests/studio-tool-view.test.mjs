@@ -78,6 +78,18 @@ test('retained tool views return to their exact IDE position on hide, input clos
   f.editor.dispose(); assert.equal(f.element.parentNode, f.parent);
 });
 
+test('Steam keeps the native Git action menu visible and restores the IDE header on hide', async t => {
+  const f = fixture(t);
+  f.input.toolId = 'git';
+  f.input.viewId = 'workbench.scm';
+  f.view.headerVisible = false;
+  await f.editor.setInput(f.input, {}, {}, f.token);
+  assert.equal(f.view.headerVisible, true);
+  f.editor.setVisible(false);
+  assert.equal(f.view.headerVisible, false);
+  assert.equal(f.element.parentNode, f.parent);
+});
+
 test('a delayed view resolution cannot attach after its native tab is hidden or closed', async t => {
   const f = fixture(t); let resolve;
   f.views.openView = () => new Promise(done => { resolve = done; });

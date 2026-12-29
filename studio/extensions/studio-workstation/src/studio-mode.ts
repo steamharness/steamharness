@@ -56,6 +56,7 @@ export class StudioModeController {
       terminalProfiles: t('New Terminal With Profile'), terminalSplit: t('Split Terminal'), terminalRename: t('Rename Terminal'), selectProject: t('Select Project'),
       moveEditorsError: t('Unable to move tool workspace editors back to the IDE.'),
       editor: t('Editor'), editorHint: t('Browse and edit current project files'),
+      git: t('Source Control'), gitHint: t('Review, stage and commit Git changes'),
       settings: t('Settings'), settingsHint: t('Manage Studio settings'),
       login: t('Sign In'), loginHint: t('Sign in to SteamHarness'),
       editorEmpty: t('Open a file from Explorer or Quick Open to start editing.'), openFile: t('Open File'),

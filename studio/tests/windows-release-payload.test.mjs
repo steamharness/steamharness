@@ -177,7 +177,11 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
   await write(root, `${tray}/preload-studioTrayPreview.js`, ipc + ' data:image/png;base64,');
   await write(root, 'out/mainImpl.js', ipc + ' studioTrayPreview.html');
   const renderers = ['out/vs/workbench/workbench.desktop.main.js', 'vendor/studio-web/out/vs/code/browser/workbench/workbench.js'];
-  const complete = [center, library, welcome, assistant, 'lp-chat-git workflow-bot-git git-preview studio.launchpadGitReview lp-git-tool lp-native-scm'].join(' ');
+  const complete = [center, library, welcome, assistant, 'lp-chat-git workflow-bot-git git-preview studio.launchpadGitReview lp-git-tool lp-native-scm sf-git sf-decoration git.openChange'].join(' ');
+  assert.deepEqual(capabilities.folderGit, {
+    surfaces: ['steam', 'workbench'], nativeSourceControl: true, titlebar: true,
+    decorations: ['list', 'icons', 'directories'], openChanges: true,
+  });
   for (const renderer of renderers) await write(root, renderer, complete);
   await verifyLaunchpadPayload(root);
   for (const renderer of renderers) {
@@ -187,6 +191,10 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
     await assert.rejects(verifyLaunchpadPayload(root), /missing Open in Studio/);
     await write(root, renderer, center + ' ' + library);
     await assert.rejects(verifyLaunchpadPayload(root), /missing lp-home-gift/);
+    for (const marker of ['sf-git', 'sf-decoration', 'git.openChange']) {
+      await write(root, renderer, complete.replace(marker, ''));
+      await assert.rejects(verifyLaunchpadPayload(root), new RegExp('missing ' + marker));
+    }
     await write(root, renderer, complete.replace('lp-native-scm', ''));
     await assert.rejects(verifyLaunchpadPayload(root), /missing lp-native-scm/);
     await write(root, renderer, complete.replace('studio.tool.assistant', ''));
