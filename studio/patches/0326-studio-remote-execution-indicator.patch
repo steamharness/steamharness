@@ -1,0 +1,86 @@
+diff --git a/src/vs/workbench/browser/parts/media/studioMode.css b/src/vs/workbench/browser/parts/media/studioMode.css
+index 28b21989fae589fbf987c63852f97e77480350d0..bbe4452e13cdf82787fefdb6686968725a092821 100644
+--- a/src/vs/workbench/browser/parts/media/studioMode.css
++++ b/src/vs/workbench/browser/parts/media/studioMode.css
+@@ -820,8 +820,26 @@
+ }
+ .monaco-workbench .studio-release-project[hidden] { display: none; }
+ .monaco-workbench .studio-release-project-logo { width: var(--vscode-spacing-size200); height: var(--vscode-spacing-size200); object-fit: contain; flex: 0 0 auto; }
++.monaco-workbench .studio-release-project-details { display: flex; flex-direction: column; min-width: 0; }
+ .monaco-workbench .studio-release-project-name { min-width: 0; font-size: var(--vscode-fontSize-body1); line-height: var(--vscode-spacing-size200); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; -webkit-user-select: text; }
+ 
++.monaco-workbench .studio-release-caption:has(.studio-remote-execution:not([hidden])) {
++	height: var(--vscode-spacing-size400);
++}
++.monaco-workbench .studio-remote-execution:not([hidden]) {
++	display: flex;
++	align-items: center;
++	gap: var(--vscode-spacing-size40);
++	color: var(--vscode-textLink-foreground, var(--vscode-foreground));
++	font-size: var(--vscode-fontSize-label1);
++	line-height: var(--vscode-spacing-size160);
++	white-space: nowrap;
++	user-select: text;
++	-webkit-user-select: text;
++}
++.monaco-workbench .studio-remote-execution > .codicon { flex: none; font-size: var(--vscode-codiconFontSize-compact); }
++.monaco-workbench .studio-remote-execution > span:last-child { overflow: hidden; text-overflow: ellipsis; }
++
+ .monaco-workbench .studio-mode-switcher.studio-release-caption .studio-mode-toggle { display: none; }
+ 
+ /* Dependency work reports no reliable total. Use a moving segment only while the status item is active. */
+diff --git a/src/vs/workbench/browser/parts/studioMode.ts b/src/vs/workbench/browser/parts/studioMode.ts
+index f09b07c3d2660201b9b8ecd888f88f5a6bc66eec..7f522f76baee2dc2761ab6b973cbd4f270b18782 100644
+--- a/src/vs/workbench/browser/parts/studioMode.ts
++++ b/src/vs/workbench/browser/parts/studioMode.ts
+@@ -211,7 +211,10 @@ export class StudioModeSwitcher extends Disposable {
+ 		};
+ 		const identity = append(element, $('span.studio-release-project', { hidden: true }));
+ 		const logo = append(identity, $('img.studio-release-project-logo', { alt: '' })) as HTMLImageElement;
+-		const projectName = append(identity, $('span.studio-release-project-name'));
++		const details = append(identity, $('span.studio-release-project-details'));
++		const projectName = append(details, $('span.studio-release-project-name'));
++		const remote = append(details, $('span.studio-remote-execution', { hidden: true },
++			studioIcon('remote'), $('span', undefined, studioLocaleStrings.remoteExecution)));
+ 		const modeHover = hover(mode);
+ 		const toggle = append(right, $('button.studio-steam-toggle-tools', { type: 'button', 'aria-controls': Parts.AUXILIARYBAR_PART })) as HTMLButtonElement;
+ 		const toggleIcon = append(toggle, $('span.codicon', { 'aria-hidden': 'true' }));
+@@ -393,7 +396,8 @@ export class StudioModeSwitcher extends Disposable {
+ 			identity.hidden = !state.releaseOnly;
+ 			element.classList.toggle('studio-release-caption', !!state.releaseOnly);
+ 			projectName.textContent = state.project?.name ?? '';
+-			identity.title = state.project?.name ?? '';
++			remote.hidden = !studioModeState.remoteWindow;
++			identity.title = remote.hidden ? projectName.textContent : `${projectName.textContent} · ${studioLocaleStrings.remoteExecution}`;
+ 			logo.hidden = !state.project?.avatarUrl;
+ 			if (state.project?.avatarUrl) { if (logo.getAttribute('src') !== state.project.avatarUrl) logo.src = state.project.avatarUrl; }
+ 			else { logo.removeAttribute('src'); }
+@@ -405,7 +409,7 @@ export class StudioModeSwitcher extends Disposable {
+ 			const dockParent = title ?? layout.mainContainer;
+ 			if (toolsDock.parentElement !== dockParent) { dockParent.append(toolsDock); }
+ 			toolsDock.classList.toggle('tools-hidden', !toolsVisible);
+-			element.setAttribute('aria-label', state.releaseOnly ? state.project?.name ?? '' : state.labels.mode ?? 'Workspace Mode');
++			element.setAttribute('aria-label', state.releaseOnly ? identity.title : state.labels.mode ?? 'Workspace Mode');
+ 			element.setAttribute('aria-busy', String(busy));
+ 			element.classList.toggle('steam', active);
+ 			const selectedSteam = busy ? targetSteam : active;
+diff --git a/src/vs/workbench/services/localization/common/studioLocaleStrings.ts b/src/vs/workbench/services/localization/common/studioLocaleStrings.ts
+index 572dd7d47869668ed9fb575dc52c381537b91bda..81d4a8c604b3b344d5a4ecaf414e619a2b45c4fe 100644
+--- a/src/vs/workbench/services/localization/common/studioLocaleStrings.ts
++++ b/src/vs/workbench/services/localization/common/studioLocaleStrings.ts
+@@ -22,6 +22,7 @@ const defaults = {
+ 	hideSecondary: localize('studio.hideSecondary', "Hide Secondary Side Bar"),
+ 	signIn: localize('studio.signIn', "Sign In"),
+ 	loadingProject: localize('studio.release.loading', "Loading project..."),
++	remoteExecution: localize('studio.project.remoteExecution', "Runs remotely"),
+ 	showTools: localize('studio.release.showTools', "Show Tools"),
+ 	hideTools: localize('studio.release.hideTools', "Hide Tools"),
+ 	writeFailed: localize('studio.locale.writeFailed', "Unable to save display language."),
+@@ -50,6 +51,7 @@ const chinese: typeof defaults = {
+ 	hideSecondary: '隐藏辅助侧栏',
+ 	signIn: '登录',
+ 	loadingProject: "正在加载项目…",
++	remoteExecution: '远程执行',
+ 	showTools: "显示工具区",
+ 	hideTools: "隐藏工具区",
+ 	writeFailed: "无法保存显示语言。",
