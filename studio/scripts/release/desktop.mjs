@@ -87,6 +87,13 @@ export async function verifyDesktopWorkbench(app) {
     'thinking-persistent', 'Codex compatible', ...inventory.botReasoning.persistentProtocols]) {
     if (!account.includes(id)) throw new Error(`Missing Studio account or model UI: ${id}`);
   }
+  for (const entry of inventory.accountAndModels.browserSignIn) {
+    const script = entry === 'account' ? account : await readFile(path.join(extension, `dist/${entry}-ui.js`), 'utf8');
+    const style = await readFile(path.join(extension, `dist/${entry}-ui.css`), 'utf8');
+    if (!script.includes('login-link') || !script.includes('cancel-login') || !style.includes('.sign-in-card')) {
+      throw new Error(`Missing Studio browser sign-in UI: ${entry}`);
+    }
+  }
   if (inventory.conversationGit.workbenchTitlebar) {
     const [chat, styles, service] = await Promise.all(['bot-chat-ui.js', 'bot-chat-ui.css', 'workflow-process-service.cjs']
       .map(file => readFile(path.join(extension, 'dist', file), 'utf8')));

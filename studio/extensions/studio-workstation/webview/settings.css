@@ -252,7 +252,6 @@
 #settings-account #profile .account-actions .text-button { font-size: 12px; }
 #settings-account #profile #edit-profile { border: 1px solid var(--vscode-panel-border); border-radius: 6px; }
 #settings-account #profile #edit-profile:not(:hover) { background: transparent; color: inherit; }
-#settings-account #account-sign-in { max-width: 460px; }
 #settings-provider .account-extension { margin: 0; padding: 0; border: 0; }
 #settings-provider .account-extension > .section-heading { justify-content: flex-end; margin-bottom: 16px; }
 #settings-provider .account-extension > .section-heading h2 { display: none; }
@@ -284,7 +283,7 @@
   .settings-page-header { margin-bottom: 24px; min-height: 0; }
   #settings-title { font-size: 23px; }
   .setting-row { padding: 16px; }
-  #settings-account #account-sign-in, #settings-provider .extension-section { padding: 16px; }
+  #settings-provider .extension-section { padding: 16px; }
   .settings-about { padding: 24px 20px; }
   .settings-about dl { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .settings-about dd { margin-bottom: 10px; }

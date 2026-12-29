@@ -1,4 +1,4 @@
-import { ServerAuthClient, studioProtocols, type DeviceStart, type DeviceIdentity } from '../../../../shared/server-auth/index';
+import { ServerAuthClient, ServerAuthError, studioProtocols, type DeviceStart, type DeviceIdentity } from '../../../../shared/server-auth/index';
 import { resolvePrincipalAvatarUrl } from '../../../../shared/avatar-fallback/index';
 import { DEFAULT_STEAMHARNESS_SERVER_URL, studioAuthChannel } from './studio-service-channel';
 import { t, locale } from './localization';
@@ -25,7 +25,7 @@ import type { AccountSessions } from './account-sessions-node';
 import type { AccountWorkspace } from './account-workspace-data';
 import { publicServiceUrls, serviceChannelFromServerUrl } from '../../../../shared/service-urls/index';
 import {
-  Account, AuthError, ServerClient, normalizeProjectServerUrl,
+  Account, AuthError, ServerClient, normalizeProjectServerUrl, serverConnectionError,
   type AccountState, type Connection,
 } from './workflow-auth-client';
 
@@ -36,6 +36,24 @@ const LAUNCHPAD_SETTINGS_VIEW = 'studio.launchpadSettings';
 const FOCUS_RECONNECT_INTERVAL_MS = 5_000;
 type SettingsSurface = vscode.WebviewPanel | vscode.WebviewView;
 type AccountStorageOptions = { migrateLegacyModels?: boolean };
+
+// Map device-flow failures before the Account publishes them to any Studio surface.
+function browserSignInError(error: unknown, signal: AbortSignal): AuthError {
+  if (signal.aborted) return new AuthError(t('Sign-in cancelled.'));
+  if (error instanceof AuthError) return error;
+  // Invalid JSON and malformed verification URLs fail before the client can
+  // construct a ServerAuthError. Transport failures are handled by the fetcher.
+  if (error instanceof Error && (error.name === 'SyntaxError' || error.name === 'TypeError')) {
+    return new AuthError(t('The server returned an invalid response.'));
+  }
+  if (error instanceof ServerAuthError) {
+    if (error.message === 'expired_token') return new AuthError(t('Sign-in request expired. Start again.'));
+    if (error.message === 'access_denied') return new AuthError(t('Sign-in request was denied.'));
+    if (error.status === 429) return new AuthError(t('Too many requests. Try again later.'));
+    if (error.message === 'Invalid server response.') return new AuthError(t('The server returned an invalid response.'));
+  }
+  return new AuthError(t('Sign-in failed.'));
+}
 
 export class AccountController implements vscode.Disposable {
   readonly grants?: ProjectGrants;
@@ -139,7 +157,6 @@ export class AccountController implements vscode.Disposable {
       this.change.fire(state);
       void vscode.commands.executeCommand('setContext', 'studio.authenticated', !!this.account.getSession());
       void vscode.commands.executeCommand('studio.internalUpdateAccountMenuState', this.menuState()).then(undefined, () => undefined);
-      void this.panel?.webview.postMessage({ type: 'account', state });
       this.publishLogin();
       const session = this.authenticationSession();
       if (JSON.stringify(session) !== JSON.stringify(this.previousSession)) {
@@ -198,13 +215,18 @@ export class AccountController implements vscode.Disposable {
       }, { supportsMultipleAccounts: false }),
       vscode.commands.registerCommand('studio.openAccount', () => this.open()),
       vscode.commands.registerCommand('studio.launchpadSignIn', async () => {
-        if (this.loginBusy || await this.connect() || this.loginBusy) return;
-        const { status, user, error } = this.account.getState();
-        if (status === 'error' && user) throw new AuthError(error || t('Server Connection Error'));
+        if (this.loginBusy) return;
         this.loginBusy = true;
         const abort = this.loginAbort = new AbortController();
-        try { await this.signInWithBrowser(this.configuredServer(), abort.signal); }
-        finally { this.loginBusy = false; this.loginAbort = undefined; this.pendingLogin = undefined; this.publishLogin(); }
+        this.publishLogin();
+        try {
+          if (await this.connect() || abort.signal.aborted) return;
+          const { status, user, error } = this.account.getState();
+          if (status === 'error' && user) throw new AuthError(error || t('Server Connection Error'));
+          await this.signInWithBrowser(this.configuredServer(), abort.signal);
+        } finally {
+          this.loginBusy = false; this.loginAbort = undefined; this.pendingLogin = undefined; this.publishLogin();
+        }
       }),
       vscode.commands.registerCommand('studio.openLogin', async () => { await this.connect(); this.openLogin(); }),
       vscode.window.registerWebviewPanelSerializer('studio.login', {
@@ -602,8 +624,15 @@ export class AccountController implements vscode.Disposable {
     if (pending) void pending.client.cancel(pending.started.deviceCode).catch(() => undefined);
   }
 
+  private accountMessage(withLogin = this.launchpad) {
+    return { type: 'account', state: this.getState(), ...(withLogin ? {
+      busy: this.loginBusy, loginUrl: this.pendingLogin?.started.verificationUriComplete,
+    } : {}) };
+  }
+
   private publishLogin(): void {
-    void this.loginPanel?.webview.postMessage({ type: 'account', state: this.getState(), busy: this.loginBusy, actionMessage: this.loginAction?.message, loginUrl: this.pendingLogin?.started.verificationUriComplete });
+    void this.panel?.webview.postMessage(this.accountMessage());
+    void this.loginPanel?.webview.postMessage({ ...this.accountMessage(true), actionMessage: this.loginAction?.message });
   }
 
   private attachLoginPanel(panel: vscode.WebviewPanel): void {
@@ -637,10 +666,11 @@ export class AccountController implements vscode.Disposable {
           if (current()) { if (!returningToAction) this.open({ section: 'account' }, false); panel.dispose(); }
         }
       } catch (error) {
-        failure = abort.signal.aborted ? t('Sign-in cancelled.') : error instanceof Error ? error.message === 'expired_token' ? t('Sign-in request expired. Start again.') : error.message === 'access_denied' ? t('Sign-in request was denied.') : error.message : t('Sign-in failed.');
+        failure = browserSignInError(error, abort.signal).message;
       } finally {
         this.loginBusy = false; this.loginAbort = undefined; this.pendingLogin = undefined;
         if (current()) {
+          if (this.launchpad) void this.panel?.webview.postMessage(this.accountMessage());
           await panel.webview.postMessage({ type: 'login-result', state: this.getState(), message: failure, actionMessage: this.loginAction?.message });
         } else { this.publishLogin(); }
       }
@@ -657,7 +687,10 @@ export class AccountController implements vscode.Disposable {
   }
 
   private async signInWithBrowser(serverUrl: string, signal: AbortSignal): Promise<void> {
-    const client = new ServerAuthClient(serverUrl, fetch, locale());
+    const client = new ServerAuthClient(serverUrl, async (input, init) => {
+      try { return await fetch(input, init); }
+      catch (error) { throw serverConnectionError(serverUrl, error); }
+    }, locale());
     const desktop = vscode.env.uiKind === vscode.UIKind.Desktop;
     const state = desktop ? base64State() : undefined;
     await this.account.login(serverUrl, async () => {
@@ -667,15 +700,24 @@ export class AccountController implements vscode.Disposable {
         source: 'desktop',
         // A Studio device context requests a native app link. Web only needs polling.
         context: state ? { clientKind: 'studio', channel: studioAuthChannel, state } : undefined,
-      }, signal);
-      this.pendingLogin = { client, started, state }; this.publishLogin();
+      }, signal).catch(error => { throw browserSignInError(error, signal); });
+      this.pendingLogin = { client, started, state };
       try {
         signal.throwIfAborted();
-        if (!await vscode.env.openExternal(vscode.Uri.parse(started.verificationUriComplete))) throw new Error(t('Sign-in cancelled.'));
+        const verification = new URL(started.verificationUriComplete);
+        if (verification.username || verification.password) throw new AuthError(t('The server returned an invalid response.'));
+        this.publishLogin();
+        if (!await vscode.env.openExternal(vscode.Uri.parse(started.verificationUriComplete))) throw new AuthError(t('Sign-in cancelled.'));
         const token = await client.poll(started, signal);
         const session = await new ServerClient(client.serverUrl).verify({ serverUrl: client.serverUrl, accessToken: token.accessToken }, signal);
         signal.throwIfAborted(); return session;
-      } catch (error) { await client.cancel(started.deviceCode).catch(() => undefined); throw error; }
+      } catch (error) {
+        if (this.pendingLogin?.started === started) {
+          this.pendingLogin = undefined;
+          void client.cancel(started.deviceCode).catch(() => undefined);
+        }
+        throw browserSignInError(error, signal);
+      }
     }, signal);
   }
 
@@ -835,7 +877,7 @@ export class AccountController implements vscode.Disposable {
         this.loadSettingsAi();
         this.publishSettings();
         await panel.webview.postMessage({ type: 'account-sections', states: this.sections.getStates() });
-        await panel.webview.postMessage({ type: 'account', state: this.getState() });
+        await panel.webview.postMessage(this.accountMessage());
         await panel.webview.postMessage({ type: 'welcome-pack', banner: this.welcomePack.banner() });
         await panel.webview.postMessage({ type: 'settings-navigate', state: this.viewState });
         return;
@@ -1096,10 +1138,18 @@ export class AccountController implements vscode.Disposable {
         } catch { await panel.webview.postMessage({ type: 'settings-error', message: t('Unable to complete settings action.') }); }
         return;
       }
+      if (message.type === 'cancel-login' && this.launchpad && this.loginBusy) { this.cancelLogin(); return; }
       if (message.type === 'open-login') {
         if (this.launchpad) {
+          const generation = pageGeneration;
           try { await vscode.commands.executeCommand('studio.launchpadSignIn'); }
-          catch (error) { if (this.panel === panel) await panel.webview.postMessage({ type: 'error', message: error instanceof Error ? error.message : t('Sign-in failed.') }); }
+          catch (error) {
+            // The account event already carries errors reported during authorization.
+            const message = browserSignInError(error, this.lifetime.signal).message;
+            if (this.panel === panel && pageGeneration === generation && message !== this.getState().error) {
+              await panel.webview.postMessage({ type: 'error', message });
+            }
+          }
         } else { this.openLogin(); }
         return;
       }
@@ -1136,7 +1186,7 @@ export class AccountController implements vscode.Disposable {
       } finally {
         if (exclusive) {
           busy = false;
-          await panel.webview.postMessage({ type: 'account', state: this.getState() });
+          await panel.webview.postMessage(this.accountMessage());
         }
       }
     }));

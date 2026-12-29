@@ -65,6 +65,7 @@
   ],
   "accountAndModels": {
     "singleAccount": true,
+    "browserSignIn": ["account", "login"],
     "desktopProfileEnv": "STEAMHARNESS_STUDIO_PROFILE",
     "welcomePack": ["launchpadHome", "firstBot", "account", "models", "notifications"],
     "usageHover": ["launchpadAccount", "projectAvatar", "balance", "monthlyLimits", "creditPacks"],

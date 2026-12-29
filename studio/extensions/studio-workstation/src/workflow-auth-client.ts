@@ -57,6 +57,16 @@ export class AuthError extends Error {
   constructor(message: string, readonly status?: number) { super(message); }
 }
 
+export function serverConnectionError(serverUrl: string, error: unknown): AuthError {
+  if (error instanceof Error && error.name === 'TimeoutError') {
+    return new AuthError(t('The account server took too long to respond. Try again.'));
+  }
+  const server = new URL(serverUrl);
+  return new AuthError(server.hostname === '127.0.0.1'
+    ? t('Cannot connect to SteamHarness Server at {0}. Check that the local service is running, then try again.', server.host)
+    : t('Cannot connect to SteamHarness Server. Check the server address and network.'));
+}
+
 export function normalizeProjectServerUrl(value: string): string {
   let url: URL;
   try { url = new URL(value.trim()); }
@@ -114,7 +124,7 @@ export class ServerClient {
         },
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
-    } catch { throw new AuthError(t("Cannot connect to SteamHarness Server. Check the server address and network.")); }
+    } catch (error) { throw serverConnectionError(this.serverUrl, error); }
     options.headersReceived?.(response.headers);
     let payload: ApiEnvelope<T>;
     try { payload = await response.json() as ApiEnvelope<T>; }

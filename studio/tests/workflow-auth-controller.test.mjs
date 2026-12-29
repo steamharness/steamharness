@@ -491,6 +491,92 @@ for (const signedIn of [true, false]) {
   });
 }
 
+test('Launchpad reports a local device-start outage once, then retries on the same server', async t => {
+  const serverUrl = 'http://127.0.0.1:7126';
+  const f = await fixture(t, { signedIn: false, launchpad: true, serverUrl });
+  const view = launchpadSettingsView();
+  await f.settingsProvider.resolveWebviewView(view, {}, { isCancellationRequested: false });
+  const execute = f.vscode.commands.executeCommand;
+  f.vscode.commands.executeCommand = (id, ...args) => id === 'studio.launchpadSignIn' ? f.commands.get(id)() : execute(id, ...args);
+  await view.send({ type: 'ready' });
+  const account = () => view.messages.filter(message => message.type === 'account').at(-1);
+  f.fetch = () => { throw new TypeError('fetch failed'); };
+  await view.send({ type: 'open-login' });
+  assert.equal(account().state.status, 'error');
+  assert.match(account().state.error, /Cannot connect to SteamHarness Server at 127\.0\.0\.1:7126/);
+  assert.equal(account().busy, false);
+  assert.equal(account().loginUrl, undefined);
+  assert.doesNotMatch(JSON.stringify(view.messages), /fetch failed/);
+  assert.equal(view.messages.some(message => message.type === 'error'), false);
+  assert.equal(f.opened.length, 0);
+  let approve;
+  f.fetch = url => url.endsWith('/device/token') ? new Promise(resolve => { approve = resolve; }) : undefined;
+  const pending = view.send({ type: 'open-login' });
+  await until(() => approve);
+  assert.equal(account().busy, true);
+  assert.equal(account().loginUrl, serverUrl + '/login/device?user_code=ABCD-1234');
+  assert.equal(account().state.error, undefined);
+  await view.send({ type: 'open-login' });
+  await view.send({ type: 'ready' });
+  assert.equal(account().busy, true);
+  assert.equal(f.opened.length, 1);
+  approve();
+  await pending;
+  assert.equal(account().state.status, 'authenticated');
+  assert.equal(account().busy, false);
+  assert.equal(account().loginUrl, undefined);
+  assert.doesNotMatch(JSON.stringify(view.messages), /host-device-secret|test-token/);
+  assert.ok(f.requestUrls.every(url => url.startsWith(serverUrl + '/')));
+});
+
+test('cancelling from Launchpad clears the pending link and cancels only the active device request', async t => {
+  const f = await fixture(t, { signedIn: false, launchpad: true });
+  const view = launchpadSettingsView();
+  await f.settingsProvider.resolveWebviewView(view, {}, { isCancellationRequested: false });
+  await view.send({ type: 'ready' });
+  f.fetch = (url, options) => {
+    if (url.endsWith('/device/token')) return new Promise((_, reject) => {
+      options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+    });
+  };
+  const request = f.commands.get('studio.launchpadSignIn')();
+  const rejection = assert.rejects(request, /Sign-in cancelled/);
+  await until(() => f.requestUrls.some(url => url.endsWith('/device/token')));
+  await view.send({ type: 'cancel-login' }); await rejection;
+  const result = view.messages.filter(message => message.type === 'account').at(-1);
+  assert.equal(result.state.error, 'Sign-in cancelled.');
+  assert.equal(result.loginUrl, undefined);
+  assert.equal(result.busy, false);
+  assert.equal(f.controller.getConnection(), undefined);
+  assert.equal(f.requestUrls.filter(url => url.endsWith('/device/cancel')).length, 1);
+  f.fetch = undefined;
+  await f.commands.get('studio.launchpadSignIn')();
+  assert.equal(f.controller.getState().status, 'authenticated');
+});
+
+test('the login tab and account state distinguish device denial, expiry, timeout and invalid responses', async t => {
+  const f = await fixture(t, { signedIn: false });
+  await f.commands.get('studio.openLogin')();
+  const login = f.panel;
+  await login.message({ type: 'ready' });
+  for (const [reason, expected] of [
+    ['access_denied', 'Sign-in request was denied.'], ['expired_token', 'Sign-in request expired. Start again.'],
+    ['timeout', 'The account server took too long to respond. Try again.'], ['invalid', 'The server returned an invalid response.'],
+  ]) {
+    f.fetch = url => {
+      if (reason === 'timeout') throw new DOMException('request timed out', 'TimeoutError');
+      if (reason === 'invalid') return Response.json({ errCode: 0, data: {} });
+      if (url.endsWith('/device/token')) return Response.json({ errCode: 409, errMessage: reason });
+    };
+    await login.message({ type: 'login' });
+    const result = login.webview.messages.at(-1);
+    assert.equal(result.type, 'login-result');
+    assert.equal(result.message, expected);
+    assert.equal(result.state.error, expected);
+    assert.equal(f.controller.getConnection(), undefined);
+  }
+});
+
 test('signed-out account entrances reuse a separate login tab and settings cannot accept credentials', async t => {
   const f = await fixture(t, { signedIn: false });
   f.commands.get('studio.openSettings')({ section: 'account' });
