@@ -409,6 +409,14 @@ export function planHandoffActive(session: ConversationSession): boolean {
   return !!session.activeRunId && session.messages.some(message => message.runId === session.activeRunId && message.planHandoffId);
 }
 
+export function conversationHistoryStatus(session: ConversationSession): string | undefined {
+  if (session.messages.some(message => message.pendingInput)) return 'waiting_for_input';
+  if (sessionRunning(session)) return 'running';
+  const context = session.agent?.contexts.find(context => context.conversationId === (session.agentConversationId ?? session.agent?.conversationId));
+  if (context?.backgroundCount ?? session.agent?.backgroundCount) return 'background';
+  return session.messages.at(-1)?.status;
+}
+
 export function sessionRunning(session: ConversationSession): boolean {
   if (session.agentInterrupted || session.recoveryPaused) return false;
   if (!session.agent) return !!session.activeRunId;

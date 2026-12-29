@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { relayWorkerResponse } from '../remote/agent';
+import { remoteWorkbenchTasks } from '../web/remote-workbench';
 import { relayPath } from '../remote/runtime';
 
 const message = (type: string, additional = {}) => ({
@@ -27,6 +28,24 @@ it('denies host controls, URL traversal, filesystem imports, and settings outsid
   const route = { path: '/entries/agent/api/host-remote-turn', method: 'POST' };
   expect(() => relayPath(route)).toThrow();
   expect(relayPath({ ...route, privateTurn: true })).toBe(route.path);
+});
+
+it('limits workbench reads to the private route and projects only task metadata', () => {
+  const route = { path: '/entries/main/api/host-remote-workbench', method: 'GET' };
+  expect(() => relayPath(route)).toThrow();
+  expect(() => relayPath({ ...route, privateWorkbench: true, method: 'POST' })).toThrow();
+  expect(relayPath({ ...route, privateWorkbench: true })).toBe(route.path);
+  const task = { id: 'a', title: 'one', createdAt: 1, updatedAt: 5, workdir: '/private', draft: { text: 'private', attachments: [] } };
+  const running = { role: 'assistant' as const, createdAt: 3, content: 'private', id: 'answer' };
+  const tasks = remoteWorkbenchTasks([
+    { ...task, messages: [running], activeRunId: 'active' },
+    { ...task, messages: [{ ...running, status: 'failed', durationMs: 2 }] },
+    { ...task, messages: [{ ...running, pendingInput: {} as never }] },
+  ]);
+  expect(tasks).toMatchObject([{ status: 'running', activeSince: 3 }, { status: 'failed', endedAt: 5, durationMs: 2 }, { status: 'waiting' }]);
+  const runs = remoteWorkbenchTasks([], [{ ...task, status: 'waiting_for_input', logs: 'private' } as never, { ...task, status: 'success' } as never]);
+  expect(runs).toMatchObject([{ status: 'waiting', activeSince: 1 }, { status: 'success', endedAt: 5 }]);
+  expect(JSON.stringify([tasks, runs])).not.toContain('private');
 });
 
 it('drains a bundled asset before relay latency can close the worker socket and preserves the final partial frame', async () => {
