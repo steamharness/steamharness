@@ -123,11 +123,13 @@ pnpm exec steamharness start
 pnpm exec steamharness workspace remote bind
 ```
 
-绑定返回远程项目链接和连接码。在另一台设备打开链接，或到 Console 的 `/remote-projects` 输入连接码。连接码有效期为 15 分钟，只能兑换一次。Studio 也可在仓库的 **从链接导入** 处粘贴链接或连接码。
+绑定后，命令会输出项目链接和连接码。在另一台设备上用获授权的账号打开链接，或在控制台的 `/remote-projects` 输入连接码。连接码仅供指定账号使用，15 分钟内可兑换一次。重新为该账号生成连接码后，旧码失效。
 
-`workspace remote bind --user <账号 ID>` 为指定账号开通访问。邀请前，使用 `start --shared-worker <启动器>` 配置独立的低权限运行账号。启动器应将传入的 Node 可执行文件及参数原样交给该账号执行，保留标准输入输出。该账号需要项目和运行依赖的访问权限。直接运行 `bind` 时，链接由绑定者本人使用。
+在 Studio 选择 **仓库 → 导入项目 → 远程项目**，粘贴链接或连接码。如果还要在首页查看任务和状态，可以直接[从工作台导入远程项目](/guides/studio/create-import#把远程项目加入工作台)。
 
-`workspace remote status` 查看在线状态和链接。`workspace remote revoke --user <账号 ID>` 撤销授权。`steamharness stop` 停止后台接单。重新启动同一个项目会接回已绑定的项目。
+`workspace remote bind --user <账号 ID>` 为指定账号开通访问。如果当前主机以个人模式运行，先等任务完成，再运行 `pnpm exec steamharness stop`。邀请前，使用 `pnpm exec steamharness start --shared-worker <启动器>` 配置独立的低权限运行账号。启动器应将传入的 Node 可执行文件及参数原样交给该账号执行，保留标准输入输出。该账号需要项目和运行依赖的访问权限。直接运行 `bind` 时，链接由绑定者本人使用。
+
+`workspace remote status` 查看在线状态和链接。`workspace remote revoke --user <账号 ID>` 撤销授权。`steamharness stop` 停止后台接单。重新启动同一个项目会接回已绑定的项目。共享项目重启时仍需传入 `--shared-worker`。连接码过期不会撤销已经授予的访问权限。
 
 ## 检查与输出
 

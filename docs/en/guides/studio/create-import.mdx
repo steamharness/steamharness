@@ -1,6 +1,6 @@
 ---
 title: "Create and import projects"
-description: "Create a project from a template or open a local folder."
+description: "Create a project, open a local folder or add a remote project to Workbench."
 ---
 
 # Create and import projects
@@ -51,6 +51,28 @@ If installation or validation fails, Studio keeps the source. Reloading the wind
 3. Install the project's dependencies, then select **Run Project**.
 
 A new window preserves the original window and unsaved files. Opening in the current window retains the editor's save prompts. Recent projects can be reopened or removed; deleted directories are removed from the registry automatically.
+
+## Add a remote project to Workbench
+
+The project and its dependencies stay on the host. Bot commands and workflows run there. Ask the owner to [start and bind the project](/en/cli/steamharness#connect-to-a-remote-project), then sign in to the same Server with the authorized account.
+
+1. In Launchpad, choose **Workbench → Import to Workbench → Remote project**. Paste the project link or connection code and select **Import**.
+2. If the project is already in your Library, choose **Add from Library** and search by name. For a project with several entries, open its Library details and choose **Add to Workbench** beside the entry you want.
+3. Expand the project with the remote icon in the sidebar. Select a Bot chat or a Workflow run. A Kanban entry opens the board directly.
+
+The remote icon appears on the project card and next to the current project title. In **Recents**, each remote chat shows the project avatar followed by the remote icon and chat title.
+
+The Bot composer keeps the model name saved in the project. It can differ from the name in your local settings. Studio uses the model identifier to choose the brand icon and shows a generic icon for unrecognized models.
+
+To open a separate window, choose **Open remote project** in Library details. The desktop app opens a Steam window labeled **Runs remotely**. Studio Web opens the project in your browser.
+
+### If the connection drops
+
+Workbench keeps the tasks loaded in the current session and your selection. Live status indicators disappear until the connection returns. The list refreshes automatically, or you can select **Retry**. If the first request never completed, there is no previous list to show.
+
+If the host stays offline, run `pnpm exec steamharness workspace remote status` on it. If the project stopped, run `pnpm exec steamharness start`. If the host is online but Workbench still shows the project as unavailable, check your account and access, then confirm that both the project's CLI and the Server support remote Workbench access.
+
+Removing an entry from Workbench keeps the project in your Library and preserves the history on the host. Switching accounts or losing access clears the previous task list.
 
 ## Manage project dependencies
 
