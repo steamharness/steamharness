@@ -44,6 +44,16 @@ it('shows one live entry on the latest response and routes child navigation thro
   expect(metadata.title).toContain('Model calls: 4');
   expect(metadata.title).toContain('Cache read: 720 tokens');
   expect(document.querySelector('.composer-output .output-ring')?.getAttribute('aria-label')).toBe('Context window: 30% full; 300 / 1,000 tokens used');
+  const ring = document.querySelector<HTMLElement>('.composer-output .output-ring')!;
+  ring.focus();
+  for (const title of ['Context window (estimate)', 'Context window (model-reported)']) {
+    context.title = title;
+    await render();
+    expect(document.querySelector('.composer-output .output-ring')).toBe(ring);
+    expect(document.querySelector('.output-ring-heading')?.textContent).toBe(title);
+    expect(ring.getAttribute('aria-label')).toContain(title);
+  }
+  ring.blur();
   expect(document.querySelector('[data-message-id="old"] .message-metadata')!.textContent).not.toContain('Conversation total');
   initI18n({ preference: 'zh-CN' });
   try {

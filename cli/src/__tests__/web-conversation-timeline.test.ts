@@ -19,6 +19,16 @@ function fixture() {
   return { session, answer, correction, turns };
 }
 
+it('keeps the compaction activity after a steering message on replay', () => {
+  const { session, answer } = fixture();
+  const compact: OutputItem = { id: 'agent-session-task-4-compaction', content: { type: 'compaction' }, collapsed: true };
+  answer.items = [text(2, 'Before'), compact, text(5, 'After')];
+  const rows = new ConversationTimeline().project('session', session);
+  expect(rows[1].message.items).toEqual([text(2, 'Before')]);
+  expect(rows[3].message.items).toEqual([compact, text(5, 'After')]);
+  expect(rows[3].message.content).toBe('After');
+});
+
 function decision(requestId: string, approved: boolean, instructions: string, precedingOutputItemIds: string[]): ResolvedInput {
   return { requestId, nodeName: 'plan-approval', submittedAt: new Date(100).toISOString(), precedingOutputItemIds,
     values: { decision: approved ? 'approve' : 'decline', instructions },

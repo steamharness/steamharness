@@ -41,6 +41,14 @@ it.each(['en', 'zh-CN'] as const)('renders %s controls and activities without tr
   for (const [index, status] of ['running', 'success', 'failed'].entries()) {
     expect(agentActivity({ metadata: { kind: 'agent-part', partType: 'compaction', status }, content: { type: 'compaction', status } })?.title).toBe(titles[index]);
   }
+  const automatic = language === 'en' ? ['Auto-compacting context...', 'Context auto-compacted', 'Automatic context compaction failed', 'Automatic context compaction stopped']
+    : ['正在自动压缩上下文…', '已自动压缩上下文', '自动压缩上下文失败', '已停止自动压缩上下文'];
+  for (const [index, status] of ['running', 'success', 'failed', 'aborted'].entries()) {
+    const row = agentActivity({ metadata: { kind: 'agent-part', partType: 'compaction', status, reason: 'overflow' },
+      content: { type: 'compaction', status, auto: true } });
+    expect(row?.title).toBe(automatic[index]);
+    expect(row?.sections[0]?.value).toBe(language === 'en' ? 'The model reported a context overflow' : '模型报告上下文超出窗口上限');
+  }
 });
 
 it('has complete placeholders and falls back to English for untranslated technical errors', () => {

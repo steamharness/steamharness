@@ -30,6 +30,38 @@ function setup(project?: Project) {
   return { root, output, update, process: () => root.querySelector<HTMLDetailsElement>('.conversation-process')! };
 }
 
+it('keeps compaction visible outside collapsed tools, updates the same row and shows only the summary text', () => {
+  const view = setup();
+  const compact = (status: string, auto = true): OutputItem => ({
+    id: 'agent-session-reply-23-compaction', contentType: 'json', collapsed: true,
+    content: { type: 'compaction', auto, status, ...(status === 'success' && { summary: 'Keep <notes> intact.' }) },
+    metadata: { kind: 'agent-part', partType: 'compaction', status, ...(auto && { reason: 'threshold' }) },
+  });
+  view.update({ ...turn(), status: 'running', items: [tool, compact('running')] });
+  const row = view.root.querySelector<HTMLDetailsElement>('[data-kind="compaction"]')!;
+  expect(row.dataset.state).toBe('running');
+  expect(row.querySelector('summary')!.textContent).toContain('Auto-compacting context');
+  row.open = true;
+  view.update({ ...turn(), items: [tool, compact('success'), text('final', 'Final reply')] });
+  expect(view.process().open).toBe(false);
+  expect(view.process().querySelector('[data-kind="compaction"]')).toBeNull();
+  expect(view.root.querySelectorAll('[data-kind="compaction"]')).toHaveLength(1);
+  expect(view.root.querySelector('[data-kind="compaction"]')).toBe(row);
+  expect(row.open).toBe(true);
+  expect(row.textContent).toContain('Context auto-compacted');
+  expect(row.textContent).toContain('Context reached the compaction threshold');
+  expect(row.textContent).toContain('Keep <notes> intact.');
+  expect(row.querySelector('notes')).toBeNull();
+  expect(view.root.lastElementChild!.textContent?.trim()).toBe('Final reply');
+  view.update({ ...turn(), items: [tool, text('final', 'Final reply'), compact('running', false)] });
+  expect(row.dataset.state).toBe('running');
+  expect(row.textContent).toContain('Manual request');
+  expect(view.process().open).toBe(false);
+  view.update({ ...turn(), status: 'failed', error: 'Interrupted', items: [tool, compact('failed')] });
+  expect(row.dataset.state).toBe('failed');
+  expect(row.closest('.conversation-process')).toBeNull();
+});
+
 it('collapses each completed turn independently, preserves final replies and retains expanded tool state through updates', () => {
   const first = setup(), second = setup();
   first.update(turn()); second.update({ ...turn(), id: 'b', items: [text('progress', 'Next steps'), tool, text('final', 'Second final')] });

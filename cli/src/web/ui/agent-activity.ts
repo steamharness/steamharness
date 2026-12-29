@@ -79,6 +79,10 @@ function activityStatus(value: unknown, message?: ConversationMessage): Activity
 }
 
 function statusTitle(action: string, target: string | undefined, status: ActivityStatus): string {
+  if (action === t("Auto-compact context")) {
+    return status === 'running' ? t("Auto-compacting context...") : status === 'success' ? t("Context auto-compacted")
+      : status === 'failed' ? t("Automatic context compaction failed") : t("Automatic context compaction stopped");
+  }
   if (action === t("Compact context")) {
     return status === 'running' ? t("Summarizing context...") : status === 'success' ? t("Context summary completed")
       : status === 'failed' ? t("Context summary failed") : t("Context summary stopped");
@@ -99,9 +103,21 @@ export function agentActivity(item: OutputItem, message?: ConversationMessage): 
   if (!content) { return; }
   const type = extraTypes[String(kind)] ?? item.metadata?.partType ?? content.type;
   if (type === 'text' || type === 'plan') { return; }
-  const status = activityStatus(item.metadata?.status ?? content.status, message);
+  // An idle /compact can still be running after the preceding answer has settled.
+  const status = activityStatus(item.metadata?.status ?? content.status, type === 'compaction' && message?.status === 'success' ? undefined : message);
   const toolName = type === 'tool' ? text(content.tool) : undefined;
   const sections: AgentActivity['sections'] = [];
+  if (type === 'compaction') {
+    const action = content.auto === true ? t("Auto-compact context") : t("Compact context");
+    const title = statusTitle(action, undefined, status);
+    const reason = item.metadata?.reason === 'threshold' ? t('Context reached the compaction threshold')
+      : item.metadata?.reason === 'overflow' ? t('The model reported a context overflow')
+      : content.auto === false ? t('Manual request') : undefined;
+    if (reason) sections.push({ label: t('Trigger'), value: reason });
+    if (text(content.summary)) sections.push({ label: t('Context summary'), value: content.summary });
+    if (text(content.error)) sections.push({ label: t('Error'), value: content.error, error: true });
+    return { kind: 'compaction', icon: 'fold', action, title, label: title, status, sections };
+  }
   if (type === 'retry') {
     const reason = text(content.reason) ?? text(content.message) ?? '';
     const configuration = content.kind === 'configuration';
@@ -151,7 +167,6 @@ export function agentActivity(item: OutputItem, message?: ConversationMessage): 
     const descriptors: Record<string, Pick<AgentActivity, 'kind' | 'icon' | 'action'>> = {
       reasoning: { kind: 'reasoning', icon: 'lightbulb', action: t("Thinking") },
       stream_recovery: { kind: 'retry', icon: 'refresh', action: t("Reconnect") },
-      compaction: { kind: 'compaction', icon: 'fold', action: t("Compact context") },
       patch: { kind: 'patch', icon: 'diff', action: t("Apply changes") },
       file: { kind: 'file', icon: 'file', action: t("Generated file") },
       todo: { kind: 'todo', icon: 'checklist', action: t("Update tasks") },

@@ -195,6 +195,8 @@ export class ConversationOutput {
       if (entry.item && !activityRecord(entry.item) && (content?.tool !== 'workflow-ui_present_card' || content.status !== 'success')) { entry.activity = agentActivity(entry.item, message); }
       if (entry.item && content?.tool !== 'workflow-ui_present_card' && !entry.card) { entry.card = conversationResourceCards([entry.item], projectId, entryId, conversationId, storageSource)[0]; }
       if (entry.card && entry.card.kind !== 'file') { blocks.push({ key: `resource:${message.id}:${entry.key}`, card: entry.card, item: entry.item }); continue; }
+      // Context changes stay visible even when the surrounding tool steps are collapsed.
+      if (entry.activity?.kind === 'compaction') { blocks.push(entry); continue; }
       if (entry.activity) {
         const last = blocks.at(-1);
         const images = !!entry.activity.images;
@@ -293,6 +295,7 @@ export class ConversationOutput {
     const failed = (message.status === 'failed' || message.status === 'timed_out') && !!message.error?.trim();
     const intermediate = new Set(blocks.filter((block, index) => {
       if (isDelivery(block)) return false;
+      if (!('entries' in block) && block.activity?.kind === 'compaction') return false;
       if (!('entries' in block) && block.answer?.resultCard) return false;
       if (failed) return true;
       if (!('entries' in block) && (block.card || block.item && ringOutputContent(block.item))) return false;

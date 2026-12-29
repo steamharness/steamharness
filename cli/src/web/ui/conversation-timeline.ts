@@ -90,7 +90,7 @@ export class ConversationTimeline {
       for (const [i, item] of (message.items ?? []).entries()) {
         // Durable output IDs contain the ledger position, so reopening history
         // reconstructs the same boundaries even without a live UI checkpoint.
-        const entryId = item.id?.startsWith('agent-session-') ? Number(item.id.match(/-(\d+)-(?:\d+|retry|sources|search-.*)$/)?.[1]) : NaN;
+        const entryId = item.id?.startsWith('agent-session-') ? Number(item.id.match(/-(\d+)-(?:\d+|retry|compaction|sources|search-.*)$/)?.[1]) : NaN;
         const startedAt = item.metadata?.startedAt;
         let segment = 0;
         for (const [j, boundary] of list.entries()) {
