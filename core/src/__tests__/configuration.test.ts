@@ -37,22 +37,47 @@ test("local configuration uses canonical paths, atomic versions and persisted ru
   } finally { await rm(temp,{recursive:true,force:true}); }
 });
 
-test("Bot polling and parameter resolution read the committed configuration while a writer holds the guard", async t => {
+test("Bot polling, parameter resolution and run snapshots can read while a profile writer holds the guard", async t => {
   const project = await mkdtemp(path.join(os.tmpdir(), "project-config-read-"));
   t.after(() => rm(project, { recursive: true, force: true }));
   const rootDir = path.join(project, "values");
   const store = await configurationFixtureStore(project, { rootDir });
   const initial = await store.read();
   const expected = await store.snapshot({ required: false });
+  const saved = await store.snapshot({ runId: "existing" });
   const key = createHash("sha256").update(`${await configurationFixtureId(project)}:main`).digest("hex");
   const guard = new DatabaseSync(await realpath(path.join(rootDir, `${key}.json.lock.sqlite`)));
   try {
     guard.exec("BEGIN IMMEDIATE");
     assert.deepEqual(await store.read(), initial);
     assert.deepEqual(await store.snapshot({ required: false }), expected);
+    assert.deepEqual(await store.snapshot({ runId: "existing", requireExisting: true }), saved);
+    assert.deepEqual(await store.snapshot({ runId: "new" }), expected);
   } finally {
     guard.close();
   }
+});
+
+test("independent Bot workers agree on the first snapshot committed for one run", async t => {
+  const project = await mkdtemp(path.join(os.tmpdir(), "project-run-race-"));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  const rootDir = path.join(project, "values");
+  const store = await configurationFixtureStore(project, { rootDir });
+  await store.read();
+  const source = `
+    import { createLocalProjectConfigurationStore } from ${JSON.stringify(new URL("../configuration.ts", import.meta.url).href)};
+    const store = await createLocalProjectConfigurationStore(process.argv[1], { rootDir: process.argv[2] });
+    const configuration = { ...await store.snapshot(), values: { marker: process.argv[3] } };
+    const frozen = await store.snapshot({ runId: "shared", configuration });
+    process.stdout.write(frozen.values.marker);
+  `;
+  const run = promisify(execFile);
+  const workers = await Promise.all(["left", "right"].map(marker => run(process.execPath,
+    ["--import", "tsx", "--conditions=development", "--input-type=module", "-e", source, project, rootDir, marker],
+    { timeout: 15_000 })));
+  const saved = await store.snapshot({ runId: "shared" });
+  assert.ok(saved.values.marker === "left" || saved.values.marker === "right");
+  for (const worker of workers) assert.equal(worker.stdout, saved.values.marker);
 });
 
 test("a first configuration read and subsequent writes work past the Windows path limit", async () => {
