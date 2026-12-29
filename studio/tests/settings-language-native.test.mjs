@@ -191,6 +191,9 @@ test('source locale resolution falls back to English when no language pack is in
   }
   assert.equal(core('zh-cn').studioLocaleStrings.system, '系统语言');
   assert.equal(core('en').studioLocaleStrings.system, 'System Language');
+  assert.equal(core('zh-cn').studioLocaleStrings.remoteExecution, '远程执行');
+  assert.equal(core('en').studioLocaleStrings.remoteExecution, 'Runs remotely');
+  assert.equal(core('fr').studioLocaleStrings.remoteExecution, 'Runs remotely');
 });
 
 test('source extension scanning resolves Chinese contribution catalogs without copying the manifest', async () => {

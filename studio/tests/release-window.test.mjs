@@ -90,7 +90,7 @@ test('release chrome displays project identity and filters authoring tools', asy
     icon: name => element(`span.codicon.codicon-${name}`, { 'aria-hidden': 'true' }), studioBotIcon: 'steamharness-bot',
     addDisposableListener: event, getWindow: () => dom.window, toDisposable: dispose => ({ dispose }),
     CommandsRegistry: { registerCommand: (id, fn) => { registered.set(id, fn); return { dispose() { registered.delete(id); } }; } }, getDefaultHoverDelegate: () => ({}), onDidChangeFullscreen: event, onDidChangeZoomLevel: event,
-    studioLocaleStrings: { sidebar: 'Toggle Side Bar' }, Parts: { AUXILIARYBAR_PART: 'tools' }, StudioStartInput: class {} };
+    studioLocaleStrings: { sidebar: 'Toggle Side Bar', remoteExecution: 'Runs remotely' }, Parts: { AUXILIARYBAR_PART: 'tools' }, StudioStartInput: class {} };
   const module = { exports: {} }, service = () => {};
   runInNewContext(code, { module, exports: module.exports, require: () => new Proxy(common, { get: (value, key) => key in value ? value[key] : service }) });
   const native = module.exports;
@@ -123,6 +123,9 @@ test('release chrome displays project identity and filters authoring tools', asy
   assert.equal(document.querySelector('.studio-release-project-name').textContent, 'Demo <project>');
   assert.equal(document.querySelector('.studio-release-project-logo').getAttribute('src'), 'data:image/svg+xml;base64,PHN2Zy8+');
   assert.equal(document.querySelector('.studio-release-project').hidden, false);
+  const marker = document.querySelector('.studio-remote-execution');
+  assert.equal(marker.hidden, true, 'Installed projects also use the Steam shell but run locally');
+  assert.equal(document.querySelector('.studio-release-caption').getAttribute('aria-label'), 'Demo <project>');
   const after = [...tools.element.querySelectorAll('[data-tool]')].map(node => node.dataset.tool);
   assert.ok(!after.includes('editor')); assert.ok(!after.includes('assistant')); assert.ok(!after.includes('versions')); assert.ok(after.includes('trace'));
   native.studioModeState.state = { ...native.studioModeState.state, platform: true };
@@ -132,6 +135,24 @@ test('release chrome displays project identity and filters authoring tools', asy
   assert.ok(tools.element.querySelector('[data-tool="assistant"] .codicon-steamharness-bot'));
   assert.equal(native.isStudioSteamToolAvailable('assistant'), true);
   assert.equal(native.isStudioSteamToolAvailable('editor'), false);
+  native.initializeStudioReleaseProject({ projectUri: 'steamharness-remote:/test', name: 'Remote Bot', avatarUrl: '' }, false, undefined, true);
+  registered.get('studio.internalUpdateModeState')({}, { available: true, projectUri: 'steamharness-remote:/test', platform: true, labels: {} });
+  registered.get('studio.internalProjectMenuWidth')({}, 'steamharness-remote:/test', 264);
+  await new Promise(resolve => dom.window.setTimeout(resolve, 10));
+  assert.equal(native.studioModeState.steam, true);
+  assert.equal(document.querySelector('.studio-release-project-name').textContent, 'Remote Bot');
+  assert.equal(marker.hidden, false);
+  assert.equal(marker.textContent, 'Runs remotely');
+  assert.equal(marker.querySelector('.codicon-remote').getAttribute('aria-hidden'), 'true');
+  assert.equal(document.querySelector('.studio-release-caption').getAttribute('aria-label'), 'Remote Bot · Runs remotely');
+  assert.equal(document.querySelector('.studio-release-project').title, 'Remote Bot · Runs remotely');
+  registered.get('studio.internalUpdateModeState')({}, { available: false, projectUri: 'steamharness-remote:/test', releaseIssue: { message: 'Offline' }, labels: {} });
+  assert.equal(marker.hidden, false, 'Execution location is independent of connection status');
+  assert.equal(document.querySelectorAll('.studio-remote-execution').length, 1);
+  assert.equal(caption.accountDock.hidden, true, 'The remote viewer already displays the signed-in account');
+  assert.equal(native.studioWindowChrome.footerHeight, 0);
+  assert.equal(native.isStudioSteamToolAvailable('settings'), true);
+  for (const tool of ['terminal', 'trace', 'project', 'editor', 'assistant']) assert.equal(native.isStudioSteamToolAvailable(tool), false);
   caption.dispose(); tools.dispose(); dom.window.close();
 });
 
@@ -141,7 +162,7 @@ test('a single ordinary folder can use Steam independently of project commands, 
   const root = { uri: 'file:///documents' }, nested = { uri: 'file:///documents/demo' };
   const workspace = { isTrusted: true, workspaceFolders: [root] };
   const provider = { projects: [] };
-  const context = { sidebarProjects:new Set(),externalProjects:new Map(),usesProjectIdentity:()=>true,projectWindowKey:project=>project.uri+'#'+project.entryId,lockedWindow: false, launcher: {}, disposed: false, entryTimer: undefined, clearTimeout: noop, provider,
+  const context = { remoteWindow: undefined, sidebarProjects:new Set(),externalProjects:new Map(),usesProjectIdentity:()=>true,projectWindowKey:project=>project.uri+'#'+project.entryId,lockedWindow: false, launcher: {}, disposed: false, entryTimer: undefined, clearTimeout: noop, provider,
     currentProject: () => provider.projects[0], activeProject: () => provider.projects[0], findWorkspace: noop,
     projectWindows: { update: noop }, trace: { update: noop }, toolInstances: { update: noop }, updateRuntimeDependencyStatus: undefined,
     projectScanReady: true, mode: { update: (...args) => updates.push(args) }, account: { platform: false }, appearanceChanges: { fire: noop },
@@ -161,7 +182,7 @@ for (const distribution of ['release', 'download']) test(`${distribution} window
   const root = { uri: 'file:///release', entryId: 'agent', defaultEntry: 'agent', distribution: distribution === 'download' ? 'source' : 'release', aggregateName: 'Release App', projectType: 'bot', aggregateProjectCard: { icon: 'boxes' } };
   const target = { uri: 'file:///other-source', distribution: 'source', name: 'Other' };
   const calls = [], flags = new Map(), noop = () => {};
-  const context = { sidebarProjects:new Set(),externalProjects:new Map(),usesProjectIdentity:()=>true,projectWindowKey:project=>project.uri+'#'+project.entryId,lockedWindow: distribution === 'download', launcher: { prepareDistribution() {} }, disposed: false, entryTimer: undefined, clearTimeout: noop, provider: { projects: [root] }, currentProject: () => target, activeProject: () => target,
+  const context = { remoteWindow: undefined, sidebarProjects:new Set(),externalProjects:new Map(),usesProjectIdentity:()=>true,projectWindowKey:project=>project.uri+'#'+project.entryId,lockedWindow: distribution === 'download', launcher: { prepareDistribution() {} }, disposed: false, entryTimer: undefined, clearTimeout: noop, provider: { projects: [root] }, currentProject: () => target, activeProject: () => target,
     projectWindows: { update: noop }, trace: { update: noop }, versions: { update: noop }, info: { update: noop }, toolInstances: { update: noop }, updateVersionEntry: noop, updateRuntimeDependencyStatus: undefined,
     findWorkspace: () => ({ running: true, loaded: true }), projectScanReady: true, mode: { update: (...args) => calls.push(args) },
     account: { platform: false }, appearanceChanges: { fire: noop }, appearance: project => ({ name: project.aggregateName, avatarUrl: project.aggregateProjectCard.icon }), status: { show: noop, hide: noop }, projectDisplayName: project => project.name, t: value => value,

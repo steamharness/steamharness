@@ -41,7 +41,8 @@ try {
       document.querySelector('#bot').innerHTML = WebChrome.iconHtml('steamharness-bot');
       window.chromeFixture = new WebChrome.ProjectWindowChrome();
     });
-    await page.evaluate(({ nativeCode, release, avatar }) => {
+    const remoteLabel = zoom === 1 ? '远程执行' : 'Runs remotely';
+    await page.evaluate(({ nativeCode, release, avatar, remoteLabel }) => {
       const event = () => ({ dispose() {} });
       class Emitter { listeners = new Set(); event = listener => { this.listeners.add(listener); return { dispose: () => this.listeners.delete(listener) }; }; fire(value) { for (const fn of this.listeners) fn(value); } }
       class Disposable { items = []; _register(item) { this.items.push(item); return item; } dispose() { for (const item of this.items.reverse()) item.dispose(); } }
@@ -56,6 +57,10 @@ try {
       const module = { exports: {} }, require = () => new Proxy(common, { get: (values, key) => key in values ? values[key] : () => {} });
       new Function('module', 'exports', 'require', nativeCode)(module, module.exports, require);
       const native = module.exports, visibility = new Emitter(); let visible = false;
+      common.studioLocaleStrings.remoteExecution = remoteLabel;
+      window.showRemote = () => {
+        native.initializeStudioReleaseProject({ projectUri: 'steamharness-remote:/test', name: 'A long project title '.repeat(8), avatarUrl: avatar }, false, undefined, true);
+      };
       const layout = { mainContainer: document.querySelector('.monaco-workbench'), isVisible: () => visible, getContainer: () => undefined,
         onDidChangePartVisibility: visibility.event, onDidChangePanelPosition: event, onDidChangePanelAlignment: event, onDidLayoutMainContainer: event };
       const commands = { executeCommand: async (command, value) => { if (command === 'studio.internalUpdateWindowChrome') document.querySelector('iframe').contentWindow.chromeFixture.update(value); else if (command === 'workbench.action.toggleAuxiliaryBar') { visible = !visible; visibility.fire(); } } };
@@ -66,7 +71,7 @@ try {
       }
       window.switcher = new native.StudioModeSwitcher(document.querySelector('#left'), document.querySelector('#right'), commands, { error: error => { throw error; } }, layout, { setupManagedHover: () => ({ update() {}, dispose() {} }) });
       if (!release) native.studioModeState.setMode(true, false);
-    }, { nativeCode, release, avatar });
+    }, { nativeCode, release, avatar, remoteLabel });
     await frame.locator('#app[data-studio-window-chrome]').waitFor();
     assert.equal(await page.locator('.studio-project-search').count(), 0, 'Files & Commands search bar must not be rendered');
     assert.equal(await page.locator('.studio-steam-tools-chrome .studio-project-account').count(), 0, 'Top-right Steam tools bar must not render account');
@@ -210,6 +215,26 @@ try {
       assert.ok(collapsedBounds.labelRight <= collapsedMenuLeft + 0.5, JSON.stringify({ collapsedBounds, collapsedMenuLeft }));
     }
     if (release && zoom === 1.5) await page.screenshot({ path: path.join(proof, 'after.png') });
+    assert.equal(await page.locator('.studio-remote-execution').isVisible(), false);
+    if (release) {
+      await page.evaluate(() => window.showRemote());
+      const marker = page.locator('.studio-remote-execution');
+      await marker.waitFor();
+      assert.equal(await marker.textContent(), remoteLabel);
+      const bounds = await page.evaluate(() => {
+        const box = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
+        const title = document.querySelector('.studio-release-project-name');
+        const text = document.querySelector('.studio-remote-execution > span:last-child');
+        return { dock: box('.studio-steam-window-chrome'), title: box('.studio-release-project-name'),
+          marker: box('.studio-remote-execution'), clippedTitle: title.scrollWidth > title.clientWidth,
+          clippedMarker: text.scrollWidth > text.clientWidth };
+      });
+      assert.ok(bounds.clippedTitle && !bounds.clippedMarker, JSON.stringify(bounds));
+      assert.ok(bounds.marker.top >= bounds.title.bottom - 0.5 && bounds.marker.bottom <= bounds.dock.bottom, JSON.stringify(bounds));
+      assert.ok(bounds.marker.left >= 70 && bounds.marker.right <= bounds.dock.right, JSON.stringify(bounds));
+      assert.ok(Math.abs(bounds.dock.height - 52 * zoom) < 1, JSON.stringify(bounds));
+      await page.screenshot({ path: path.join(proof, `remote-${zoom}.png`) });
+    }
     await frame.addStyleTag({ content: kanbanCss });
     await frame.evaluate(() => document.querySelector('#app').classList.add('kanban-app'));
     const kanban = await geometry(); assert.ok(Math.abs(kanban.tool.center - kanban.entryCenter) < 1, JSON.stringify(kanban));

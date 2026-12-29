@@ -12,6 +12,7 @@ export interface RelayRequest {
   body?: string;
   sandboxOrigin?: boolean;
   privateTurn?: true;
+  privateWorkbench?: true;
 }
 
 export interface RemoteActor {
@@ -27,10 +28,11 @@ const entry = '/entries/[a-z][a-z0-9_-]{0,63}';
 const page = new RegExp(`^${entry}/?$`, 'u');
 const content = new RegExp(`^${entry}/(?:assets|resource|resource-assets|api/file|kanban)/`, 'u');
 const readEndpoint = new RegExp(`^${entry}/api/(?:session|events|resource-state|conversation-page|workflow-draft|bot-artifacts(?:/[a-zA-Z0-9_-]+)?)$`, 'u');
+const hostWorkbench = new RegExp(`^${entry}/api/host-remote-workbench$`, 'u');
 const hostBotTurn = new RegExp(`^${entry}/api/host-remote-turn$`, 'u');
 const messageEndpoint = new RegExp(`^${entry}/api/(?:message|workflow-draft|conversation-page|retry)$`, 'u');
 const enabledMessages = new Set([
-  'bot-credential-input', 'ready', 'new', 'select', 'navigate', 'send', 'draft', 'stop', 'resolve', 'retry', 'resume', 'command', 'verify', 'usage',
+  'bot-credential-input', 'ready', 'new', 'select', 'navigate', 'conversation-draft', 'send', 'draft', 'stop', 'resolve', 'retry', 'resume', 'command', 'verify', 'usage',
   'project-ai-catalog', 'project-configuration', 'project-reload', 'trace', 'logs', 'export-message', 'conversation-takeover', 'conversation-fork',
   'agent-open', 'agent-command', 'queue-edit', 'queue-remove', 'queue-promote', 'queue-cancel-edit', 'queue-run', 'queue-reorder',
   'resource', 'resource-data', 'resource-refresh', 'resource-select', 'resource-bridge', 'resource-method-state', 'resource-method-reply', 'resource-method-close',
@@ -49,6 +51,7 @@ export function relayPath(input: RelayRequest): string {
     throw new Error('Invalid remote path.');
   }
   if (['GET', 'HEAD'].includes(input.method) && (pathname === '/' || page.test(pathname) || content.test(pathname) || readEndpoint.test(pathname))) return input.path;
+  if (input.privateWorkbench === true && input.method === 'GET' && hostWorkbench.test(input.path)) return input.path;
   if (input.privateTurn === true && input.method === 'POST' && hostBotTurn.test(pathname)) return input.path;
   if (input.method === 'POST' && messageEndpoint.test(pathname)) {
     if (pathname.endsWith('/api/message')) {

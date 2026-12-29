@@ -17,7 +17,7 @@ const workbenches = {
   kanban: { runtime: 'kanbanWorkbench', view: 'studio.launchpadKanban', list: 'studio.internalListKanbanBoards', failed: 'studio.internalKanbanFailed', preview: 'studio.internalKanbanPreview' },
 } as const;
 
-export function registerBotChatView(launcher: Launcher, mount: Mount, kind: ProjectKind = 'bot'): vscode.Disposable {
+export function registerBotChatView(launcher: Launcher, mount: Mount, kind: ProjectKind = 'bot', remote?: ReturnType<typeof import('./remote-workbench').remoteWorkbench>): vscode.Disposable {
   const config = workbenches[kind];
   const runtime = launcher[config.runtime]!;
   return vscode.Disposable.from(vscode.commands.registerCommand(config.list, runtime.list),
@@ -45,6 +45,10 @@ export function registerBotChatView(launcher: Launcher, mount: Mount, kind: Proj
         try {
           if (token.isCancellationRequested) { stop(); return; }
           if (input.conversationId !== undefined && !projectConversationId(input.conversationId)) { fail('missing'); return; }
+          if (typeof input.uri === 'string' && /^https?:\/\//u.test(input.uri)) {
+            if (!await remote?.mount(kind, input, view, lifetime.signal, () => fail('missing'))) fail('missing');
+            return;
+          }
           const target = await runtime.resolve(input, launcher.inspect, lifetime.signal);
           if (!target || target.project.projectType !== kind || lifetime.signal.aborted) { fail('missing'); return; }
           const preview: BotChatPreview = async resource => {

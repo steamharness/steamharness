@@ -2,6 +2,7 @@
   "projectDependencyModes": { "default": "studio", "choices": ["studio", "fixed", "npm"] },
   "schemaVersion": 1,
   "conversationNavigation": { "independentDrafts": true, "selectionReceipts": true, "incrementalHistory": true },
+  "remoteProjects": { "desktopWindow": "steam", "executionIndicator": true, "recentChatIcons": ["project", "remote"], "workbench": ["bot", "workflow", "kanban"], "accountScoped": true, "web": "external" },
   "notifications": {
     "locations": ["online", "local"], "categories": ["store", "library", "collaboration", "models", "billing", "security", "system"],
     "actions": ["read", "archive", "restore", "respond"], "sectionCounts": true, "latestPreview": true, "chatReadIndependent": true, "readChatSummaries": true,
@@ -139,6 +140,7 @@
     "folder-bots",
     "studio.launchpadBotChat",
     "studio.internalListBotChats",
+    "studio.internalRemoteWorkbenchTasks",
     "studio.internalSearchBotChats",
     "studio.internalBotChatPreview",
     "studio.launchpadProjectRuns",

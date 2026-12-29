@@ -682,6 +682,7 @@ function initialize(): void {
     current: () => ({ values: values(), states: paramStates, disabled: busy(), loading: parametersLoading(), modelConfigurationRequired: configurationPanel.needsAgentModels() }),
     fieldRoot: (name) => fields.get(name)!.root,
     onChange: (name, value) => setFieldValue(name, value),
+    projectModel: id => configurationPanel.projectModel(id),
     onConfigureModel: () => currentParameters().fields.some(field => field.userSetting?.key === 'agent.model') ? vscode.postMessage({ type: 'open-user-setting', key: 'agent.model' }) : configurationPanel.openAgentModels(),
     onOpenUserSetting: key => vscode.postMessage({ type: 'open-user-setting', key }),
     onReset: (names) => {

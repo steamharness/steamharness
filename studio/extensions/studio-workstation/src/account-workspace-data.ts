@@ -8,6 +8,7 @@ export interface RemoteLibraryProject {
   name: string;
   link: string;
   entryTypes: string[];
+  entries?: { entryId: string; type: string }[];
 }
 
 export interface AccountWorkspace {

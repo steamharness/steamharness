@@ -12,6 +12,7 @@ interface ParameterActionOptions {
   onChange(name: string, value: ParamValue): void;
   onReset(names: string[]): void;
   onConfigureModel?(): void;
+  projectModel?(id: string): { name: string; model: string } | undefined;
   onOpenUserSetting?(key: string): void;
 }
 
@@ -33,11 +34,9 @@ const modelIcon = (model: string, fallback: string): HTMLElement => {
   return icon(fallback);
 };
 
-const updateModelIcon = (element: Element, model: string): void => {
-  const brand = modelIconClass(model);
-  element.className = brand ?? 'codicon codicon-sparkle';
-  element.textContent = '';
-};
+// Project-configured Bots have the same model action, without a Studio settings binding.
+const isProjectModel = (field: Field, action: GroupAction): boolean =>
+  !field.userSetting && field.name === 'model' && action.kind === 'quick' && action.summary?.includes(field.name) === true;
 
 const settingsShortcut = (field: Field): boolean => field.userSetting?.mode === 'fixed' && field.userSetting.key !== 'agent.model';
 
@@ -186,19 +185,29 @@ export class ParameterActions {
         view.button.hidden = fields.length === 0;
         view.button.disabled = !shortcut && !userModels && (disabled || !configureModel && (action.kind === 'auxiliary' ? loading : fields.every((field) =>
           states[field.name]?.disabled === true || this.visibleOptions(field).length === 0)));
-        const summaries = action.summary?.map((name) => fields.find((field) => field.name === name))
-          .filter((field): field is Field => !!field && !!projectParamEffectiveValue(field, values[field.name])?.length)
-          .map((field) => parameterSelectionLabel(field, values[field.name], states[field.name])) ?? [];
+        const modelField = fields.find(field => field.userSetting?.key === 'agent.model' || isProjectModel(field, action));
+        let savedLabel: string | undefined;
+        if (action.kind === 'quick' && modelField) {
+          const selected = projectParamEffectiveValue(modelField, values[modelField.name]);
+          const option = this.visibleOptions(modelField).find(item => item.value === selected);
+          // Resolution pauses in read-only views and during a run. Only use the saved
+          // presentation while waiting, never turn it into selectable or submitted values.
+          const saved = !userModels && typeof selected === 'string' && !states[modelField.name]?.resolvedOptions
+            && !modelField.options?.length ? this.options.projectModel?.(selected) : undefined;
+          savedLabel = saved?.name;
+          const identifier = option?.description || saved?.model || option?.label || String(selected || '');
+          const fallback = userModels ? 'sparkle' : action.icon ?? 'settings';
+          const leading = view.button.children[0];
+          if (leading) leading.className = modelIconClass(identifier) ?? 'codicon codicon-' + fallback;
+        }
+        const summaries = action.summary?.flatMap(name => {
+          const field = fields.find(item => item.name === name);
+          if (field && field === modelField && savedLabel) return [savedLabel];
+          return field && projectParamEffectiveValue(field, values[field.name])?.length
+            ? [parameterSelectionLabel(field, values[field.name], states[field.name])] : [];
+        }) ?? [];
         view.label.textContent = action.label;
         view.label.hidden = action.kind === 'quick';
-        if (action.kind === 'quick' && userModels) {
-          const modelField = fields.find(field => field.userSetting?.key === 'agent.model');
-          const selected = modelField && projectParamEffectiveValue(modelField, values[modelField.name]);
-          const option = modelField && this.visibleOptions(modelField).find(item => item.value === selected);
-          const modelName = option?.description || option?.label || String(selected || '');
-          const leading = view.button.children[0];
-          if (leading) { updateModelIcon(leading, modelName); }
-        }
         if (view.summary) { view.summary.textContent = configureModel ? t('Configure model') : summaries.join(' \u00b7 ') || t("Not selected"); }
         if (view.count) { view.count.textContent = String(fields.length); }
         view.button.dataset.configureModel = String(!!configureModel);
@@ -403,7 +412,9 @@ export class ParameterActions {
         const copy = document.createElement('span'); copy.className = 'quick-option-copy';
         const label = document.createElement('span'); label.textContent = option.label || option.value; copy.append(label);
         if (option.description) { const description = document.createElement('small'); description.textContent = option.description; copy.append(description); }
-        if (groupedModels) button.append(modelIcon(option.description || option.label || option.value, source === 'system' ? 'sparkle' : 'plug'));
+        if (groupedModels || isProjectModel(field, action)) {
+          button.append(modelIcon(option.description || option.label || option.value, groupedModels && source === 'third-party' ? 'plug' : 'sparkle'));
+        }
         button.append(copy, check);
         button.addEventListener('click', () => {
           const current = this.options.current().values[field.name];

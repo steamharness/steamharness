@@ -46,6 +46,12 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const workflows=window.workflows=[],workflowRequests=window.workflowRequests=[],workflowPages=window.workflowPages=new Map();
   const boardPages=window.boardPages=new Map(),boardRequests=window.boardRequests=[];
   const commands={async executeCommand(id,owner,targets,ids){
+    if(id==='studio.internalListRemoteLibraryProjects')return window.remoteLibrary;
+    if(id==='studio.internalRemoteWorkbenchTasks'){
+      window.remoteReads.push([owner,targets]);
+      if(window.holdRemote)await new Promise(resolve=>window.resumeRemote=resolve);
+      return structuredClone(window.remoteHistory);
+    }
     if (id==='studio.createToolInstance') {
       window.createdTools.push({kind:owner,...targets});
       groupsService.getGroups()[targets.viewColumn-1].open({viewType:'studio.tool.'+owner});
@@ -411,6 +417,20 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.changeOwner=()=>view.update({...state,account:{workspaceOwner:'next'}});
   window.resetOwner=()=>{for(const g of groups)g.sessions=[];view.update(state);};
   window.libraryDetail=(uri=folder.uri)=>view.select('library',uri);
+  window.remoteFixture=()=>{
+    const owner='workbench-owner', projectId=crypto.randomUUID(), uri='https://projects.example.test/remote-projects/'+projectId;
+    const remote={uri,projectId,name:'Remote Bot',path:uri,remote:true,kind:'folder',projectType:'bot',
+      entries:[{type:'bot',name:'Remote Bot',entryId:'agent',primary:true}]};
+    window.remoteLibrary={owner,projects:[remote]};
+    window.remoteHistory={sessions:[{id:first,title:'Remote calculation with a long title that must fit on one line',status:'running',updatedAt:230,pinnedAt:0},
+      {id:second,title:'Remote input',status:'waiting',updatedAt:220,pinnedAt:0}]};
+    window.remoteReads=[];
+    window.holdRemote=true;
+    window.remoteUpdate=()=>view.update({...state,account:{workspaceOwner:owner,signedIn:true},platform:true,builtinProjects:[assistant]});
+    window.remoteUpdate();
+    window.remoteOpen=()=>libraryDetail(uri);
+    return {uri,projectId,owner,first,second};
+  };
   window.kanbanFixture=()=>{
     const builtin={...assistant,uri:'file:///builtin-board',projectType:'kanban',name:'Builtin board',entries:[{type:'kanban',entryId:'main',name:'Dashboard'}]};
     const mixed={...source,entries:[...source.entries,...['overview','tasks'].map(entryId=>({type:'kanban',entryId,name:entryId})),{type:'kanban',entryId:'offline',name:'Disabled',available:false}]};
@@ -819,7 +839,7 @@ async function checkWorkbenchOrder(page) {
 
 const browser = await chromium.launch({ headless: true, executablePath: process.env.STUDIO_START_TEST_BROWSER_PATH });
 try {
-  for (const lang of ['sign-in-zh', 'sign-in', 'assistant-zh', 'order-zh', 'instances-zh', 'orbit-zh', 'update-zh', 'update', 'zh-cn', 'en', 'warm', 'warm-zh', 'folder-reload']) {
+  for (const lang of ['remote-zh', 'remote-en', 'sign-in-zh', 'sign-in', 'assistant-zh', 'order-zh', 'instances-zh', 'orbit-zh', 'update-zh', 'update', 'zh-cn', 'en', 'warm', 'warm-zh', 'folder-reload']) {
     const warm = lang.startsWith('warm'), zh = lang.endsWith('-zh');
     const page = await browser.newPage({ viewport: { width: 1280, height: 780 }, deviceScaleFactor: lang==='orbit-zh'||lang==='instances-zh'?2:1 });
     page.setDefaultTimeout(4000);
@@ -895,6 +915,90 @@ try {
       assert.equal(await page.evaluate(()=>createdTools.length),4);
       assert.deepEqual(errors,[]);
       console.log('Workbench assistant opens from folders, sources, folder Bots and the built-in assistant');
+      await page.evaluate(()=>stopChat());await page.close();continue;
+    }
+    if (lang.startsWith('remote-')) {
+      if (zh) {
+        await page.setViewportSize({width:920,height:650});
+        await page.addStyleTag({ content: 'body{--vscode-foreground:#ddd;--vscode-descriptionForeground:#aaa;--vscode-editor-background:#181818;--vscode-sideBar-background:#222;--vscode-textLink-foreground:#69ade5}' });
+      }
+      const target=await page.evaluate(()=>remoteFixture());
+      await page.waitForFunction(()=>document.querySelector('.lp-index-row[data-uri="file:///assistant"]'));
+      await page.evaluate(()=>remoteOpen());
+      await page.locator('[data-key="workbench:'+target.uri+'"]').click();
+      await page.waitForFunction(()=>window.resumeRemote);
+      assert.equal(await page.evaluate(()=>requests.flat().some(item=>item.uri.startsWith('https:'))),false);
+      assert.equal(await page.evaluate(()=>remoteReads.length),1);
+      await page.evaluate(()=>{window.holdRemote=false;resumeRemote();});
+      const rail=page.locator('.lp-chat-tree'), row=rail.locator('.lp-index-row[data-uri="'+target.uri+'"]');
+      const mark=row.locator('.lp-workbench-remote');
+      await mark.waitFor();
+      assert.equal(await mark.getAttribute('title'),zh?'远程执行':'Remote execution');
+      assert.equal(await row.locator('.lp-index-dot-running,.lp-index-dot-waiting').count(),2);
+      const history=rail.locator('.lp-chat-history .lp-chat-link').filter({hasText:'Remote'});
+      await history.first().waitFor();
+      assert.equal(await history.count(),2);
+      await setRecents(page,true);
+      const recent=rail.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Remote'});
+      const pair=recent.locator(':scope > img.lp-chat-project-mark + .codicon-remote + .lp-chat-text');
+      assert.equal(await pair.count(),2);
+      assert.equal(await recent.first().locator('img').getAttribute('src'),await row.locator('img').getAttribute('src'));
+      const geometry=await recent.first().evaluate(item=>{
+        const [avatar,remote,title]=[...item.children].map(node=>node.getBoundingClientRect());
+        const text=item.querySelector('.lp-chat-text > span');
+        return {ordered:avatar.right<remote.left&&remote.right<title.left,aligned:Math.abs(avatar.y+avatar.height/2-remote.y-remote.height/2)<1,
+          trimmed:text.scrollWidth>text.clientWidth&&getComputedStyle(text).textOverflow==='ellipsis',single:item.querySelectorAll('small').length===0};
+      });
+      assert.deepEqual(geometry,{ordered:true,aligned:true,trimmed:true,single:true});
+      if(process.env.STUDIO_REMOTE_RECENT_DIR)await rail.locator('.lp-index-recent').screenshot({path:process.env.STUDIO_REMOTE_RECENT_DIR+'/'+lang+'.png'});
+      await recent.first().click();
+      await checkHistorySelection(rail,recent.first(),history.first());
+      await history.nth(1).click();
+      await page.waitForFunction(({uri,second})=>pages.get(uri)?.id===second,target);
+      await page.locator('.lp-current-project .lp-workbench-remote').waitFor();
+      assert.equal(await page.locator('.lp-chat-tools-toggle').isVisible(),false);
+      await page.locator('#lp-tab-workbench').click();
+      const card=page.locator('.lp-workbench-project').filter({hasText:'Remote Bot'});
+      await card.locator('.lp-workbench-remote').waitFor();
+      await card.click();
+      const labels=()=>history.locator('.lp-chat-text').allTextContents();
+      const beforeLoss=await labels();
+      const selectionBeforeLoss=await history.evaluateAll(rows=>rows.findIndex(row=>row.getAttribute('aria-current')==='true'));
+      await page.evaluate(()=>{window.remoteHistory={unavailable:true,retryable:true,offline:true,sessions:[]};});
+      await page.waitForTimeout(2100);
+      await page.evaluate(()=>refreshChats());
+      await row.getByText(zh?'离线':'Offline').waitFor();
+      assert.equal(await row.locator('.lp-index-dot-running,.lp-index-dot-waiting').count(),0);
+      assert.deepEqual(await labels(),beforeLoss);
+      assert.deepEqual(await history.allTextContents(),beforeLoss,'stale history must not assert live waiting or running states');
+      assert.equal(await history.evaluateAll(rows=>rows.findIndex(row=>row.getAttribute('aria-current')==='true')),selectionBeforeLoss);
+      assert.equal(await pair.count(),2,'a disconnect keeps both the project avatar and the remote icon');
+      assert.match(await history.first().getAttribute('aria-description'),zh?/上次同步/:/last synced/);
+      await row.click();
+      await history.first().waitFor({state:'hidden'});
+      await row.click();
+      await history.first().waitFor();
+      const retry=rail.locator('.lp-chat-history button').filter({hasText:zh?'重试':'Retry'});
+      await page.evaluate(()=>{window.remoteHistory.offline=false;});
+      await retry.click();
+      await row.getByText(zh?'重连中':'Reconnecting').waitFor();
+      assert.equal(await history.count(),2);
+      await page.evaluate(()=>{window.remoteHistory={sessions:[{id:runningId,title:'Back online',status:'success',updatedAt:240,pinnedAt:0}]};});
+      await retry.click();
+      await row.locator('.codicon-remote').waitFor();
+      await rail.locator('.lp-chat-history .lp-chat-link').filter({hasText:'Back online'}).waitFor();
+      assert.equal(await history.count(),0);
+      await page.evaluate(()=>{window.remoteHistory={unavailable:true,retryable:false,sessions:[]};});
+      await page.waitForTimeout(2100);
+      await page.evaluate(()=>refreshChats());
+      await row.getByText(zh?'不可用':'Unavailable').waitFor();
+      assert.equal(await rail.getByText('Back online').count(),0);
+      assert.equal(await page.evaluate(uri=>pages.has(uri),target.uri),false);
+      await page.evaluate(()=>changeOwner());
+      await row.waitFor({state:'detached'});
+      assert.equal(await page.evaluate(uri=>pages.has(uri),target.uri),false);
+      assert.deepEqual(errors,[]);
+      console.log('Remote Workbench passed',lang);
       await page.evaluate(()=>stopChat());await page.close();continue;
     }
     if(lang==='order-zh'){
@@ -1210,11 +1314,14 @@ try {
       assert.equal(await page.locator('.lp-chat-surface[inert]').count(),2);
       assert.equal(await page.evaluate(()=>[...pages.values()].filter(p=>p.visible).length),1);
       const mounts=()=>page.evaluate(()=>actions.filter(a=>a[0]==='mount').length);
-      const count=await mounts();
+      // Another standby page may finish warming while the pointer is over the menu.
+      const reviewFrame=()=>page.evaluate(()=>pages.get('file:///review.code-workspace')?.request);
+      const original=await reviewFrame();
+      assert.ok(original);
       await page.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Update documents'}).click();
       await page.locator('.lp-index-recent .lp-chat-link[aria-current=true]').filter({hasText:'Update documents'}).waitFor();
       assert.equal(await page.locator('.lp-chat-tree .lp-chat-link[aria-current=true]').count(),1);
-      assert.equal(await mounts(),count,'a warm entry reuses its webview');
+      assert.equal(await reviewFrame(),original,'a warm entry reuses its webview');
       assert.ok(await page.locator('.lp-chat-placeholder').isHidden());
       const toPin=page.locator('.lp-index-projects [data-uri="file:///review.code-workspace"]');
       await toPin.hover();
@@ -1224,7 +1331,7 @@ try {
       await pin.click(); await page.evaluate(()=>chatMenu.find(a=>a.id==='studio.workbench.togglePin').run());
       await page.locator('.lp-index-pinned .lp-index-row').waitFor();
       assert.equal(await page.locator('.lp-index-pinned .lp-chat-history').count(),0);
-      assert.equal(await mounts(),count,'moving a project keeps the current webview');
+      assert.equal(await reviewFrame(),original,'moving a project keeps the current webview');
       await checkProjectAlignment(page);
       if (process.env.STUDIO_PROJECT_PIN_SCREENSHOT) await page.locator('.lp-sidebar').screenshot({path:process.env.STUDIO_PROJECT_PIN_SCREENSHOT});
       // Exercise restore from each origin while the catalogue is still loading.
@@ -1232,6 +1339,7 @@ try {
         await page.locator('.lp-index-pinned .lp-index-row').click();
         await page.locator('.lp-index-pinned .lp-chat-link').filter({hasText:'Update documents'}).click();
       }
+      const count=await mounts();
       await page.evaluate(()=>{window.holdCatalogue=true;restart();});
       assert.equal(await page.evaluate(()=>pages.size),0);
       const cached=page.locator('.lp-preview-row').filter({hasText:'Review the proposal'});
@@ -1982,6 +2090,7 @@ try {
     await selectRecord(variant('release'),'Review the proposal');
     assert.equal(await page.evaluate(() => pages.get('file:///release')===original), true);
     const recentUpdate=rail.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Update documents'});
+    assert.equal(await recentUpdate.locator('.lp-workbench-remote').count(),0);
     assert.ok(await recentUpdate.isHidden());
     const reviewerRow=variant('review.code-workspace');
     if (await reviewerRow.getAttribute('aria-expanded')==='false') await reviewerRow.click();

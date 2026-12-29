@@ -28,6 +28,8 @@ import { bindProjectResourceCards, type ResourceCardResult } from './workflow-re
 import type { ProjectIcons } from './project-icons';
 import { openProjectFolder, openReleaseProjectWindow } from './project-window';
 import { StudioModeController, type ReleaseStartupIssue } from './studio-mode';
+import { remoteWorkbench } from './remote-workbench';
+import { RemoteProjectWindow, type RemoteWindowTarget } from './remote-project-window';
 import { chooseProjectTab, libraryProjectTabs } from './project-tabs';
 import { ProjectWindowsProvider } from './project-windows-view';
 import { SideResourcePreview } from './workflow-resource-preview';
@@ -96,6 +98,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   let initialScan = Promise.resolve();
   let projectScanReady = false;
   let lockedWindow = false;
+  let remoteWindow: RemoteProjectWindow | undefined;
   let releaseIssue: ReleaseStartupIssue | undefined, installingRelease = false;
   let failedRuntime: { root: string; message: string } | undefined;
   const releaseLifetime = new AbortController();
@@ -115,6 +118,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     void panel.webview.postMessage({ type: 'workflow-host', windowChrome: chromeFor(uri, panel) });
   };
   const syncWindowChrome = (): void => {
+    remoteWindow?.syncChrome();
     for (const entry of workspaces.values()) {
       syncPanelChrome(entry.panel, entry.project.uri);
     }
@@ -231,6 +235,10 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     const headerProject = folder ? undefined : releaseProject ?? target;
     const headerWorkspace = releaseProject ? findWorkspace(releaseProject) : workspace;
     if (projectScanReady || installingRelease) {
+      if (remoteWindow) {
+        mode.update(!remoteWindow.issue, remoteWindow.target.projectUri, remoteWindow.ready, true, remoteWindow.appearance, remoteWindow.issue);
+        return;
+      }
       const available = vscode.workspace.isTrusted && (folder || !!headerProject);
       void vscode.commands.executeCommand('setContext', 'studio.steamAvailable', available);
       mode.update(available, headerProject?.uri, folder || !!headerWorkspace?.running && headerWorkspace.loaded, !!releaseProject,
@@ -982,9 +990,11 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     }
   };
   void sidebar.start(assistant, () => provider.projects, mountBot);
-  if (launcher.botChats) context.subscriptions.push(registerBotChatView(launcher, mountBot));
-  if (launcher.workflowWorkbench) context.subscriptions.push(registerBotChatView(launcher, mountBot, 'workflow'));
-  if (launcher.kanbanWorkbench) context.subscriptions.push(registerBotChatView(launcher, mountBot, 'kanban'));
+  const remote = remoteWorkbench(vscode, account, theme);
+  context.subscriptions.push(vscode.commands.registerCommand('studio.internalRemoteWorkbenchTasks', remote.list));
+  if (launcher.botChats) context.subscriptions.push(registerBotChatView(launcher, mountBot, 'bot', remote));
+  if (launcher.workflowWorkbench) context.subscriptions.push(registerBotChatView(launcher, mountBot, 'workflow', remote));
+  if (launcher.kanbanWorkbench) context.subscriptions.push(registerBotChatView(launcher, mountBot, 'kanban', remote));
   const mode = new StudioModeController(context, output, account.platform);
   const trace = new TraceView(context, openProject, output);
   const prepareProjectReplacement = async (uri: string, signal: AbortSignal, scope: ProjectReplacementScope): Promise<vscode.Disposable> => {
@@ -1128,6 +1138,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     catch (error) { output.appendLine(String(error)); await vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error)); }
   });
   context.subscriptions.push(register('studio.internalRecoverRelease', async () => {
+    if (remoteWindow) { remoteWindow.retry(); return; }
     const root = vscode.workspace.workspaceFolders?.[0]?.uri;
     if (!lockedWindow || !root || !releaseIssue || installingRelease || !vscode.workspace.isTrusted) return;
     failedRuntime = undefined;
@@ -1317,6 +1328,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     vscode.commands.registerCommand('studio.internalUpdateWindowChrome', (chrome: ProjectWindowChrome) => { if (chrome.revision >= windowChrome.revision) { windowChrome = chrome; syncWindowChrome(); } }),
     vscode.commands.registerCommand('studio.internalCancelSteamPreparation', () => steamPreparation?.abort()),
     vscode.commands.registerCommand('studio.internalPrepareSteamProject', async (projectUri?: string, entryId?: string, conversationId?: string, botArtifacts?: true, botMemory?: true) => {
+      if (remoteWindow) return projectUri === remoteWindow.target.projectUri && remoteWindow.prepare();
       const project = projectUri ? findProject(projectUri, entryId) : currentProject();
       if (conversationId !== undefined && (!projectConversationId(conversationId) || project?.projectType !== 'bot')) return false;
       if (!project || !projectAvailable(project)) {
@@ -1398,6 +1410,14 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   }));
   initialScan = (async () => {
     lockedWindow = await Promise.resolve(vscode.commands.executeCommand<boolean>('studio.internalIsReleaseWindow')).then(value => value === true, () => false);
+    if (lockedWindow && !vscode.workspace.workspaceFolders?.length && !vscode.workspace.workspaceFile && vscode.env.uiKind === 1) {
+      const target = await vscode.commands.executeCommand<RemoteWindowTarget | undefined>('studio.internalGetRemoteProjectWindow');
+      if (target && !disposed) {
+        remoteWindow = new RemoteProjectWindow(vscode, account, target, theme, () => windowChrome, updateEntry);
+        context.subscriptions.push(remoteWindow);
+        return;
+      }
+    }
     await refresh();
   })().catch(error => { output.appendLine(`Workflow: ${String(error)}`); releaseIssue = { message: error instanceof Error ? error.message : String(error), action: t('Retry') }; });
   await initialScan;

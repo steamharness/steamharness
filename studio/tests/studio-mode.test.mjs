@@ -218,6 +218,28 @@ for (const inspectedBeforeRender of [false, true]) {
   });
 }
 
+test('a remote Steam window keeps its failure action visible and retries in the same shell', async t => {
+  const f = fixture(t, new Map(), { releaseOnly: true, projectUri: 'steamharness-remote:/bot' }, false);
+  f.state.remoteWindow = true;
+  f.prepare = async () => {
+    f.state.state.releaseIssue = { message: 'Offline', action: 'Retry' };
+    f.publish(false);
+    return false;
+  };
+  f.render(); f.publish(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.loading, true);
+  assert.equal(f.releaseIssue.action, 'Retry');
+  assert.equal(f.state.steam, true);
+  assert.equal(f.state.busy, false);
+  f.prepare = async () => true;
+  delete f.state.state.releaseIssue; f.publish(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.projectOpen, true);
+  assert.equal(f.loading, false);
+  assert.equal(f.calls.filter(call => call === 'prepare').length, 2);
+});
+
 test('a release without dependencies offers recovery and starts only after it is ready', async t => {
   const f = fixture(t, new Map(), { releaseOnly: true, projectUri: 'file:///release', labels: { loading: 'Loading project...' } }, false);
   f.render();

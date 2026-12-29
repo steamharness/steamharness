@@ -27,6 +27,7 @@ import { assertLocalCliCoreCompatible, readInstalledProjectCoreVersion } from '.
 import { readProjectRuntimeDependencies } from '@steamharness/runtime-compatibility/node';
 import { readOnlineConnection } from '../online';
 import type { PlatformConnections } from 'steamharness';
+import { remoteWorkbenchTasks } from './remote-workbench';
 import { ConversationController, sessionRunning } from './conversation-controller';
 import { Controller } from './workflow-controller';
 import { KanbanController } from './kanban-controller';
@@ -1741,6 +1742,16 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
             } catch { /* Do not reveal whether a path exists or expose a filesystem error. */ }
           }
           json(response, 404, { code: 'CONVERSATION_IMAGE_UNAVAILABLE' }); return;
+        }
+        if (url.pathname === '/api/host-remote-workbench' && request.method === 'GET') {
+          if (!options.remoteViewer || request.headers.origin || request.headers['sec-fetch-site'] || !authMatches(bearer)) {
+            json(response, 404, {}); return;
+          }
+          await refreshHistory();
+          await workflowAccess?.refresh();
+          if (!isKanban && !storageReady) { json(response, 503, {}); return; }
+          const tasks = remoteWorkbenchTasks(conversationController?.sessions ?? [], projectController?.runs);
+          json(response, 200, publicState({ tasks })); return;
         }
         if (url.pathname === '/api/host-remote-turn' && request.method === 'POST') {
           if (!options.remoteViewer || request.headers.origin || !authMatches(bearer)

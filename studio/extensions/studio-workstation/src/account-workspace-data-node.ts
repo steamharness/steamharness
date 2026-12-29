@@ -160,7 +160,12 @@ function remoteProjects(value: unknown): RemoteLibraryProject[] {
     const loopback = url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
     if (url.protocol !== 'https:' && !loopback) continue;
     const types = array(entryTypes).filter((type): type is string => type === 'bot' || type === 'workflow' || type === 'kanban');
-    projects.set(id, { id, name, link: url.href, entryTypes: [...new Set(types)] });
+    const entries = array(object(item).entries).flatMap(value => {
+      const { entryId, type } = object(value);
+      return typeof entryId === 'string' && /^[a-z][a-z0-9_-]{0,63}$/u.test(entryId) && typeof type === 'string' && types.includes(type)
+        ? [{ entryId, type }] : [];
+    });
+    projects.set(id, { id, name, link: url.href, entryTypes: [...new Set(types)], ...(entries.length && { entries }) });
   }
   return [...projects.values()];
 }
