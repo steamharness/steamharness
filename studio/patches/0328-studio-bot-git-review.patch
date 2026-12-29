@@ -1,0 +1,185 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index 50c9d7b401f20616a9ca49a1ead48c191568687c..f79c8f857879b52860960f5d8cd34120115c1d44 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -64,7 +64,7 @@
+ .lp-location button { min-width: 0; height: 28px; border-radius: 6px; color: var(--lp-strong); font-weight: 550; }
+ .lp-location button > span:not(.codicon) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+ .lp-location .lp-current-page > .codicon,.lp-location > .codicon:has(+ .lp-current-project[hidden]),
+-.studio-launchpad:not([data-page=workbench]) :is(.lp-current-project,.lp-entry-return,.lp-location > .codicon,.lp-chat-workspace,.lp-chat-working-folder,.lp-open-folder-bot) { display: none; }
++.studio-launchpad:not([data-page=workbench]) :is(.lp-current-project,.lp-entry-return,.lp-location > .codicon,.lp-chat-workspace,.lp-chat-git,.lp-chat-working-folder,.lp-open-folder-bot) { display: none; }
+ .lp-location :is(.lp-back-home,.lp-entry-return) { flex: none; width: 28px; }
+ .lp-index-host:empty { display: none; }
+ .lp-detail-path { display: flex; align-items: center; min-width: 0; gap: 3px; }
+@@ -93,6 +93,20 @@
+ .studio-launchpad .lp-window-actions .lp-chat-working-folder {
+ 	width: auto; max-width: min(180px,24vw); height: 28px; padding-inline: 8px;
+ }
++.studio-launchpad .lp-window-actions .lp-chat-git {
++	width: auto; height: 28px; gap: 5px; border-radius: 7px; padding-inline: 8px; background: var(--lp-hover);
++	font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap;
++}
++.studio-launchpad .lp-window-actions .lp-chat-git:hover { background: var(--lp-active,var(--vscode-list-activeSelectionBackground)); }
++.lp-chat-git .lp-git-branch { max-width: min(128px,12vw); overflow: hidden; text-overflow: ellipsis; }
++.lp-chat-git > .codicon { font-size: 14px; }
++.lp-chat-git .codicon-diff,.lp-chat-git .codicon-sync { margin-inline-start: 3px; }
++@media (max-width: 900px) {
++	.lp-chat-git :is(.codicon-git-branch,.lp-git-branch) { display: none; }
++}
++@media (max-width: 660px) {
++	.lp-chat-git :is(.codicon-sync,.lp-git-sync),.lp-window-actions:has(.lp-chat-git:not([hidden])) .lp-chat-working-folder-name { display: none; }
++}
+ .lp-chat-working-folder > .codicon { flex: none; }
+ .lp-chat-working-folder-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ @media (max-width: 820px) {
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts b/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts
+index 3c88df2cb68a5862206c31b7ee64ddde9665a9d7..c65f055e910282e7cacd65cd6b331db6fac1ff2f 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts
+@@ -49,6 +49,7 @@ export class BotChatFrame extends Disposable {
+ 	private ready = false;
+ 	private loaded = false;
+ 	private busy = false;
++	git?: { id: string; branch: string; changed: number; ahead: number; behind: number };
+ 	private tools?: BotChatTools;
+ 	private toolsInset = 36;
+ 	private lastToolsInset?: number;
+@@ -58,7 +59,7 @@ export class BotChatFrame extends Disposable {
+ 	get toolsOpen(): boolean { return !!this.tools?.isOpen; }
+ 
+ 	constructor(private readonly kind: WorkbenchKind, actions: BotChatActions, body: HTMLElement, title: string, target: BotChatTarget, selected: (id?: string) => void, error: (reason: string) => void, standby = false,
+-		private readonly createTools?: (accessor: ServicesAccessor) => BotChatToolsContext) {
++		private readonly createTools?: (accessor: ServicesAccessor) => BotChatToolsContext, gitChanged?: () => void) {
+ 		super();
+ 		const viewType = entryWorkbenches[kind].view;
+ 		this.surface.className = 'lp-chat-surface';
+@@ -73,8 +74,17 @@ export class BotChatFrame extends Disposable {
+ 		this.deadline = this._register(new RunOnceScheduler(() => fail('timeout'), 60000));
+ 		this._register(webview.onFatalError(() => fail('failed')));
+ 		this._register(webview.onMessage(({ message }) => {
++			if (kind === 'bot' && message?.type === 'workflow-bot-git' && typeof message.id === 'string' && isUUID(message.id)) {
++				const git = message.git;
++				this.git = git && typeof git.branch === 'string' && git.branch.length <= 256
++					&& [git.changed, git.ahead, git.behind].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 1e9)
++					? { id: message.id, branch: git.branch, changed: git.changed, ahead: git.ahead, behind: git.behind } : undefined;
++				gitChanged?.();
++				return;
++			}
+ 			if (message?.type === 'workflow-frame-ready') {
+ 				this.loaded = true;
++				if (kind === 'bot' && this.surface.inert) { this.post({ action: 'git-hidden' }); }
+ 				this.syncToolsInset(true);
+ 			}
+ 			if (kind === 'kanban') {
+@@ -162,6 +172,7 @@ export class BotChatFrame extends Disposable {
+ 		this.surface.inert = !visible;
+ 		this.tools?.setVisible(visible);
+ 		this.visibility.fire(visible);
++		if (this.kind === 'bot' && this.loaded) { this.post({ action: visible ? 'git-visible' : 'git-hidden' }); }
+ 		// Background frames can have their first paint throttled by Chromium.
+ 		if (!this.ready) {
+ 			if (visible) { this.deadline.schedule(); } else { this.deadline.cancel(); }
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index f13f2a5fd01b5f6c8e0f94a9f503a807f031fd2b..2f7d1b29c6e89df270c4f39e8a4a22da34bb8b44 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -207,6 +207,10 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	private readonly toolsDock = element('div', 'lp-chat-tools-dock');
+ 	private readonly toolsToggle: HTMLButtonElement;
+ 	private readonly toolsToggleIcon = icon('layout-sidebar-right-off');
++	readonly gitPreview: HTMLButtonElement;
++	private readonly gitBranch = element('span', 'lp-git-branch');
++	private readonly gitChanges = element('span', 'lp-git-count');
++	private readonly gitSync = element('span', 'lp-git-sync');
+ 	readonly workingFolder: HTMLButtonElement;
+ 	private readonly workingFolderName = element('span', 'lp-chat-working-folder-name');
+ 	readonly folderBot: HTMLButtonElement;
+@@ -296,6 +300,17 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		this.toolsToggle.hidden = true;
+ 		this.toolsDock.hidden = true;
+ 		this.toolsDock.append(this.toolsToggle);
++		this.gitPreview = this.tool(t('Preview Git changes', '预览 Git 变更'), 'git-branch', () => {
++			const target = this.selected;
++			const frame = target && this.frames.get(target);
++			if (this.contentVisible && this.home.element.hidden && target?.kind === 'bot' && frame instanceof BotChatFrame && frame.git && frame.git.id === target.id) {
++				frame.post({ action: 'git-preview', id: target.id });
++			}
++		});
++		this.gitPreview.classList.add('lp-chat-git');
++		this.gitPreview.setAttribute('aria-haspopup', 'dialog');
++		this.gitPreview.append(this.gitBranch, icon('diff'), this.gitChanges, icon('sync'), this.gitSync);
++		this.gitPreview.hidden = true;
+ 		this.workingFolder = this.tool(t('Open working folder', '打开工作文件夹'), 'folder', () => {
+ 			const folder = this.selectedFolderPath();
+ 			if (folder) { this.openFolderInTools(folder); }
+@@ -1408,7 +1423,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 
+ 	private chatFolderPath(project: LaunchpadProject, chat?: Chat): string | undefined {
+ 		if (!this.actions.localUri(project)) { return; }
+-		return project.managed ? (project.path || chat?.workdir) : chat?.workdir;
++		return project.managed && !chat?.gitWorktree ? (project.path || chat?.workdir) : chat?.workdir;
+ 	}
+ 
+ 	private showCurrentMenu(): void {
+@@ -1772,7 +1787,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		this.returnToSource.hidden = !this.back || !this.home.element.hidden || !this.groups.some(group =>
+ 			group.key === this.back?.key && group.uris.includes(this.back.uri));
+ 		if (this.preview.length && (this.incomplete || !this.loaded || this.suspended)) {
+-			this.folderBot.hidden = this.workspace.hidden = this.workingFolder.hidden = this.toolsDock.hidden = this.toolsToggle.hidden = true;
++			this.folderBot.hidden = this.workspace.hidden = this.workingFolder.hidden = this.gitPreview.hidden = this.toolsDock.hidden = this.toolsToggle.hidden = true;
+ 			this.renderPreview();
+ 			return;
+ 		}
+@@ -2262,6 +2277,16 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		const selected = this.selected;
+ 		const frame = selected ? this.frames.get(selected) : undefined;
+ 		const available = (hasSelection ?? (!!selected && this.projects.has(selected.uri))) && this.home.element.hidden && !!frame && !selected?.waitingForInstall;
++		const git = available && frame instanceof BotChatFrame && selected?.kind === 'bot' && frame.git?.id === selected.id ? frame.git : undefined;
++		this.gitPreview.hidden = !git;
++		if (git) {
++			this.gitBranch.textContent = git.branch;
++			this.gitChanges.textContent = String(git.changed);
++			this.gitSync.textContent = `↓${git.behind} ↑${git.ahead}`;
++			this.gitPreview.ariaLabel = this.gitPreview.title = this.t(
++				`Preview Git changes · ${git.branch} · ${git.changed} changed files · ${git.behind} incoming · ${git.ahead} outgoing`,
++				`预览 Git 变更 · ${git.branch} · ${git.changed} 个文件变更 · 待拉取 ${git.behind} · 待推送 ${git.ahead}`);
++		}
+ 		const open = available && frame.toolsOpen;
+ 		const showDock = available && !open;
+ 		this.toolsDock.hidden = !showDock;
+@@ -2418,7 +2443,9 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			// Pinning from the rail can update an already warm page without activating it.
+ 			if ((!target.standby || target.pinPending) && hasHistory(group.kind) && this.visible) { this.reload.schedule(); }
+ 			target.pinPending = false;
+-		}, reason => this.failed(target, reason), !!target.standby, accessor => requestContext(created)(accessor));
++		}, reason => this.failed(target, reason), !!target.standby, accessor => requestContext(created)(accessor), () => {
++			if (target === this.selected && this.frames.get(target) === created) { this.updateToolsToggle(); }
++		});
+ 		this.frames.set(target, created);
+ 		if (target === this.selected) { this.updateToolsToggle(); }
+ 	}
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index ceb44a6d8815fe40dd6a2c39d55728eaf02b8b2e..82ee2849c1b4dce76de8c3e42ea941bf89cd8670 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -424,7 +424,7 @@ export class StudioLaunchpadView extends Disposable {
+ 		if (this.workbench) {
+ 			location.insertBefore(this.workbench.returnToSource, this.pageButton);
+ 			location.append(icon('chevron-right'), this.workbench.currentName);
+-			commandsBar.append(this.workbench.folderBot, this.workbench.workingFolder, this.workbench.workspace);
++			commandsBar.append(this.workbench.folderBot, this.workbench.gitPreview, this.workbench.workingFolder, this.workbench.workspace);
+ 		}
+ 		chrome.append(commandsBar);
+ 		this.sidebar.append(this.workbench?.rail ?? sidebarScroll, foot);
+diff --git a/src/vs/workbench/browser/studioLaunchpadWorkbenchCatalogue.ts b/src/vs/workbench/browser/studioLaunchpadWorkbenchCatalogue.ts
+index 2787747d4c566629eafee807ce0227487fd6853a..e37706accd25e3f8d96189fc5f9a15099c3edd66 100644
+--- a/src/vs/workbench/browser/studioLaunchpadWorkbenchCatalogue.ts
++++ b/src/vs/workbench/browser/studioLaunchpadWorkbenchCatalogue.ts
+@@ -16,6 +16,7 @@ export interface Chat {
+ 	createdAt?: number; endedAt?: number; durationMs?: number; activeSince?: number; messageCount?: number;
+ 	status?: 'running' | 'waiting' | 'background' | 'failed' | 'success' | 'aborted' | 'timed_out' | 'interrupted'; executingUri?: string;
+ 	workdir?: string;
++	gitWorktree?: true;
+ }
+ interface History { key: string; archivedCount?: number; uris: string[]; projectId: string; entryId: string; sessions: Chat[]; unavailable?: boolean }
+ export interface Group extends History { kind: EntryKind; historyKey?: string }
