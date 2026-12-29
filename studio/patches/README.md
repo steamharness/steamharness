@@ -151,3 +151,5 @@
 `0319-studio-workbench-order-motion.patch` 在工作台首页或侧栏拖动项目时，项目跟随指针移动，相邻项目滑开让位。侧栏的已固定记录也支持这种排序方式。在同一组内松手即可保存新顺序，按 Esc 取消。
 
 `0320-studio-welcome-pack.patch` 在启动台首页显示当前账号可领的新手套餐。通知中心的领取提示会打开账号设置。首页领取成功后会进入助手。
+
+`0325-studio-remote-steam-window.patch` 让桌面版在独立的 Steam 窗口中打开远程项目。同一账号再次打开同一项目时，Studio 会切回已有窗口。Studio Web 仍在浏览器中打开远程项目。

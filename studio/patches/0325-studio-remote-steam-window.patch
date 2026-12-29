@@ -1,0 +1,271 @@
+diff --git a/src/vs/code/electron-browser/workbench/workbench.ts b/src/vs/code/electron-browser/workbench/workbench.ts
+index 823de5303df7957f70dc586a067ab3b11c5addf6..f1fcfa97b70111d41932212440b2390215771605 100644
+--- a/src/vs/code/electron-browser/workbench/workbench.ts
++++ b/src/vs/code/electron-browser/workbench/workbench.ts
+@@ -49,8 +49,8 @@ import { showStudioLaunchpadSplash } from '../../../workbench/electron-browser/s
+ 			}
+ 		}
+ 
+-		// A release window must not paint an IDE-shaped splash before its application UI.
+-		if (data && (configuration.extensionDevelopmentPath || configuration.studioReleaseProject || configuration.studioReleasePending)) {
++		// A Steam-only window must not paint an IDE-shaped splash before its application UI.
++		if (data && (configuration.extensionDevelopmentPath || configuration.studioReleaseProject || configuration.studioReleasePending || configuration.studioRemoteProject)) {
+ 			data = { ...data, layoutInfo: undefined };
+ 		}
+ 
+diff --git a/src/vs/platform/window/common/studioRemoteProject.ts b/src/vs/platform/window/common/studioRemoteProject.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..04a854a6a192d95ece86adc79e8e32ed2be70ac8
+--- /dev/null
++++ b/src/vs/platform/window/common/studioRemoteProject.ts
+@@ -0,0 +1,24 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++/** Only a library identity may cross the window boundary. The destination requests its own preview. */
++export interface IStudioRemoteProject {
++	readonly owner: string;
++	readonly id: string;
++	readonly name: string;
++	readonly type?: 'bot' | 'workflow' | 'kanban';
++}
++
++export function studioRemoteProject(value: unknown): IStudioRemoteProject | undefined {
++	if (!value || typeof value !== 'object') { return undefined; }
++	const { owner, id, name, type } = value as Partial<IStudioRemoteProject>;
++	if (typeof owner !== 'string' || !/^[a-f\d]{64}$/.test(owner)
++		|| typeof id !== 'string' || !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/.test(id)
++		|| typeof name !== 'string' || !name.trim() || name.length > 120
++		|| type !== undefined && type !== 'bot' && type !== 'workflow' && type !== 'kanban') {
++		return undefined;
++	}
++	return { owner, id, name: name.trim(), type };
++}
+diff --git a/src/vs/platform/window/common/window.ts b/src/vs/platform/window/common/window.ts
+index 4e5196230a30fbc79fc37bf4f6aadb795d401d0e..5ef52414d557f58c3a0df9916201b45ac95bff84 100644
+--- a/src/vs/platform/window/common/window.ts
++++ b/src/vs/platform/window/common/window.ts
+@@ -20,6 +20,7 @@ import { IPartsSplash } from '../../theme/common/themeService.js';
+ import { IUserDataProfile } from '../../userDataProfile/common/userDataProfile.js';
+ import { IAnyWorkspaceIdentifier, ISingleFolderWorkspaceIdentifier, IWorkspaceIdentifier } from '../../workspace/common/workspace.js';
+ import type { IStudioProjectEntry } from './studioProjectWindow.js';
++import type { IStudioRemoteProject } from './studioRemoteProject.js';
+ 
+ export const WindowMinimumSize = {
+ 	WIDTH: 400,
+@@ -114,7 +115,9 @@ export function isOpenedAuxiliaryWindow(candidate: IOpenedMainWindow | IOpenedAu
+ 	return typeof (candidate as IOpenedAuxiliaryWindow).parentId === 'number';
+ }
+ 
+-export interface IOpenEmptyWindowOptions extends IBaseOpenWindowsOptions { }
++export interface IOpenEmptyWindowOptions extends IBaseOpenWindowsOptions {
++	readonly studioRemoteProject?: IStudioRemoteProject;
++}
+ 
+ /** A multi-root workspace of an editor window. */
+ export interface IAgentsWindowWorkspace {
+@@ -638,6 +641,7 @@ export interface INativeWindowConfiguration extends IWindowConfiguration, Native
+ 	studioProjectEntry?: IStudioProjectEntry;
+ 	studioLaunchpadReduceMotion?: boolean;
+ 	studioReleaseProject?: import('./studioReleaseProject.js').IStudioReleaseProject;
++	studioRemoteProject?: IStudioRemoteProject;
+ 	studioReleasePending?: boolean;
+ 	mainPid: number;
+ 	handle?: VSBuffer;
+diff --git a/src/vs/platform/windows/electron-main/windowsMainService.ts b/src/vs/platform/windows/electron-main/windowsMainService.ts
+index 648f4384cef9347a72bbc7e884d97fc7cb3d9d34..5f38a182dddd6008ebfd815c385d2d5ccdcbf7cf 100644
+--- a/src/vs/platform/windows/electron-main/windowsMainService.ts
++++ b/src/vs/platform/windows/electron-main/windowsMainService.ts
+@@ -67,10 +67,12 @@ import { createStudioTray, IStudioTray } from './studioTray.js';
+ import { emptyStudioTrayNotifications, IStudioTrayNotifications, StudioTrayNotificationAction, studioTrayIcons, studioTrayPreviewLimit } from '../common/studioTrayNotifications.js';
+ import { readStudioReleaseProject } from '../node/studioReleaseProject.js';
+ import { studioEntryForWorkspace, type IStudioProjectEntry } from '../../window/common/studioProjectWindow.js';
++import { studioRemoteProject, type IStudioRemoteProject } from '../../window/common/studioRemoteProject.js';
+ 
+ //#region Helper Interfaces
+ 
+ interface IOpenBrowserWindowOptions {
++	readonly studioRemoteProject?: IStudioRemoteProject;
+ 	readonly studioOpenedFromLibrary?: boolean;
+ 	readonly studioNewProjectWindow?: boolean;
+ 	readonly studioProjectEntry?: IStudioProjectEntry;
+@@ -391,7 +393,36 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
+ 		return window;
+ 	}
+ 
++	private readonly openingRemoteProjects = new Map<string, Promise<ICodeWindow>>();
++
++	private async openRemoteProject(project: IStudioRemoteProject): Promise<ICodeWindow[]> {
++		const existing = this.getWindows().find(window => {
++			const current = window.config?.studioRemoteProject;
++			return current?.id === project.id && current.owner === project.owner && window.win && !window.win.isDestroyed();
++		});
++		const key = project.owner + '/' + project.id;
++		const opening = this.openingRemoteProjects.get(key);
++		const current = existing ?? (opening && await opening);
++		if (current && current.win && !current.win.isDestroyed()) {
++			current.focus();
++			return [current];
++		}
++		// Remote projects have no local folder, terminal cwd or editor history to restore.
++		const pending = this.openInBrowserWindow({
++			forceNewWindow: true,
++			studioRemoteProject: project,
++			cli: { _: [], 'folder-uri': undefined, 'file-uri': undefined, wait: false },
++		});
++		this.openingRemoteProjects.set(key, pending);
++		try { return [await pending]; }
++		finally { this.openingRemoteProjects.delete(key); }
++	}
++
+ 	openEmptyWindow(openConfig: IOpenEmptyConfiguration, options?: IOpenEmptyWindowOptions): Promise<ICodeWindow[]> {
++		if (options?.studioRemoteProject !== undefined) {
++			const project = studioRemoteProject(options.studioRemoteProject);
++			return project ? this.openRemoteProject(project) : Promise.resolve([]);
++		}
+ 		const cli = this.environmentMainService.args;
+ 		const remoteAuthority = options?.remoteAuthority || undefined;
+ 		const forceEmpty = true;
+@@ -1755,6 +1786,7 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
+ 			remoteAuthority: options.remoteAuthority,
+ 			workspace: options.workspace,
+ 			isStudioLaunchpad: !!options.studioLaunchpad,
++			studioRemoteProject: options.studioRemoteProject,
+ 			studioOpenedFromLibrary: options.studioOpenedFromLibrary,
+ 			studioProjectEntry: options.studioProjectEntry,
+ 			studioReleaseProject: await readStudioReleaseProject(isSingleFolderWorkspaceIdentifier(options.workspace) ? options.workspace.uri : undefined, getNLSLanguage()),
+diff --git a/src/vs/workbench/browser/parts/studioMode.ts b/src/vs/workbench/browser/parts/studioMode.ts
+index 6e5c48b0fc3c5ca8e8548c23e98475cfa8b037f7..f09b07c3d2660201b9b8ecd888f88f5a6bc66eec 100644
+--- a/src/vs/workbench/browser/parts/studioMode.ts
++++ b/src/vs/workbench/browser/parts/studioMode.ts
+@@ -85,6 +85,7 @@ export interface StudioModeState {
+ export function isStudioSteamToolAvailable(id: string | undefined): boolean {
+ 	if (id === 'info') { return false; } // Retired tool in an older workspace memento.
+ 	if (id === 'login' && !studioModeState.state.platform) { return false; }
++	if (studioModeState.remoteWindow) { return id === 'settings' || id === 'login' || id === 'browser'; }
+ 	return !studioModeState.state.releaseOnly || id !== 'editor' && id !== 'assistant';
+ }
+ 
+@@ -92,6 +93,7 @@ const stateChange = new Emitter<StudioModeState>();
+ const modeChange = new Emitter<void>();
+ export const studioModeStorageKeys = { mode: 'studio.workbenchMode', ideLayout: 'studio.ideLayout' } as const;
+ export const studioModeState = {
++	remoteWindow: false,
+ 	openedFromLibrary: false,
+ 	startupEntry: undefined as IStudioProjectEntry | undefined,
+ 	releaseProject: undefined as IStudioReleaseProject | undefined,
+@@ -116,7 +118,8 @@ export function shouldRecoverStudioIdeVisibility(storage: IStorageService): bool
+ }
+ 
+ /** Establish the release shell before layout, title controls, or editor restoration. */
+-export function initializeStudioReleaseProject(project: IStudioReleaseProject | undefined, openedFromLibrary = false, startupEntry?: IStudioProjectEntry): void {
++export function initializeStudioReleaseProject(project: IStudioReleaseProject | undefined, openedFromLibrary = false, startupEntry?: IStudioProjectEntry, remoteWindow = false): void {
++	studioModeState.remoteWindow = remoteWindow;
+ 	studioModeState.openedFromLibrary = openedFromLibrary;
+ 	studioModeState.startupEntry = startupEntry;
+ 	if (!project) { return; }
+@@ -124,6 +127,8 @@ export function initializeStudioReleaseProject(project: IStudioReleaseProject |
+ 	studioModeState.state = { available: false, releaseOnly: true, projectUri: project.projectUri, project,
+ 		labels: { loading: studioLocaleStrings.loadingProject, showTools: studioLocaleStrings.showTools, hideTools: studioLocaleStrings.hideTools } };
+ 	studioWindowChrome.projectUri = project.projectUri;
++	// The remote frame also needs a first layout when native title bars have no switcher.
++	if (remoteWindow) { studioWindowChrome.active = true; }
+ 	studioModeState.setMode(true, true, true);
+ }
+ 
+@@ -306,7 +311,7 @@ export class StudioModeSwitcher extends Disposable {
+ 				const available = Math.max(0, projectWidth - rightInset - 8);
+ 				const compactWidth = Math.min(preferred, available, folderChrome ? projectWidth : Math.floor(projectWidth * 0.55));
+ 				dock.style.width = `${menuWidth ? Math.min(menuWidth - 1, available) : compactWidth}px`;
+-				const showAccount = !!menuWidth && !(editors?.activeEditor instanceof StudioStartInput);
++				const showAccount = !studioModeState.remoteWindow && !!menuWidth && !(editors?.activeEditor instanceof StudioStartInput);
+ 				accountDock.hidden = !showAccount;
+ 				if (showAccount) {
+ 					accountDock.style.left = '0px';
+@@ -341,7 +346,7 @@ export class StudioModeSwitcher extends Disposable {
+ 		const publishChrome = () => {
+ 			layoutTools();
+ 			studioWindowChrome.railHeight = studioModeState.steam && !studioModeState.state.releaseOnly ? 108 : 0;
+-			studioWindowChrome.footerHeight = studioModeState.steam ? steamAccountFooterHeight : 0;
++			studioWindowChrome.footerHeight = studioModeState.steam && !studioModeState.remoteWindow ? steamAccountFooterHeight : 0;
+ 			studioWindowChrome.left = positionMode();
+ 			studioWindowChrome.active = studioModeState.steam;
+ 			studioWindowChrome.right = studioWindowChrome.active && toolsDock.parentElement === layout.mainContainer ? toolsDock.offsetWidth : 0;
+diff --git a/src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts b/src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts
+index e5542afda0e4240787bd736a48db16f1aea09720..579acd1c6350b83e134014c2dc8d87c8c828635d 100644
+--- a/src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts
++++ b/src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts
+@@ -211,7 +211,10 @@ export class StudioModeContribution extends Disposable {
+ 			group: '2_configuration',
+ 		}));
+ 		let wasFolder = false;
++		let remoteUnavailable = false;
+ 		const updateMode = (state: typeof studioModeState.state) => {
++			const retryRemote = remoteUnavailable && state.available;
++			remoteUnavailable = studioModeState.remoteWindow && !state.available;
+ 			toolsTitle.value = state.labels.tools ?? toolsTitle.original;
+ 			const folder = state.kind === 'folder';
+ 			const changed = this.initialized && folder !== wasFolder;
+@@ -225,7 +228,7 @@ export class StudioModeContribution extends Disposable {
+ 				return;
+ 			}
+ 			if (changed && !state.releaseOnly) { this.requested = false; }
+-			if (changed || pendingReleaseEntry || !this.initialized || !state.available || state.releaseOnly && !this.requested) {
++			if (retryRemote || changed || pendingReleaseEntry || !this.initialized || !state.available || state.releaseOnly && !this.requested) {
+ 				this.initialized = true;
+ 				const entry = pendingReleaseEntry;
+ 				pendingReleaseEntry = undefined;
+@@ -313,7 +316,11 @@ export class StudioModeContribution extends Disposable {
+ 				await this.rememberMode(false);
+ 				if (revision === this.revision) { throw error; }
+ 			} finally {
+-				if (revision === this.revision || !this.steam) { this.loading.hide(); }
++				if (revision === this.revision || !this.steam) {
++					const issue = studioModeState.remoteWindow && studioModeState.state.releaseIssue;
++					if (issue) { this.loading.show(issue); }
++					else { this.loading.hide(); }
++				}
+ 				studioModeState.setMode(this.steam, false);
+ 			}
+ 		});
+diff --git a/src/vs/workbench/electron-browser/desktop.main.ts b/src/vs/workbench/electron-browser/desktop.main.ts
+index 18065b627fa7790e241f6207d095365cbb0748a6..618ddc3621e40007e5bfe3261e22e6f6687aef8e 100644
+--- a/src/vs/workbench/electron-browser/desktop.main.ts
++++ b/src/vs/workbench/electron-browser/desktop.main.ts
+@@ -8,6 +8,7 @@ import product from '../../platform/product/common/product.js';
+ import { INativeWindowConfiguration, IWindowsConfiguration } from '../../platform/window/common/window.js';
+ import { Workbench } from '../browser/workbench.js';
+ import { initializeStudioReleaseProject } from '../browser/parts/studioMode.js';
++import { studioRemoteProject } from '../../platform/window/common/studioRemoteProject.js';
+ import { downloadedStudioProject, hasStudioDownloadRecord, parseStudioReleaseProject } from '../../platform/window/common/studioReleaseProject.js';
+ import { joinPath } from '../../base/common/resources.js';
+ import { CommandsRegistry } from '../../platform/commands/common/commands.js';
+@@ -159,7 +160,11 @@ export class DesktopMain extends Disposable {
+ 				}
+ 			} catch { /* Ordinary folders have no release identity. */ }
+ 		}
+-		initializeStudioReleaseProject(release, !!this.configuration.studioOpenedFromLibrary, this.configuration.studioProjectEntry);
++		const remote = !this.configuration.workspace && !this.configuration.isStudioLaunchpad ? studioRemoteProject(this.configuration.studioRemoteProject) : undefined;
++		const remoteWindow = remote && { ...remote, projectUri: `steamharness-remote:/${remote.id}` };
++		// Use the same locked Steam shell as installed applications, before editor restoration.
++		if (remoteWindow) { release = { projectUri: remoteWindow.projectUri, name: remoteWindow.name, avatarUrl: '' }; }
++		initializeStudioReleaseProject(release, !!this.configuration.studioOpenedFromLibrary, this.configuration.studioProjectEntry, !!remoteWindow);
+ 
+ 		// Create Workbench
+ 		const workbench = new Workbench(mainWindow.document.body, {
+@@ -177,6 +182,13 @@ export class DesktopMain extends Disposable {
+ 		this._register(instantiationService.createInstance(NativeWindow));
+ 		this._register(instantiationService.createInstance(StudioDesktopBotCredentials));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalIsLaunchpad', () => !!this.configuration.isStudioLaunchpad));
++		this._register(CommandsRegistry.registerCommand('studio.internalGetRemoteProjectWindow', () => remoteWindow));
++		this._register(CommandsRegistry.registerCommand('studio.internalOpenRemoteProjectWindow', async (accessor, value: unknown) => {
++			const project = studioRemoteProject(value);
++			if (!project) { return false; }
++			await accessor.get(INativeHostService).openWindow({ studioRemoteProject: project });
++			return true;
++		}));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalRevealStore', accessor => accessor.get(INativeHostService).openStudioLaunchpadStore()));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalRevealChat', accessor => accessor.get(INativeHostService).openStudioLaunchpadInbox()));
+ 		if (this.configuration.isStudioLaunchpad) {
