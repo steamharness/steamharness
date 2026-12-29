@@ -1,0 +1,978 @@
+diff --git a/src/vs/workbench/browser/media/studioFolder.css b/src/vs/workbench/browser/media/studioFolder.css
+index 9f3c93793ed1f36acb10f78a8a4038a48946dd59..25445521483a479348942c3198643a627f17531d 100644
+--- a/src/vs/workbench/browser/media/studioFolder.css
++++ b/src/vs/workbench/browser/media/studioFolder.css
+@@ -32,6 +32,20 @@
+ 	-webkit-app-region: drag;
+ }
+ .studio-folder header strong { -webkit-app-region: no-drag; font-weight: 600; }
++.studio-folder header .sf-git {
++	display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; min-height: 28px; padding-inline: 8px;
++	border-radius: 7px; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap;
++	background: var(--vscode-toolbar-hoverBackground); -webkit-app-region: no-drag;
++}
++.studio-folder header .sf-git:hover { background: var(--vscode-toolbar-activeBackground, var(--vscode-list-hoverBackground)); }
++.studio-folder .sf-git .codicon { font-size: 14px; }
++.studio-folder .sf-git-branch { max-width: min(140px, 16cqi); overflow: hidden; text-overflow: ellipsis; }
++@container (max-width: 800px) {
++	.studio-folder .sf-git > span:last-child { display: none; }
++}
++@container (max-width: 600px) {
++	.studio-folder .sf-git > :is(.sf-git-branch,.codicon-git-branch) { display: none; }
++}
+ .studio-folder :is(header strong, footer, .sf-label, .sf-item > span, .sf-crumbs button) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+ .studio-folder .sf-toolbar, .studio-folder .sf-views, .studio-folder .sf-search, .studio-folder .sf-crumbs { display: flex; align-items: center; gap: 3px; }
+ .studio-folder .sf-toolbar { padding: 9px 14px; border-bottom: 1px solid var(--sf-divider); }
+@@ -100,6 +114,12 @@
+ .studio-folder .sf-viewport:focus .sf-item[aria-selected=true] { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); outline: 1px solid var(--vscode-list-focusOutline); outline-offset: -1px; }
+ .studio-folder .sf-item[aria-selected=true] .sf-name { color: inherit; }
+ .studio-folder .sf-item.sf-cut .sf-name { opacity: .55; }
++.studio-folder .sf-label.sf-strike { text-decoration: line-through; }
++.studio-folder .sf-decoration { flex: none; margin-inline-start: auto; font-size: 12px; font-weight: 600; }
++.studio-folder .sf-decoration::after { margin: 0; }
++.studio-folder .sf-viewport:focus .sf-item[aria-selected=true] .sf-label,
++.studio-folder .sf-viewport:focus .sf-item[aria-selected=true] .sf-decoration::after { color: inherit !important; }
++.studio-folder.sf-icons .sf-decoration { position: absolute; top: 12px; inset-inline-end: calc(50% - 45px); }
+ .studio-folder .sf-item.sf-drop { background: var(--vscode-list-dropBackground); outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+ .studio-folder .sf-viewport { user-select: none; -webkit-user-select: none; }
+ .studio-folder.sf-icons .sf-viewport { margin-top: 10px; }
+@@ -131,6 +151,7 @@
+ @container (max-width: 420px) {
+ 	.studio-folder header { padding: 0; }
+ 	.studio-folder header > * { display: none !important; }
++	.studio-folder:has(.sf-git:not([hidden])) .sf-toolbar > .sf-folderOptions { display: grid; }
+ }
+ @container (max-width: 340px) {
+ 	.studio-folder .sf-toolbar { display: grid; grid-template-columns: repeat(3, 26px) minmax(0, 1fr) 28px; gap: 5px 3px; padding: 6px 8px; }
+diff --git a/src/vs/workbench/browser/parts/studioMode.ts b/src/vs/workbench/browser/parts/studioMode.ts
+index ee9b489fcc4215c4f4bf41544eba28e394a9a1b0..500e8caead323672d6106c7f6cb370bbb388410a 100644
+--- a/src/vs/workbench/browser/parts/studioMode.ts
++++ b/src/vs/workbench/browser/parts/studioMode.ts
+@@ -40,6 +40,7 @@ CommandsRegistry.registerCommand('studio.internalIsReleaseWindow', () => !!studi
+ 
+ export const studioSteamToolDefinitions = [
+ 	{ id: 'editor', icon: 'code', editor: true },
++	{ id: 'git', icon: 'source-control', view: 'workbench.scm' },
+ 	{ id: 'settings', icon: 'settings-gear', command: 'studio.openSettings' },
+ 	{ id: 'login', icon: 'sign-in', command: 'studio.openLogin' },
+ 	{ id: 'assistant', icon: studioBotIcon, view: 'studio.developerAssistant' },
+@@ -84,6 +85,7 @@ export interface StudioModeState {
+ 
+ export function isStudioSteamToolAvailable(id: string | undefined): boolean {
+ 	if (id === 'info') { return false; } // Retired tool in an older workspace memento.
++	if (id === 'git') { return studioModeState.state.kind === 'folder' && !studioModeState.state.releaseOnly && studioModeState.folderGit; }
+ 	if (id === 'login' && !studioModeState.state.platform) { return false; }
+ 	if (studioModeState.state.releaseOnly && id === 'assistant') { return studioModeState.state.project?.builtinAssistant === true; }
+ 	return !studioModeState.state.releaseOnly || id !== 'editor';
+@@ -93,6 +95,13 @@ const stateChange = new Emitter<StudioModeState>();
+ const modeChange = new Emitter<void>();
+ export const studioModeStorageKeys = { mode: 'studio.workbenchMode', ideLayout: 'studio.ideLayout' } as const;
+ export const studioModeState = {
++	folderGit: false,
++	setFolderGit(available: boolean): void {
++		if (this.folderGit !== available) {
++			this.folderGit = available;
++			stateChange.fire(this.state);
++		}
++	},
+ 	openedFromLibrary: false,
+ 	startupEntry: undefined as IStudioProjectEntry | undefined,
+ 	releaseProject: undefined as IStudioReleaseProject | undefined,
+diff --git a/src/vs/workbench/browser/studioFolderBrowser.ts b/src/vs/workbench/browser/studioFolderBrowser.ts
+index b15e249a3426b7389ce63bf68c9aee91a527dae9..370617b27ebc4f0e19e4c8c374e98483335dc56a 100644
+--- a/src/vs/workbench/browser/studioFolderBrowser.ts
++++ b/src/vs/workbench/browser/studioFolderBrowser.ts
+@@ -18,6 +18,7 @@ import { IModelService } from '../../editor/common/services/model.js';
+ import { IMenuService, MenuId } from '../../platform/actions/common/actions.js';
+ import { IClipboardService } from '../../platform/clipboard/common/clipboardService.js';
+ import { ICommandService } from '../../platform/commands/common/commands.js';
++import { IConfigurationService } from '../../platform/configuration/common/configuration.js';
+ import { IContextKeyService } from '../../platform/contextkey/common/contextkey.js';
+ import { IContextMenuService } from '../../platform/contextview/browser/contextView.js';
+ import { getPathForFile } from '../../platform/dnd/browser/dnd.js';
+@@ -32,6 +33,8 @@ import { IThemeService } from '../../platform/theme/common/themeService.js';
+ import { loadingStatus, StudioLoading } from './studioLoading.js';
+ import { button, element, icon, type StudioLabel } from './studioUiElements.js';
+ import { folderActionLabels, type FolderEdit, FolderOperations, IStudioFolderTransfer } from './studioFolderOperations.js';
++import { IDecorationsService } from '../services/decorations/common/decorations.js';
++import { createStudioFolderGit, type StudioFolderGit } from './studioSourceControl.js';
+ import { StaticResourceContextKey } from '../common/contextkeys.js';
+ import { OpenWithEditorPicker } from '../services/editor/browser/openWithEditorPicker.js';
+ import { IEditorService, SIDE_GROUP } from '../services/editor/common/editorService.js';
+@@ -41,6 +44,8 @@ interface FolderBrowserOptions {
+ 	labels: Record<string, string>;
+ 	translate?: StudioLabel;
+ 	stateKey?: string;
++	openGit?(): void;
++	prepareGitDiff?(): void;
+ 	openFile?(uri: URI, view?: string, original?: URI): Promise<unknown>;
+ }
+ const initialPosition = (path = ''): FolderPosition => ({ path, scroll: 0, filter: '' });
+@@ -68,6 +73,7 @@ export class FolderBrowser extends Disposable {
+ 	}, 160));
+ 	private readonly saveLater = this._register(new RunOnceScheduler(() => this.save(), 180));
+ 	readonly ready: Promise<void>;
++	readonly git?: StudioFolderGit;
+ 	private readonly paint = this._register(new RunOnceScheduler(() => this.render(), 0));
+ 	private readonly date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+ 	private readonly back: FolderPosition[] = [];
+@@ -82,6 +88,10 @@ export class FolderBrowser extends Disposable {
+ 	private error = '';
+ 	private perRow = 1;
+ 	private readonly rows = new Map<FolderItem, HTMLElement>();
++	private readonly rowDecorations = new Map<FolderItem, DisposableStore>();
++	private readonly repaintDecorations = this._register(new RunOnceScheduler(() => {
++		for (const [item, row] of this.rows) { this.decorate(item, row); }
++	}, 80));
+ 	private readonly selected = new Set<string>();
+ 	private anchor?: string;
+ 	private editing = false;
+@@ -113,6 +123,8 @@ export class FolderBrowser extends Disposable {
+ 		@ILabelService private readonly paths: ILabelService,
+ 		@INotificationService private readonly notifications: INotificationService,
+ 		@IInstantiationService private readonly instantiation: IInstantiationService,
++		@IDecorationsService private readonly decorations: IDecorationsService,
++		@IConfigurationService private readonly configuration: IConfigurationService,
+ 	) {
+ 		super();
+ 		this.labels = { ...options.labels, ...folderActionLabels(options.translate ?? ((en, zh) => language.startsWith('zh') ? zh : en)) };
+@@ -122,6 +134,30 @@ export class FolderBrowser extends Disposable {
+ 			sort: saved && columns.includes(saved.sort) ? saved.sort : 'name', descending: !!saved?.descending };
+ 		const title = element('header');
+ 		title.append(icon('folder-opened'), this.caption);
++		if (createStudioFolderGit && (options.openGit || !options.openFile)) {
++			this.git = this._register(createStudioFolderGit(root.uri, this.instantiation));
++			// Launchpad owns the title bar and the visibility of parked folder views.
++			if (!options.openFile) {
++				const branch = element('span', 'sf-git-branch');
++				const count = element('span');
++				const sync = element('span');
++				const git = button('', 'git-branch', () => this.openGit(), 'sf-git');
++				git.append(branch, icon('diff'), count, sync);
++				git.hidden = true;
++				title.append(git);
++				this._register(this.git.onDidChange(() => {
++					const state = this.git?.status;
++					git.hidden = !state;
++					if (!state) { return; }
++					branch.textContent = state.branch;
++					count.textContent = String(state.changed);
++					sync.hidden = state.behind === undefined;
++					sync.textContent = sync.hidden ? '' : `↓${state.behind} ↑${state.ahead}`;
++					git.ariaLabel = git.title = [this.labels.openGit, state.branch, this.labels.gitCount.replace('{0}', String(state.changed)), sync.textContent].filter(Boolean).join(' · ');
++				}));
++				this.git.setVisible(true);
++			}
++		}
+ 		const toolbar = element('div', 'sf-toolbar');
+ 		const control = (id: string, glyph: string, action: () => void) => {
+ 			const node = button('', glyph, action, `sf-${id}`);
+@@ -138,7 +174,7 @@ export class FolderBrowser extends Disposable {
+ 		const menuButton = control('folderOptions', 'ellipsis', () => this.optionsMenu());
+ 		menuButton.setAttribute('aria-haspopup', 'menu');
+ 		toolbar.append(control('back', 'chevron-left', () => this.history('back')), control('forward', 'chevron-right', () => this.history('forward')),
+-			control('up', 'arrow-up', () => this.up()), this.crumbs, control('refresh', 'refresh', () => this.refresh.schedule(0)),
++			control('up', 'arrow-up', () => this.up()), this.crumbs, control('refresh', 'refresh', () => this.refreshFolder()),
+ 			search, control('showDotFiles', 'eye', () => this.toggleDotFiles()),
+ 			control('sort', 'sort-precedence', () => this.menu.showContextMenu({ getAnchor: () => this.controls.get('sort')!, getActions: () => this.sortActions() })), views, menuButton);
+ 		for (const id of columns) {
+@@ -156,7 +192,15 @@ export class FolderBrowser extends Disposable {
+ 		body.append(this.viewport, this.transition.element);
+ 		this.surface.append(toolbar, this.header, body, this.status);
+ 		parent.append(this.surface);
+-		this._register(toDisposable(() => { ++this.revision; this.save(); this.surface.remove(); }));
++		this._register(toDisposable(() => { ++this.revision; this.save(); this.clearRows(); this.surface.remove(); }));
++		this._register(this.decorations.onDidChangeDecorations(event => {
++			for (const item of this.rows.keys()) {
++				if (event.affectsResource(item.resource)) { this.repaintDecorations.schedule(); break; }
++			}
++		}));
++		this._register(this.configuration.onDidChangeConfiguration(event => {
++			if (event.affectsConfiguration('explorer.decorations')) { this.repaintDecorations.schedule(); }
++		}));
+ 		this._register(storage.onWillSaveState(() => this.save()));
+ 		this._register(theme.onDidFileIconThemeChange(() => { this.clearRows(); this.render(); }));
+ 		this._register(addDisposableListener(this.filter, 'input', () => { this.position.filter = this.filter.value; this.update(0); }));
+@@ -198,6 +242,17 @@ export class FolderBrowser extends Disposable {
+ 		this.render();
+ 	}
+ 
++	private refreshFolder(): void {
++		this.refresh.schedule(0);
++		this.git?.refresh();
++	}
++
++	private openGit(): void {
++		if (!this.git?.status || this._store.isDisposed || this.surface.closest('[inert]')) { return; }
++		if (this.options.openGit) { this.options.openGit(); }
++		else { void this.commands.executeCommand('studio.internalOpenSteamTool', 'git').then(undefined, error => this.notifications.error(error)); }
++	}
++
+ 	private save(): void {
+ 		this.storage.store(this.stateKey, { ...this.preferences, path: this.position.path, selected: this.position.selected, scroll: this.viewport.scrollTop }, StorageScope.WORKSPACE, StorageTarget.MACHINE);
+ 	}
+@@ -462,7 +517,7 @@ export class FolderBrowser extends Disposable {
+ 		if (!item) {
+ 			const undo = [...(this.operations?.canUndo ? [edit('undo')] : []), ...(this.operations?.canRedo ? [edit('redo')] : [])];
+ 			return [...create, new Separator(), edit('paste'), ...undo, new Separator(),
+-				action('selectAll', () => this.selectAll(), !!this.visible.length), action('refresh', () => this.refresh.schedule(0)), new Separator(), ...paths];
++				action('selectAll', () => this.selectAll(), !!this.visible.length), action('refresh', () => this.refreshFolder()), new Separator(), ...paths];
+ 		}
+ 		const opening: IAction[] = [];
+ 		if (items.length === 1 || items.every(entry => !entry.directory)) {
+@@ -470,6 +525,16 @@ export class FolderBrowser extends Disposable {
+ 			if (!item.directory) {
+ 				opening.push(action('openToSide', async () => { for (const entry of items) { await this.open(entry, 'side'); } }));
+ 				if (items.length === 1) {
++					if (this.git?.hasChange(item.resource)) {
++						opening.push(action('openGitChanges', async () => {
++							try {
++								if (!await insideFolder(this.files, this.root.uri, item.resource)) { throw new Error(this.labels.outsideFolder); }
++								if (this._store.isDisposed || this.surface.closest('[inert]') || position !== this.position || !this.git?.hasChange(item.resource)) { return; }
++								this.options.prepareGitDiff?.();
++								await this.git.openChange(item.resource);
++							} catch (error) { this.notifications.error(error); }
++						}));
++					}
+ 					opening.push(action('openWith', () => this.open(item, 'with')));
+ 					if (local) { opening.push(action('openExternal', () => this.open(item, 'external'))); }
+ 					if (this.compareSource && !extUri.isEqual(item.resource, this.compareSource)) {
+@@ -537,7 +602,9 @@ export class FolderBrowser extends Disposable {
+ 	}
+ 
+ 	private itemMenu(item?: FolderItem, event?: MouseEvent): void {
+-		const actions = [...this.fileActions(item), ...this.explorerActions(item)];
++		const own = this.fileActions(item);
++		const compare = own.some(action => action.id === 'studio.folder.openGitChanges');
++		const actions = [...own, ...this.explorerActions(item).filter(action => !compare || action.id !== 'git.openChange')];
+ 		const keybindings = this.instantiation.invokeFunction(accessor => accessor.get(IKeybindingService));
+ 		const mod = isMacintosh ? 'cmd' : 'ctrl';
+ 		const keys: Record<string, string> = {
+@@ -564,6 +631,7 @@ export class FolderBrowser extends Disposable {
+ 	private optionsMenu(): void {
+ 		this.menu.showContextMenu({ getAnchor: () => this.controls.get('folderOptions')!, getActions: () => [
+ 			...this.fileActions(), new Separator(),
++			...(this.git?.status ? [toAction({ id: 'studio.folder.openGit', label: this.labels.openGit, run: () => this.openGit() }), new Separator()] : []),
+ 			toAction({ id: 'studio.folder.list', label: this.labels.list, checked: !this.preferences.grid, run: () => this.switchView(false) }),
+ 			toAction({ id: 'studio.folder.grid', label: this.labels.grid, checked: this.preferences.grid, run: () => this.switchView(true) }),
+ 			new Separator(),
+@@ -654,7 +722,7 @@ export class FolderBrowser extends Disposable {
+ 		else if (plain && key === 'F2' && this.selected.size === 1) { void this.edit('rename'); }
+ 		else if (plain && key === 'Delete' || isMacintosh && primaryOnly && key === 'Backspace') { if (!event.repeat) { void this.edit('delete'); } }
+ 		else if (plain && key === 'Escape') { this.cancelPaste(); this.operations?.cancelCut(); this.select(undefined); }
+-		else if (plain && key === 'F5') { this.refresh.schedule(0); }
++		else if (plain && key === 'F5') { this.refreshFolder(); }
+ 		else if (altOnly && key === 'ArrowLeft' || isMacintosh && primaryOnly && key === '[') { this.history('back'); }
+ 		else if (altOnly && key === 'ArrowRight' || isMacintosh && primaryOnly && key === ']') { this.history('forward'); }
+ 		else if ((altOnly || isMacintosh && primaryOnly) && key === 'ArrowUp' || plain && key === 'Backspace') { this.up(); }
+@@ -701,7 +769,46 @@ export class FolderBrowser extends Disposable {
+ 		this.status.classList.toggle('sf-error', !!this.error);
+ 	}
+ 
+-	private clearRows(): void { this.rows.clear(); this.canvas.replaceChildren(); }
++	private clearRows(): void {
++		for (const entry of this.rowDecorations.values()) { entry.dispose(); }
++		this.rowDecorations.clear();
++		this.rows.clear();
++		this.canvas.replaceChildren();
++	}
++
++	/** Use the same file decoration providers, colors and directory bubbles as Explorer. */
++	private decorate(item: FolderItem, row: HTMLElement): void {
++		const colors = this.configuration.getValue<boolean>('explorer.decorations.colors') !== false;
++		const badges = this.configuration.getValue<boolean>('explorer.decorations.badges') !== false;
++		const decoration = colors || badges ? this.decorations.getDecoration(item.resource, item.directory) : undefined;
++		this.rowDecorations.get(item)?.dispose();
++		this.rowDecorations.delete(item);
++		if (!decoration) { return; }
++
++		const store = new DisposableStore();
++		this.rowDecorations.set(item, store);
++		store.add(decoration);
++		const name = row.children[0];
++		const label = name.children[1];
++		if (colors) { label.classList.add(decoration.labelClassName); }
++		label.classList.toggle('sf-strike', decoration.strikethrough);
++		const badge = badges ? element('span', 'sf-decoration') : undefined;
++		if (badge) {
++			badge.classList.add(decoration.badgeClassName, decoration.iconClassName);
++			badge.setAttribute('aria-hidden', 'true');
++			name.append(badge);
++		}
++		if (decoration.tooltip) {
++			row.title = item.name + ' • ' + decoration.tooltip;
++			row.setAttribute('aria-description', decoration.tooltip);
++		}
++		store.add(toDisposable(() => {
++			badge?.remove();
++			label.classList.remove(decoration.labelClassName, 'sf-strike');
++			row.title = item.name;
++			row.removeAttribute('aria-description');
++		}));
++	}
+ 
+ 	// Both layouts virtualize by row. Keep the same DOM nodes across mouse clicks and metadata updates.
+ 	private render(scroll?: number): void {
+@@ -712,7 +819,11 @@ export class FolderBrowser extends Disposable {
+ 		const end = (Math.ceil((this.viewport.scrollTop + this.viewport.clientHeight) / this.rowHeight) + 2) * this.perRow;
+ 		const window = new Set(this.visible.slice(start, end));
+ 		for (const [item, row] of this.rows) {
+-			if (!window.has(item)) { row.remove(); this.rows.delete(item); }
++			if (!window.has(item)) {
++				this.rowDecorations.get(item)?.dispose();
++				this.rowDecorations.delete(item);
++				row.remove(); this.rows.delete(item);
++			}
+ 		}
+ 		this.viewport.removeAttribute('aria-activedescendant');
+ 		let index = start;
+@@ -749,6 +860,7 @@ export class FolderBrowser extends Disposable {
+ 		name.append(glyph, label);
+ 		row.append(name, element('span', 'sf-modified'), element('span', 'sf-type', item.type), element('span', 'sf-size'));
+ 		this.canvas.append(row); this.rows.set(item, row); this.metadata(item);
++		this.decorate(item, row);
+ 		return row;
+ 	}
+ 
+diff --git a/src/vs/workbench/browser/studioFolderOperations.ts b/src/vs/workbench/browser/studioFolderOperations.ts
+index 95274cd3bb2ea9c3475418247856312ab85369b4..bf144c04a381a02276da2cbe8493b14624df54a2 100644
+--- a/src/vs/workbench/browser/studioFolderOperations.ts
++++ b/src/vs/workbench/browser/studioFolderOperations.ts
+@@ -38,6 +38,8 @@ export function folderActionLabels(t: StudioLabel) {
+ 		move: t('Move', '移动'), confirmMove: t('Move {0} items to “{1}”?', '将 {0} 项移动到“{1}”？'),
+ 		selectForCompare: t('Select for Compare', '选择以进行比较'), compare: t('Compare with Selected', '与已选项目进行比较'),
+ 		compareSelected: t('Compare Selected', '比较选中的项目'),
++		openGit: t('Open Source Control', '打开源代码管理'), openGitChanges: t('Open Changes', '查看更改'),
++		gitCount: t('{0} changed files', '{0} 个文件变更'),
+ 		newFile: t('New File', '新建文件'), newFolder: t('New Folder', '新建文件夹'), rename: t('Rename', '重命名'),
+ 		copy: t('Copy', '复制'), cut: t('Cut', '剪切'), paste: t('Paste', '粘贴'), duplicate: t('Duplicate', '制作副本'),
+ 		delete: t('Delete', '删除'), selectAll: t('Select All', '全选'), undo: t('Undo', '撤销'), redo: t('Redo', '重做'),
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts b/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
+index 75685a7d9339324b46ea2e02201ef8d3d2e80e7d..1c6c6110ace74dbec72c9e68bc433118b5b25210 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
+@@ -27,6 +27,7 @@ import { IEditorGroup, IEditorGroupsService, IEmbeddedEditorPart } from '../serv
+ import { registerEditorOpenTarget } from '../services/editor/common/editorOpenTarget.js';
+ import { IEditorService, PreferredGroup } from '../services/editor/common/editorService.js';
+ import { FolderBrowser } from './studioFolderBrowser.js';
++import type { StudioFolderGit, StudioSourceControl } from './studioSourceControl.js';
+ import { LaunchpadGitTool, type GitToolConnection, type GitTurn } from './studioLaunchpadGit.js';
+ import { button, element, icon, type LaunchpadLabel } from './studioLaunchpadPicker.js';
+ 
+@@ -53,6 +54,7 @@ export interface BotChatToolsContext {
+ 	readonly entryId?: string;
+ 	readonly isPlatform: () => boolean;
+ 	readonly git?: GitToolConnection;
++	readonly folderGit?: StudioFolderGit;
+ 	readonly gitDraftFolders?: () => readonly URI[];
+ 	readonly folderTarget: (tool?: LaunchpadToolId) => BotChatToolsFolder | undefined;
+ 	readonly owner: () => string | null;
+@@ -126,6 +128,7 @@ export class BotChatTools extends Disposable {
+ 	private folderOverride?: BotChatToolsFolder;
+ 	private lastDefaultFolderUri?: string;
+ 	private git?: LaunchpadGitTool;
++	private folderSCM?: { host: HTMLElement; pane: StudioSourceControl };
+ 	private active?: LaunchpadToolId;
+ 	private visible = true;
+ 	private paneOpen = false;
+@@ -203,7 +206,7 @@ export class BotChatTools extends Disposable {
+ 		this._register(toDisposable(() => {
+ 			observer.disconnect();
+ 			this.disposeFolderBrowser();
+-			this.git?.dispose();
++			this.disposeGit();
+ 			for (const entry of this.parts.values()) { entry.disposables.dispose(); }
+ 			this.parts.clear();
+ 			this.anchor.remove();
+@@ -320,7 +323,7 @@ export class BotChatTools extends Disposable {
+ 	private isToolAvailable(id: LaunchpadToolId, opening = false): boolean {
+ 		switch (id) {
+ 			case 'git':
+-				return !!this.ctx.git?.current()?.repository;
++				return !!this.ctx.git?.current()?.repository || !!this.ctx.folderGit?.status;
+ 			case 'editor':
+ 			case 'settings':
+ 			case 'browser':
+@@ -612,20 +615,34 @@ export class BotChatTools extends Disposable {
+ 		this.layout();
+ 	}
+ 
++	private disposeGit(): void {
++		this.git?.dispose(); this.git = undefined;
++		this.folderSCM?.pane.dispose();
++		this.folderSCM?.host.remove(); this.folderSCM = undefined;
++	}
++
+ 	openGit(turn?: GitTurn): void {
+-		if (!this.visible || !this.ctx.git?.current()?.repository || this._store.isDisposed) { return; }
+-		if (this.git && !this.git.matches()) { this.git.dispose(); this.git = undefined; }
+-		this.git ??= new LaunchpadGitTool(this.body, this.ctx, this.ctx.git);
++		if (!this.visible || this._store.isDisposed) { return; }
++		if (this.ctx.folderGit?.status) {
++			if (!this.folderSCM) {
++				const host = element('div', 'lp-git-scm');
++				this.body.append(host);
++				this.folderSCM = { host, pane: this.ctx.folderGit.createPane(host, this.ctx.t) };
++			}
++		} else if (this.ctx.git?.current()?.repository) {
++			if (this.git && !this.git.matches()) { this.disposeGit(); }
++			this.git ??= new LaunchpadGitTool(this.body, this.ctx, this.ctx.git);
++			this.git.show(turn);
++		} else { return; }
+ 		this.paneOpen = true;
+ 		this.active = 'git';
+ 		this.tools.add('git');
+-		this.git.show(turn);
+ 		this.renderTabs();
+ 		this.layout();
+ 	}
+ 
+ 	refreshGit(completed = false): void {
+-		if (this.git && !this.git.matches()) { void this.closeTool('git'); }
++		if (this.git && !this.git.matches() || this.folderSCM && !this.ctx.folderGit?.status) { void this.closeTool('git'); }
+ 		else if (completed) { this.git?.turnCompleted(); }
+ 		if (!this.active) { this.renderHome(); }
+ 	}
+@@ -875,7 +892,7 @@ export class BotChatTools extends Disposable {
+ 				(group as { close(): void }).close();
+ 			}
+ 		}
+-		if (id === 'git') { this.git?.dispose(); this.git = undefined; }
++		if (id === 'git') { this.disposeGit(); }
+ 		this.tools.delete(id);
+ 		this.populated.delete(id);
+ 		if (id === 'editor') { this.emptyEditor = false; }
+@@ -942,6 +959,10 @@ export class BotChatTools extends Disposable {
+ 		this.home.hidden = !showHome;
+ 		this.stage.hidden = hidden || showHome || active === 'git';
+ 		this.git?.setVisible(active === 'git');
++		if (this.folderSCM) {
++			this.folderSCM.host.hidden = active !== 'git';
++			this.folderSCM.pane.setVisible(active === 'git');
++		}
+ 		this.editorSlot.hidden = !showEmpty && !(!!active && hasInput);
+ 		this.empty.hidden = !showEmpty;
+ 		if (showEmpty && this.empty.parentElement !== this.editorSlot) {
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index 616f45f42abcf8126e942023ba2b04477d8d0ea6..1780657dc3a5f8313480eddae8b891cb76c3ccf6 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -211,6 +211,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	private readonly gitBranch = element('span', 'lp-git-branch');
+ 	private readonly gitChanges = element('span', 'lp-git-count');
+ 	private readonly gitSync = element('span', 'lp-git-sync');
++	private readonly gitSyncIcon = icon('sync');
+ 	readonly workingFolder: HTMLButtonElement;
+ 	private readonly workingFolderName = element('span', 'lp-chat-working-folder-name');
+ 	readonly folderBot: HTMLButtonElement;
+@@ -303,7 +304,9 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		this.gitPreview = this.tool(t('Preview Git changes', '预览 Git 变更'), 'git-branch', () => {
+ 			const target = this.selected;
+ 			const frame = target && this.frames.get(target);
+-			if (this.contentVisible && this.home.element.hidden && target?.kind === 'bot' && frame instanceof BotChatFrame && frame.git && frame.git.id === target.id) {
++			if (!this.contentVisible || !this.home.element.hidden) { return; }
++			if (frame instanceof LaunchpadFolderFrame && frame.git) { void frame.openTool('git'); }
++			else if (target?.kind === 'bot' && frame instanceof BotChatFrame && frame.git && frame.git.id === target.id) {
+ 				if (frame.git.repository) {
+ 					this.actions.instantiation.invokeFunction(accessor => frame.openGit(accessor, this.area));
+ 				} else {
+@@ -313,7 +316,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			}
+ 		});
+ 		this.gitPreview.classList.add('lp-chat-git');
+-		this.gitPreview.append(this.gitBranch, icon('diff'), this.gitChanges, icon('sync'), this.gitSync);
++		this.gitPreview.append(this.gitBranch, icon('diff'), this.gitChanges, this.gitSyncIcon, this.gitSync);
+ 		this.gitPreview.hidden = true;
+ 		this.workingFolder = this.tool(t('Open working folder', '打开工作文件夹'), 'folder', () => {
+ 			const folder = this.selectedFolderPath();
+@@ -2281,17 +2284,20 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		const selected = this.selected;
+ 		const frame = selected ? this.frames.get(selected) : undefined;
+ 		const available = (hasSelection ?? (!!selected && this.projects.has(selected.uri))) && this.home.element.hidden && !!frame && !selected?.waitingForInstall;
+-		const git = available && frame instanceof BotChatFrame && selected?.kind === 'bot' && frame.git?.id === selected.id ? frame.git : undefined;
++		const botGit = available && frame instanceof BotChatFrame && selected?.kind === 'bot' && frame.git?.id === selected.id ? frame.git : undefined;
++		const git = available && frame instanceof LaunchpadFolderFrame ? frame.git : botGit;
+ 		this.gitPreview.hidden = !git;
+ 		if (git) {
+-			if (git.repository) { this.gitPreview.removeAttribute('aria-haspopup'); }
++			if (!botGit || botGit.repository) { this.gitPreview.removeAttribute('aria-haspopup'); }
+ 			else { this.gitPreview.setAttribute('aria-haspopup', 'dialog'); }
+ 			this.gitBranch.textContent = git.branch;
+ 			this.gitChanges.textContent = String(git.changed);
+-			this.gitSync.textContent = `↓${git.behind} ↑${git.ahead}`;
++			this.gitSync.hidden = this.gitSyncIcon.hidden = git.behind === undefined || git.ahead === undefined;
++			this.gitSync.textContent = this.gitSync.hidden ? '' : `↓${git.behind} ↑${git.ahead}`;
++			const title = botGit ? this.t('Preview Git changes', '预览 Git 变更') : this.t('Open Source Control', '打开源代码管理');
+ 			this.gitPreview.ariaLabel = this.gitPreview.title = this.t(
+-				`Preview Git changes · ${git.branch} · ${git.changed} changed files · ${git.behind} incoming · ${git.ahead} outgoing`,
+-				`预览 Git 变更 · ${git.branch} · ${git.changed} 个文件变更 · 待拉取 ${git.behind} · 待推送 ${git.ahead}`);
++				`${title} · ${git.branch} · ${git.changed} changed files` + (this.gitSync.hidden ? '' : ` · ${git.behind} incoming · ${git.ahead} outgoing`),
++				`${title} · ${git.branch} · ${git.changed} 个文件变更` + (this.gitSync.hidden ? '' : ` · 待拉取 ${git.behind} · 待推送 ${git.ahead}`));
+ 		}
+ 		const open = available && frame.toolsOpen;
+ 		const showDock = available && !open;
+@@ -2412,7 +2418,9 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		const project = this.projects.get(uri)!;
+ 		if (group.kind === 'folder') {
+ 			const folder = new LaunchpadFolderFrame(this.actions.instantiation, this.area, this.body, project, this.owner, this.t,
+-				this.makeToolsContext(target, 'folder', target.uri, this.t('File preview', '文件预览')));
++				this.makeToolsContext(target, 'folder', target.uri, this.t('File preview', '文件预览')), () => {
++					if (target === this.selected && this.frames.get(target) === folder) { this.updateToolsToggle(); }
++				});
+ 			this.frames.set(target, folder);
+ 			folder.setVisible(false);
+ 			if (target === this.selected) { this.updateToolsToggle(); }
+diff --git a/src/vs/workbench/browser/studioLaunchpadFolderFrame.ts b/src/vs/workbench/browser/studioLaunchpadFolderFrame.ts
+index 7c0b1fc7b7a39aa163945c1637f384ba13555c7d..8236b430bd5b278fb80ddd2928a795ece4bdb05b 100644
+--- a/src/vs/workbench/browser/studioLaunchpadFolderFrame.ts
++++ b/src/vs/workbench/browser/studioLaunchpadFolderFrame.ts
+@@ -22,9 +22,10 @@ export class LaunchpadFolderFrame extends Disposable {
+ 	get ready(): Promise<void> { return this.browser.ready; }
+ 	get dirty(): boolean { return !!this.tools?.dirty; }
+ 	get toolsOpen(): boolean { return !!this.tools?.isOpen; }
++	get git() { return this.browser.git?.status; }
+ 
+ 	constructor(private readonly instantiation: IInstantiationService, private readonly area: HTMLElement, body: HTMLElement, project: LaunchpadProject, owner: string | null, t: LaunchpadLabel,
+-		private readonly createTools: (accessor: ServicesAccessor) => BotChatToolsContext) {
++		private readonly createTools: (accessor: ServicesAccessor) => BotChatToolsContext, gitChanged: () => void) {
+ 		super();
+ 		body.prepend(this.surface);
+ 		// The host reads file: URIs, but the Web file service needs the original vscode-remote: URI.
+@@ -45,11 +46,19 @@ export class LaunchpadFolderFrame extends Disposable {
+ 				readError: t('Cannot read this folder.', '无法读取此文件夹。'),
+ 				outsideFolder: t('This link does not resolve inside the workspace folder.', '此链接无法解析为工作区文件夹内的路径。'),
+ 			},
++			openGit: () => void this.openTool('git'),
++			prepareGitDiff: () => this.toggleTools(true),
+ 			openFile: async (uri, view, original) => {
+ 				if (this.surface.inert || this._store.isDisposed) { return; }
+ 				await instantiation.invokeFunction(accessor => this.ensureTools(accessor).open(accessor, { kind: 'file', uri, view, original }));
+ 			},
+ 		}));
++		if (this.browser.git) {
++			this._register(this.browser.git.onDidChange(() => {
++				this.tools?.refreshGit();
++				gitChanged();
++			}));
++		}
+ 		const resize = new mainWindow.ResizeObserver(() => {
+ 			if (this.surface.clientWidth && !this.surface.inert) { this.browser.layout(); }
+ 		});
+@@ -60,7 +69,7 @@ export class LaunchpadFolderFrame extends Disposable {
+ 
+ 	private ensureTools(accessor: ServicesAccessor): BotChatTools {
+ 		if (!this.tools) {
+-			this.tools = this._register(new BotChatTools(this.area, this.createTools(accessor)));
++			this.tools = this._register(new BotChatTools(this.area, { ...this.createTools(accessor), folderGit: this.browser.git }));
+ 			this.tools.setVisible(!this.surface.inert);
+ 		}
+ 		return this.tools;
+@@ -93,6 +102,7 @@ export class LaunchpadFolderFrame extends Disposable {
+ 
+ 	setVisible(visible: boolean): void {
+ 		this.surface.inert = !visible;
++		this.browser.git?.setVisible(visible);
+ 		this.tools?.setVisible(visible);
+ 		if (visible) { this.browser.layout(); }
+ 	}
+diff --git a/src/vs/workbench/browser/studioSourceControl.ts b/src/vs/workbench/browser/studioSourceControl.ts
+index 51993333f7b8374a491729b474692ea2cfee2871..8b36e08842767fd6ea214090bcbd01716949c989 100644
+--- a/src/vs/workbench/browser/studioSourceControl.ts
++++ b/src/vs/workbench/browser/studioSourceControl.ts
+@@ -3,6 +3,7 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
++import type { Event } from '../../base/common/event.js';
+ import type { IDisposable } from '../../base/common/lifecycle.js';
+ import type { URI } from '../../base/common/uri.js';
+ import type { IInstantiationService } from '../../platform/instantiation/common/instantiation.js';
+@@ -19,6 +20,28 @@ export interface StudioSourceControlTarget {
+ 	readonly changed: () => void;
+ }
+ 
++export interface FolderGitStatus {
++	readonly branch: string;
++	readonly changed: number;
++	readonly ahead?: number;
++	readonly behind?: number;
++}
++
++export interface StudioFolderGit extends StudioSourceControl {
++	readonly onDidChange: Event<void>;
++	readonly status: FolderGitStatus | undefined;
++	hasChange(resource: URI): boolean;
++	openChange(resource: URI): Promise<void>;
++	refresh(): void;
++	createPane(parent: HTMLElement, t: StudioSourceControlTarget['t']): StudioSourceControl;
++}
++
++type FolderFactory = (folder: URI, services: IInstantiationService) => StudioFolderGit;
++export let createStudioFolderGit: FolderFactory | undefined;
++export function registerStudioFolderGit(factory: FolderFactory): void {
++	createStudioFolderGit = factory;
++}
++
+ type Factory = (parent: HTMLElement, target: StudioSourceControlTarget, services: IInstantiationService) => StudioSourceControl;
+ 
+ /** The SCM contribution installs its native view without loading SCM from the launchpad. */
+diff --git a/src/vs/workbench/contrib/scm/browser/studioGitSCM.ts b/src/vs/workbench/contrib/scm/browser/studioGitSCM.ts
+index 53651f6b7c5ac02a277f8ccad9478138afdda4d4..1c37ab235ac0901d1a2fc110c1bba9866333c4a4 100644
+--- a/src/vs/workbench/contrib/scm/browser/studioGitSCM.ts
++++ b/src/vs/workbench/contrib/scm/browser/studioGitSCM.ts
+@@ -6,23 +6,43 @@
+ import { OverlayLayoutElement } from '../../../../base/browser/overlayLayoutElement.js';
+ import { Orientation } from '../../../../base/browser/ui/sash/sash.js';
+ import { mainWindow } from '../../../../base/browser/window.js';
++import { RunOnceScheduler } from '../../../../base/common/async.js';
+ import { Emitter, Event } from '../../../../base/common/event.js';
+ import { Disposable, DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
+ import { Schemas } from '../../../../base/common/network.js';
+-import { observableValue } from '../../../../base/common/observable.js';
++import { autorun, observableValue } from '../../../../base/common/observable.js';
+ import { ThemeIcon } from '../../../../base/common/themables.js';
+ import { URI } from '../../../../base/common/uri.js';
+ import { ICommandService } from '../../../../platform/commands/common/commands.js';
++import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+ import { IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
+ import { IFileService } from '../../../../platform/files/common/files.js';
+ import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
+ import { ServiceCollection } from '../../../../platform/instantiation/common/serviceCollection.js';
+ import { IUriIdentityService } from '../../../../platform/uriIdentity/common/uriIdentity.js';
++import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
+ import { IWorkspaceTrustManagementService } from '../../../../platform/workspace/common/workspaceTrust.js';
+-import { registerStudioSourceControl, type StudioSourceControlTarget } from '../../../browser/studioSourceControl.js';
+-import { ISCMRepository, ISCMService, ISCMViewService, ISCMViewVisibleRepositoryChangeEvent, VIEW_PANE_ID } from '../common/scm.js';
++import { registerStudioSourceControl, registerStudioFolderGit, type FolderGitStatus, type StudioFolderGit, type StudioSourceControlTarget } from '../../../browser/studioSourceControl.js';
++import { ISCMRepository, ISCMResource, ISCMService, ISCMViewService, ISCMViewVisibleRepositoryChangeEvent, VIEW_PANE_ID } from '../common/scm.js';
+ import { SCMViewPane } from './scmViewPane.js';
+ 
++function gitFamily(root: ISCMRepository, scm: ISCMService, identity: IUriIdentityService): ISCMRepository[] {
++	// Only follow registered submodule relationships inside the selected
++	// checkout. A sibling worktree can have the same parent provider.
++	const members = new Map([[root.provider.id, root]]);
++	const candidates = Array.from(scm.repositories).filter(({ provider }) => provider.providerId === 'git'
++		&& provider.parentId && provider.rootUri && identity.extUri.isEqualOrParent(provider.rootUri, root.provider.rootUri!)
++		&& ThemeIcon.isThemeIcon(provider.iconPath) && provider.iconPath.id === 'archive');
++	let previousSize: number;
++	do {
++		previousSize = members.size;
++		for (const item of candidates) {
++			if (members.has(item.provider.parentId!)) { members.set(item.provider.id, item); }
++		}
++	} while (previousSize !== members.size);
++	return [...members.values()];
++}
++
+ /** Share the provider, input box and action menus with VS Code, but never
+  * change which repositories the user's ordinary Source Control view displays. */
+ function scopedView(views: ISCMViewService, root: ISCMRepository, scm: ISCMService, identity: IUriIdentityService, store: DisposableStore, changed: () => void): ISCMViewService {
+@@ -32,20 +52,7 @@ function scopedView(views: ISCMViewService, root: ISCMRepository, scm: ISCMServi
+ 	const listeners = store.add(new DisposableStore());
+ 	let repositories: ISCMRepository[] = [];
+ 	function refresh(): void {
+-		// Only follow registered submodule relationships inside the selected
+-		// checkout. A sibling worktree can have the same parent provider.
+-		const members = new Map([[root.provider.id, root]]);
+-		const candidates = Array.from(scm.repositories).filter(({ provider }) => provider.providerId === 'git'
+-			&& provider.parentId && provider.rootUri && identity.extUri.isEqualOrParent(provider.rootUri, root.provider.rootUri!)
+-			&& ThemeIcon.isThemeIcon(provider.iconPath) && provider.iconPath.id === 'archive');
+-		let previousSize: number;
+-		do {
+-			previousSize = members.size;
+-			for (const item of candidates) {
+-				if (members.has(item.provider.parentId!)) { members.set(item.provider.id, item); }
+-			}
+-		} while (previousSize !== members.size);
+-		const next = [...members.values()];
++		const next = gitFamily(root, scm, identity);
+ 		const added = next.filter(item => !repositories.includes(item));
+ 		const removed = repositories.filter(item => !next.includes(item));
+ 		if (!added.length && !removed.length) { return; }
+@@ -110,7 +117,7 @@ class StudioGitSCM extends Disposable {
+ 
+ 	constructor(
+ 		private readonly parent: HTMLElement,
+-		private readonly target: StudioSourceControlTarget,
++		private readonly target: StudioSourceControlTarget | (Omit<StudioSourceControlTarget, 'repository'> & { repository: ISCMRepository }),
+ 		@IInstantiationService private readonly services: IInstantiationService,
+ 		@IContextKeyService private readonly keys: IContextKeyService,
+ 		@ISCMService private readonly scm: ISCMService,
+@@ -166,6 +173,11 @@ class StudioGitSCM extends Disposable {
+ 	private async open(generation: number): Promise<void> {
+ 		const { folder, repository, draftFolders } = this.target;
+ 		if (!this.trust.isWorkspaceTrusted()) { this.unavailable(); return; }
++		if (typeof repository !== 'string') {
++			if (Array.from(this.scm.repositories).includes(repository)) { this.mount(repository); }
++			else { this.unavailable(); }
++			return;
++		}
+ 		// The CLI supplies only a fingerprint. Resolve the folder from the
+ 		// workbench's saved project/session, never from a webview path.
+ 		let root = folder?.scheme === Schemas.file ? await this.files.realpath(folder) ?? folder : undefined;
+@@ -239,3 +251,166 @@ class StudioGitSCM extends Disposable {
+ }
+ 
+ registerStudioSourceControl((parent, target, services) => services.createInstance(StudioGitSCM, parent, target));
++
++/** Folder windows use the Git extension's repository model, even without a Bot
++ * session. A launchpad folder is outside the window's workspace, so request an
++ * explicit open for its own .git directory (or worktree file) on first display. */
++class FolderGit extends Disposable implements StudioFolderGit {
++	private readonly changes = this._register(new Emitter<void>());
++	readonly onDidChange = this.changes.event;
++	private readonly binding = this._register(new DisposableStore());
++	private readonly publish = this._register(new RunOnceScheduler(() => this.update(), 80));
++	private readonly reconcile = this._register(new RunOnceScheduler(() => this.bind(), 80));
++	private readonly resources = new Map<string, ISCMResource>();
++	private root?: URI;
++	private requested = false;
++	private repository?: ISCMRepository;
++	private visible = false;
++	private generation = 0;
++	status: FolderGitStatus | undefined;
++
++	constructor(
++		private readonly folder: URI,
++		@IInstantiationService private readonly services: IInstantiationService,
++		@ISCMService private readonly scm: ISCMService,
++		@IWorkspaceTrustManagementService private readonly trust: IWorkspaceTrustManagementService,
++		@IFileService private readonly files: IFileService,
++		@IUriIdentityService private readonly identity: IUriIdentityService,
++		@ICommandService private readonly commands: ICommandService,
++		@IConfigurationService private readonly configuration: IConfigurationService,
++		@IWorkspaceContextService private readonly workspace: IWorkspaceContextService,
++	) {
++		super();
++		this._register(Event.any(scm.onDidAddRepository, scm.onDidRemoveRepository)(item => {
++			if (item === this.repository) { this.bind(); }
++			else if (this.visible && item.provider.providerId === 'git') { this.reconcile.schedule(); }
++		}));
++		this._register(trust.onDidChangeTrust(() => this.detect()));
++		this._register(configuration.onDidChangeConfiguration(event => {
++			if (event.affectsConfiguration('git.enabled', { resource: folder })) { this.detect(); }
++		}));
++		this._register(files.onDidFilesChange(event => {
++			if (!this.visible || this.repository) { return; }
++			const dotGit = URI.joinPath(folder, '.git');
++			if (event.rawAdded.some(uri => identity.extUri.isEqual(uri, dotGit))) {
++				this.requested = false;
++				this.detect();
++			}
++		}));
++	}
++
++	setVisible(visible: boolean): void {
++		if (visible === this.visible) { return; }
++		this.visible = visible;
++		if (visible) { this.detect(); }
++		else { this.generation++; this.binding.clear(); this.reconcile.cancel(); this.publish.cancel(); }
++	}
++
++	private enabled(): boolean {
++		return !this._store.isDisposed && this.visible && this.trust.isWorkspaceTrusted()
++			&& this.configuration.getValue<boolean>('git.enabled', { resource: this.folder }) !== false;
++	}
++
++	private detect(): void {
++		const generation = ++this.generation;
++		if (!this.enabled()) { this.requested = false; this.bind(); return; }
++		const current = () => generation === this.generation && this.enabled();
++		void (async () => {
++			const root = await this.files.realpath(this.folder) ?? this.folder;
++			if (!current()) { return; }
++			this.root = root;
++			this.reconcile.cancel();
++			this.bind();
++			// VS Code discovers workspace folders itself. Do not reopen a repository
++			// the user closed, or keep prompting for trust on subsequent tab switches.
++			if (this.repository || this.requested || this.workspace.getWorkspaceFolder(this.folder) || root.scheme !== Schemas.file) { return; }
++			if (!await this.files.exists(URI.joinPath(root, '.git')) || !current() || this.repository || this.requested) { return; }
++			this.requested = true;
++			await this.commands.executeCommand('git.openRepository', root.fsPath);
++		})().catch(() => { /* A missing Git installation must not prevent browsing. */ });
++	}
++
++	private bind(): void {
++		this.binding.clear();
++		const root = this.root;
++		const providers = this.enabled() && root ? Array.from(this.scm.repositories).filter(({ provider }) => provider.providerId === 'git' && provider.rootUri) : [];
++		let repo = providers.find(({ provider }) => this.identity.extUri.isEqual(provider.rootUri, root) || this.identity.extUri.isEqual(provider.rootUri, this.folder));
++		// For a subfolder opened in Steam, respect the Git extension's own
++		// parent-folder policy. Never scan or open ancestors from the launchpad.
++		if (!repo && root && this.workspace.getWorkspaceFolder(this.folder)) {
++			repo = providers.filter(({ provider }) => this.identity.extUri.isEqualOrParent(root, provider.rootUri!))
++				.sort((a, b) => b.provider.rootUri!.path.length - a.provider.rootUri!.path.length)[0];
++		}
++		const replaced = this.repository !== repo;
++		this.repository = repo;
++		if (repo) {
++			this.requested = true;
++			const family = gitFamily(repo, this.scm, this.identity);
++			for (const item of family) {
++				this.binding.add(item.provider.onDidChangeResources(() => this.publish.schedule()));
++				this.binding.add(item.provider.onDidChangeResourceGroups(() => this.publish.schedule()));
++			}
++			this.binding.add(autorun(reader => {
++				repo.provider.statusBarCommands.read(reader);
++				repo.provider.historyProvider.read(reader)?.historyItemRef.read(reader);
++				this.publish.schedule();
++			}));
++		}
++		this.publish.cancel();
++		this.update(replaced);
++	}
++
++	private update(replaced = false): void {
++		const previous = this.status;
++		const root = this.repository;
++		this.resources.clear();
++		if (root) {
++			for (const { provider } of gitFamily(root, this.scm, this.identity)) {
++				for (const group of provider.groups) {
++					for (const item of group.resources) {
++						const key = this.identity.extUri.getComparisonKey(item.sourceUri);
++						// One path may have both staged and unstaged edits. Prefer the
++						// working tree when the user asks for changes from the file list.
++						if (!this.resources.has(key) || group.id === 'workingTree') { this.resources.set(key, item); }
++					}
++				}
++			}
++			const commands = root.provider.statusBarCommands.get() ?? [];
++			const checkout = commands.find(command => command.id === 'git.checkout') ?? commands[0];
++			const ref = root.provider.historyProvider.get()?.historyItemRef.get();
++			const branch = ref?.name || checkout?.title.replace(/^\$\([^)]+\)\s*/, '').trim() || 'Git';
++			const sync = commands.find(command => command.id === 'git.sync' || command.title.startsWith('$(sync)'));
++			this.status = { branch, changed: this.resources.size, ...(sync && {
++				behind: Number(/(\d+)↓/.exec(sync.title)?.[1] ?? 0), ahead: Number(/(\d+)↑/.exec(sync.title)?.[1] ?? 0),
++			}) };
++		} else {
++			this.status = undefined;
++		}
++		if (replaced || JSON.stringify(previous) !== JSON.stringify(this.status)) { this.changes.fire(); }
++	}
++
++	hasChange(resource: URI): boolean {
++		return this.enabled() && this.resources.has(this.identity.extUri.getComparisonKey(resource));
++	}
++
++	async openChange(resource: URI): Promise<void> {
++		// Pass the selected SCM item, just like a resource context menu. This
++		// preserves the exact repository and supports separate untracked groups.
++		const item = this.resources.get(this.identity.extUri.getComparisonKey(resource));
++		if (this.enabled() && item && item.resourceGroup.resources.includes(item)) {
++			await this.commands.executeCommand('git.openChange', item);
++		}
++	}
++
++	refresh(): void {
++		if (!this.enabled()) { return; }
++		if (!this.repository) { this.requested = false; this.detect(); return; }
++		void this.commands.executeCommand('git.refresh', this.repository.provider.rootUri).then(undefined, () => undefined);
++	}
++
++	createPane(parent: HTMLElement, t: StudioSourceControlTarget['t']): StudioGitSCM {
++		return this.services.createInstance(StudioGitSCM, parent, { repository: this.repository!, t, changed: () => this.publish.schedule() });
++	}
++}
++
++registerStudioFolderGit((folder, services) => services.createInstance(FolderGit, folder));
+diff --git a/src/vs/workbench/contrib/studioMode/browser/studioFolderEditor.ts b/src/vs/workbench/contrib/studioMode/browser/studioFolderEditor.ts
+index d788d2df1227d126193d0d4867d1a790bd4d4103..8a0d5574df002ecccc7fce1d69cf523865ddfc77 100644
+--- a/src/vs/workbench/contrib/studioMode/browser/studioFolderEditor.ts
++++ b/src/vs/workbench/contrib/studioMode/browser/studioFolderEditor.ts
+@@ -5,7 +5,7 @@
+ 
+ import { Dimension, triggerUpload } from '../../../../base/browser/dom.js';
+ import { CancellationToken } from '../../../../base/common/cancellation.js';
+-import { MutableDisposable } from '../../../../base/common/lifecycle.js';
++import { DisposableStore, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
+ import { URI } from '../../../../base/common/uri.js';
+ import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+ import { IEditorOptions } from '../../../../platform/editor/common/editor.js';
+@@ -69,6 +69,7 @@ export class StudioFolderInput extends EditorInput {
+ class StudioFolderEditor extends EditorPane {
+ 	static readonly ID = 'studio.folderEditor';
+ 	private readonly browser = this._register(new MutableDisposable<FolderBrowser>());
++	private readonly git = this._register(new DisposableStore());
+ 	private host!: HTMLElement;
+ 
+ 	constructor(group: IEditorGroup,
+@@ -85,10 +86,17 @@ class StudioFolderEditor extends EditorPane {
+ 		const folders = this.workspace.getWorkspace().folders;
+ 		if (!token.isCancellationRequested && this.input === input && folders.length === 1 && !this.browser.value) {
+ 			this.browser.value = this.instantiation.createInstance(FolderBrowser, this.host, folders[0], { labels: studioModeState.state.labels });
++			const git = this.browser.value.git;
++			if (git) {
++				const update = () => studioModeState.setFolderGit(!!git.status);
++				this.git.add(git.onDidChange(update));
++				this.git.add(toDisposable(() => studioModeState.setFolderGit(false)));
++				update();
++			}
+ 		}
+ 	}
+ 	layout(size: Dimension): void { this.host.style.height = `${size.height}px`; this.browser.value?.layout(); }
+-	override clearInput(): void { this.browser.clear(); super.clearInput(); }
++	override clearInput(): void { this.git.clear(); this.browser.clear(); super.clearInput(); }
+ 	override focus(): void { this.browser.value?.focus(); }
+ }
+ 
+diff --git a/src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts b/src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts
+index e5542afda0e4240787bd736a48db16f1aea09720..296b9dfec1f6b5d74a5a57f2c0a9204d512015dd 100644
+--- a/src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts
++++ b/src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts
+@@ -202,7 +202,7 @@ export class StudioModeContribution extends Disposable {
+ 		this._register(studioModeState.onDidChangeState(updateInstanceTitle));
+ 		this._register(MenuRegistry.appendMenuItem(MenuId.EditorTitle, {
+ 			command: { id: 'studio.internalNewSteamInstance', title: newInstanceTitle, icon: Codicon.add },
+-			when: ContextKeyExpr.and(ContextKeyExpr.has('studio.steamMode'), ContextKeyExpr.has('studio.steamTool'), ContextKeyExpr.notEquals('studio.steamTool', 'terminal')),
++			when: ContextKeyExpr.and(ContextKeyExpr.has('studio.steamMode'), ContextKeyExpr.has('studio.steamTool'), ContextKeyExpr.notEquals('studio.steamTool', 'terminal'), ContextKeyExpr.notEquals('studio.steamTool', 'git')),
+ 			group: 'navigation', order: -10,
+ 		}));
+ 		this._register(MenuRegistry.appendMenuItem(MenuId.EditorTitle, {
+@@ -372,7 +372,7 @@ export class StudioModeContribution extends Disposable {
+ 		this.layout.setWindowChromeHidden(true);
+ 		this.layout.setAuxiliaryBarMaximized(false);
+ 		this.editorOptions.value = this.groups.mainPart.enforcePartOptions({ showTabs: 'none', editorActionsLocation: 'hidden' });
+-		const containers = new Set([toolsContainer, ...studioSteamToolDefinitions.flatMap(tool => 'view' in tool ? [this.descriptors.getViewContainerByViewId(tool.view)] : [])]);
++		const containers = new Set([toolsContainer, ...studioSteamToolDefinitions.flatMap(tool => 'view' in tool && (tool.id !== 'git' || studioModeState.state.kind === 'folder') ? [this.descriptors.getViewContainerByViewId(tool.view)] : [])]);
+ 		for (const container of containers) {
+ 			if (container) { this.toolLocations.add(this.descriptors.overrideViewContainerLocation(container, ViewContainerLocation.AuxiliaryBar)); }
+ 		}
+diff --git a/src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts b/src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts
+index e2e21f40de47e789558558e56a4845edd8790e20..f7adcfdaf01abb2d7f62d653c4a3ee3b12de4817 100644
+--- a/src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts
++++ b/src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts
+@@ -132,7 +132,7 @@ export class StudioSteamWorkspace extends Disposable {
+ 		this._register(this.views.onDidChangeViewVisibility(event => {
+ 			if (!this.enabled || !event.visible || this.movingTerminals) { return; }
+ 			const tool = studioSteamToolDefinitions.find(tool => 'view' in tool && tool.view === event.id);
+-			if (!tool) { return; }
++			if (!tool || tool.id === 'git' && studioModeState.busy) { return; }
+ 			if (tool.id === 'terminal') {
+ 				// Restoring the auxiliary container can briefly show its fallback view.
+ 				// Only explicit requests after the transition should replace the saved tab.
+@@ -388,7 +388,8 @@ export class StudioSteamWorkspace extends Disposable {
+ 		const tool = studioSteamToolDefinitions.find(tool => tool.id === id);
+ 		if (!tool || !isStudioSteamToolAvailable(tool.id)) { return; }
+ 		this.tools.add(tool.id);
+-		if (tool.id === 'editor') { await this.commands.executeCommand('workbench.action.files.newUntitledFile'); }
++		if (tool.id === 'git') { await this.openTool('git'); }
++		else if (tool.id === 'editor') { await this.commands.executeCommand('workbench.action.files.newUntitledFile'); }
+ 		else if (tool.id === 'terminal') { await this.terminals.createTerminal({ location: { viewColumn: this.ensurePart('terminal').activeGroup.id } }); }
+ 		else if ('command' in tool) { await this.commands.executeCommand(tool.command, undefined, ...(tool.id === 'browser' ? [{ forceNew: true }] : [])); }
+ 		else { await this.commands.executeCommand('studio.createToolInstance', tool.id); }
+diff --git a/src/vs/workbench/contrib/studioMode/browser/studioToolView.ts b/src/vs/workbench/contrib/studioMode/browser/studioToolView.ts
+index 2b9bab3a320000ad75df69a4696c63303e5cc746..96dd14b0dd921b655bb190ba445e018ba1497b4c 100644
+--- a/src/vs/workbench/contrib/studioMode/browser/studioToolView.ts
++++ b/src/vs/workbench/contrib/studioMode/browser/studioToolView.ts
+@@ -98,7 +98,8 @@ class StudioToolViewEditor extends EditorPane {
+ 		feedback.remove();
+ 		this.feedback = undefined;
+ 		this.retained = { view, parent, next: view.element.nextSibling, header: view.headerVisible };
+-		view.headerVisible = false;
++		// Keep the Git repository actions accessible in the native pane header.
++		view.headerVisible = input.toolId === 'git';
+ 		this.viewHost.appendChild(view.element);
+ 		view.setVisible(true);
+ 		this.layout(this.size);
