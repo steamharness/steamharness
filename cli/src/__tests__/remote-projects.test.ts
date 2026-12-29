@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { relayWorkerResponse } from '../remote/agent';
 import { relayPath } from '../remote/runtime';
 
 const message = (type: string, additional = {}) => ({
@@ -26,4 +27,64 @@ it('denies host controls, URL traversal, filesystem imports, and settings outsid
   const route = { path: '/entries/agent/api/host-remote-turn', method: 'POST' };
   expect(() => relayPath(route)).toThrow();
   expect(relayPath({ ...route, privateTurn: true })).toBe(route.path);
+});
+
+it('drains a bundled asset before relay latency can close the worker socket and preserves the final partial frame', async () => {
+  const source = Buffer.alloc(2_523_271, 'test-bundle');
+  let sent = 0;
+  let socket!: ReadableStreamDefaultController<Uint8Array>;
+  const asset = new Response(new ReadableStream<Uint8Array>({
+    start(controller) { socket = controller; },
+    pull(controller) {
+      const chunk = source.subarray(sent, sent + 33_179);
+      if (!chunk.length) { controller.close(); return; }
+      controller.enqueue(chunk);
+      sent += chunk.length;
+    },
+  }), { headers: { 'content-length': String(source.length), 'content-type': 'application/javascript' } });
+  const frames: { kind: string; bytes?: string }[] = [];
+  await relayWorkerResponse('/entries/main/assets/workflow-ui.js?v=1', asset, async value => {
+    // Expire any unread bytes at the first simulated slow acknowledgement.
+    if (!frames.length && sent < source.length) socket.error(new Error('worker socket closed'));
+    frames.push(value as typeof frames[number]);
+  }, new AbortController().signal);
+  expect(frames[0]).toMatchObject({ kind: 'headers', status: 200 });
+  expect(frames.at(-1)).toEqual({ kind: 'end' });
+  const data = frames.slice(1, -1).map(frame => Buffer.from(frame.bytes!, 'base64'));
+  expect(data.every(bytes => bytes.length <= 64 * 1024)).toBe(true);
+  expect(Buffer.concat(data).equals(source)).toBe(true);
+});
+
+it.each([
+  ['/entries/main/api/events', { 'content-type': 'text/event-stream' }],
+  ['/entries/main/api/file/report', { 'content-length': '2' }],
+  ['/entries/main/assets/unknown.js', {}],
+  ['/entries/main/assets/large.js', { 'content-length': '9000000' }],
+] as const)('streams %s without waiting for the response to finish', async (url, headers) => {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const response = new Response(new ReadableStream<Uint8Array>({
+    start(stream) { controller = stream; stream.enqueue(Uint8Array.of(1)); },
+  }), { headers });
+  const events: string[] = [];
+  await relayWorkerResponse(url, response, async value => {
+    const { kind, bytes } = value as { kind: string; bytes?: string };
+    events.push(bytes ?? kind);
+    if (kind === 'data' && events.length === 2) {
+      controller.enqueue(Uint8Array.of(2));
+      controller.close();
+    }
+  }, new AbortController().signal);
+  expect(events).toEqual(['headers', 'AQ==', 'Ag==', 'end']);
+});
+
+it('stops sending buffered asset frames when the viewer disconnects', async () => {
+  const abort = new AbortController();
+  const frames: string[] = [];
+  const response = new Response(Buffer.alloc(100_000), { headers: { 'content-length': '100000' } });
+  await expect(relayWorkerResponse('/entries/main/assets/app.css', response, async value => {
+    const { kind } = value as { kind: string };
+    frames.push(kind);
+    if (kind === 'data') abort.abort();
+  }, abort.signal)).rejects.toMatchObject({ name: 'AbortError' });
+  expect(frames).toEqual(['headers', 'data']);
 });

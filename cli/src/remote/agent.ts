@@ -123,12 +123,30 @@ async function forward(connection: WorkerConnection, request: RelayRequest, fram
   const response = await fetch(connection.url + url, {
     method: request.method, headers, ...(request.body && { body: Buffer.from(request.body, 'base64') }), redirect: 'manual', signal,
   });
+  await relayWorkerResponse(url, response, frame, signal);
+}
+
+const maxBufferedAsset = 8 * 1024 * 1024;
+const frameSize = 64 * 1024;
+
+export async function relayWorkerResponse(url: string, response: Response, frame: (value: unknown) => Promise<unknown>, signal: AbortSignal) {
+  // The loopback worker can close its idle socket while we're waiting for remote
+  // frame acknowledgements. Drain bounded UI assets before the first round trip.
+  // Leave event streams, project files and unknown-length responses streaming.
+  const size = Number(response.headers.get('content-length') ?? NaN);
+  const bufferAsset = /^\/entries\/[a-z][a-z0-9_-]*\/assets\//u.test(url)
+    && !response.headers.has('content-encoding') && Number.isSafeInteger(size) && size > 0 && size <= maxBufferedAsset;
+  const body = response.body && bufferAsset
+    ? [Buffer.from(await response.arrayBuffer())]
+    : response.body as AsyncIterable<Uint8Array> | null;
+  signal.throwIfAborted();
   await frame({ kind: 'headers', status: response.status, headers: Object.fromEntries(response.headers) });
-  if (response.body) {
-    for await (const data of response.body as unknown as AsyncIterable<Uint8Array>) {
-      const bytes = Buffer.from(data);
-      for (let offset = 0; offset < data.byteLength; offset += 64 * 1024) {
-        await frame({ kind: 'data', bytes: bytes.subarray(offset, offset + 64 * 1024).toString('base64') });
+  if (body) {
+    for await (const data of body) {
+      const bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+      for (let offset = 0; offset < bytes.length; offset += frameSize) {
+        signal.throwIfAborted();
+        await frame({ kind: 'data', bytes: bytes.subarray(offset, offset + frameSize).toString('base64') });
       }
     }
   }
