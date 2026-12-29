@@ -50,6 +50,16 @@ describe('Output presentation', () => {
     expect(ringOutputText(ring(3755, 1_000_000))?.fullness).toBe('已用不足 1%');
   });
 
+  it('removes legacy source labels only on the built-in context ring', () => {
+    initI18n({ preference: 'zh-CN' });
+    const saved = { ...ring(250, 1000, 'agent-context:Zg'), content: { value: 250, total: 1000, unit: 'tokens' } };
+    for (const title of ['上下文窗口（估算）', '上下文窗口（模型回报）', '上下文窗口（外部测量）', 'Context window (estimate)', 'Context window (external measurement)']) {
+      expect(ringOutputText({ ...saved, title })?.heading).toBe('上下文窗口');
+      expect(ringOutputText({ ...saved, id: 'custom', title })?.heading).toBe(title);
+    }
+    expect(ringOutputText({ ...saved, title: 'Project context (estimate)' })?.heading).toBe('Project context (estimate)');
+  });
+
   it.each([undefined, null, [], { used: 100 }, { value: '100' }, { value: -1 }, { value: Infinity }, { value: NaN },
     { value: 100, total: 0 }, { value: 100, total: '1_000' }, { value: 100, total: Infinity }, { value: 100, unit: 1 }])('leaves malformed ring content in ordinary output: %j', content => {
     const item = { ...ring(0), content };

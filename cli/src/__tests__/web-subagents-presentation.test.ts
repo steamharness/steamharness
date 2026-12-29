@@ -23,7 +23,7 @@ it('shows one live entry on the latest response and routes child navigation thro
   const project: Project = { entryId: 'main', aggregateName: 'Test', defaultEntry: 'main', entryRoot: '/project',
     entries: [{ entryId: 'main', name: 'Main', type: 'bot', root: '.', entry: 'index.ts' }],
     id: 'project', uri: 'file:///project', folderPath: '/project', name: 'Project', projectType: 'bot', fields: [], entrypoints: [] };
-  const context: OutputItem = { id: 'context', title: 'Context window', content: { value: 300, total: 1000, unit: 'tokens' },
+  const context: OutputItem = { id: 'agent-context-agent', title: 'Context window', content: { value: 300, total: 1000, unit: 'tokens' },
     contentType: 'json', display: { type: 'ring', placement: 'composer-right' } };
   const session = { id: 'parent', title: 'Parent', messages: [
     { id: 'old', role: 'assistant', content: 'Earlier answer', status: 'success' },
@@ -46,12 +46,12 @@ it('shows one live entry on the latest response and routes child navigation thro
   expect(document.querySelector('.composer-output .output-ring')?.getAttribute('aria-label')).toBe('Context window: 30% full; 300 / 1,000 tokens used');
   const ring = document.querySelector<HTMLElement>('.composer-output .output-ring')!;
   ring.focus();
-  for (const title of ['Context window (estimate)', 'Context window (model-reported)']) {
+  for (const title of ['Context window (estimate)', 'Context window (model-reported)', '上下文窗口（估算）']) {
     context.title = title;
     await render();
     expect(document.querySelector('.composer-output .output-ring')).toBe(ring);
-    expect(document.querySelector('.output-ring-heading')?.textContent).toBe(title);
-    expect(ring.getAttribute('aria-label')).toContain(title);
+    expect(document.querySelector('.output-ring-heading')?.textContent).toBe('Context window');
+    expect(ring.getAttribute('aria-label')).toBe('Context window: 30% full; 300 / 1,000 tokens used');
   }
   ring.blur();
   expect(document.querySelector('[data-message-id="old"] .message-metadata')!.textContent).not.toContain('Conversation total');
@@ -59,6 +59,7 @@ it('shows one live entry on the latest response and routes child navigation thro
   try {
     await render();
     expect(metadata.textContent).toContain('本轮累计用量：1,000 tokens · 会话累计用量：1,400 tokens');
+    expect(ring.getAttribute('aria-label')).toBe('上下文窗口: 已使用 30%; 已使用 300 / 1,000 tokens');
     expect(metadata.title).toContain('不等于当前上下文占用');
   } finally {
     initI18n({ preference: 'en' });

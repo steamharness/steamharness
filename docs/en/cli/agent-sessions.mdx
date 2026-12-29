@@ -79,7 +79,7 @@ Each subagent row shows elapsed time and token usage on the right, with status i
 
 **Turn total** adds up token usage from model calls for one reply, including cache reads. When the model is called again after a tool finishes, the same context may be counted again.
 
-Hover over the ring next to the composer or press Tab to focus it. The ring shows current usage and the window size. **Model-reported** means the count comes directly from the latest model call, including cached input. The ring shows **estimate** when new tool results have yet to reach the model, the output count lags, or the previous response’s reasoning tokens have been subtracted. A count supplied by the host appears as **external measurement**.
+Hover over the ring next to the composer or press Tab to focus it. **Context window** shows the latest count reported by the model, including cached input and reasoning tokens. The ring keeps that value until a new count arrives. The Bot estimates usage only when it has no valid count for the current context.
 
 By default, the Bot checks context before every model call, including calls after a tool finishes. With a 1,000,000-token window, it summarizes older history once the current context reaches 900,000 tokens and there is enough history to compact. Passing 1,000,000 tokens in cumulative usage alone does not trigger compaction.
 

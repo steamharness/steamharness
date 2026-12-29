@@ -41,7 +41,10 @@ export function ringOutputText(item: OutputItem) {
     ? t('Less than 1% full') : t('{0}% full', percentage);
   const amount = content.total === undefined ? used : `${used} / ${content.total.toLocaleString(locale())}`;
   const value = content.unit ? t('{0} {1} used', amount, content.unit) : t('{0} used', amount);
-  const heading = item.title ?? t('Output');
+  // Older Core builds saved the source in the ring title. Keep project-defined metrics intact.
+  const context = content.unit === 'tokens' && /^agent-context[-:]/.test(item.id ?? '')
+    && /^(?:上下文窗口(?:（(?:估算|模型回报|外部测量)）)?|Context window(?: \((?:estimate|model-reported|external measurement)\))?)$/.test(item.title ?? '');
+  const heading = context ? t('Context window') : item.title ?? t('Output');
   return { percentage, fullness, value, heading, label: `${heading}: ${fullness}; ${value}` };
 }
 

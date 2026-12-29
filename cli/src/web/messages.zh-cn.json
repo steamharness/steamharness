@@ -295,6 +295,7 @@
   "Code": "代码",
   "Command": "命令",
   "Compact context": "压缩上下文",
+  "Context window": "上下文窗口",
   "Auto-compact context": "自动压缩上下文",
   "Auto-compacting context...": "正在自动压缩上下文…",
   "Context auto-compacted": "已自动压缩上下文",
