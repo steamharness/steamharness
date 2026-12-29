@@ -64,7 +64,7 @@ for (const language of ['en', 'zh-cn']) {
     assert.equal(calls.at(-1)[1].kind, 'folder');
     assert.equal(calls.at(-1)[1].labels.loading, language === 'en' ? 'Loading folder...' : '正在加载文件夹…');
     assert.equal(labels.info, undefined);
-    for (const id of ['editor', 'assistant', 'versions', 'trace', 'terminal', 'browser', 'project']) {
+    for (const id of ['editor', 'git', 'assistant', 'versions', 'trace', 'terminal', 'browser', 'project']) {
       assert.ok(labels[id]); assert.ok(labels[`${id}Hint`]);
       assert.equal(/\p{Script=Han}/u.test(labels[id]), language !== 'en');
     }

@@ -102,6 +102,7 @@ export async function main(argv: string[]): Promise<number> {
     localStorageVersion: 2, studioDetachProtocolVersion, studioBotChatsVersion: studioDetachProtocolVersion,
     studioProjectWorkbenchVersion: studioDetachProtocolVersion,
     studioKanbanLaunchVersion: studioDetachProtocolVersion,
+    studioBotGitVersion: studioDetachProtocolVersion,
     studioProjectWorkbenchNewRun: studioDetachProtocolVersion ? true : undefined,
     botCredentialCaptureReceiptVersion: credentials ? credentialCaptureReceiptVersion : undefined,
     botCredentialPreviewVersion: credentials && host?.botCredentialPreviewKey ? 1 : undefined,
@@ -135,6 +136,12 @@ export async function main(argv: string[]): Promise<number> {
           else if (message.type === 'resource-projects') { app.setHostResourceProjects(parseHostResourceProjects(message.resourceProjects)); }
           else if (message.type === 'user-settings') { await app.setHostUserSettings(parseUserSettings(message.userSettings)); }
           else if (message.type === 'bot-credential-result' && credentials) { credentials.reply(message); }
+          else if (message.type === 'studio-bot-git' && studioDetachProtocolVersion && typeof message.requestId === 'string') {
+            const envelope = { type: 'studio-bot-git', requestId: message.requestId };
+            void app.gitCommand(message.entryId, message.input).then(
+              value => console.log(JSON.stringify({ ...envelope, value })),
+              () => console.log(JSON.stringify({ ...envelope, failed: true })));
+          }
           else if (message.type === 'trace-model-request' && host?.surface === 'editor') {
             const { requestId, entryId, sessionId, messageId, executionId } = message;
             if ([requestId, entryId, sessionId, messageId, executionId].every(id => typeof id === 'string' && id.length > 0 && id.length <= 256)) {

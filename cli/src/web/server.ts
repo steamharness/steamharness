@@ -50,6 +50,10 @@ import { createLocalActivityWriter, summarizeLocalRuns } from './local-analysis'
 import { ConversationOwnership } from './conversation-ownership';
 import { ConversationPages } from './conversation-pages';
 import { ConversationHistory } from './conversation-history';
+import { createGitWorktree, gitRepository } from './bot-git-repository';
+import type { GitCommand } from './bot-git-types';
+import { BotGitWorkspace } from './bot-git-workspace';
+import { BotGitReviews } from './bot-git-review';
 import { ConversationState, withoutModelRequest } from './conversation-state';
 import { pathReferences } from './conversation-paths';
 import { readConversationImage } from './conversation-images';
@@ -127,6 +131,7 @@ export async function startEntryWebServer(options: WebOptions, sharedCredentials
     openConversationView: (...args: Parameters<OpenConversationView>) => current.openConversationView(...args),
     invokeEntry: (call: AggregateEntryCall) => current.invokeEntry(call),
     openRunView: ((source, target) => current.openRunView(source, target)) satisfies OpenRunView,
+    gitCommand: async (input: GitCommand) => { await restarting; return current.gitCommand(input); },
     hostTurn: async (input: Record<string, unknown>) => { await restarting; return current.hostTurn(input); },
     setHostUserSettings: async (value: UserSettings) => {
       const settings = parseUserSettings(value);
@@ -454,9 +459,9 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       storageReady = false; storageError = String((error as Error).message); broadcast();
     }) : undefined;
   const conversationHistory = ownership ? new ConversationHistory(() => runtimePersistence, ownership) : undefined;
-  const isHostConversation = (id: string) => {
-    const session = controller?.sessions.find(item => item.id === id);
-    return !!session && (session.origin === 'host' || !!session.agentOwnerId && controller.sessions.some(item => item.id === session.agentOwnerId && item.origin === 'host'));
+  const isHostConversation = (id: string): boolean => {
+    const session = conversationController?.sessions.find(item => item.id === id);
+    return !!session && (session.origin === 'host' || !!session.agentOwnerId && !!conversationController?.sessions.some(item => item.id === session.agentOwnerId && item.origin === 'host'));
   };
   const selectAccess = (clientId: string, id: string) => isHostConversation(id) ? ownership!.selectHostHistory(clientId) : ownership!.select(clientId, id);
   const assertLocalConversation = (id: string) => {
@@ -498,7 +503,14 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   let dirtySessionFull = false;
   const blockedClients = new Set<ServerResponse>();
   const pendingStates = new Set<ServerResponse>();
-  const conversationState = new ConversationState();
+  const gitEnabled = project.projectType === 'bot' && !options.remoteViewer && !folderBot?.background && !options.cliBackground;
+  const defaultDirectory = localProjectDirectory(storageDir, project.id);
+  const defaultGitDirectory = folderBot?.directory ?? project.assistant?.workdir ?? options.workdir
+    ?? (canChooseWorkdir || await stat(path.join(defaultDirectory, '.git')).catch(() => undefined) ? defaultDirectory : project.folderPath);
+  const gitDirectory = (session: ConversationSession, selected?: string) =>
+    folderBot && !session.gitWorktree ? folderBot.directory : session.workdir ?? selected ?? defaultGitDirectory;
+  const conversationState = new ConversationState(gitEnabled);
+  const gitWorkspace = gitEnabled && hostKind === 'studio' ? new BotGitWorkspace() : undefined;
   const sessionIdPattern = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
   const rememberSelection = (clientId: string, id: string) => {
     selections.set(clientId, id);
@@ -605,7 +617,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     // LLM Bots have no Workflow diagram. Static call definitions can contain the authored system prompt.
     const stateProject = project.conversation?.engine === 'llm' ? { ...publicProject(), definitions: undefined } : publicProject();
     const result = publicState({ type: 'state', serverInstanceId, runtimeStorage: { ready: storageReady, error: storageError }, aggregate: options.mount?.catalog(), project: stateProject, configurationError: configurations.error,
-    ...(isKanban ? { kanban: kanbanController!.state(), kanbanViewRevision: viewRevision } : isProject ? projectActions!.state() : { localWorkingFolders, conversationSyncVersion: 2 }),
+    ...(isKanban ? { kanban: kanbanController!.state(), kanbanViewRevision: viewRevision } : isProject ? projectActions!.state() : { localWorkingFolders, conversationSyncVersion: 2, ...(gitEnabled && { botGit: true }) }),
     account: platformUi || aiConnection ? { ...account, signInPending: browserLogin.busy || undefined, user: account.user && { userId: account.user.userId, email: account.user.email, displayName: account.user.displayName, avatarUrl: account.user.avatarUrl } } : undefined,
     authenticationRevision: authRevision, parameterRevision, resourceRevision: resources.revision, botCredentials: !!credentialHost,
     ...(settingsHost && { botSettings: settingsAvailable ? 'ready' : 'upgrade', botSettingsChildren: descriptor.runtime?.botSettingsChildVersion === 1 }),
@@ -733,6 +745,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   applyUserSettings();
   conversationController = isProject || isKanban ? undefined : new ConversationController(project, runtime, saved, {
     historyCopy,
+    git: gitEnabled ? new BotGitReviews(session => isHostConversation(session.id) ? undefined : gitDirectory(session),
+      review => publicState(review)) : undefined,
     canRun: session => (!folderBot || (folderBot.background ? session.origin === 'host' && backgroundAdmissions.has(session.id) : !session.origin)) && (ownership?.execute(session.id) ?? true),
     canStart: () => storageReady && account.status !== 'checking',
     canDrain: session => storageReady && account.status !== 'checking' && !session.origin,
@@ -1152,7 +1166,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       if (!localWorkingFolders || pinnedId || typeof message.id !== 'string') throw unavailable();
       await refreshHistory();
       checkPage();
-      const directory = folderBot?.directory ?? conversationController?.sessions.find(session => session.id === message.id && !session.origin)?.workdir;
+      const selected = conversationController?.sessions.find(session => session.id === message.id && !session.origin);
+      const directory = selected?.gitWorktree ? selected.workdir : folderBot?.directory ?? selected?.workdir;
       if (!directory || !path.isAbsolute(directory) || !(await stat(directory).catch(() => undefined))?.isDirectory()) throw unavailable();
       checkPage();
       const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open';
@@ -1381,6 +1396,37 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     const replies: Message[] = [];
     let current = (message.sessionId ? conversationController?.sessions.find(entry => entry.id === message.sessionId) : conversationController?.current) as ConversationSession;
     if (!isKanban && !isProject && !current) { throw new Error(t("Conversation no longer exists.")); }
+    if (message.type === 'bot-git-repository' || message.type === 'bot-git-review' || message.type === 'bot-git-workspace') {
+      if (!gitEnabled || pinnedId || !current || !message.sessionId || current.dependencyBinding || isHostConversation(current.id)
+        || typeof message.requestId !== 'string' || !sessionIdPattern.test(message.requestId)) throw new Error(t('Git is unavailable for this conversation.'));
+      const reply = { type: message.type + '-result', requestId: message.requestId, projectUri: project.uri, sessionId: current.id };
+      if (message.type === 'bot-git-review') {
+        const answer = current.messages.find(row => row.role === 'assistant' && row.id === message.messageId);
+        if (!answer?.gitReview) throw new Error(t('This comparison is no longer available.'));
+        return [{ ...reply, review: answer.gitReview }];
+      }
+      const selected = !current.messages.length && !current.workdir ? await resolveRegisteredConversationWorkdir(message.workdir) : undefined;
+      if (!current.messages.length && !current.workdir && message.workdir !== undefined && !selected) return [reply];
+      const directory = gitDirectory(current, selected);
+      if (message.type === 'bot-git-workspace') {
+        if (!gitWorkspace || !ownership || !page) throw new Error(t('Git is unavailable for this conversation.'));
+        const epoch = storageEpoch;
+        const readable = () => !closing && !page.aborted && epoch === storageEpoch && storageReady
+          && controller.sessions.includes(current) && selections.get(message.clientId) === current.id
+          && !isHostConversation(current.id) && gitDirectory(current, selected) === directory;
+        if (message.fileId !== undefined) {
+          if (!readable() || typeof message.fileId !== 'string' || !sessionIdPattern.test(message.fileId)) throw new Error(t('Git is unavailable for this conversation.'));
+          return [{ ...reply, file: await gitWorkspace.file(page, directory, message.fileId) }];
+        }
+        const valid = () => readable() && !selectAccess(message.clientId, current.id).readOnly && !current.agentOwnerId
+          && !controller.sessions.some(session => gitDirectory(session) === directory && (sessionRunning(session)
+            || session.queuedInputs?.length || session.messages.some(row => row.pendingInput)));
+        const workspace = await gitWorkspace.preview(directory, valid, message.lazy === true ? { page, readable } : undefined);
+        return [{ ...reply, workspace }];
+      }
+      const repository = await gitRepository(directory, message.listBranches !== false).catch(() => undefined);
+      return [{ ...reply, repository }];
+    }
     if (message.type === 'bot-settings') {
       const selected = () => selections.get(message.clientId) ?? controller.activeId;
       if (!settingsAvailable || !(allowDelivery || allowCredentials) || !ownership || !page || pinnedId || !current || current.origin
@@ -1543,10 +1589,39 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         const references = command ? [] : pathReferences(message.references);
         const hadMessages = current.messages.length > 0;
         const hadWorkdir = current.workdir;
-        const workdir = current.workdir ?? (current.messages.length ? undefined : await resolveConversationWorkdir(message.workdir));
+        const gitStart = message.gitStart;
+        if (gitStart !== undefined && current.gitWorktree && current.messages.some(row => row.input?.requestId === message.requestId && !!message.requestId)) {
+          return [replyState(), { type: 'sent', projectUri: project.uri, sessionId: current.id, requestId: message.requestId }];
+        }
+        if (gitStart !== undefined && (!gitEnabled || pinnedId || current.dependencyBinding || current.agentOwnerId
+          || !message.sessionId || current.origin || current.messages.length || current.activeRunId || current.workdir || current.queuedInputs?.length
+          || !(text.trim() || attachments.length || references.length) || !sessionIdPattern.test(message.requestId))) {
+          throw new Error(t('Start a new conversation to choose a Git worktree.'));
+        }
+        const workdir = current.workdir ?? (current.messages.length ? undefined : gitStart !== undefined
+          ? await resolveRegisteredConversationWorkdir(message.workdir) : await resolveConversationWorkdir(message.workdir));
         const configurationSelection=await configurations.selection();
         if(revision!==authRevision)throw new Error('Workflow login changed. Send the message again.');
-        await controller.send({ text, params, states, entrypointId, attachments, configurationSelection, ...(workdir && { workdir }), ...(allowDelivery && { allowBotArtifactPublish: true }),
+        let executionDirectory = workdir;
+        if (gitStart !== undefined) {
+          if (message.workdir !== undefined && !workdir) throw new Error(t('Choose a valid folder.'));
+          const storage = path.join(storageDir, 'git-worktrees', project.id);
+          if (options.dataDir) await mkdir(storage, { recursive: true, mode: 0o700 });
+          else prepareLocalDirectory(storage);
+          checkPage();
+          const source = gitDirectory(current, workdir);
+          const epoch = storageEpoch;
+          const checkout = await createGitWorktree(source, storage, gitStart, () => {
+            checkPage();
+            if (closing || epoch !== storageEpoch || revision !== authRevision || configurationRevision !== parameterRevision
+              || !controller.sessions.includes(current) || current.messages.length || current.activeRunId || current.workdir || !ownership?.owns(current.id)) {
+              throw new Error(t('Connection changed.'));
+            }
+          });
+          current.gitWorktree = { branch: checkout.branch, source };
+          current.workdir = executionDirectory = checkout.workdir;
+        }
+        await controller.send({ text, params, states, entrypointId, attachments, configurationSelection, ...(executionDirectory && { workdir: executionDirectory }), ...(allowDelivery && { allowBotArtifactPublish: true }),
           ...(allowCredentials && credentialInput && { allowBotCredentialInput: true }), ...(references.length ? { references } : {}) }, current, !!command || message.preserveDraft === true, message.requestId, message.mode, message.editingQueueId);
         if (canChooseWorkdir && !hadMessages && !hadWorkdir && !options.remoteViewer && !folderBot?.background && !pinnedId) {
           if (workdir) await updateRememberedWorkdir(workdir);
@@ -1904,7 +1979,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           const credentialAccess = previewCredentialKey ? sameHost && !!mount && typeof proof === 'string' && /^[a-f\d]{64}$/.test(proof)
             && timingSafeEqual(Buffer.from(proof), previewCredentialKey) : local;
           const operation = () => handleMessage(message, local && (!!artifactStore || message.type === 'bot-settings' && localBot), (credentialAccess || !!remoteCredentialHost) && !!credentialHost, page).then(value => { messages = value; });
-          const concurrent = ['stop', 'workflow-stop', 'bot-credential-input', 'bot-credentials-manage', 'navigate', 'conversation-draft', 'conversation-takeover', 'resolve', 'ready', 'project-server-check', 'verify', 'logout', 'usage', 'resource', 'resource-data', 'resource-refresh', 'resource-select', 'resource-bridge', 'resource-method-state', 'resource-method-reply', 'resource-method-close', 'resource-kanban-diagnostics', 'kanban-bridge', 'kanban-board', 'kanban-method-state', 'kanban-page-close', 'kanban-method-reply', 'kanban-methods', 'kanban-diagnostics'].includes(message.type)
+          const concurrent = ['stop', 'workflow-stop', 'bot-credential-input', 'bot-credentials-manage', 'navigate', 'conversation-draft', 'conversation-takeover', 'resolve', 'ready', 'bot-git-repository', 'bot-git-review', 'bot-git-workspace', 'project-server-check', 'verify', 'logout', 'usage', 'resource', 'resource-data', 'resource-refresh', 'resource-select', 'resource-bridge', 'resource-method-state', 'resource-method-reply', 'resource-method-close', 'resource-kanban-diagnostics', 'kanban-bridge', 'kanban-board', 'kanban-method-state', 'kanban-page-close', 'kanban-method-reply', 'kanban-methods', 'kanban-diagnostics'].includes(message.type)
             || message.type === 'agent-command' && message.command?.type === 'cancel';
           const task = concurrent ? operation() : mutations.catch(() => undefined).then(operation);
           if (!concurrent) { mutations = task; }
@@ -1980,6 +2055,13 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   workflowPoll?.unref();
   return {
     handle: (request: IncomingMessage, response: ServerResponse) => { server.emit("request", request, response); },
+    gitCommand: async (input: GitCommand) => {
+      if (!gitWorkspace || closing || !storageReady) throw new Error(t('Git is unavailable for this conversation.'));
+      // Serialize confirmed operations with local sends. The HTTP API has no mutation endpoint.
+      const command = mutations.catch(() => undefined).then(() => gitWorkspace.command(input));
+      mutations = command.then(() => undefined, () => undefined);
+      return command;
+    },
     hostTurn: async (input: Record<string, unknown>) => {
       const id = input.conversationId;
       const requestId = input.requestId;
@@ -2290,7 +2372,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         check();
         const current = state(clientId, id);
         // Project/account configuration is managed by the enclosing host.
-        return { ...current, aggregate: undefined, configurations: undefined, account: undefined, botMemoryDirectories: undefined,
+        return { ...current, aggregate: undefined, configurations: undefined, account: undefined, botMemoryDirectories: undefined, botGit: undefined,
           sessions: current.sessions.filter((session: ConversationSession) => !isHostConversation(session.id) && (layout === 'workspace' || session.id === id)), activeId: id };
       };
       const botState = () => {

@@ -27,9 +27,9 @@ test('Windows packaging requires the complete command inventory in addition to e
   const extension = path.join(root, 'resources/app/extensions/studio-workstation');
   await write(source, 'package.json', JSON.stringify({ main: './dist/extension.js', browser: './dist/extension-web.js', l10n: './l10n' }));
   for (const file of ['dist/extension.js', 'dist/extension-web.js', 'package.nls.json', 'package.nls.zh-cn.json',
-    'dist/account-ui.js', 'dist/account-ui.css',
+    'dist/account-ui.js', 'dist/account-ui.css', 'dist/login-ui.js', 'dist/login-ui.css',
     'l10n/bundle.l10n.json', 'l10n/bundle.l10n.zh-cn.json', 'dist/workflow-process-service.cjs', 'dist/project-usage-worker.cjs',
-    'dist/bot-management-worker.mjs', 'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css', 'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css', 'dist/kanban-launch-ui.js', 'dist/kanban-launch-ui.css', 'dist/document-preview/main.js', 'dist/document-preview/main.css',
+    'dist/bot-management-worker.mjs', 'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css', 'dist/git-review-ui.js', 'dist/git-review-ui.css', 'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css', 'dist/kanban-launch-ui.js', 'dist/kanban-launch-ui.css', 'dist/document-preview/main.js', 'dist/document-preview/main.css',
     'dist/developer-assistant/project/steamharness.release.json', 'dist/analysis/steamharness.release.json']) {
     await write(source, file, '{}');
   }
@@ -53,7 +53,7 @@ test('Windows packaging requires the complete command inventory in addition to e
   await rm(path.join(extension, bundle));
   await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), /Missing Studio extension payload: dist\/project-templates\.mjs/);
   await write(extension, bundle, await readFile(path.join(source, bundle)));
-  for (const file of ['dist/account-ui.js', 'dist/account-ui.css', 'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css', 'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css', 'dist/kanban-launch-ui.js', 'dist/kanban-launch-ui.css']) {
+  for (const file of ['dist/account-ui.js', 'dist/account-ui.css', 'dist/login-ui.js', 'dist/login-ui.css', 'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css', 'dist/git-review-ui.js', 'dist/git-review-ui.css', 'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css', 'dist/kanban-launch-ui.js', 'dist/kanban-launch-ui.css']) {
     await rm(path.join(extension, file));
     await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), error => error.message.includes(`Missing Studio extension payload: ${file}`));
     await write(extension, file, await readFile(path.join(source, file)));
@@ -73,6 +73,25 @@ test('Windows packaging requires the complete command inventory in addition to e
   await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio account or model UI: settings-welcome-pack/);
   await write(extension, 'dist/account-ui.js', existingSettings + ' settings-welcome-pack');
   await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio account or model UI: welcome-pack-claim/);
+  const currentSettings = existingSettings + ' settings-welcome-pack welcome-pack-claim thinking-persistent Codex compatible persistent codex';
+  await write(extension, 'dist/account-ui.js', currentSettings);
+  assert.deepEqual(capabilities.accountAndModels.browserSignIn, ['account', 'login']);
+  for (const entry of capabilities.accountAndModels.browserSignIn) {
+    await assert.rejects(verifyWindowsWorkbench(app), error => error.message === `Missing Studio browser sign-in UI: ${entry}`);
+    await write(extension, `dist/${entry}-ui.js`, (entry === 'account' ? currentSettings : '') + ' login-link cancel-login');
+    await write(extension, `dist/${entry}-ui.css`, '.sign-in-card');
+  }
+  await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: workflow-bot-git/);
+  await write(extension, 'dist/extension.js', names.join(' ') + ' workflow-bot-git workflow-git-action studio-bot-git studio.launchpadGitReview workflow-git-reply');
+  await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: bot-git-repository/);
+  await write(extension, 'dist/bot-chat-ui.js', 'bot-git-repository bot-git-review bot-git-workspace workflow-bot-git workflow-git-action git-tool-ready');
+  await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: .git-picker/);
+  await write(extension, 'dist/bot-chat-ui.css', '.git-picker .git-review .git-patch');
+  await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: git-ready/);
+  await write(extension, 'dist/git-review-ui.js', 'git-ready git-display git-action');
+  await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: .git-docked/);
+  await write(extension, 'dist/git-review-ui.css', '.git-docked');
+  await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: studio-bot-git/);
   await rm(path.join(extension, 'l10n/bundle.l10n.zh-cn.json'));
   await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), /Missing Studio extension payload: l10n\/bundle\.l10n\.zh-cn\.json/);
 });
@@ -163,7 +182,11 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
   assert.equal(capabilities.accountAndModels.continueActiveGuestFolder, true);
   const kanban = ['workflow-kanban', 'studio.kanban.stop'];
   assert.deepEqual(capabilities.kanbanLaunch.surfaces, ['workbench', 'editor']);
-  const complete = [center, library, welcome, assistant, ...folders, ...kanban].join(' ');
+  const complete = [center, library, welcome, assistant, ...folders, ...kanban, 'lp-chat-git workflow-bot-git git-preview studio.launchpadGitReview lp-git-tool lp-native-scm sf-git sf-decoration git.openChange'].join(' ');
+  assert.deepEqual(capabilities.folderGit, {
+    surfaces: ['steam', 'workbench'], nativeSourceControl: true, titlebar: true,
+    decorations: ['list', 'icons', 'directories'], openChanges: true,
+  });
   for (const renderer of renderers) await write(root, renderer, complete);
   await verifyLaunchpadPayload(root);
   for (const renderer of renderers) {
@@ -173,12 +196,20 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
     await assert.rejects(verifyLaunchpadPayload(root), /missing Open in Studio/);
     await write(root, renderer, center + ' ' + library);
     await assert.rejects(verifyLaunchpadPayload(root), /missing lp-home-gift/);
+    for (const marker of ['sf-git', 'sf-decoration', 'git.openChange']) {
+      await write(root, renderer, complete.replace(marker, ''));
+      await assert.rejects(verifyLaunchpadPayload(root), new RegExp('missing ' + marker));
+    }
+    await write(root, renderer, complete.replace('lp-native-scm', ''));
+    await assert.rejects(verifyLaunchpadPayload(root), /missing lp-native-scm/);
     await write(root, renderer, complete.replace('studio.tool.assistant', ''));
     await assert.rejects(verifyLaunchpadPayload(root), /missing studio.tool.assistant/);
     for (const marker of [...folders, ...kanban]) {
       await write(root, renderer, complete.replace(marker, ''));
       await assert.rejects(verifyLaunchpadPayload(root), error => error.message.includes(`missing ${marker}`));
     }
+    await write(root, renderer, complete.replace('lp-chat-git', ''));
+    await assert.rejects(verifyLaunchpadPayload(root), /missing lp-chat-git/);
     await write(root, renderer, complete);
   }
   await write(root, `${tray}/preload-studioTrayPreview.js`, 'vscode:studioTray:readAll');

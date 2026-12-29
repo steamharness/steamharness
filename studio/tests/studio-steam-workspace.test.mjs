@@ -52,7 +52,7 @@ class WebviewInput extends EditorInput {
 class CustomEditorInput extends WebviewInput {
   constructor(name, resource) { super(name); this.resource = resource; this.webview.providedViewType = 'test.file-preview'; }
 }
-const tools = [{ id: 'editor', icon: 'code', editor: true }, { id: 'settings', icon: 'settings-gear', command: 'studio.openSettings' }, { id: 'login', icon: 'sign-in', command: 'studio.openLogin' }, ...['info', 'assistant', 'versions', 'trace'].map(id => ({ id, icon: id, view: id === 'info' ? 'studio.projectInfo' : `studio.${id}` })),
+const tools = [{ id: 'editor', icon: 'code', editor: true }, { id: 'git', icon: 'source-control', view: 'workbench.scm' }, { id: 'settings', icon: 'settings-gear', command: 'studio.openSettings' }, { id: 'login', icon: 'sign-in', command: 'studio.openLogin' }, ...['info', 'assistant', 'versions', 'trace'].map(id => ({ id, icon: id, view: id === 'info' ? 'studio.projectInfo' : `studio.${id}` })),
   { id: 'terminal', icon: 'terminal', view: 'terminal' }, { id: 'browser', command: 'simpleBrowser.show' }, { id: 'project', command: 'studio.openProjectInTab' }];
 class StudioToolViewInput extends EditorInput {
   constructor(toolId, viewId) { super(toolId); this.toolId = toolId; this.viewId = viewId; }
@@ -199,6 +199,24 @@ function fixture(t, saved = new Map()) {
 const file = name => Object.assign(new EditorInput(name), { resource: `file:///project/${name}` });
 const panel = (tool, name = `${tool} 2`) => { const input = new WebviewInput(name); input.webview.providedViewType = `studio.tool.${tool}`; return input; };
 const settle = () => new Promise(resolve => setTimeout(resolve, 5));
+
+test('Steam folder Git opens one native source control view and keeps file changes in the editor tool', async t => {
+  const f = fixture(t);
+  f.state.state.kind = 'folder';
+  await f.workspace.activate();
+  await f.workspace.openFolder();
+  const folder = f.left.activeEditor;
+  await f.workspace.openTool('git');
+  await f.workspace.newInstance('git');
+  assert.equal(f.active, 'git');
+  assert.deepEqual(f.parts.get('git').activeGroup.editors.map(input=>input.viewId), ['workbench.scm']);
+  await f.open(file('changes.ts'));
+  assert.equal(f.active, 'editor');
+  assert.equal(f.left.activeEditor, folder);
+  await f.workspace.openTool('git');
+  assert.equal(f.instances.length, 1);
+  assert.equal(f.calls.some(([id])=>id==='studio.createToolInstance'),false);
+});
 
 test('folder browser owns the main group without duplicating the Explorer or losing dirty tabs', async t => {
   const f = fixture(t), draft = file('draft.md'); draft.dirty = true;

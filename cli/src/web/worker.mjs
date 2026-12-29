@@ -412,7 +412,7 @@ try {
       const running = runLocalProjectWithReport({
         runtimeHost: request.runtimeHost,
         uploadDirectory: path.join(dataDir, 'files', 'uploads'),
-        folderContext: request.folderBot && { directory: request.folderBot.directory, projectId: request.folderBot.projectId, permissionCeiling: request.folderBot.permissionCeiling, profile: request.folderBotProfile },
+        folderContext: request.folderBot && { directory: request.gitWorktree ? request.workdir : request.folderBot.directory, projectId: request.folderBot.projectId, permissionCeiling: request.folderBot.permissionCeiling, profile: request.folderBotProfile },
         entryBotHost: request.allowEntryCalls === true ? entryBotHost : undefined,
         entryKanbanHost: request.allowEntryCalls === true ? entryKanbanHost : undefined,
         entryRunHost: request.allowEntryCalls === true ? entryRunHost : undefined,

@@ -586,7 +586,8 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     providerAction.textContent = failed ? t('Retry') : t('Sign In');
     sections.hidden = !hasProvider;
     const billingEnabled = platform && snapshot?.providers.some(provider => provider.id === 'system-ai');
-    find('settings-account-billing').hidden = !billingEnabled || !(connected || account?.user || failed || verifying);
+    // Signed-out and failed sign-ins have a single recovery action in the account panel.
+    find('settings-account-billing').hidden = !billingEnabled || !(connected || account?.user);
     billing.hidden = !billing.childElementCount;
     const status = find('billing-status');
     // The account header already reports verification. Only mount a prompt

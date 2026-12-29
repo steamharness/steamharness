@@ -300,6 +300,11 @@ document.querySelector('button').onclick=async event=>{event.target.disabled=tru
         dependency:{sourceProjectId,bindingId,targetCopy:request.targetCopy,allow:access.allow},
         actor:{isSystemAdmin:false},abortSignal:signal}));
     },
+    gitCommand: async (entryId: string, input: import('./bot-git-types').GitCommand) => {
+      const target = entries.get(entryId);
+      if (closing || resetting || replacing || !target) throw new Error('Conversation entry unavailable.');
+      return trackCall(() => target.gitCommand(input));
+    },
     hostTurn: async (entryId: string, input: Record<string, unknown>) => {
       const target = entries.get(entryId);
       if (closing || replacing || !target || selectProjectEntry(manifest,entryId).type !== 'bot') throw new Error('Conversation entry unavailable.');

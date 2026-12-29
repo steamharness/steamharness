@@ -317,6 +317,7 @@ export async function startProjectCli(options: {
     child.stdout?.resume();
     child.on('error', () => void close());
     // The browser session URL does not grant access to private trace details.
+    const pendingGit = new Map<string, (reply?: unknown) => void>();
     const pendingTrace = new Map<string, (request?: unknown) => void>();
     const pendingTurns = new Map<string, (value?: unknown, failed?: boolean) => void>();
     const projectCalls = ready.projectCallProtocolVersion === PROJECT_CALL_PROTOCOL && options.surface === 'editor' && !options.folderBot && !options.assistant
@@ -325,7 +326,7 @@ export async function startProjectCli(options: {
         child.stdin.write(JSON.stringify(frame)+'\n');
       },options.projectRoute ?? (async()=>{ throw projectError('PROJECT_DEPENDENCY_UNBOUND'); })) : undefined;
     if (projectCalls) void closed.then(()=>projectCalls.close());
-    if (ready.studioNotificationProtocolVersion===1 || projectCalls || ready.hostConversationProtocolVersion === 1 || ready.traceModelRequestProtocolVersion === 1 || ready.webAppConfigurationProtocolVersion === 1 || ready.webAppLoginProtocolVersion === 1 || ready.botCredentialProtocolVersion === 1) {
+    if (ready.studioBotGitVersion === 1 || ready.studioNotificationProtocolVersion===1 || projectCalls || ready.hostConversationProtocolVersion === 1 || ready.traceModelRequestProtocolVersion === 1 || ready.webAppConfigurationProtocolVersion === 1 || ready.webAppLoginProtocolVersion === 1 || ready.botCredentialProtocolVersion === 1) {
       const lines = createInterface({ input: child.stdout!, crlfDelay: Infinity });
       lines.on('line', line => {
         if (!line.startsWith('{')) return;
@@ -381,6 +382,7 @@ export async function startProjectCli(options: {
             });
             return;
           }
+          if (reply.type === 'studio-bot-git') pendingGit.get(reply.requestId)?.(reply.value);
           if (reply.type === 'host-turn') pendingTurns.get(reply.requestId)?.(reply.value, reply.failed === true);
           if (reply.type === 'trace-model-request') pendingTrace.get(reply.requestId)?.(reply.request);
           if (ready.webAppLoginProtocolVersion === 1 && reply.type === 'web-app-login' && reply.entryId === activeWebApp?.entryId) {
@@ -402,6 +404,7 @@ export async function startProjectCli(options: {
         lines.close();
         for (const settle of pendingTurns.values()) settle(undefined, true);
         for (const settle of pendingTrace.values()) settle();
+        for (const settle of pendingGit.values()) settle();
       });
     }
     const focus = !transport ? undefined : () => {
@@ -415,6 +418,14 @@ export async function startProjectCli(options: {
     return { ready, closed, close, retired, focus, workflowScheduleKey: transport?.getScheduleKey() ?? options.workflowScheduleKey,
       dispatchProject: projectCalls?.request,
       botCredentialPreviewKey: ready.botCredentialPreviewVersion === 1 ? options.botCredentialPreviewKey : undefined,
+      gitCommand: ready.studioBotGitVersion !== 1 ? undefined : (entryId, input) => new Promise(resolve => {
+        if (closing || finished || !child.stdin?.writable) { resolve(undefined); return; }
+        const requestId = globalThis.crypto.randomUUID();
+        const settle = (value?: unknown) => { clearTimeout(timer); pendingGit.delete(requestId); resolve(value); };
+        const timer = setTimeout(settle, 115_000);
+        pendingGit.set(requestId, settle);
+        child.stdin.write(JSON.stringify({ type: 'studio-bot-git', requestId, entryId, input }) + '\n', error => { if (error) settle(); });
+      }),
       hostTurn: ready.hostConversationProtocolVersion !== 1 ? undefined : (entryId, input) => new Promise((resolve,reject) => {
         const id = globalThis.crypto.randomUUID(), line = JSON.stringify({ type:'host-turn', requestId:id, entryId, input });
         if (line.length > 256_000 || closing || finished || !child.stdin?.writable) { reject(new Error('Background conversation unavailable.')); return; }

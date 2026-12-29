@@ -87,6 +87,27 @@ export async function verifyDesktopWorkbench(app) {
     'thinking-persistent', 'Codex compatible', ...inventory.botReasoning.persistentProtocols]) {
     if (!account.includes(id)) throw new Error(`Missing Studio account or model UI: ${id}`);
   }
+  for (const entry of inventory.accountAndModels.browserSignIn) {
+    const script = entry === 'account' ? account : await readFile(path.join(extension, `dist/${entry}-ui.js`), 'utf8');
+    const style = await readFile(path.join(extension, `dist/${entry}-ui.css`), 'utf8');
+    if (!script.includes('login-link') || !script.includes('cancel-login') || !style.includes('.sign-in-card')) {
+      throw new Error(`Missing Studio browser sign-in UI: ${entry}`);
+    }
+  }
+  if (inventory.conversationGit.workbenchTitlebar) {
+    const [chat, styles, service, git, gitStyles] = await Promise.all(['bot-chat-ui.js', 'bot-chat-ui.css', 'workflow-process-service.cjs', 'git-review-ui.js', 'git-review-ui.css']
+      .map(file => readFile(path.join(extension, 'dist', file), 'utf8')));
+    for (const [asset, identifiers] of [
+      [bundle, ['workflow-bot-git', 'workflow-git-action', 'studio-bot-git', 'studio.launchpadGitReview', 'workflow-git-reply']],
+      [chat, ['bot-git-repository', 'bot-git-review', 'bot-git-workspace', 'workflow-bot-git', 'workflow-git-action', 'git-tool-ready']],
+      [styles, ['.git-picker', '.git-review', '.git-patch']],
+      [git, ['git-ready', 'git-display', 'git-action']],
+      [gitStyles, ['.git-docked']],
+      [service, ['studio-bot-git']],
+    ]) {
+      for (const id of identifiers) if (!asset.includes(id)) throw new Error(`Missing Studio Git capability: ${id}`);
+    }
+  }
   for (const builtin of inventory.builtins) {
     const release = await readJSON(path.join(extension, 'dist', builtin, 'steamharness.release.json'));
     if (release.kind !== 'steamharness.project.release' || !release.entries?.length) throw new Error(`Missing built-in: ${builtin}`);
@@ -119,7 +140,9 @@ export async function verifyLaunchpadPayload(app) {
   const renderer = ['lp-tab-notifications', 'studio.internalNotifications', 'lp-notice-mark', 'Open in Studio', 'Open in Web',
     'lp-filter-types', 'lp-filter-copies', 'lp-filter-statuses', 'studio.library.filter.reset',
     'lp-home-gift', 'studio.internalClaimWelcomePack', 'studio.createToolInstance', 'studio.tool.assistant',
-    'studio.internalGetSignInFolder', 'studio.internalResumeSignInFolder', 'workflow-kanban', 'studio.kanban.stop'];
+    'studio.internalGetSignInFolder', 'studio.internalResumeSignInFolder', 'workflow-kanban', 'studio.kanban.stop',
+    'lp-chat-git', 'workflow-bot-git', 'git-preview', 'studio.launchpadGitReview', 'lp-git-tool', 'lp-native-scm',
+    'sf-git', 'sf-decoration', 'git.openChange'];
   for (const [name, required] of [
     [`${tray}/studioTrayPreview.html`, ['Content-Security-Policy', "default-src 'none'", 'img-src data:', '#open-center']],
     [`${tray}/preload-studioTrayPreview.js`, [...channels, 'data:image/png;base64,']],

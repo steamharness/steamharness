@@ -37,6 +37,7 @@ import type { ProjectSidebar } from './project-sidebar';
 import { findProjectCandidates, ignoredProjectDirectories } from './project-candidates';
 import { registerRuntimeDependencyIndicators } from './project-runtime-dependency-lenses';
 import { entryNavigation, revealEntry, type EntryNavigation } from './entry-navigation';
+import { bindWorkbenchGit, registerGitReviewView } from './workflow-bot-git';
 import { ChatUpgradeRequired, registerBotChatView, type BotChatPreview } from './bot-chat-view';
 import { documentPreviewView } from './document-preview-types';
 import type { ProjectDependencyProgress } from './project-dependency-progress';
@@ -588,8 +589,11 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         lastViewer = viewer;
         void panel.webview.postMessage({ type: 'workflow-host', studioViewer: viewer });
       };
+      const workbenchGit = botChats ? bindWorkbenchGit(session, project.entryId, panel.webview,
+        () => !closed && panel.visible && projectAvailable(project)) : undefined;
       if (showViewer) listeners.push(account.onDidChange(() => publishViewer()));
       listeners.push({ dispose: () => traceBinding.dispose() }, clipboardBinding, pickerBinding, pathOpenBinding, browserOpenBinding, downloadBinding, fileIconsBinding, resourceBinding, usageBinding, panel.webview.onDidReceiveMessage(message => {
+        if (message?.type === 'workflow-git-action') { void workbenchGit?.(message); return; }
         if (message?.type === 'workflow-store-update' && message.version === 1) {
           if (!closed && panel.visible && !project.assistant && project.uri.startsWith('file:')) {
             if (message.install === true && storeUpgradeStatus?.phase === 'ready') {
@@ -1003,7 +1007,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   void sidebar.start(assistant, () => provider.projects, mountBot);
   const remote = remoteWorkbench(vscode, account, theme);
   context.subscriptions.push(vscode.commands.registerCommand('studio.internalRemoteWorkbenchTasks', remote.list));
-  if (launcher.botChats) context.subscriptions.push(registerBotChatView(launcher, mountBot, 'bot', remote));
+  if (launcher.botChats) context.subscriptions.push(registerBotChatView(launcher, mountBot, 'bot', remote), registerGitReviewView(context));
   if (launcher.workflowWorkbench) context.subscriptions.push(registerBotChatView(launcher, mountBot, 'workflow', remote));
   if (launcher.kanbanWorkbench) context.subscriptions.push(registerBotChatView(launcher, mountBot, 'kanban', remote));
   const mode = new StudioModeController(context, output, account.platform);

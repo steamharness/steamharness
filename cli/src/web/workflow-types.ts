@@ -256,6 +256,8 @@ export interface Run {
   botCredentialUseOperations?: readonly import('steamharness').BotCredentialUseOperation[];
   botCredentialScopedOperations?: readonly import('steamharness').BotCredentialUseOperation[];
   folderBotProfile?: import('steamharness').FolderBotProfile;
+  /** Set only for a linked checkout created by this host. */
+  gitWorktree?: true;
   /** Host-resolved execution directory for a folder-selection session. */
   workdir?: string;
 }
@@ -284,6 +286,8 @@ export interface Runtime {
 }
 
 export interface ConversationMessage {
+  /** The host keeps hunks in local history. Pages request them only when a review is opened. */
+  gitReview?: import('./bot-git-types').GitReview;
   botOrigin?: BotOrigin;
   userSettings?: import('steamharness').UserSettings;
   folderBotProfile?: Run['folderBotProfile'];
@@ -340,6 +344,7 @@ export interface ConversationSession {
   origin?: 'host';
   engine?: NonNullable<Project['conversation']>['engine'];
   agentParameters?: { botOrigin?: BotOrigin; userSettings?: import('steamharness').UserSettings; folderBotProfile?: Run['folderBotProfile']; allowBotArtifactPublish?: true; allowBotCredentialInput?: true; configurationRevision?: number; configurationSelection?: Run['configurationSelection']; args: string[]; entrypointId?: string; policies: unknown };
+  gitWorktree?: { branch: string; source: string };
   /** Fixed after the first message when folder selection is enabled. */
   workdir?: string;
   agent?: AgentSessionSnapshot;

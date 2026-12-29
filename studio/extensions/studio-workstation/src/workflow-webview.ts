@@ -130,6 +130,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
       const entryId=${literal(decodeURIComponent(address.pathname.match(/\/entries\/([^/]+)/)?.[1] ?? ''))};
       const saved=vscode.getState?.(),state={...(saved?.projectUri===${literal(projectUri)}&&saved?.entryId===entryId?saved:{}),projectUri:${literal(projectUri)},entryId};
       const validId=value=>typeof value==='string'&&${projectConversationPattern}.test(value);
+      const validGitTurn=value=>typeof value==='string'&&value.length>0&&value.length<=512;
       const selection=${literal(selection)};
       const select=validId(selection?.id)&&validId(selection.revision)&&state.selectionRevision!==selection.revision;
       const viewId=select?selection.revision:validId(state.viewId)?state.viewId:validId(state.conversationView?.id)?state.conversationView.id:${literal(globalThis.crypto.randomUUID())};
@@ -169,9 +170,34 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
           if(${!!features?.workflowWorkbench}&&message?.type==='workflow-workbench'&&message.version===1&&(message.id===undefined||validId(message.id))){
             vscode.postMessage({type:'workflow-workbench',id:message.id,busy:message.busy===true,flushed:validId(message.flushed)?message.flushed:undefined});return;
           }
+          if(${!!features?.botChats}&&message?.type==='workflow-bot-git'&&message.version===1&&validId(message.id)){
+            const git=message.git;
+            const count=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
+            const valid=git&&typeof git.branch==='string'&&git.branch.length<=256&&[git.changed,git.ahead,git.behind].every(count);
+            const repository=typeof git?.repository==='string'&&/^[0-9a-f]{64}$/.test(git.repository)?git.repository:undefined;
+            vscode.postMessage({type:'workflow-bot-git',id:message.id,git:valid?{branch:git.branch,changed:git.changed,ahead:git.ahead,behind:git.behind,repository}:undefined});return;
+          }
+          if(${!!features?.botChats}&&message?.version===1&&validId(message.id)&&message.type==='workflow-git-open'){
+            const {id,messageId,index}=message;
+            if(validGitTurn(messageId)&&Number.isSafeInteger(index)&&index>=0&&index<10000)
+              vscode.postMessage({type:'workflow-git-open',id,messageId,index});
+            return;
+          }
+          if(${!!features?.botChats}&&message?.version===1&&validId(message.id)&&message.type==='workflow-git-reply'&&validId(message.requestId)){
+            const {id,requestId,result}=message;
+            if(['bot-git-workspace-result','bot-git-review-result','error','git-result'].includes(result?.type))
+              vscode.postMessage({type:'workflow-git-reply',id,requestId,result});
+            return;
+          }
+          if(${!!features?.botChats}&&message?.type==='workflow-git-action'&&message.version===1&&validId(message.ticket)&&validId(message.requestId)){
+            const {ticket,requestId,action}=message;
+            if(['fetch','pull','push','sync','publish'].includes(action))vscode.postMessage({type:'workflow-git-action',ticket,requestId,action});
+            return;
+          }
           if(${!!features?.botChats}&&message?.type==='workflow-bot-chat'&&message.version===1&&validId(message.id)){
             vscode.postMessage({type:'workflow-bot-chat',id:message.id,busy:message.busy===true,flushed:validId(message.flushed)?message.flushed:undefined,
-              ...(message.unsaved===true?{unsaved:true}:{}),...(validId(message.selectionRequestId)?{selectionRequestId:message.selectionRequestId}:{})});return;
+              ...(message.unsaved===true?{unsaved:true}:{}),...(validId(message.selectionRequestId)?{selectionRequestId:message.selectionRequestId}:{}),
+              ...(validGitTurn(message.gitTurn)?{gitTurn:message.gitTurn}:{})});return;
           }
           if(message?.type==='workflow-store-update'&&message.version===1){
             supportsStoreUpdate=true;supportsStoreProgress=message.progress===true;drawLegacyStoreUpdate();

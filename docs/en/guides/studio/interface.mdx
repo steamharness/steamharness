@@ -76,6 +76,16 @@ Terminal profiles, splits, and renaming live in the lower menu. Other projects r
 
 Switching or hiding tools preserves unsaved files. Closing files or the editor tool still asks about saving. Short windows scroll dialog bodies while keeping titles, close buttons, and save controls visible.
 
+## Review and sync Git changes in Workbench
+
+Open a local Bot conversation from **Workbench** on the home screen. When Studio detects a Git repository, the top bar shows its branch, changed file count, and incoming and outgoing commit counts. In a narrow window, click the file count to see details.
+
+Click the Git button in the top bar to compare the working tree with `HEAD`. To review an individual turn, click **View changes** below that reply. In a new conversation you can also [create a worktree from a branch](/en/cli/web).
+
+1. **Refresh** reads local status. To check for new remote commits, choose **Fetch**. Review the repository and destination branch in Studio before confirming.
+2. In a writable conversation opened at the repository root, wait for the Bot to finish. Depending on branch status, choose **Pull**, **Push**, or **Sync changes**. If the branch has no upstream and the repository has a usable `origin`, choose **Publish branch**.
+3. **Sync changes** fetches updates, fast-forwards the local branch, and pushes local commits. Commit or stash pending edits first. If the branches have diverged, reconcile them in Git before syncing.
+
 ## Shortcuts and file links
 
 Project pages handle keys first; unhandled keys use Studio's bindings, including custom chords. Editing, copy/paste, and composition input stay inside project fields. A Kanban shortcut can call `event.preventDefault()` to prevent the host binding from also firing.

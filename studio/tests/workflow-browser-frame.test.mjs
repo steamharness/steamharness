@@ -87,6 +87,34 @@ test('launchpad only accepts conversation and draft receipts from the selected C
   }
 });
 
+test('Git tools are bound to the Bot iframe and cannot pass a project path or command to native source control', () => {
+  const origin = 'http://127.0.0.1:3000', id = webcrypto.randomUUID(), requestId = webcrypto.randomUUID();
+  for (const botChats of [true, false]) {
+    const posted = [];
+    const html = module.exports.projectFrameHtml(origin + '/', 'Chat', 'file:///app', 'light', 'nonce', 'en',
+      undefined, 'restore', false, false, true, undefined, { botChats });
+    const dom = new JSDOM(html, { runScripts: 'dangerously', url: 'https://studio.test/', beforeParse(window) {
+      window.acquireVsCodeApi = () => ({ postMessage: message => posted.push(message), setState() {} });
+    } });
+    try {
+      const frame = dom.window.document.querySelector('iframe');
+      const send = (data, from = origin) => dom.window.dispatchEvent(new dom.window.MessageEvent('message', {
+        source: frame.contentWindow, origin: from, data: { version: 1, id, directory: '/other', ...data },
+      }));
+      const git = { branch: 'dev', changed: 2, ahead: 1, behind: 0, repository: 'a'.repeat(64) };
+      send({ type: 'workflow-bot-git', git: { ...git, folder: '/other' } });
+      const turn = { type: 'workflow-git-open', messageId: 'answer', index: 1 };
+      send(turn, 'https://other.test'); send({ ...turn, index: -1 }); send({ ...turn, id: 'invalid' }); send(turn);
+      send({ type: 'workflow-git-reply', requestId, result: { type: 'git.openRepository' } });
+      const result = { type: 'bot-git-review-result', review: { files: [] } };
+      send({ type: 'workflow-git-reply', requestId, result });
+      assert.deepEqual(JSON.parse(JSON.stringify(posted.filter(m => m.type.includes('git')))), botChats ? [
+        { type: 'workflow-bot-git', id, git }, { ...turn, id }, { type: 'workflow-git-reply', requestId, id, result },
+      ] : []);
+    } finally { dom.window.close(); }
+  }
+});
+
 test('clipboard image imports use the native paste route and return only the requested image', () => {
   const received = [];
   const html = module.exports.projectFrameHtml('http://127.0.0.1:3000/', 'Workflow', 'file:///project', 'dark', 'nonce');

@@ -2,6 +2,7 @@ import { resolvePrincipalAvatarUrl } from '../../../../shared/avatar-fallback/in
 import { t } from './localization';
 import './account.css';
 import { createSettingsView } from './settings';
+import { createSignIn } from './sign-in';
 import { bindAvatar } from './avatar';
 import type { AccountState } from '../src/workflow-auth-client';
 import { installContextMenu, type ContextAction } from './context-menu';
@@ -15,11 +16,7 @@ const icon = (name: string): string => `<span class="codicon codicon-${name}" ar
 const copyButton = (field: string, label: string): string => `<button type="button" class="icon-button copy-button" data-copy="${field}" title="${label}" aria-label="${label}">${icon('copy')}</button>`;
 app.innerHTML = `
   <div id="account-status" role="status" hidden></div>
-  <section id="account-sign-in" class="settings-card account-sign-in">
-    <span class="codicon codicon-account" aria-hidden="true"></span><h2>${t('Sign in to SteamHarness')}</h2>
-    <p class="muted">${t('Connect your account to access projects and services.')}</p>
-    <button id="open-login" type="button" class="primary">${icon('sign-in')}<span>${t('Sign In')}</span></button>
-  </section>
+  <section id="account-sign-in" hidden></section>
   <section id="profile" hidden>
     <div class="identity"><div class="avatar">${icon('account')}<img id="avatar-image" alt="" hidden></div><div class="identity-text"><h2 id="display-name"></h2><div class="inline-value"><span id="user-email" class="muted"></span>${copyButton('email', t("Copy email"))}</div><div class="inline-value user-id"><span class="muted">${t("User ID")}</span><span id="user-id" class="mono"></span>${copyButton('userId', t("Copy user ID"))}</div></div>
       <div class="account-actions">
@@ -34,7 +31,7 @@ app.innerHTML = `
   <div id="account-error" role="alert" hidden></div>`;
 
 const signIn = document.querySelector<HTMLElement>('#account-sign-in')!;
-const openLogin = document.querySelector<HTMLButtonElement>('#open-login')!;
+const renderSignIn = createSignIn(signIn, vscode);
 const error = document.querySelector<HTMLDivElement>('#account-error')!;
 const status = document.querySelector<HTMLDivElement>('#account-status')!;
 const updateAvatar = bindAvatar(document.querySelector<HTMLImageElement>('#avatar-image')!, app.querySelector<HTMLElement>('.avatar > .codicon')!);
@@ -55,23 +52,24 @@ installContextMenu(vscode, target => {
   return actions;
 }, () => JSON.stringify([state?.status, state?.user?.userId, state?.serverUrl, pending]));
 
-function render(next: AccountState): void {
+function render(message: Parameters<typeof renderSignIn>[0]): void {
+  const next = message.state;
   state = next;
   settings.setAccount(next);
   updateAvatar(resolvePrincipalAvatarUrl(next.user));
-  pending = next.status === 'checking';
+  pending = next.status === 'checking' || !!message.busy;
   const signedIn = !!next.user && ['authenticated', 'checking', 'error'].includes(next.status);
   signIn.hidden = signedIn;
+  renderSignIn(message);
   document.querySelector<HTMLElement>('#profile')!.hidden = !signedIn;
-  document.querySelectorAll<HTMLButtonElement>('#open-login, #verify-login, #logout, #edit-profile, #manage-sessions').forEach((button) => { button.disabled = pending; });
-  status.textContent = pending && !signedIn ? t("Verifying account...") : next.status === 'expired' ? t("Sign-in expired")
-    : next.status === 'error' && !next.error ? t("Connection not verified") : '';
+  document.querySelectorAll<HTMLButtonElement>('#verify-login, #logout, #edit-profile, #manage-sessions').forEach((button) => { button.disabled = pending; });
+  status.textContent = signedIn && next.status === 'error' && !next.error ? t("Connection not verified") : '';
   status.hidden = !status.textContent;
   verify.classList.toggle('refreshing', pending);
   verify.setAttribute('aria-busy', String(pending));
   verify.title = pending ? t('Verifying account...') : t('Refresh account');
-  error.textContent = next.error ?? '';
-  error.hidden = !next.error;
+  error.textContent = signedIn ? message.message || next.error || '' : '';
+  error.hidden = !error.textContent;
   if (next.user) {
     document.querySelector('#display-name')!.textContent = next.user.displayName || next.user.email;
     document.querySelector('#user-email')!.textContent = next.user.email;
@@ -79,7 +77,6 @@ function render(next: AccountState): void {
   }
 }
 
-openLogin.addEventListener('click', () => { if (!pending) { vscode.postMessage({ type: 'open-login' }); } });
 for (const [id, type] of [['verify-login', 'verify'], ['logout', 'logout'], ['edit-profile', 'open-profile'], ['manage-sessions', 'open-sessions']]) {
   document.getElementById(id)!.addEventListener('click', () => { if (!pending) { vscode.postMessage({ type }); } });
 }
@@ -87,15 +84,13 @@ document.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach(button => {
   button.addEventListener('click', () => { vscode.postMessage({ type: 'copy', field: button.dataset.copy }); });
 });
 window.addEventListener('message', (event) => {
-  if (event.data.type === 'account') { render(event.data.state); }
+  if (event.data.type === 'account') { render(event.data); }
   else if (event.data.type === 'copied') {
     clearTimeout(copyTimer);
     document.querySelector('#copy-status')!.textContent = t("Copied");
     copyTimer = setTimeout(() => { document.querySelector('#copy-status')!.textContent = ''; }, 2500);
   } else if (event.data.type === 'error') {
-    pending = false;
-    if (state) { render(state); }
-    error.textContent = event.data.message; error.hidden = false;
+    if (state) render({ state, message: event.data.message });
   }
 });
 vscode.postMessage({ type: 'ready' });

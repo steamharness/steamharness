@@ -1,0 +1,79 @@
+.sign-in-card {
+  --sign-in-border: var(--vscode-contrastBorder, var(--vscode-panel-border));
+  container: sign-in / inline-size;
+  width: min(100%, 548px);
+  min-width: 0;
+  margin-inline: auto;
+  overflow: hidden;
+  border: 1px solid var(--sign-in-border);
+  border-radius: 18px;
+  background: var(--vscode-editor-background);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 5%);
+  text-align: center;
+}
+.sign-in-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: clamp(120px, 31cqi, 172px);
+  background:
+    linear-gradient(transparent 48%, var(--vscode-editor-background)),
+    radial-gradient(ellipse at 50% 82%, color-mix(in srgb, var(--vscode-editor-background) 94%, transparent), transparent 62%),
+    linear-gradient(118deg, #2adbd420, #3689fd26 55%, #9970fd23);
+}
+.sign-in-art svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.sign-in-art svg g:first-of-type { opacity: .38; }
+.sign-in-logo {
+  position: relative;
+  width: clamp(72px, 17cqi, 94px);
+  aspect-ratio: 1;
+  background: center / contain no-repeat url('../../../../docs/assets/brand/steamharness-icon.svg');
+  filter: drop-shadow(0 6px 10px rgb(29 75 156 / 19%));
+}
+.sign-in-content { width: min(100%, 430px); margin-inline: auto; padding: 0 28px 32px; }
+.sign-in-title { font-size: clamp(20px, 5cqi, 25px); font-weight: 600; line-height: 1.35; letter-spacing: -.025em; text-wrap: balance; }
+.sign-in-description, #login-account { margin: 12px 0 0; font-size: 14px; line-height: 1.65; text-wrap: balance; }
+.sign-in-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 26px; }
+.sign-in-card .primary { width: 100%; margin: 0; min-height: 42px; border-radius: 8px; font-size: 14px; font-weight: 500; gap: 9px; }
+.sign-in-card .primary:disabled { opacity: 1; background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
+.sign-in-card .codicon { flex: none; }
+#open-account { margin-top: 26px; }
+#login-action, #login-error {
+  padding: 10px 12px;
+  color: var(--vscode-errorForeground);
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  border: 1px solid var(--vscode-contrastBorder, transparent);
+  border-radius: 8px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+#login-error.cancelled, #login-action { color: var(--vscode-descriptionForeground); }
+#login-action { margin-top: 18px; }
+.sign-in-options, #login-link, .sign-in-note { display: flex; align-items: center; justify-content: center; gap: 7px; }
+.sign-in-options { flex-wrap: wrap; gap: 4px 18px; }
+#login-link { color: var(--vscode-textLink-foreground); text-decoration: none; border-radius: 4px; }
+#login-link:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 3px; }
+#login-link:hover { text-decoration: underline; }
+#login-link .codicon { font-size: 13px; }
+#login-cancel { color: var(--vscode-descriptionForeground); }
+.sign-in-note {
+  padding: 16px 22px;
+  border-top: 1px solid var(--sign-in-border);
+  background: color-mix(in srgb, var(--vscode-foreground) 2%, transparent);
+  font-size: 12px;
+  text-wrap: balance;
+}
+@container sign-in (max-width: 360px) {
+  .sign-in-content { padding: 0 16px 22px; }
+  .sign-in-description { font-size: 13px; }
+  .sign-in-note { padding: 12px 16px; }
+  .sign-in-controls { margin-top: 20px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sign-in-controls .codicon-loading { animation: sign-in-spin 1.2s linear infinite; }
+  @keyframes sign-in-spin { to { transform: rotate(360deg); } }
+}
+@media (forced-colors: active) {
+  .sign-in-art svg { display: none; }
+  .sign-in-card, .sign-in-card .primary, #login-error { border-color: CanvasText; }
+}

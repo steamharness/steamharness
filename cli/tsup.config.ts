@@ -26,6 +26,7 @@ export default defineConfig({
     "@steamharness/workflow-mcp",
     "@steamharness/workflow-ids",
     "@modelcontextprotocol/sdk",
+    "diff",
     "i18next",
     "ignore",
     "zod",

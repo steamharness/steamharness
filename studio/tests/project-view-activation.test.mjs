@@ -380,7 +380,7 @@ test('Workbench and Steam editor Kanban use the same launch surface without dela
 
 for (const [index, viewType] of ['studio.launchpadBotChat', 'studio.launchpadProjectRuns', 'studio.launchpadKanban'].entries()) {
   test(`${viewType} sends user settings requests only from the visible workbench project`, async () => {
-    const f = workspaceFixture(), view = f.makePanel(viewType), opened = [];
+    const f = workspaceFixture(), view = f.makePanel(viewType), opened = [], git = [];
     delete view.reveal;
     const start = f.bindings.launcher.start;
     f.bindings.launcher.start = async (...args) => {
@@ -389,12 +389,16 @@ for (const [index, viewType] of ['studio.launchpadBotChat', 'studio.launchpadPro
         studioBotChatsVersion: 1, projectAuthorizationProtocolVersion: 1 });
       return lease;
     };
-    const mount = load('createWorkspace', { ...f.bindings, openProjectUserSettings: async message => opened.push(message.key) });
+    const mount = load('createWorkspace', { ...f.bindings, openProjectUserSettings: async message => opened.push(message.key),
+      bindWorkbenchGit: (_session, entry, _webview, active) => message => { if (active()) git.push([entry, message.action]); } });
     await mount(f.projects[index], undefined, view);
     const request = key => view.receive({ type: 'workflow-user-settings', version: 1, key });
     view.visible = false;
+    view.receive({ type: 'workflow-git-action', action: 'pull' });
     request('agent.permissionPolicy');
     view.visible = true;
+    view.receive({ type: 'workflow-git-action', action: 'fetch' });
+    assert.deepEqual(git, index ? [] : [[f.projects[index].entryId, 'fetch']]);
     request('agent.permissionPolicy');
     request('agent.model');
     view.dispose();

@@ -186,6 +186,8 @@ it.each([
   expect(document.querySelector('#folder-selection-more')).toBeNull();
   expect(document.querySelector('#folder-selection-close')).toBeNull();
   expect(folderSelection.hidden).toBe(false);
+  const contextBar = document.querySelector<HTMLElement>('.git-context')!;
+  expect(contextBar.hidden).toBe(false);
   expect(composerWithFolderSelection.contains(folderSelection)).toBe(true);
   expect(composerWithFolderSelection.contains(composer)).toBe(true);
   expect(importProject.textContent).toContain(importLabel);
@@ -235,11 +237,13 @@ it.each([
     type: 'send', sessionId: 'active', text: 'hello', workdir: '/other',
   });
 
+  expect(contextBar.hidden).toBe(true);
   expect(document.querySelector('.conversation-opened-folder')).toBeNull();
   sessions[0].workdir = sent.workdir;
   sessions[0].messages = [{ id: sent.requestId, role: 'user', content: sent.text, createdAt: Date.now() }];
   emit();
   expect(folderSelection.hidden).toBe(true);
+  expect(contextBar.hidden).toBe(true);
   const transcript = document.getElementById('transcript-content')!;
   const openedFolder = transcript.firstElementChild!;
   expect(openedFolder.textContent).toBe(notice);
