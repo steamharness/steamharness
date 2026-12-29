@@ -325,7 +325,7 @@ async function createProjectConfigurationStoreForIdentity(projectDir: string, op
     try { return isDeepStrictEqual(JSON.parse(await readFile(configurationTemplateCachePath(value,options.templateCacheDir), "utf8")),value); }
     catch(error) { if((error as NodeJS.ErrnoException).code==='ENOENT')return false;throw error; }
   };
-  const load = async (restoring = false): Promise<ProjectConfigurationState> => {
+  const readState = async (restoring = false) => {
     let stored: unknown;
     try { stored = JSON.parse(await readFile(filename, "utf8")); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
@@ -373,11 +373,13 @@ async function createProjectConfigurationStoreForIdentity(projectDir: string, op
     }
     if(options.profilePolicy)state=bindConfigurationProfiles(state,options.profilePolicy);
     // Views and snapshots enforce the current role while preserving the saved selection.
-    const changed = !isDeepStrictEqual(stored,state);
-    if (!stored || changed) {
-      if (stored && changed && state.revision === (stored as ProjectConfigurationState).revision) state.revision++;
-      await atomic(filename, state);
-    }
+    const changed = !isDeepStrictEqual(stored, state);
+    if (stored && changed && state.revision === (stored as ProjectConfigurationState).revision) state.revision++;
+    return { state, changed };
+  };
+  const loadLocked = async (restoring = false) => {
+    const { state, changed } = await readState(restoring);
+    if (changed) await atomic(filename, state);
     return state;
   };
   const atomic = async (target: string, value: unknown) => {
@@ -406,7 +408,13 @@ async function createProjectConfigurationStoreForIdentity(projectDir: string, op
     } finally { guard.close(); }
   };
   const capabilities = (state: ProjectConfigurationState): ProjectConfigurationState => ({...configurationAccessView(state,options.access),fieldCapabilities:Object.fromEntries(state.fields.map(field=>[field.name,{...configurationCapability(state,field),paths:Object.fromEntries(Object.keys(field.paths??{}).map(pointer=>[pointer,configurationCapability(state,field,pointer)]))}]))});
-  const read = async () => capabilities(view(await exclusive(load)));
+  const loadForRead = async () => {
+    // Atomic rename gives readers a complete version. Initialization and migrations
+    // must re-read under the writer guard in case another process saved first.
+    const { state, changed } = await readState();
+    return changed ? exclusive(loadLocked) : state;
+  };
+  const read = async () => capabilities(view(await loadForRead()));
   return {
     read,
     async dispatch(call: ProjectConfigurationAction) {
@@ -415,7 +423,7 @@ async function createProjectConfigurationStoreForIdentity(projectDir: string, op
       if (call.action === "get") return read();
       if (call.action === "export") return exportConfigurations(await read(), call.id,options.access);
       return exclusive(async () => {
-        const next = applyConfigurationAction(await load(), call, randomUUID,undefined,options.access);
+        const next = applyConfigurationAction(await loadLocked(), call, randomUUID,undefined,options.access);
         await atomic(filename, next); return capabilities(view(next));
       });
     },
@@ -427,7 +435,7 @@ async function createProjectConfigurationStoreForIdentity(projectDir: string, op
           const persisted=JSON.parse(await readFile(runFile, "utf8"));
           const wrapped=persisted && typeof persisted==='object' && !Array.isArray(persisted) && Object.hasOwn(persisted,'snapshot');
           const saved=parseSnapshot(wrapped?persisted.snapshot:persisted);
-          let state=await load(true);
+          let state=await loadLocked(true);
           if(wrapped) {
             // Values stay frozen to the run's verified template. Authority and
             // model restrictions still come from the current project state.
@@ -440,13 +448,13 @@ async function createProjectConfigurationStoreForIdentity(projectDir: string, op
         }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
         if (snapshotOptions.requireExisting && options.profilePolicy) throw new ProjectConfigurationError('This restricted run has no verified configuration snapshot. Start a new task.', 'CONFIGURATION_FORBIDDEN');
-        const state=await load();
+        const state=await loadLocked();
         if(snapshotOptions.id && state.profilePolicy && !configurationAccessView(state,options.access).configurations.some(profile=>profile.id===snapshotOptions.id))throw new ProjectConfigurationError('This configuration is not available to this account.','CONFIGURATION_FORBIDDEN');
         const snapshot = validateSnapshot(state,provided ?? configurationSnapshot(configurationAccessView(view(state),options.access), snapshotOptions.id, snapshotOptions.required !== false));
         await atomic(runFile, state.template ? {snapshot,template:state.template,templateId:state.configurations.find(profile=>profile.id===snapshot.id)?.templateId??state.template.defaultConfigurationId} : snapshot);
         return snapshot;
       });
-      const state=await exclusive(load);
+      const state=await loadForRead();
       if(snapshotOptions.id && state.profilePolicy && !configurationAccessView(state,options.access).configurations.some(profile=>profile.id===snapshotOptions.id))throw new ProjectConfigurationError('This configuration is not available to this account.','CONFIGURATION_FORBIDDEN');
       return validateSnapshot(state,provided ?? configurationSnapshot(configurationAccessView(view(state),options.access),snapshotOptions.id,snapshotOptions.required!==false));
     },

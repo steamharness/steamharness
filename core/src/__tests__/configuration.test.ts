@@ -1,5 +1,5 @@
 import { writeProjectFixture } from '../../scripts/test-project-fixture.mjs';
-import { declareConfigurationFixture, writeConfigurationFixtureManifest, configurationFixtureStore } from "./configuration-fixture";
+import { configurationFixtureId, declareConfigurationFixture, writeConfigurationFixtureManifest, configurationFixtureStore } from "./configuration-fixture";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile, symlink } from "node:fs/promises";
@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
+import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import {cacheVerifiedConfigurationTemplate,readCachedConfigurationFile,createConfigurationState,createPublicationDraft,freezeConfigurationTemplate,configurationTemplatePath, createLocalProjectConfigurationStore, getConfig, withProjectConfiguration, currentConfigurationValues, type ProjectConfigurationState } from "../configuration";
 
@@ -34,6 +35,24 @@ test("local configuration uses canonical paths, atomic versions and persisted ru
     await assert.rejects(a.dispatch({action:"import",revision:before.revision,document:{version:1,kind:"steamharness-project-configurations",fields:[{name:"token",type:"number"}],configurations:[{name:"bad",values:{token:2}}]}}));
     assert.deepEqual(await a.read(),before);
   } finally { await rm(temp,{recursive:true,force:true}); }
+});
+
+test("Bot polling and parameter resolution read the committed configuration while a writer holds the guard", async t => {
+  const project = await mkdtemp(path.join(os.tmpdir(), "project-config-read-"));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  const rootDir = path.join(project, "values");
+  const store = await configurationFixtureStore(project, { rootDir });
+  const initial = await store.read();
+  const expected = await store.snapshot({ required: false });
+  const key = createHash("sha256").update(`${await configurationFixtureId(project)}:main`).digest("hex");
+  const guard = new DatabaseSync(await realpath(path.join(rootDir, `${key}.json.lock.sqlite`)));
+  try {
+    guard.exec("BEGIN IMMEDIATE");
+    assert.deepEqual(await store.read(), initial);
+    assert.deepEqual(await store.snapshot({ required: false }), expected);
+  } finally {
+    guard.close();
+  }
 });
 
 test("a first configuration read and subsequent writes work past the Windows path limit", async () => {
