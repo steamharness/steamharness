@@ -93,6 +93,8 @@ const agent = await createAgent({
 
 Core、CLI 和 Studio 默认在 `~/.steamharness/accounts/<账号键>/projects/<项目ID>/entries/<入口ID>/runtime/` 保存本地状态。分身和绑定工作区的路径见[运行与文件存储](/concepts/data-storage)。Agent 节点按 conversationId 与 sessionKey 选择独立存储。可信宿主可在 `storage.local.runtimePersistence` 或 `storage.server.runtimePersistence` 注入本地或 Server 仓储；测试可用 `createMemoryRuntimePersistence()`，它不是失败后的降级后端。
 
+本地 SQLite 仓储提供可选方法 `listRevisions(kind)`。它只返回现存记录的 `key` 和 `revision`。轮询时可先比较这两项，发现记录增删或版本变化后，再用 `list(kind)` 读取完整历史。其他仓储未实现这个方法时，直接调用 `list(kind)`。
+
 `steamharness/agent` 提供以下存储操作，均传入 `persistence`：
 
 | 方法 | 用途 |

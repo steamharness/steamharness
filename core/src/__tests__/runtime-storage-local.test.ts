@@ -39,8 +39,13 @@ test("local history survives restart, fences stale revisions and permits indepen
     const saved = await a.write({ ...emptyRuntimeRecord("conversation", "thread"), messages: [{ id: "message", value: { text: "hello\0world" } }] });
     await b.write(emptyRuntimeRecord("conversation", "other"));
     assert.equal((await other.list("conversation")).length, 2);
+    assert.deepEqual(await other.listRevisions!("conversation"), [
+      { key: "other", revision: 1 }, { key: "thread", revision: saved.revision },
+    ]);
+    assert.deepEqual(await other.listRevisions!("workflow"), []);
     await assert.rejects(a.write(emptyRuntimeRecord("conversation", "thread")), { code: "RUNTIME_STORAGE_REVISION_CONFLICT" });
     await a.delete(saved); await a.close();
+    assert.deepEqual(await other.listRevisions!("conversation"), [{ key: "other", revision: 1 }]);
     const next = await other.acquire("thread");
     await assert.rejects(next.write(saved), { code: "RUNTIME_STORAGE_REVISION_CONFLICT" });
     await f.persistence.close();

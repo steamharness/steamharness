@@ -42,6 +42,8 @@ export interface RuntimePersistence {
   /** Set only by a trusted local conversation host. No model argument may enable this. */
   allowBotArtifactPublish?: boolean;
   list(kind: RuntimeHistoryKind): Promise<RuntimeHistoryRecord[]>;
+  /** Live keys and revisions for polling without loading messages or trace events. */
+  listRevisions?(kind: RuntimeHistoryKind): Promise<Pick<RuntimeHistoryRecord, "key" | "revision">[]>;
   readRunOutputPage?(runId: string, page?: number, pageSize?: number): Promise<RuntimeOutputPage>;
   readRunOutputTimeline?(runId: string, query?: RuntimeTimelineQuery): Promise<RuntimeOutputTimeline>;
   readRunOutputDetails?(runId: string): Promise<RuntimeOutputDetails>;
