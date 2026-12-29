@@ -94,3 +94,19 @@ it('skips unchanged writes and refreshes after an execution owner transfers', as
   await a.ownership.close(); const b = await f.create('left'); b.sessions[0].title = 'new owner'; await b.history.save(b.sessions, 'left');
   expect((await a.history.refresh())!.sessions![0].title).toBe('new owner');
 });
+it('retries a failed ownership refresh even when the stored revision is unchanged', async () => {
+  const f = await fixture();
+  const list = vi.fn(f.persistence.list.bind(f.persistence));
+  const a = await f.create('left', { ...f.persistence, list });
+  const b = await f.create('right');
+  await b.ownership.close();
+  await a.ownership.assertWritable('right', 'new-page');
+  list.mockRejectedValueOnce(new Error('Read interrupted'));
+  await expect(a.history.refresh(a.ownership.takeAcquired())).rejects.toThrow('Read interrupted');
+
+  const retry = a.ownership.takeAcquired();
+  const reloaded = await a.history.refresh(retry);
+  expect(retry.has('right')).toBe(true);
+  expect(reloaded?.sessions?.find(session => session.id === 'right')?.messages[0].content).toBe('right');
+  expect(await a.history.refresh(a.ownership.takeAcquired())).toBeUndefined();
+});

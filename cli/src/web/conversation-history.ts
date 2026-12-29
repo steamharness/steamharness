@@ -25,9 +25,9 @@ export class ConversationHistory {
     const next = this.pending.then(operation, operation); this.pending = next.catch(() => undefined); return next;
   }
   private load(records: RuntimeHistoryRecord[]): History {
-    this.records = new Map(records.map(record => [record.key, record]));
     const sessions = records.map(decodeSession);
     for (const session of sessions) this.ownership.rememberScope(session.id, session.agentOwnerId ?? session.id);
+    this.records = new Map(records.map(record => [record.key, record]));
     return { sessions };
   }
   read(): Promise<History> { return this.enqueue(async () => {
@@ -41,6 +41,7 @@ export class ConversationHistory {
     for (const session of history.sessions ?? []) this.versions.set(session.id, digest(session)); return history;
   }); }
   refresh(acquired: Set<string> = new Set()): Promise<History | undefined> {
+    const epoch = this.epoch;
     return this.enqueue(async () => {
       const backend = this.backend();
       const folder = (await backend.list('workflow')).find(record => record.key === 'conversation-folder-selection');
@@ -57,6 +58,11 @@ export class ConversationHistory {
       this.folderRevision = folderRevision;
       for (const session of history.sessions ?? []) if (!this.ownership.owns(session.id) || acquired.has(this.ownership.scope(session.id))) this.versions.set(session.id, digest(session));
       return history;
+    }).catch(error => {
+      // The host drained these markers before the read. Losing them would let
+      // the new owner retain its stale draft on the next revision check.
+      if (epoch === this.epoch) this.ownership.retryAcquired(acquired);
+      throw error;
     });
   }
   saveLastWorkdir(lastWorkdir: string | null): Promise<void> {
