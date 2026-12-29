@@ -125,6 +125,60 @@ test('model protocols share a scoped grant and are checked again before each req
   issued.protocols.pop();assert.equal((await send('/messages')).status,403);
   assert.equal(calls.length,3);
 });
+test('session-bound model credentials skip catalog reads while rechecking each local grant and upstream denial', async t => {
+  const f=fixture(t); f.select('Always allow');
+  let reads=0, posts=0, status=200;
+  const relay=await projectAccess({...f,target,current:async()=>true,fetcher:async (url,options)=>{
+    if (url.pathname==='/api/ai/catalog') {
+      reads++;
+      return Response.json({errCode:0,data:{credentials:[{
+        id:'one',providerType:'openai-responses',models:['one'],proxyPath:'/api/ai/proxy/v1',
+        revalidateOnUse:true,expiresAt:new Date(Date.now()+3600000).toISOString(),credentialToken:'private-'+reads,
+      }]}});
+    }
+    posts++;
+    assert.equal(options.headers.Authorization,'Bearer private-'+reads);
+    return new Response('private-message',{status});
+  }});
+  const [,ai]=relay.auth(undefined,connection);
+  const data=await (await request(ai.serverUrl+'/api/ai/catalog',ai.accessToken)).json();
+  assert.doesNotMatch(JSON.stringify(data),/private-|revalidateOnUse|studio-account-original/);
+  const [record]=data.data.credentials;
+  const post=()=>request(ai.serverUrl+record.proxyPath+'/responses',record.credentialToken,'one');
+  assert.deepEqual((await Promise.all([post(),post()])).map(r=>r.status),[200,200]);
+  assert.equal(reads,1);
+  status=401;
+  assert.equal((await post()).status,401);
+  assert.equal(posts,3);
+  status=200;
+  assert.equal((await post()).status,200);
+  assert.equal(reads,2);
+  await f.grants.revoke((await f.grants.list())[0].id);
+  assert.equal((await post()).status,403);
+  assert.equal(posts,4);
+});
+
+test('only recognized system model failures preserve their codes across the relay',async t=>{
+  const f=fixture(t);
+  let status=502, code='AI_GATEWAY_AUTH_REJECTED';
+  const relay=await projectAccess({...f,target,trustedBuiltin:true,current:async()=>true,fetcher:async url=>
+    url.pathname==='/api/ai/catalog' ? Response.json({errCode:0,data:{credentials:[{
+      id:'one',providerType:'openai-responses',models:['one'],proxyPath:'/api/ai/proxy/v1',credentialToken:'private',
+    }]}}) : Response.json({error:{code,message:'private-message',secret:'private-key'}},{status})});
+  const [,ai]=relay.auth(undefined,connection);
+  const [entry]=(await (await request(ai.serverUrl+'/api/ai/catalog',ai.accessToken)).json()).data.credentials;
+  const post=()=>request(ai.serverUrl+entry.proxyPath+'/responses',entry.credentialToken,'one');
+  for ([status,code] of [[502,'AI_GATEWAY_AUTH_REJECTED'],[429,'AI_ADMISSION_BUSY']]) {
+    const result=await post();
+    assert.equal(result.status,status);
+    const body=await result.json();
+    assert.equal(body.error.code,code);
+    assert.doesNotMatch(JSON.stringify(body),/private/);
+  }
+  status=502; code='private-unrecognized';
+  assert.equal(await (await post()).text(),'');
+});
+
 test('revoking System AI while looking up a credential aborts the turn and rotates both proxy tokens',async t=>{
   const f=fixture(t);f.select('Always allow');
   const issued={id:'plan',providerType:'openai-responses',models:['one'],proxyPath:'/api/ai/proxy/v1',credentialToken:'private'};

@@ -28,6 +28,22 @@ export function modelNotice(raw: string): ModelNotice | undefined {
   }
   const codes = [error?.code, error?.type, error?.reason].filter((v): v is string => typeof v === 'string').map(v => v.toUpperCase());
   const has = (...values: string[]) => values.some(value => codes.includes(value));
+  if (api && status === 429 && has('AI_ADMISSION_BUSY')) return notice(t('Model request queue busy'),
+    t('Wait for a running request to finish, then retry in this conversation.'));
+  if (api && status === 502 && has('AI_GATEWAY_AUTH_REJECTED')) return notice(t('Model gateway rejected the temporary credential'),
+    t('Retry in this conversation. If this keeps happening, ask the service administrator to check the gateway.'));
+  if (status === 409 && system) return notice(t('Conflicting model requests'),
+    t('Wait for a running request to finish, then retry in this conversation.'));
+  if (text === 'System AI credential lookup timed out.' || api && status === 504 && has('AI_CREDENTIAL_LOOKUP_FAILED')) {
+    return notice(t('System AI credential request timed out'), t('Retry in this conversation. If it happens again, check the Studio connection to SteamHarness Server.'));
+  }
+  if (api && status === 503 && has('AI_CREDENTIAL_LOOKUP_FAILED') ||
+    /^(?:Could not connect to the private AI service to load credentials|无法连接内部 AI 服务获取凭据).*https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/?$/i.test(text)) {
+    return notice(t('Cannot load System AI credentials'), t('Retry in this conversation. If it happens again, check the Studio connection to SteamHarness Server.'));
+  }
+  if (api && [401, 403].includes(status) && has('AI_CREDENTIAL_LOOKUP_FAILED')) {
+    return notice(t('System AI credentials unavailable'), t('Sign in to SteamHarness again, then refresh the model list.'));
+  }
   const persistent = api ? persistentRejection(status, error) : undefined;
   if (persistent === 'PERSISTENT_CLOCK_UNSUPPORTED') {
     return notice(t('Persistent reasoning unavailable'), t('This endpoint rejected the hosted clock tool. Choose a fixed effort such as Max, or select a compatible endpoint.'));

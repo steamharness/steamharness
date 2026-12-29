@@ -11,6 +11,20 @@ const QUOTA_CODES = new Set([
 ]);
 const ACCESS_DECISIONS = new Set(["STUDIO_PROJECT_ACCESS_CANCELLED", "STUDIO_PROJECT_ACCESS_DENIED"]);
 
+// These responses already exhausted a separate queue or credential budget,
+// or a gateway explicitly rejected a single-use grant. Replaying an identical
+// model request would multiply that budget and obscure the original failure.
+export function systemModelFailure(message: AssistantMessage) {
+  const error = providerHttpError(message);
+  if (!error) return;
+  const code = providerErrorDetail(error)?.code;
+  if ((error.status === 429 && code === "AI_ADMISSION_BUSY") ||
+    (error.status === 502 && code === "AI_GATEWAY_AUTH_REJECTED") ||
+    ([401, 403, 503, 504].includes(error.status) && code === "AI_CREDENTIAL_LOOKUP_FAILED")) {
+    return { status: error.status, code };
+  }
+}
+
 function terminalCode(status: number, detail: unknown): string | undefined {
   if (!detail || typeof detail !== "object") return;
   const { code, type, reason } = detail as Record<string, unknown>;
@@ -68,6 +82,7 @@ export function providerParameterError(message: AssistantMessage): { param: stri
 }
 
 export function isTerminalModelRequest(message: AssistantMessage): boolean {
+  if (systemModelFailure(message)) return true;
   if ("projectPersistent" in message && message.errorMessage?.startsWith("Persistent reasoning unavailable:")) return true;
   if (message.rawStopReason === "incomplete.reasoning_deadline_exceeded" ||
     message.errorMessage?.includes("reasoning_deadline_exceeded")) return true;

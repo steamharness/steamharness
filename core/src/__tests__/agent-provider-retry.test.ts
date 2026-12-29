@@ -315,6 +315,24 @@ test("explicit quota exhaustion or an excessive Retry-After stops without an ear
   }
 });
 
+for (const apiKind of ["openai-responses", "openai-completions", "anthropic-messages"] as const) {
+  test(`${apiKind} stops at explicit System AI admission, gateway and credential failures`, async () => {
+    const runtime = await createPiRuntime({ provider: "workflow-system-test", model: "test-model",
+      baseUrl: "http://127.0.0.1:9/v1", apiKey: "test-key", apiKind });
+    for (const [status, code] of [[429,"AI_ADMISSION_BUSY"], [502,"AI_GATEWAY_AUTH_REJECTED"], [504,"AI_CREDENTIAL_LOOKUP_FAILED"]] as const) {
+      let requests = 0;
+      const stream = await runtime.streamFn(runtime.model, CONTEXT, { maxRetries: 1, fetch: async () => {
+        requests++;
+        return Response.json({ error: { code, message: "Request was not accepted" } }, { status });
+      } });
+      await drain(stream);
+      const message = await stream.result();
+      assert.equal(requests, 1, message.errorMessage);
+      assert.ok(message.errorMessage?.includes(code), message.errorMessage);
+    }
+  });
+}
+
 test("the wrapper spends the budget, so each attempt is a single request", async () => {
   const ai = await import("@earendil-works/pi-ai");
   const { models, state } = scriptedModels(ai, [[{ type: "done" }]]);

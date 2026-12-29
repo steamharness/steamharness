@@ -569,6 +569,29 @@ test('a denied credential refresh cannot reuse a previously valid proxy token', 
   } finally { globalThis.fetch = previousFetch; restoreEnvSnapshot(previous); }
 });
 
+test("a loopback credential refresh preserves the failing stage without leaking the server or replaying a POST", async t => {
+  const local = globalThis.fetch;
+  let reads = 0, posts = 0;
+  const connection = { serverUrl: "https://private.example.invalid", accessToken: "private-account" };
+  t.mock.method(globalThis, "fetch", async (url: RequestInfo | URL) => {
+    if (String(url).endsWith("/api/ai/catalog")) {
+      if (++reads > 1) return Response.json({ errCode: 401, errMessage: "private-message" }, { status: 401 });
+      return createCatalogResponse({ expiresAt: new Date(Date.now() + 30_000).toISOString() });
+    }
+    posts++; throw new Error("A revoked credential reached the proxy");
+  });
+  const [credential] = await getServerLLMCredentials({ connection });
+  const bridge = await credential!.startOpenAIProxyBridge();
+  try {
+    const result = await local(bridge.baseUrl + "/responses", { method: "POST", body: "{}" });
+    assert.equal(result.status, 401);
+    const data = await result.json();
+    assert.equal(data.error.code, "AI_CREDENTIAL_LOOKUP_FAILED");
+    assert.doesNotMatch(JSON.stringify(data), /private[-.]/);
+    assert.equal(reads, 2); assert.equal(posts, 0);
+  } finally { await bridge.close(); }
+});
+
 test("server LLM provider keeps a still-valid token when refresh fails", async () => {
   const previousFetch = globalThis.fetch;
   const previous = snapshotEnv([
