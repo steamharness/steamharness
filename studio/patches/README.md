@@ -159,3 +159,5 @@
 `0324-studio-project-notification-history.patch` 在通知中心、侧栏预览和托盘中打开项目通知的详情。详情按时间列出运行通知，并提供打开原运行的入口。
 
 `0325-studio-notification-reconciliation.patch` 在首次连接 IM 时核对通知缓存，补齐启动台预取后到达的会话摘要。新人套餐在 Studio 账号页领取，已处理的待办可在列表中查看原文。
+
+`0326-studio-workbench-assistant.patch` 允许在内置助手右侧再开一个助手。浏览普通文件夹、项目源码或使用文件夹 Bot 时，右侧助手自动选中对应的工作目录。没有指定目录时，可以在新对话中选择文件夹。
