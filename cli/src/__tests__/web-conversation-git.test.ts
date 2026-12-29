@@ -1,0 +1,121 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ConversationGit } from '../web/ui/conversation-git';
+import { ConversationGitReview, renderGitFile } from '../web/ui/conversation-git-review';
+import type { GitRepository, GitReview } from '../web/bot-git-types';
+
+const repository: GitRepository = {
+  id: 'one', branch: 'dev', head: 'tip', dirty: true, changed: 1, ahead: 2, behind: 3,
+  branches: [{ name: 'dev', ref: 'refs/heads/dev', commit: 'tip' }, { name: 'origin/main', ref: 'refs/remotes/origin/main', commit: 'main' }],
+};
+const review: GitReview = { files: [
+  { path: 'app/<img src=x>.ts', status: 'modified', additions: 1, deletions: 1, hunks: [
+    { oldStart: 20, newStart: 21, lines: ['-left', '+<script>bad()</script>', ' same'] },
+  ] },
+  { path: 'image.png', status: 'added', additions: 0, deletions: 0, note: 'binary' },
+] };
+const context = { scope: 'a', workdir: '/repo', ready: true, locked: false, running: false };
+const remove: (() => void)[] = [];
+beforeEach(() => {
+  vi.useFakeTimers();
+  for (const target of [window, document]) {
+    const add = target.addEventListener.bind(target);
+    vi.spyOn(target, 'addEventListener').mockImplementation((type, listener, options) => {
+      if (listener) remove.push(() => target.removeEventListener(type, listener, options));
+      add(type, listener, options);
+    });
+  }
+  const matches = Element.prototype.matches;
+  vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, selector) {
+    return selector === ':popover-open' ? this.hasAttribute('data-open') : matches.call(this, selector);
+  });
+  Object.assign(HTMLElement.prototype, {
+    showPopover(this: HTMLElement) { this.setAttribute('data-open', ''); }, hidePopover(this: HTMLElement) { this.removeAttribute('data-open'); }, scrollIntoView() {},
+  });
+  Object.assign(HTMLDialogElement.prototype, { showModal(this: HTMLDialogElement) { this.open = true; }, close(this: HTMLDialogElement) { this.open = false; } });
+});
+afterEach(() => {
+  window.dispatchEvent(new Event('pagehide'));
+  for (const clear of remove.splice(0)) clear();
+  for (const key of ['showPopover', 'hidePopover', 'scrollIntoView']) Reflect.deleteProperty(HTMLElement.prototype, key);
+  for (const key of ['showModal', 'close']) Reflect.deleteProperty(HTMLDialogElement.prototype, key);
+  vi.restoreAllMocks(); vi.useRealTimers(); document.body.replaceChildren();
+});
+
+it('ignores stale repository replies, scopes choices and defers linked worktrees until submission', () => {
+  const post = vi.fn(), report = vi.fn();
+  const git = new ConversationGit(post, report); document.body.append(git.button);
+  git.update(context);
+  const restored = { repository: 'one', ref: 'HEAD', commit: 'tip' };
+  expect(git.retryStart(restored)).toEqual(restored);
+  const [initial] = post.mock.calls[0];
+  expect(initial.type).toBe('bot-git-repository');
+  git.update({ ...context, scope: 'b' });
+  const respond = (requestId: string, repo?: GitRepository) => git.receive({ type: 'bot-git-repository-result', requestId, repository: repo });
+  respond(initial.requestId, repository);
+  expect(git.button.hidden).toBe(true);
+  respond(post.mock.calls.at(-1)![0].requestId, repository);
+  expect(report).toHaveBeenLastCalledWith({ changed: 1, branch: 'dev', ahead: 2, behind: 3 });
+  expect(git.start).toBeUndefined();
+  git.button.click();
+  const toggle = document.querySelector<HTMLButtonElement>('#git-options [role=switch]')!;
+  toggle.click(); expect(git.start).toEqual({ repository: 'one', ref: 'HEAD', commit: 'tip' });
+  document.querySelector<HTMLButtonElement>('#git-branch-list button')!.click();
+  expect(git.start?.local).toBe(true);
+  git.button.click();
+  const filter = document.querySelector<HTMLInputElement>('.git-branches input')!;
+  filter.value = 'origin'; filter.dispatchEvent(new Event('input'));
+  expect(document.querySelectorAll('#git-branch-list [role=option]')).toHaveLength(1);
+  filter.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+  expect(git.start).toEqual({ repository: 'one', ref: 'refs/remotes/origin/main', commit: 'main' });
+  expect(post.mock.calls.every(([message]) => message.type === 'bot-git-repository')).toBe(true);
+  git.update({ ...context, scope: 'b', locked: true, creating: true });
+  expect(git.button.disabled).toBe(true); expect(git.button.getAttribute('aria-busy')).toBe('true');
+  git.update({ ...context, scope: 'b', locked: true });
+  expect(git.button.disabled).toBe(false);
+  expect(git.start).toBeUndefined();
+  git.update({ ...context, scope: 'other' });
+  respond(post.mock.calls.at(-1)![0].requestId);
+  expect(git.button.hidden).toBe(true);
+  expect(report).toHaveBeenLastCalledWith(undefined);
+});
+
+it('requests a saved comparison only on click and displays text, line numbers and binary notices safely', () => {
+  const post = vi.fn(), card = new ConversationGitReview(post, vi.fn());
+  const root = document.createElement('section'); document.body.append(root);
+  card.update(root, 'answer', review);
+  const button = root.querySelector<HTMLButtonElement>('.git-file')!;
+  card.update(root, 'answer', structuredClone(review));
+  expect(root.querySelector('.git-file')).toBe(button);
+  expect(root.querySelectorAll('img')).toHaveLength(0);
+  expect(post).not.toHaveBeenCalled();
+  button.click();
+  expect(post.mock.calls[0][0]).toMatchObject({ type: 'bot-git-review', messageId: 'answer' });
+  card.receive({ type: 'bot-git-review-result', requestId: post.mock.calls[0][0].requestId, review });
+  expect(document.querySelector('.git-code script')).toBeNull();
+  expect(document.querySelector('.git-line.added .git-line-text')?.textContent).toBe('+<script>bad()</script>');
+  expect(Array.from(document.querySelectorAll('.git-line-number'), span => span.textContent)).toEqual(['20', '', '', '21', '21', '22']);
+  document.querySelectorAll<HTMLButtonElement>('.git-navigation button')[1].click();
+  expect(document.querySelector('.git-patch .git-placeholder')).toBeTruthy();
+  card.close(); expect(document.querySelector('dialog')).toBeNull();
+  expect(renderGitFile(review.files[1]).querySelector('.git-line')).toBeNull();
+});
+
+it('sends only preview tickets to the parent and ignores a late action after closing a different view', () => {
+  const parent = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
+  const post = vi.fn(), refresh = vi.fn(), card = new ConversationGitReview(post, refresh);
+  card.openWorkspace('/repo');
+  const request = post.mock.calls.at(-1)![0];
+  expect(request).toMatchObject({ type: 'bot-git-workspace', workdir: '/repo' });
+  card.receive({ type: 'bot-git-workspace-result', requestId: request.requestId,
+    workspace: { repository: { ...repository, dirty: false, ahead: 0, upstream: 'origin/dev' }, review: { files: [] }, ticket: 'key', actions: ['sync'], incoming: [], outgoing: [] } });
+  const sync = document.querySelector<HTMLButtonElement>('[data-action=sync]')!;
+  expect(document.querySelector<HTMLButtonElement>('[data-action=push]')!.disabled).toBe(true);
+  sync.click(); sync.click();
+  expect(parent).toHaveBeenCalledTimes(1);
+  const [action] = parent.mock.calls[0];
+  expect(action).toEqual({ type: 'workflow-git-action', version: 1, ticket: 'key', action: 'sync', requestId: expect.any(String) });
+  card.close();
+  card.actionResult({ requestId: action.requestId, status: 'done' });
+  expect(refresh).not.toHaveBeenCalled();
+});

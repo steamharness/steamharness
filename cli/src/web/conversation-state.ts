@@ -3,12 +3,13 @@ import { conversationModelName, type ConversationMessage, type ConversationSessi
 type Event = Record<string, unknown>;
 interface EventSummary { count: number; events: Event[]; starts: Map<string, number>; ends: Map<string, number> }
 
-export function withoutModelRequest({ modelRequest: _private, modelRequestExecutionId: _link, modelRequestCount: _count, folderBotProfile: _profile, ...message }: ConversationMessage): Omit<ConversationMessage, 'modelRequest' | 'modelRequestExecutionId' | 'modelRequestCount' | 'folderBotProfile'> {
+export function withoutModelRequest({ gitReview: _git, modelRequest: _private, modelRequestExecutionId: _link, modelRequestCount: _count, folderBotProfile: _profile, ...message }: ConversationMessage): Omit<ConversationMessage, 'gitReview' | 'modelRequest' | 'modelRequestExecutionId' | 'modelRequestCount' | 'folderBotProfile'> {
   return message;
 }
 
 /** The live page needs output and trace timings, not every historical output delta. */
 export class ConversationState {
+  constructor(private readonly includeGit = false) {}
   private readonly summaries = new WeakMap<Event[], EventSummary>();
   private readonly agents = new WeakMap<NonNullable<ConversationSession['agent']>, NonNullable<ConversationSession['agent']>>();
   private readonly reports = new WeakMap<Report, { report: Report; nodes: Map<unknown, Record<string, unknown>> }>();
@@ -66,7 +67,10 @@ export class ConversationState {
       });
     }
     const model = message.modelRequest;
-    return { ...withoutModelRequest(message), events, report, modelRequestExecutionId: model?.executionId,
+    const review = this.includeGit && message.gitReview;
+    return { ...withoutModelRequest(message),
+      ...(review && { gitReview: { ...review, files: review.files.map(({ hunks: _private, ...file }) => file) } }),
+      events, report, modelRequestExecutionId: model?.executionId,
       ...(model?.previous?.length && { modelRequestCount: 1 + model.previous.length }) };
   }
 

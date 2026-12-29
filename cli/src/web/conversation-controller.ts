@@ -20,6 +20,7 @@ import {
 } from './workflow-types';
 
 interface ControllerOptions {
+  git?: import('./bot-git-review').BotGitReviews;
   historyCopy?: string;
   canRun?(session: ConversationSession): boolean;
   canStart?(): boolean;
@@ -605,7 +606,7 @@ export class ConversationController {
       configurationSelection,
       resumeConfiguration,
       configurationRunId: this.project.conversation?.durable?.enabled ? `${answer.runId}:configuration:${entry.agentParameters?.configurationRevision ?? 0}${configurationSelection ? ':'+configurationSelection.id : ''}` : undefined,
-      workdir: entry.workdir,
+      workdir: entry.workdir, ...(entry.gitWorktree && { gitWorktree: true }),
       project: this.project, conversationId: entry.id, args: resumeAgent && entry.agentParameters && answer.args?.includes('--message')
         ? [...entry.agentParameters.args, ...answer.args.slice(answer.args.indexOf('--message'))] : answer.args ?? args, runId: answer.runId,
       entrypointId: answer.entrypointId, toolPermissionPolicies: entry.toolPermissionPolicies,
@@ -637,6 +638,10 @@ export class ConversationController {
     try {
       await this.persist();
       if (task.cancelled || this.disposed) { throw new Error(t("Stopped")); }
+      if (this.options.git && !historical && !request.entryCall && answer.id) {
+        await this.options.git.begin(entry, answer.id);
+        if (task.cancelled || this.disposed) throw new Error(t('Stopped'));
+      }
       const llmBot = this.project.conversation?.engine === 'llm';
       let modelExecutionId: string | undefined;
       let modelRequests: NonNullable<ConversationMessage['modelRequest']> | undefined;
@@ -862,6 +867,9 @@ export class ConversationController {
           delete answer.cancelRequested;
         } catch (error) { if (!historical) answer.error = String(error); this.options.log(`Workflow cancellation: ${String(error)}`); }
       }
+      if (!historical && !restart && !task.parking && !this.disposed && messageSettled(answer)) {
+        await this.options.git?.finish(entry, answer, () => this.changed(entry));
+      }
       if (entry.activeRunId === answer.runId) { delete entry.activeRunId; }
       if (!restart && task.stopping && entry.agent) this.settleStoppedAgent(entry);
       else if (!restart && entry.agent?.tasks.some(task => !task.kind.startsWith('pi.'))) this.pauseInterruptedAgent(entry);
@@ -901,7 +909,7 @@ export class ConversationController {
     });
     const fork: ConversationSession = {
       ...this.blank(id), historyCopy:source.historyCopy, origin:owner.origin, title: `${source.title} · ${t('Fork')}`, forkSource: { sessionId: source.id },
-      ...(source.workdir && { workdir: source.workdir }),
+      ...(source.workdir && { workdir: source.workdir, gitWorktree: source.gitWorktree }),
       parameterValues: structuredClone(source.parameterValues ?? {}), toolPermissionPolicies: structuredClone(source.toolPermissionPolicies ?? {}),
     };
     const release = await this.options.independent?.(fork);
@@ -1032,7 +1040,7 @@ export class ConversationController {
     const id = this.runtime.isolateAgentConversation && info.forkEntryId !== undefined ? forkSessionId([owner.id, info.id]) : undefined;
     const inheritedWorkdir = source.workdir ?? owner.workdir;
     const child = { ...this.blank(id), historyCopy:owner.historyCopy, origin: owner.origin, title: info.title, agentOwnerId: owner.id, agentConversationId: info.id, agent: owner.agent,
-      ...(inheritedWorkdir && { workdir: inheritedWorkdir }),
+      ...(inheritedWorkdir && { workdir: inheritedWorkdir, gitWorktree: source.gitWorktree ?? owner.gitWorktree }),
       parameterValues: JSON.parse(JSON.stringify(source.parameterValues ?? {})), toolPermissionPolicies: JSON.parse(JSON.stringify(source.toolPermissionPolicies ?? {})) };
     if (info.forkEntryId !== undefined) {
       child.forkSource = { sessionId: source.id, entryId: info.forkEntryId };
@@ -1180,6 +1188,13 @@ export class ConversationController {
         const extras = answer.items?.filter(item => item.display || item.metadata?.kind === 'entry-card') ?? [];
         answer.items = [...outputTurns.flatMap(part => part.items), ...extras]; answer.content = outputText(answer.items);
         if (answer.pendingInput) answer.status = 'waiting_for_input';
+        if (!restore && terminal && oldTurn?.status !== turn.status && messageSettled(answer)) {
+          void this.options.git?.finish(entry, answer, () => {
+            if (this.disposed || !this.sessions.includes(entry)) return;
+            this.changed(entry);
+            void this.persist().catch(error => this.options.log(String(error)));
+          });
+        }
       }
       // An answer can commit one snapshot before its worker goes idle. Recheck
       // the queue on the idle snapshot even when no turn changed status.
@@ -1246,6 +1261,8 @@ export class ConversationController {
     const timeoutError = () => Object.assign(new Error(command.type === 'fork'
       ? t('Fork creation was not confirmed. Reconnect and check your conversations before trying again.')
       : t('Agent command confirmation could not be recovered. Retry to check the same request.')), { code: 'AGENT_COMMAND_TIMEOUT' });
+    const trackSubmission = this.options.git && prepared.type === 'submit' && prepared.mode !== 'steer'
+      && !entry.agentInputs?.[prepared.requestId]?.botOrigin && !stored;
     const apply = async (): Promise<AgentSessionReceipt> => {
       if (expectedRunId && owner.activeRunId !== expectedRunId) throw Object.assign(new Error('The agent owner disconnected.'), { code: 'AGENT_SESSION_ENDED' });
       if (owner.activeRunId) return this.runtime.agentControl!(owner.activeRunId, prepared, entry.id, attachments);
@@ -1260,6 +1277,10 @@ export class ConversationController {
       return confirmed;
     };
     try {
+      if (trackSubmission) {
+        await this.options.git!.begin(entry, prepared.requestId);
+        checkStop?.();
+      }
       const receipt = await confirmAgentCommand({ confirmed, terminated: () => terminated || this.disposed, timeoutError,
         apply: async () => {
           const receipt = await apply();
@@ -1290,6 +1311,7 @@ export class ConversationController {
       this.changed(); await this.persist(); return receipt;
     } catch (error) {
       if (!retryableAgentCommandError(error)) {
+        if (trackSubmission) this.options.git?.discard(entry, prepared.requestId);
         entry.agentCommands = entry.agentCommands?.filter(item => item.command.requestId !== command.requestId);
         await this.persist();
       }

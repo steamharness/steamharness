@@ -113,6 +113,9 @@ importers:
       cropperjs:
         specifier: 2.3.1
         version: 2.3.1
+      diff:
+        specifier: 8.0.4
+        version: 8.0.4
       dompurify:
         specifier: 3.3.1
         version: 3.3.1

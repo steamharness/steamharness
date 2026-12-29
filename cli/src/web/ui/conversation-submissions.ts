@@ -4,6 +4,7 @@ export interface ConversationSubmission {
   projectUri: string;
   sessionId: string;
   input: ConversationQueuedInput;
+  gitStart?: import('../bot-git-types').GitStart;
   queued: boolean;
   modelName?: string;
   replacesId?: string;

@@ -77,6 +77,20 @@ The Skills page lists and counts actual guides for the selected entry, distingui
 
 Existing model setup shortcuts open Project configurations inside this panel.
 
+## Choose a Git branch and review a turn
+
+Install Git locally and select a repository folder in a Bot conversation. To set the working folder from the command line, run `steamharness web . --workdir /path/to/repo`. When SteamHarness detects the repository, the current branch appears above the message box.
+
+1. Send a message to keep working in the current folder. For an isolated task, click the branch name and turn on **New worktree**.
+2. Search local branches and remote-tracking branches available on this machine. Selecting a branch enables a new worktree. To include uncommitted edits, turn on **New worktree** and select **Local file state**.
+3. When you send the first message, SteamHarness creates a worktree and a separate branch at the selected commit. The original folder stays intact. Later turns use the same worktree. Start a new conversation to choose another starting point.
+
+Git-ignored untracked files are excluded from the copy. Sensitive files, symbolic links, and large changes can prevent copying. If this happens, choose a committed branch or turn off **New worktree**.
+
+When files change during a turn, the reply lists them with line counts. Click a file or **View changes** to compare its contents at the start and end of that turn. Later edits leave this comparison intact. Binary files, protected files, and large diffs may show file information only.
+
+Edits made by other processes in the same folder during the turn also appear in the comparison. Use a separate worktree for each task to keep their changes apart. Worktrees stay on disk. Run `git worktree list` to find their paths.
+
 ## When the Server connection fails
 
 Workflow, Bot, and Kanban entries run locally without Server sign-in, cloud registration, or project ID validation. Source manifests may omit `id`; a valid project UUID is required when building a release.
