@@ -326,13 +326,23 @@ export class BrowserConnection {
       if (typeof session?.id !== 'string') return undefined;
       updates.set(session.id, session);
     }
+    const drafts = new Map<string, Message>();
+    if (delta.drafts !== undefined) {
+      if (!Array.isArray(delta.drafts)) return undefined;
+      for (const update of delta.drafts) {
+        if (typeof update?.id !== 'string') return undefined;
+        drafts.set(update.id, update);
+      }
+    }
     let matched = 0;
     const sessions = base.sessions.map((session: Message) => {
       const replacement = updates.get(session.id);
-      if (replacement) { matched++; return replacement; }
-      return session;
+      if (replacement) matched++;
+      const draft = drafts.get(session.id);
+      if (draft) { drafts.delete(session.id); return { ...(replacement ?? session), draft: draft.draft }; }
+      return replacement ?? session;
     });
-    if (matched !== updates.size) return undefined;
+    if (matched !== updates.size || drafts.size) return undefined;
     if (typeof delta.stateRevision === 'number' && typeof base.stateRevision === 'number' && delta.stateRevision < base.stateRevision) {
       return base;
     }
@@ -402,7 +412,7 @@ export class BrowserConnection {
       const body = { ...message, ...(this.applicationId ? { applicationId: this.applicationId } : {}), clientId: this.clientId,
         ...(message.type === 'ready' && this.previousClientId && { previousClientId: this.previousClientId }) };
       // Navigation is independent of the event stream and must not wait on its handshake.
-      const timeout = ['ready', 'navigate'].includes(message.type) ? 10_000
+      const timeout = ['ready', 'navigate', 'conversation-draft'].includes(message.type) ? 10_000
         : ['bot-credential-input', 'bot-credentials-manage'].includes(message.type) ? 310_000
         : ['project-server-check', 'project-reload'].includes(message.type) ? 180_000
         : ['kanban-bridge', 'resource-bridge'].includes(message.type) && message.call?.operation?.startsWith('files.') ? 125_000
@@ -427,7 +437,9 @@ export class BrowserConnection {
             if (this.closed || signal.aborted) throw new ConnectionError(t('Connection changed.'));
             this.disconnect(); void this.connect(); continue;
           }
-          if (epoch === this.epoch && !this.closed && !controller.signal.aborted) { this.interrupted(); }
+          // One missed draft receipt is retried by its own outbox. Do not tear down
+          // the live event stream (or abort another conversation's navigation).
+          if (message.type !== 'conversation-draft' && epoch === this.epoch && !this.closed && !controller.signal.aborted) { this.interrupted(); }
           throw new ConnectionError(t("Connection interrupted."));
         }
         if (this.closed || signal.aborted) { throw new ConnectionError(t("Connection changed.")); }

@@ -189,6 +189,7 @@
   "Previous response": "上一段回复",
   "Withdrawing...": "正在撤回...",
   "Queued message no longer exists.": "队列消息已不存在。",
+  "This draft is still in this tab. Retrying the save…": "草稿仍保留在当前页面，正在重试保存…",
   "Message delivery was not confirmed. Retry to check or send it again.": "消息发送尚未确认，请重试以确认或重新发送。",
   "Connecting": "连接中",
   "Ready": "就绪",

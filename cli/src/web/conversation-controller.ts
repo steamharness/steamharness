@@ -33,6 +33,7 @@ interface ControllerOptions {
   independent?(session: ConversationSession): (() => void) | Promise<() => void>;
   /** Capture mutable inputs synchronously, before returning the save promise. */
   save(sessions: ConversationSession[], activeId: string): Promise<void>;
+  saveNavigation?(updates: ConversationSession[], activeId?: string): Promise<void>;
   changed(sessionId?: string): void;
   log(message: string): void;
 }
@@ -331,14 +332,20 @@ export class ConversationController {
       known.add(update.id);
     }
     if (!known.has(id)) { throw new Error(t("Conversation no longer exists.")); }
+    const changed: ConversationSession[] = [];
+    const before = this.sessions.length;
     for (const update of updates) {
       let entry = this.sessions.find(entry => entry.id === update.id);
       // Client-assigned IDs make recovery safe when a navigation response was lost.
       if (!entry) { entry = { ...this.blank(update.id), ...(origin && { origin }), ...(dependencyBinding && {dependencyBinding}) }; this.sessions.push(entry); }
       entry.draft = { ...update.draft, attachments: [...update.draft.attachments] };
+      this.bumpSession(entry);
+      changed.push(entry);
     }
     if (select) this.activeId = id;
-    this.changed(); await this.persist();
+    if (this.sessions.length !== before) this.changed();
+    if (this.options.saveNavigation) await this.options.saveNavigation(changed, select ? id : undefined);
+    else await this.persist();
   }
   async rename(id: string, title: string): Promise<void> {
     const entry = this.sessions.find((entry) => entry.id === id);
@@ -402,7 +409,8 @@ export class ConversationController {
     if (!entry) { return; }
     entry.draft = { text: text.slice(0, 100_000), attachments, ...(references?.length ? { references } : {}), editingQueueId: editingQueueId ?? entry.draft?.editingQueueId };
     this.bumpSession(entry);
-    await this.persist();
+    if (this.options.saveNavigation) await this.options.saveNavigation([entry]);
+    else await this.persist();
   }
   async recordCommand(command: string, content: string, entry = this.current): Promise<void> {
     if (this.disposed || this.removing.has(entry.id) || !this.sessions.includes(entry)) { throw new Error(t("Conversation no longer exists.")); }

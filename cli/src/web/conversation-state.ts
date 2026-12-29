@@ -70,7 +70,7 @@ export class ConversationState {
       ...(model?.previous?.length && { modelRequestCount: 1 + model.previous.length }) };
   }
 
-  private events(source: Event[]): Event[] {
+  events(source: Event[]): Event[] {
     let summary = this.summaries.get(source);
     if (!summary || source.length < summary.count) {
       summary = { count: 0, events: [], starts: new Map(), ends: new Map() };

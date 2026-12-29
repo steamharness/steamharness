@@ -421,7 +421,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   assertProjectDataDirectory(projectDir, activityDirectory);
   if (!options.dataDir) prepareLocalDirectory(activityDirectory);
   const key = path.relative(storageDir, activityDirectory);
-  let saved: { sessions?: ConversationSession[]; activeId?: string; selectionVersion?: number } = {};
+  const saved: { sessions?: ConversationSession[]; activeId?: string; selectionVersion?: number } = {};
   let pendingSave = Promise.resolve();
   const runtimeDirectory = path.join(activityDirectory, 'runtime');
   const botScope = { projectId: project.id, entryId: project.entryId };
@@ -447,7 +447,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   let storageError: string | undefined;
   const ownership = project.projectType === 'bot' ? new ConversationOwnership(() => runtimePersistence,
     id => conversationController?.sessions.find(session => session.id === id)?.agentOwnerId ?? id,
-    () => { broadcast(); conversationController?.recover(); },
+    () => { broadcast(null); conversationController?.recover(); },
     (scope, error) => {
       for (const session of conversationController?.sessions ?? []) if ((session.agentOwnerId ?? session.id) === scope && session.activeRunId) runtime.cancel(session.activeRunId);
       storageReady = false; storageError = String((error as Error).message); broadcast();
@@ -483,6 +483,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   const parameterStates = new Map<string, Record<string, ParamState>>();
   const parameterEpochs = new Map<string, number>();
   const navigationSequences = new Map<string, number>();
+  const draftSequences = new Map<string, number>();
+  const dirtyDrafts = new Set<string>();
   const selections = new Map<string, string>();
   const clientIds = new WeakMap<ServerResponse, string>();
   const incrementalClients = new WeakSet<ServerResponse>();
@@ -595,13 +597,14 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   };
   const publicSession = (session: ConversationSession): ConversationSession => publicSessionWith(session, () => conversationState.session(session));
   const exportData = (value: unknown) => JSON.stringify(redactProjectData(value, [...sensitiveTokens], false), userSettingsJsonReplacer, 2);
-  const exportSession = (session: ConversationSession) => exportData({ ...session, messages: session.messages.map(withoutModelRequest),
+  const exportSession = async (session: ConversationSession) => exportData({ ...session, messages: await Promise.all(session.messages.map(async message =>
+    ({ ...withoutModelRequest(message), events: conversationHistory ? await conversationHistory.events(session, message) : message.events }))),
     ...(session.agentParameters && { agentParameters: { ...session.agentParameters, folderBotProfile: undefined } }) });
   const sharedState = () => {
     // LLM Bots have no Workflow diagram. Static call definitions can contain the authored system prompt.
     const stateProject = project.conversation?.engine === 'llm' ? { ...publicProject(), definitions: undefined } : publicProject();
     const result = publicState({ type: 'state', serverInstanceId, runtimeStorage: { ready: storageReady, error: storageError }, aggregate: options.mount?.catalog(), project: stateProject, configurationError: configurations.error,
-    ...(isKanban ? { kanban: kanbanController!.state(), kanbanViewRevision: viewRevision } : isProject ? projectActions!.state() : { localWorkingFolders }),
+    ...(isKanban ? { kanban: kanbanController!.state(), kanbanViewRevision: viewRevision } : isProject ? projectActions!.state() : { localWorkingFolders, conversationSyncVersion: 2 }),
     account: platformUi || aiConnection ? { ...account, signInPending: browserLogin.busy || undefined, user: account.user && { userId: account.user.userId, email: account.user.email, displayName: account.user.displayName, avatarUrl: account.user.avatarUrl } } : undefined,
     authenticationRevision: authRevision, parameterRevision, resourceRevision: resources.revision, botCredentials: !!credentialHost,
     ...(settingsHost && { botSettings: settingsAvailable ? 'ready' : 'upgrade', botSettingsChildren: descriptor.runtime?.botSettingsChildVersion === 1 }),
@@ -643,9 +646,11 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (blockedClients.has(client)) { pendingStates.add(client); return; }
     writeFrame(client, `data: ${base},${JSON.stringify(clientState(clientIds.get(client))).slice(1)}\n\n`);
   };
-  const broadcast = (changedSessionId?: string) => {
-    if (typeof changedSessionId === 'string' && !dirtySessionFull && !isKanban && !isProject) {
-      (dirtySessionIds ??= new Set()).add(changedSessionId);
+  // null changes only selection/access or draft metadata. No transcript needs redacting again.
+  const broadcast = (changedSessionId?: string | null) => {
+    if (changedSessionId !== undefined && !dirtySessionFull && !isKanban && !isProject) {
+      dirtySessionIds ??= new Set();
+      if (changedSessionId !== null) dirtySessionIds.add(changedSessionId);
     } else {
       dirtySessionFull = true;
       dirtySessionIds = undefined;
@@ -654,6 +659,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     broadcastTimer = setTimeout(() => {
       broadcastTimer = undefined;
       const changedIds = dirtySessionFull ? undefined : dirtySessionIds;
+      const draftIds = [...dirtyDrafts]; dirtyDrafts.clear();
       dirtySessionIds = undefined;
       dirtySessionFull = false;
       conversationRevision++;
@@ -668,14 +674,16 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         return !client.destroyed;
       });
       if (!writable.length) return;
-      const incremental = !isKanban && !isProject && changedIds && changedIds.size > 0
+      const incremental = !isKanban && !isProject && changedIds
         ? writable.filter(client => incrementalClients.has(client)) : [];
       const full = incremental.length ? writable.filter(client => !incrementalClients.has(client)) : writable;
       if (incremental.length) {
         const updatedSessions = controller.sessions.filter(session =>
           changedIds!.has(session.id) || !!session.agentOwnerId && changedIds!.has(session.agentOwnerId));
-        if (updatedSessions.length) {
-          const base = JSON.stringify({ type: 'session-update', serverInstanceId, sessions: updatedSessions.map(publicSession) }).slice(0, -1);
+        if (updatedSessions.length || !changedIds!.size) {
+          const drafts = draftIds.length ? publicState(controller.sessions.filter(session => draftIds.includes(session.id))
+            .map(({ id, draft }) => ({ id, draft }))) : undefined;
+          const base = JSON.stringify({ type: 'session-update', serverInstanceId, sessions: updatedSessions.map(publicSession), drafts }).slice(0, -1);
           for (const client of incremental) writeSessionUpdate(client, base);
         } else {
           full.push(...incremental);
@@ -732,6 +740,13 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     independent: session => ownership?.independent(session.id) ?? (() => undefined),
     changed: broadcast,
     log: message => process.stderr.write(`${message}\n`),
+    saveNavigation: async (updates, activeId) => {
+      if (!storageReady || !conversationHistory) throw new Error(storageError ?? 'Conversation history is not ready.');
+      pendingSave = conversationHistory.saveNavigation(updates, activeId, controller.sessions[0]);
+      await pendingSave;
+      for (const session of updates) dirtyDrafts.add(session.id);
+      if (updates.length || activeId) broadcast(null);
+    },
     save: (sessions, activeId) => {
       if (!storageReady || !conversationHistory) return Promise.reject(new Error(storageError ?? 'Conversation history is not ready.'));
       pendingSave = conversationHistory.save(sessions, activeId); return pendingSave;
@@ -776,7 +791,20 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     const acquired = ownership?.takeAcquired() ?? new Set<string>();
     for (const id of controller?.executingIds ?? []) acquired.delete(id);
     const history = await conversationHistory?.refresh(acquired);
-    if (epoch !== storageEpoch || !history?.sessions) return;
+    if (epoch !== storageEpoch || !history) return;
+    if (history.drafts) {
+      // A different window edited a draft. Retain the existing transcript,
+      // execution objects and scroll position in all observing pages.
+      for (const update of history.drafts) {
+        const entry = controller.sessions.find(session => session.id === update.id);
+        if (!entry || ownership!.owns(entry.id)) continue;
+        entry.draft = update.draft;
+        dirtyDrafts.add(entry.id);
+      }
+      if (dirtyDrafts.size) broadcast(null);
+      return;
+    }
+    if (!history.sessions) return;
     const local = new Map(controller.sessions.map(session => [session.id, session]));
     const merged = history.sessions.map(session => {
       if (ownership!.owns(session.id) && !acquired.has(ownership!.scope(session.id)) && local.has(session.id)) return local.get(session.id)!;
@@ -888,7 +916,6 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       const runs = await workflowHistory?.read();
       if (epoch !== storageEpoch) return;
       if (history) {
-        saved = history;
         conversationController?.replace(history);
         rememberedWorkdir = history.lastWorkdir;
         await syncRememberedWorkdir();
@@ -1261,19 +1288,45 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       ownership.takeOver(id, message.clientId, message.writerVersion);
       return [replyState(), { type: 'conversation-taken-over', projectUri: project.uri, sessionId: id, requestId: message.requestId }];
     }
-    if (message.type === 'navigate') {
-      await refreshHistory();
-      checkPage();
-      if (!conversationController || typeof message.id !== 'string' || !Array.isArray(message.updates) || message.updates.length > 1000
+    if (message.type === 'navigate' || message.type === 'conversation-draft') {
+      const draftOnly = message.type === 'conversation-draft';
+      const id = draftOnly ? message.sessionId : message.id;
+      const incoming = draftOnly ? [{ id, create: message.create === true, draft: message.draft }] : message.updates;
+      if (!conversationController || typeof id !== 'string' || !Array.isArray(incoming) || incoming.length > 1000
         || typeof message.clientId !== 'string' || !sessionIdPattern.test(message.clientId) || !Number.isSafeInteger(message.requestId) || message.requestId < 1) { throw new Error('Invalid conversation navigation.'); }
+      const selecting = !draftOnly && !pinnedId && message.selectionOnly === true && !incoming.length;
+      if (!selecting || !storageReady || !controller.sessions.some(item => item.id === id)) await refreshHistory();
+      checkPage();
+      if (draftOnly && (!page || pinnedId || message.create !== true && !controller.sessions.some(item => item.id === id))) throw new Error(t('Conversation no longer exists.'));
+      if (draftOnly) assertLocalConversation(id);
       const deferredDraftIds: string[] = [];
-      const reply = () => [replyState(), { type: 'navigated', requestId: message.requestId, activeId: selections.get(message.clientId) ?? conversationController.activeId,
-        ...(deferredDraftIds.length && { deferredDraftIds }) }];
-      if (message.requestId < (navigationSequences.get(message.clientId) ?? 0)) { return reply(); }
-      navigationSequences.delete(message.clientId); navigationSequences.set(message.clientId, message.requestId);
-      if (navigationSequences.size > 256) { navigationSequences.delete(navigationSequences.keys().next().value!); }
+      const reply = () => {
+        checkPage();
+        if (draftOnly) return [{ type: 'draft-saved', requestId: message.requestId, sessionId: id, projectUri: project.uri, deferred: deferredDraftIds.includes(id) }];
+        const receipt = { type: 'navigated', requestId: message.requestId, activeId: selections.get(message.clientId) ?? conversationController.activeId,
+          ...(deferredDraftIds.length && { deferredDraftIds }) };
+        if (selecting) {
+          return [{ ...receipt, ...clientState(message.clientId), serverInstanceId }];
+        }
+        return [replyState(), receipt];
+      };
+      // Selecting another conversation never supersedes an admitted draft write or vice versa.
+      const sequences = draftOnly ? draftSequences : navigationSequences;
+      const sequenceKey = draftOnly ? JSON.stringify([message.clientId, id]) : message.clientId;
+      if (message.requestId < (sequences.get(sequenceKey) ?? 0)) return reply();
+      sequences.delete(sequenceKey); sequences.set(sequenceKey, message.requestId);
+      if (sequences.size > 1024) sequences.delete(sequences.keys().next().value!);
+      if (selecting) {
+        if (!controller.sessions.some(item => item.id === id)) throw new Error(t('Conversation no longer exists.'));
+        // Per-page selection is already authoritative. Updating the default
+        // for future pages may wait for storage without holding this receipt.
+        rememberSelection(message.clientId, id);
+        const receipt = reply();
+        void conversationController.navigate(id, []).catch(error => process.stderr.write(`Conversation selection: ${String(error)}\n`));
+        return receipt;
+      }
       const ids = new Set<string>();
-      const updates = message.updates.map((update: Message) => {
+      const updates = incoming.map((update: Message) => {
         if (typeof update?.id !== 'string' || ids.has(update.id) || update.create && !sessionIdPattern.test(update.id)
           || typeof update.draft?.text !== 'string' || update.draft.text.length > 100_000 || update.draft.editingQueueId !== undefined && typeof update.draft.editingQueueId !== 'string') { throw new Error('Invalid conversation draft.'); }
         const files: unknown = update.draft.attachments;
@@ -1282,7 +1335,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         const references = pathReferences(update.draft.references);
         return { id: update.id, create: update.create === true, draft: { text: update.draft.text, editingQueueId: update.draft.editingQueueId, attachments: files, ...(references.length ? { references } : {}) } };
       });
-      if (navigationSequences.get(message.clientId) === message.requestId) {
+      if (sequences.get(sequenceKey) === message.requestId) {
         const writable: ConversationDraftUpdate[] = [];
         for (const update of updates) {
           const session = controller.sessions.find(session => session.id === update.id);
@@ -1294,7 +1347,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           catch (error) {
             if (!session || (error as { code?: string }).code !== 'CONVERSATION_OWNED_ELSEWHERE') throw error;
             // Only clients that keep unacknowledged drafts may proceed without saving one.
-            const defer = message.deferConflictingDrafts === true;
+            const defer = draftOnly || message.deferConflictingDrafts === true;
             if (JSON.stringify(defer ? update.draft : await resolveDraft()) !== JSON.stringify(session.draft)) {
               if (!defer) throw error;
               deferredDraftIds.push(update.id);
@@ -1305,9 +1358,10 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         }
         await refreshHistory();
         checkPage();
-        if (navigationSequences.get(message.clientId) !== message.requestId) return reply();
-        await conversationController.navigate(message.id, writable.filter(update => !isHostConversation(update.id)), !pinnedId);
-        if (!page?.aborted && navigationSequences.get(message.clientId) === message.requestId) rememberSelection(message.clientId, message.id);
+        if (sequences.get(sequenceKey) !== message.requestId) return reply();
+        if (draftOnly) assertLocalConversation(id);
+        if (!draftOnly || writable.length) await conversationController.navigate(id, writable.filter(update => !isHostConversation(update.id)), !draftOnly && !pinnedId);
+        if (!draftOnly && !page?.aborted && sequences.get(sequenceKey) === message.requestId) rememberSelection(message.clientId, id);
       }
       return reply();
     }
@@ -1450,7 +1504,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
             const name = `conversation-${current.id}.json`;
             const count = current.messages.length + 2;
             await controller.recordCommand(command.command, t("Conversation export ready: {0} ({1} messages).", name, count), current);
-            replies.push({ type: 'download', name, content: exportSession(current) },
+            replies.push({ type: 'download', name, content: await exportSession(current) },
               { type: 'command-executed', command: command.command, sessionId: current.id });
             break;
           }
@@ -1566,7 +1620,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           await Promise.all(previous.filter(id => !controller.sessions.some(session => session.id === id)).map(id => rm(path.join(storageDir, key, 'conversation-imports', path.basename(id)), { recursive: true, force: true })));
           if (rememberedWorkdir === undefined) void syncRememberedWorkdir(true);
         }
-        else if (message.action === 'export') { replies.push({ type: 'download', name: `conversation-${session.id}.json`, content: exportSession(session) }); }
+        else if (message.action === 'export') { replies.push({ type: 'download', name: `conversation-${session.id}.json`, content: await exportSession(session) }); }
         else { throw new Error(t('Invalid conversation action.')); }
         break;
       }
@@ -1585,8 +1639,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       case 'trace': case 'logs': case 'export-message': {
         const answer = current.messages.find(entry => entry.id === message.messageId);
         if (!answer) { throw new Error('Message no longer exists.'); }
-        if (message.type === 'export-message') { replies.push({ type: 'download', name: `run-${answer.id}.json`, content: exportData(withoutModelRequest(answer)) }, { type: 'exported', sessionId: current.id, messageId: answer.id }); }
-        else { replies.push({ type: 'preview', title: message.type === 'logs' ? t("Run logs") : t("Trace"), content: message.type === 'logs' ? answer.report?.logs ?? '' : { report: answer.report, events: answer.events, items: answer.items } }); }
+        if (message.type === 'export-message') { replies.push({ type: 'download', name: `run-${answer.id}.json`, content: exportData({ ...withoutModelRequest(answer), events: conversationHistory ? await conversationHistory.events(current, answer) : answer.events }) }, { type: 'exported', sessionId: current.id, messageId: answer.id }); }
+        else { replies.push({ type: 'preview', title: message.type === 'logs' ? t("Run logs") : t("Trace"), content: message.type === 'logs' ? answer.report?.logs ?? '' : { report: answer.report, events: conversationHistory ? await conversationHistory.events(current, answer) : answer.events, items: answer.items } }); }
         break;
       }
       case 'usage': {
@@ -1835,7 +1889,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           const credentialAccess = previewCredentialKey ? sameHost && !!mount && typeof proof === 'string' && /^[a-f\d]{64}$/.test(proof)
             && timingSafeEqual(Buffer.from(proof), previewCredentialKey) : local;
           const operation = () => handleMessage(message, local && (!!artifactStore || message.type === 'bot-settings' && localBot), (credentialAccess || !!remoteCredentialHost) && !!credentialHost, page).then(value => { messages = value; });
-          const concurrent = ['stop', 'workflow-stop', 'bot-credential-input', 'bot-credentials-manage', 'navigate', 'conversation-takeover', 'resolve', 'ready', 'project-server-check', 'verify', 'logout', 'usage', 'resource', 'resource-data', 'resource-refresh', 'resource-select', 'resource-bridge', 'resource-method-state', 'resource-method-reply', 'resource-method-close', 'resource-kanban-diagnostics', 'kanban-bridge', 'kanban-board', 'kanban-method-state', 'kanban-method-reply', 'kanban-methods', 'kanban-diagnostics'].includes(message.type)
+          const concurrent = ['stop', 'workflow-stop', 'bot-credential-input', 'bot-credentials-manage', 'navigate', 'conversation-draft', 'conversation-takeover', 'resolve', 'ready', 'project-server-check', 'verify', 'logout', 'usage', 'resource', 'resource-data', 'resource-refresh', 'resource-select', 'resource-bridge', 'resource-method-state', 'resource-method-reply', 'resource-method-close', 'resource-kanban-diagnostics', 'kanban-bridge', 'kanban-board', 'kanban-method-state', 'kanban-method-reply', 'kanban-methods', 'kanban-diagnostics'].includes(message.type)
             || message.type === 'agent-command' && message.command?.type === 'cancel';
           const task = concurrent ? operation() : mutations.catch(() => undefined).then(operation);
           if (!concurrent) { mutations = task; }
@@ -1896,7 +1950,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         const id = clientIds.get(client) ?? '', selected = selections.get(id) ?? controller.activeId;
         return [id, selected, selectAccess(id, selected)];
       }));
-      if (signature !== accessSignature) { accessSignature = signature; broadcast(); }
+      if (signature !== accessSignature) { accessSignature = signature; broadcast(null); }
     }).catch(error => process.stderr.write(`Conversation history: ${String(error)}\n`)).finally(() => { refreshingHistory = false; });
   }, 1_000) : undefined;
   historyPoll?.unref();

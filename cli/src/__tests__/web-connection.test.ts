@@ -504,3 +504,23 @@ it('applies incremental session-update frames without replacing untouched sessio
   await vi.waitFor(() => expect((fixture.messages.at(-1) as { sessions?: unknown[] } | undefined)?.sessions).toHaveLength(3));
   expect(fixture.fetcher).toHaveBeenCalledOnce();
 });
+
+it('patches drafts without retransmitting messages and keeps the stream open after a failed draft post', async () => {
+  const fixture = await connectionFixture(200);
+  fixture.listeners.get('online')!();
+  await vi.waitFor(() => expect(fixture.source()).toBeDefined());
+  fixture.open({ type: 'state', serverInstanceId: 'local', stateRevision: 1, project: { id: 'p', entryId: 'e' },
+    activeId: 'two', running: false, sessions: [{ id: 'one', messages: [{ content: 'long transcript' }] }, { id: 'two', messages: [] }] });
+  const initial = fixture.messages.find(message => message.type === 'state')!.sessions as any[];
+  const source = fixture.source()!;
+  const draft = { text: 'Next', attachments: [] };
+  source.onmessage!({ data: JSON.stringify({ type: 'session-update', serverInstanceId: 'local', stateRevision: 2, sessions: [], drafts: [{ id: 'one', draft }] }) });
+  const sessions = fixture.messages.at(-1)!.sessions as any[];
+  expect(sessions[0].messages).toBe(initial[0].messages);
+  expect(sessions[0].draft).toEqual(draft);
+  expect(sessions[1]).toBe(initial[1]);
+  fixture.fetcher.mockRejectedValueOnce(new Error('Timeout'));
+  await expect(fixture.connection.request({ type: 'conversation-draft', sessionId: 'one', draft })).rejects.toThrow();
+  expect(source.close).not.toHaveBeenCalled();
+  expect(fixture.updates.at(-1)).toBe('connected');
+});

@@ -110,3 +110,72 @@ it('retries a failed ownership refresh even when the stored revision is unchange
   expect(reloaded?.sessions?.find(session => session.id === 'right')?.messages[0].content).toBe('right');
   expect(await a.history.refresh(a.ownership.takeAcquired())).toBeUndefined();
 });
+
+it('upgrades a long trace once, preserves queued appends and skips unchanged records during navigation', async () => {
+  const { createLocalRuntimePersistence } = await import('steamharness/runtime-storage');
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const directory = await mkdtemp(join(tmpdir(), 'conversation-history-'));
+  const backend = createLocalRuntimePersistence({ directory });
+  const reader = createLocalRuntimePersistence({ directory });
+  const owner = new ConversationOwnership(() => backend);
+  const observer = new ConversationOwnership(() => reader);
+  try {
+    const initial = Array.from({ length: 320 }, (_, index) => ({ type: 'node_chunk', timestamp: index + 1,
+      chunk: { type: index === 0 ? 'output_item_start' : 'output_item_delta', itemId: 'row', delta: 'x'.repeat(8192) } }));
+    const session: ConversationSession = { id: 'target', title: 'Large', messages: [{ id: 'answer', role: 'assistant', content: 'result', events: initial }] };
+    const lease = await backend.acquire('target');
+    await lease.write(encodeSession(session, 0));
+    await lease.close();
+    const list = vi.spyOn(backend, 'list');
+    const history = new ConversationHistory(() => backend, owner), mirror = new ConversationHistory(() => reader, observer);
+    const current = (await history.read()).sessions![0];
+    await mirror.read();
+    await owner.assertWritable(current.id, 'page');
+    owner.select('page', current.id);
+    await history.refresh(owner.takeAcquired());
+    current.draft = { text: 'Unsent', attachments: [] };
+    const leaseForPage = owner.lease(current.id);
+    const checkpoint = vi.spyOn(leaseForPage, 'writeConversation');
+    const edit = vi.spyOn(leaseForPage, 'writeConversationDraft');
+    await history.saveNavigation([current], current.id);
+    expect(edit).toHaveBeenCalledOnce();
+    expect(checkpoint).not.toHaveBeenCalled();
+    expect(await mirror.refresh()).toEqual({ drafts: [{ id: 'target', draft: current.draft }] });
+    expect(await history.refresh()).toBeUndefined();
+    expect(list).not.toHaveBeenCalledWith('conversation');
+    const message = current.messages[0];
+    const first = history.save([current], current.id);
+    const latest = { type: 'node_chunk', timestamp: 999, chunk: { type: 'output_item_end', itemId: 'row' } };
+    message.events!.push(latest);
+    const second = history.save([current], current.id);
+    await Promise.all([first, second]);
+    expect(checkpoint).toHaveBeenCalledTimes(2);
+    expect(checkpoint.mock.calls[1][1]).toMatchObject([{ messageId: 'answer', append: [latest] }]);
+    expect(message.events).toHaveLength(2);
+    const full = [...initial, latest];
+    expect(await history.events(current, message)).toEqual(full);
+    const restored = (await mirror.refresh())!.sessions![0];
+    expect(restored.messages[0].events).toEqual(message.events);
+    expect(await mirror.events(restored, restored.messages[0])).toEqual(full);
+    const extra = { type: 'runtime_log', text: 'after' };
+    message.events!.push(extra);
+    checkpoint.mockRejectedValueOnce(new Error('disk full'));
+    await expect(history.save([current], current.id)).rejects.toThrow('disk full');
+    expect(await history.events(current, message)).toEqual([...full, extra]);
+    await history.save([current], current.id);
+    expect((await reader.list('conversation'))[0].events.map(row => row.value.event)).toEqual([...full, extra]);
+    expect((await mirror.refresh())?.sessions?.[0].messages[0].events?.at(-1)).toEqual(extra);
+    Object.defineProperty(message, 'content', { get() { throw new Error('navigation walked the transcript'); } });
+    current.draft = { text: 'New edit', attachments: [] };
+    await history.saveNavigation([current], current.id);
+    await history.saveNavigation([], current.id);
+    expect(edit).toHaveBeenCalledTimes(2);
+    expect(await mirror.refresh()).toEqual({ drafts: [{ id: 'target', draft: current.draft }] });
+    expect(await mirror.refresh()).toBeUndefined();
+  } finally {
+    await owner.close(); await observer.close(); await backend.close(); await reader.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

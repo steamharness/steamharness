@@ -11,6 +11,7 @@ import { mentionLabelFormatter } from '../conversation-mentions';
 import type { KanbanConversationUi, KanbanConversationMessageCard } from '@steamharness/kanban-project';
 import { ConversationMessageCards } from './conversation-message-cards';
 import './conversation-message-cards.css';
+import { ConversationDraftWriter } from './conversation-drafts';
 import { ConversationSubmissions, type ConversationSubmission } from './conversation-submissions';
 import { ConversationQueue } from './conversation-queue';
 import { ConversationTimeline, type ConversationTimelineRow } from './conversation-timeline';
@@ -136,7 +137,7 @@ function initialize(): void {
   let onEntryNavigation:(()=>void)|undefined;
   addEventListener('entry-navigation',()=>onEntryNavigation?.());
 
-  interface State { conversationUi?: KanbanConversationUi; project: Project; sessions: ConversationSession[]; activeId: string; running: boolean; localWorkingFolders?: boolean; conversationAccess?: ConversationAccess; parameterValues?: Record<string, ParamValues>; account?: AccountState; authenticationRevision?: number; parameterRevision?: number; serverInstanceId?: string; botArtifacts?: ArtifactAvailability; botMemory?: MemoryAvailability; botMemoryDirectories?: MemoryDirectoryScope; botCredentials?: boolean; botSettings?: 'ready' | 'upgrade'; botSettingsChildren?: boolean; artifactRemovalRevision?: number; botArtifactScope?: { instance: boolean; label: string } }
+  interface State { stateRevision?: number; conversationSyncVersion?: number; conversationUi?: KanbanConversationUi; project: Project; sessions: ConversationSession[]; activeId: string; running: boolean; localWorkingFolders?: boolean; conversationAccess?: ConversationAccess; parameterValues?: Record<string, ParamValues>; account?: AccountState; authenticationRevision?: number; parameterRevision?: number; serverInstanceId?: string; botArtifacts?: ArtifactAvailability; botMemory?: MemoryAvailability; botMemoryDirectories?: MemoryDirectoryScope; botCredentials?: boolean; botSettings?: 'ready' | 'upgrade'; botSettingsChildren?: boolean; artifactRemovalRevision?: number; botArtifactScope?: { instance: boolean; label: string } }
   interface FieldView {
     field: Field; root: HTMLDivElement;
     controls: (HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement)[];
@@ -183,6 +184,10 @@ function initialize(): void {
   const localSessions = new Map<string, ConversationSession>();
   const draftUpdates = new Map<string, ConversationDraftUpdate>();
   const readOnlyDrafts = new Set<string>();
+  const separateDrafts = () => !embeddedConversation && state?.conversationSyncVersion === 2;
+  const draftWriter = new ConversationDraftWriter(() => { syncNavigation(); updateControls(); reportChat(); });
+  let selectionRequestId: string | undefined;
+  let selectionRevision = 0;
   let submitting = false;
   let retryingMessage: string | undefined;
   let requestId = 0;
@@ -669,7 +674,10 @@ function initialize(): void {
     post({ type: 'select-paths', kind, target: dropScope(), requestId });
   });
   const stopFeedback = document.createElement('div'); stopFeedback.id = 'stop-feedback'; stopFeedback.hidden = true;
-  document.querySelector('.composer-area')!.prepend(stopFeedback);
+  const draftFeedback = document.createElement('div');
+  draftFeedback.className = 'stop-feedback'; draftFeedback.setAttribute('role', 'status'); draftFeedback.hidden = true;
+  draftFeedback.textContent = t('This draft is still in this tab. Retrying the save…');
+  document.querySelector('.composer-area')!.prepend(stopFeedback, draftFeedback);
   const parameterActions = new ParameterActions(document.querySelector('#parameter-actions')!, {
     current: () => ({ values: values(), states: paramStates, disabled: busy(), loading: parametersLoading(), modelConfigurationRequired: configurationPanel.needsAgentModels() }),
     fieldRoot: (name) => fields.get(name)!.root,
@@ -1053,6 +1061,7 @@ function initialize(): void {
     sendButton.setAttribute('aria-busy', String(pendingStop || pendingPromotion));
     sendButton.classList.toggle('stop', stop && !pendingPromotion);
     sendButton.disabled = readOnly() || pendingStop || pendingPromotion || !stop && (!connectionAvailable || !conversation && !navigationReady() || sendBlocked() || !conversation && resolving || uploading > 0 || conversation && !hasInput);
+    draftFeedback.hidden = !draftWriter.failed(state.activeId) || !draftUpdates.has(state.activeId);
     stopFeedback.hidden = !stopping || promoting && stopping.phase !== 'failed';
     stopFeedback.className = stopping?.phase === 'failed' ? 'error' : 'stop-feedback';
     stopFeedback.setAttribute('role', stopping?.phase === 'failed' ? 'alert' : 'status');
@@ -1090,6 +1099,7 @@ function initialize(): void {
     if (dropTarget !== advertisedDropTarget) { advertisedDropTarget = dropTarget; vscode.postMessage({ type: 'drop-target', target: dropTarget }); }
     for (const control of Array.from(document.querySelectorAll<HTMLButtonElement>('.param-file-button'))) { control.disabled = busy() || parametersLoading(); }
     renderQueue();
+    if (flushId) reportChat();
   }
 
   function sessionTime(session: ConversationSession): number {
@@ -1143,8 +1153,15 @@ function initialize(): void {
     clearTimeout(draftTimer);
     draftTimer = undefined;
     if (!state || submitting || readOnly()) { return; }
-    drafts[`${state.project.uri}:${state.activeId}`] = conversationMentions.text();
     const draft = { text: conversationMentions.text(), attachments: [...draftFiles], ...(draftReferences.length ? { references: [...draftReferences] } : {}), editingQueueId };
+    const previous = currentSession()!.draft;
+    if (separateDrafts() && draft.text === (previous?.text ?? '') && editingQueueId === previous?.editingQueueId
+      && attachmentSignature(draft.attachments) === attachmentSignature(previous?.attachments ?? [])
+      && JSON.stringify(draft.references ?? []) === JSON.stringify(previous?.references ?? [])) {
+      if (sync) syncNavigation();
+      return;
+    }
+    drafts[`${state.project.uri}:${state.activeId}`] = draft.text;
     currentSession()!.draft = draft;
     draftUpdates.set(state.activeId, { id: state.activeId, create: localSessions.has(state.activeId), draft });
     persist();
@@ -1177,39 +1194,67 @@ function initialize(): void {
       draftUpdates.set(session.id, { id: session.id, create: true, draft: session.draft! });
     }
     preferredSessionId = session.id;
-    navigationNeeded = session.id !== serverSessionId || localSessions.has(session.id);
+    // Fence an earlier selection even when a quick A → B → A returns to the
+    // server's last confirmed ID. Creation receipts still own their new IDs.
+    const supersede = separateDrafts() && !!navigationRequest && !navigationRequest.updates.length && navigationRequest.activeId !== session.id;
+    if (supersede) navigationRequest = undefined;
+    navigationNeeded = supersede || session.id !== serverSessionId || localSessions.has(session.id);
     render({ ...state, sessions: state.sessions.some(entry => entry.id === session.id) ? state.sessions : [...state.sessions, session],
       activeId: session.id, running: sessionRunning(session), parameterValues: session.parameterValues ?? {},
       conversationAccess: session.id === state.activeId ? state.conversationAccess : undefined }, false);
-    persist(); syncNavigation();
+    persist(); syncNavigation(); reportChat(true);
   }
 
   function syncNavigation(): void {
-    if (!state || waitingForLinkedConversation && waitingForLinkedConversation === state.activeId || navigationRequest || !navigator.onLine) { return; }
-    const updates = [...draftUpdates.values()].filter(update => !readOnlyDrafts.has(update.id));
-    if (!navigationNeeded && (!updates.length || draftTimer !== undefined)) { return; }
+    if (!state || !navigator.onLine || !connectionAvailable) return;
+    const separate = separateDrafts();
+    if (separate) {
+      const projectUri = state.project.uri;
+      for (const update of draftUpdates.values()) {
+        if (readOnlyDrafts.has(update.id) || update.id === state.activeId && draftTimer !== undefined) continue;
+        // A tab created offline may already be in the background on reconnect.
+        // Save it under its original ID without selecting it or replaying a send.
+        const create = localSessions.has(update.id);
+        if (create && (update.id === state.activeId || navigationRequest?.activeId === update.id)) continue;
+        draftWriter.send(update, requestId => vscode.postMessage({ type: 'conversation-draft', projectUri, sessionId: update.id,
+          requestId, draft: update.draft, ...(create && { create: true }) }));
+      }
+      if (localSessions.has(state.activeId) && draftWriter.pending(state.activeId)) return;
+    }
+    if (waitingForLinkedConversation && waitingForLinkedConversation === state.activeId || navigationRequest) return;
+    const updates = [...draftUpdates.values()].filter(update => !readOnlyDrafts.has(update.id)
+      && (!separate || update.id === state!.activeId && localSessions.has(update.id)));
+    if (!navigationNeeded && (!updates.length || draftTimer !== undefined)) return;
     navigationRequest = { requestId: ++navigationSequence, activeId: state.activeId, updates, refreshParameters: !navigationReady() };
-    vscode.postMessage({ type: 'navigate', projectUri: state.project.uri, id: navigationRequest.activeId, requestId: navigationRequest.requestId, deferConflictingDrafts: true, updates: navigationRequest.updates });
+    vscode.postMessage({ type: 'navigate', projectUri: state.project.uri, id: navigationRequest.activeId, requestId: navigationRequest.requestId,
+      ...(separate && !updates.length && { selectionOnly: true }), deferConflictingDrafts: true, updates: navigationRequest.updates });
     updateControls(); updateMessageRetries();
   }
 
   let flushId: string | undefined;
   let notified = '';
-  function reportChat(): void {
-    if (!launchpad || !state || !navigationReady() || navigationRequest || avoidOccupiedOnOpen || state.conversationAccess?.reason === 'pending') return;
+  function reportChat(rendered = false): void {
+    if (!launchpad || !state || avoidOccupiedOnOpen || waitingForLinkedConversation) return;
+    // A rendered selection and a durable flush are different receipts. A pending
+    // write, unavailable writer or slow send must never veto a cached selection.
+    const ready = navigationReady() && !navigationRequest && state.conversationAccess?.reason !== 'pending';
+    if (!ready && !rendered && !selectionRequestId) return;
     const session = currentSession();
     if (!session) return;
-    const flushed = flushId && !draftUpdates.size && !uploading && !submitting && !pendingSend() ? flushId : undefined;
+    const unsaved = !!draftUpdates.size || !!uploading || submitting || submissions.list().some(item =>
+      item.projectUri === state!.project.uri && item.phase !== 'failed');
+    const flushed = flushId && ready && !unsaved ? flushId : undefined;
     // A draft receipt does not mean the turn has finished. The activity lease can lag this page.
     const status = conversationHistoryStatus(session);
     const busy = historyBusy(status);
     // A launchpad menu may pin a different conversation without selecting it.
     const pins = state.sessions.filter(historyItemPinned).map(item => [item.id, item.pinnedAt]);
-    const signature = JSON.stringify([session.id, session.title, pins, session.origin, state.sessions.length, status]);
+    const signature = JSON.stringify([session.id, session.title, pins, session.origin, state.sessions.length, status, selectionRequestId, unsaved]);
     if (notified === signature && !flushed) return;
     if (flushed) flushId = undefined;
     notified = signature;
-    window.parent.postMessage({ type: 'workflow-bot-chat', version: 1, id: session.id, busy, flushed }, '*');
+    window.parent.postMessage({ type: 'workflow-bot-chat', version: 1, id: session.id, busy, flushed,
+      ...(selectionRequestId && { selectionRequestId }), ...(unsaved && { unsaved: true }) }, '*');
   }
 
   function dispatchSubmissions(): void {
@@ -1230,9 +1275,11 @@ function initialize(): void {
   function mergeNavigation(next: State): State {
     if (state?.project.uri !== next.project.uri) {
       preferredSessionId = undefined; navigationRequest = undefined; navigationNeeded = false;
-      localSessions.clear(); draftUpdates.clear(); readOnlyDrafts.clear();
+      localSessions.clear(); draftUpdates.clear(); readOnlyDrafts.clear(); draftWriter.reset(); selectionRevision = 0;
       if (saved.navigation?.projectUri === next.project.uri) {
-        preferredSessionId = saved.navigation.activeId;
+        // An explicit Studio target wins over the last page selection, but
+        // the page still owns all unacknowledged edits from the previous visit.
+        preferredSessionId = launchpad && initialConversation && linkedConversation ? initialConversation : saved.navigation.activeId;
         for (const update of saved.navigation.updates ?? []) {
           if (typeof update.id !== 'string' || typeof update.draft?.text !== 'string' || !Array.isArray(update.draft.attachments)) { continue; }
           draftUpdates.set(update.id, update);
@@ -1248,6 +1295,10 @@ function initialize(): void {
         }
       }
       initialConversation = undefined;
+    }
+    if (next.serverInstanceId !== state?.serverInstanceId) selectionRevision = 0;
+    if ((next.stateRevision ?? Infinity) < selectionRevision && state) {
+      next = { ...next, activeId: state.activeId, conversationAccess: state.conversationAccess };
     }
     serverSessionId = next.activeId;
     if (next.conversationAccess?.readOnly === false) readOnlyDrafts.delete(next.activeId);
@@ -1970,7 +2021,6 @@ function initialize(): void {
       paramsNeedInit ||= resolving || inputTimer !== undefined || currentParameters().fields.some(field => field.resolveOnInput);
       cancelParameterRequest();
       delete parameterEdits[formKey]; conversationMentions.setText(''); draftFiles = []; draftReferences = []; editingQueueId = undefined;
-      session.draft = { text: '', attachments: [] };
       followingLatest = true; sizeComposer(); saveDraft(false); render(state, false);
       persist(); syncNavigation(); dispatchSubmissions(); textarea.focus(); return;
     }
@@ -2160,7 +2210,7 @@ function initialize(): void {
   latest.addEventListener('click', () => { followingLatest = true; syncTranscriptLayout(); });
   window.addEventListener('resize', () => { fileMenu.close(); sizeComposer(); syncTranscriptLayout(); positionHistory(); });
   window.addEventListener('pagehide', event => {
-    if (!event.persisted) { fileIcons.dispose(); draftStrip.dispose(); queueView.dispose(); }
+    if (!event.persisted) { draftWriter.reset(); fileIcons.dispose(); draftStrip.dispose(); queueView.dispose(); }
     else if (state) preferredSessionId = state.activeId;
     takeoverRequest = undefined;
     fileMenu.close();
@@ -2230,6 +2280,15 @@ function initialize(): void {
     // Studio can already see a newly saved turn while a retained Bot page is
     // still showing the preceding history snapshot. Use the same exact-ID
     // handoff as a side tab instead of dropping the workbench selection.
+    if (launchpad && event.source === window.parent && message?.type === 'workflow-host'
+      && (message.botChat?.action === 'open' || message.botChat?.action === 'new')) {
+      if (selectionRequestId && selectionRequestId === message.botChat.requestId && state
+        && (message.botChat.action === 'new' || message.botChat.id === state.activeId && !waitingForLinkedConversation)) {
+        // A retry asks for the receipt again, not for another blank conversation.
+        notified = ''; reportChat(true); return;
+      }
+      selectionRequestId = typeof message.botChat.requestId === 'string' ? message.botChat.requestId : undefined;
+    }
     const reveal = message?.revealConversation ?? (launchpad && message?.botChat?.action === 'open' && !message.botChat.avoidOccupied ? message.botChat.id : undefined);
     if (conversationView && !embeddedConversation && event.source === window.parent && message?.type === 'workflow-host'
       && typeof reveal === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(reveal)) {
@@ -2353,9 +2412,27 @@ function initialize(): void {
       navigate(targetId); return;
     }
     if (message.type === 'trace-navigate') { navigate(message.sessionId); return; }
+    if (message.type === 'draft-saved' || message.type === 'error' && message.requestType === 'conversation-draft') {
+      if (!state || message.projectUri !== state.project.uri) return;
+      if (message.type === 'error') { draftWriter.fail(message.sessionId, message.requestId); return; }
+      const update = draftWriter.acknowledge(message.sessionId, message.requestId);
+      if (!update) return;
+      if (update.create) localSessions.delete(update.id);
+      if (message.deferred) readOnlyDrafts.add(update.id);
+      else if (draftUpdates.get(update.id) === update) draftUpdates.delete(update.id);
+      persist(); syncNavigation(); dispatchSubmissions(); updateControls(); reportChat();
+      return;
+    }
     if (message.type === 'navigated' && navigationRequest && navigationRequest.requestId === message.requestId) {
       forkDialog.opened(message.activeId);
       const refreshParameters = navigationRequest.refreshParameters;
+      if (state && message.activeId === state.activeId && message.serverInstanceId === state.serverInstanceId && message.conversationAccess
+        && typeof message.stateRevision === 'number' && message.stateRevision > (state.stateRevision ?? -1)) {
+        selectionRevision = message.stateRevision;
+        state.conversationAccess = message.conversationAccess;
+        if (message.conversationAccess.readOnly === false) readOnlyDrafts.delete(message.activeId);
+        else if (message.conversationAccess.reason !== 'pending') readOnlyDrafts.add(message.activeId);
+      }
       const deferred = new Set<string>(message.deferredDraftIds);
       for (const update of navigationRequest.updates) {
         if (deferred.has(update.id)) readOnlyDrafts.add(update.id);

@@ -278,3 +278,111 @@ it('blocks Escape while creating and ignores a late result after failed feedback
   f.emit({ type: 'agent-receipt', projectUri: f.project.uri, sessionId: 'source', requestId: f.request.requestId, forkSessionId: 'fork' });
   expect(f.navigations()).toHaveLength(0);
 });
+
+it('renders the last Launchpad target before drafts, sends or stale navigations settle', async () => {
+  const parent = { postMessage: vi.fn() };
+  vi.stubGlobal('parent', parent);
+  try {
+    const f = await fixture({ readOnly: false }, '?projectView=launchpad&studioBotChats=1');
+    f.emit({ ...f.state, conversationSyncVersion: 2, stateRevision: 1 });
+    const input = document.querySelector<HTMLTextAreaElement>('#message')!;
+    const edit = (text: string) => { input.value = text; input.dispatchEvent(new Event('input', { bubbles: true })); };
+    const command = (action: string, requestId: string, id?: string) =>
+      window.dispatchEvent(new MessageEvent('message', { source: window.parent, data: { type: 'workflow-host', botChat: { action, id, requestId } } }));
+    const saves = () => f.sent().filter(message => message.type === 'conversation-draft');
+    const selected = () => parent.postMessage.mock.calls.map(([message]) => message).filter(message => message.type === 'workflow-bot-chat').at(-1);
+    edit('Keep in source');
+    command('open', 'first', 'fork');
+    expect(input.value).toBe('');
+    expect(saves()).toMatchObject([{ sessionId: 'source', draft: { text: 'Keep in source' } }]);
+    expect(f.navigations()).toMatchObject([{ id: 'fork', selectionOnly: true, updates: [] }]);
+    expect(selected()).toMatchObject({ id: 'fork', selectionRequestId: 'first', unsaved: true });
+    edit('Second draft');
+    command('open', 'second', 'source');
+    expect(input.value).toBe('Keep in source');
+    expect(saves()).toHaveLength(2);
+    const [first, second] = f.navigations();
+    expect(second).toMatchObject({ id: 'source', selectionOnly: true, updates: [] });
+    const receipt = (request: any, revision: number) => f.emit({ type: 'navigated', activeId: request.id, requestId: request.requestId,
+      serverInstanceId: 'instance', conversationAccess: { readOnly: false }, stateRevision: revision });
+    receipt(second, 3); receipt(first, 2);
+    f.emit({ ...f.state, conversationSyncVersion: 2, activeId: 'fork', stateRevision: 2 });
+    expect(selected()).toMatchObject({ id: 'source', selectionRequestId: 'second' });
+    expect(f.navigations()).toHaveLength(2);
+    edit('Newer edit');
+    f.emit({ ...saves()[0], type: 'draft-saved' });
+    expect(host.setState.mock.calls.at(-1)![0].navigation.updates).toContainEqual(expect.objectContaining({ id: 'source', draft: expect.objectContaining({ text: 'Newer edit' }) }));
+    await vi.advanceTimersByTimeAsync(310);
+    expect(saves()[2]).toMatchObject({ sessionId: 'source', draft: { text: 'Newer edit' } });
+    f.emit({ ...saves()[1], type: 'draft-saved', deferred: true });
+    f.emit({ ...saves()[2], type: 'draft-saved' });
+    command('flush', 'park');
+    expect(selected().flushed).toBeUndefined();
+    expect(host.setState.mock.calls.at(-1)![0].navigation.updates).toMatchObject([{ id: 'fork', draft: { text: 'Second draft' } }]);
+    document.querySelector<HTMLButtonElement>('#send')!.click();
+    expect(f.sent().filter(message => message.type === 'send')).toHaveLength(1);
+    command('open', 'third', 'fork');
+    expect(selected()).toMatchObject({ id: 'fork', selectionRequestId: 'third', unsaved: true });
+    expect(input.value).toBe('Second draft');
+    expect(f.sent().filter(message => message.type === 'send')).toHaveLength(1);
+  } finally { history.replaceState(null, '', '/'); }
+});
+
+it('retries a failed draft in its own session and never reopens that session on completion', async () => {
+  const parent = { postMessage: vi.fn() }; vi.stubGlobal('parent', parent);
+  try {
+    const f = await fixture({ readOnly: false }, '?projectView=launchpad&studioBotChats=1');
+    f.emit({ ...f.state, conversationSyncVersion: 2 });
+    const input = document.querySelector<HTMLTextAreaElement>('#message')!;
+    const saves = () => f.sent().filter(message => message.type === 'conversation-draft');
+    const command = (botChat: object) => window.dispatchEvent(new MessageEvent('message', { source: window.parent, data: { type: 'workflow-host', botChat } }));
+    input.value = 'Not lost'; input.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(300);
+    const original = saves()[0];
+    f.emit({ ...original, type: 'error', requestType: 'conversation-draft', message: 'Configuration is busy. Try again.' });
+    expect(document.querySelector<HTMLElement>('.composer-area [role=status]:not([hidden])')?.textContent).toContain('Retrying');
+    command({ action: 'open', id: 'fork', requestId: 'open' });
+    expect(f.navigations()).toMatchObject([{ id: 'fork', updates: [] }]);
+    f.emit({ type: 'navigated', activeId: 'fork', requestId: f.navigations()[0].requestId });
+    command({ action: 'flush', requestId: 'saved' });
+    await vi.advanceTimersByTimeAsync(999);
+    expect(saves()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(saves()[1]).toMatchObject({ sessionId: 'source', draft: original.draft });
+    f.emit({ ...original, type: 'draft-saved' });
+    expect(host.setState.mock.calls.at(-1)![0].navigation.updates).toHaveLength(1);
+    f.emit({ ...saves()[1], type: 'draft-saved' });
+    expect(parent.postMessage).toHaveBeenCalledWith(expect.objectContaining({ id: 'fork', flushed: 'saved' }), '*');
+    expect(f.navigations()).toHaveLength(1);
+    expect(input.value).toBe('');
+    command({ action: 'new', requestId: 'new' });
+    expect(f.navigations()[1].updates).toMatchObject([{ create: true, draft: { text: '' } }]);
+    command({ action: 'new', requestId: 'new' });
+    expect(f.navigations()).toHaveLength(2);
+    expect(saves()).toHaveLength(2);
+  } finally { history.replaceState(null, '', '/'); }
+});
+
+it('saves a new offline draft after leaving it without selecting or sending it on reconnect', async () => {
+  const parent = { postMessage: vi.fn() }; vi.stubGlobal('parent', parent);
+  try {
+    const f = await fixture({ readOnly: false }, '?projectView=launchpad&studioBotChats=1');
+    f.emit({ ...f.state, conversationSyncVersion: 2 });
+    const command = (botChat: object) => window.dispatchEvent(new MessageEvent('message', { source: window.parent, data: { type: 'workflow-host', botChat } }));
+    f.emit({ type: 'connection', status: 'disconnected' });
+    command({ action: 'new', requestId: 'new' });
+    const input = document.querySelector<HTMLTextAreaElement>('#message')!;
+    input.value = 'Offline draft'; input.dispatchEvent(new Event('input', { bubbles: true }));
+    const newId = host.setState.mock.calls.at(-1)![0].navigation.activeId;
+    command({ action: 'open', id: 'source', requestId: 'return' });
+    expect(input.value).toBe('');
+    f.emit({ type: 'connection', status: 'connected' });
+    const saved = f.sent().find(message => message.type === 'conversation-draft');
+    expect(saved).toMatchObject({ sessionId: newId, create: true, draft: { text: 'Offline draft' } });
+    f.emit({ ...saved, type: 'draft-saved' });
+    expect(f.navigations()).toEqual([]);
+    expect(f.sent().some(message => message.type === 'send')).toBe(false);
+    expect(host.setState.mock.calls.at(-1)![0].navigation).toMatchObject({ activeId: 'source', updates: [] });
+    expect(parent.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'source', selectionRequestId: 'return' }), '*');
+  } finally { history.replaceState(null, '', '/'); }
+});

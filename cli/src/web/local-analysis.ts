@@ -170,7 +170,9 @@ export async function readLocalStudioAnalysis(options: { storageDir: string; pro
       if (type !== 'kanban') {
         const backend = options.persistenceForProject?.(reference) ?? createLocalRuntimePersistence({ directory: path.join(root, 'runtime') });
         try {
-          if (type === 'bot') storedSessions = (await backend.list('conversation')).map(decodeSession);
+          if (type === 'bot') storedSessions = backend.readConversationChanges
+            ? (await backend.readConversationChanges(new Map())).changed.map(({ record }) => decodeSession(record))
+            : (await backend.list('conversation')).map(decodeSession);
           else storedRuns = (await backend.list('run')).map(record => ({ ...record.state, items: [], events: [] } as unknown as RunRecord));
         } finally { if (!options.persistenceForProject) await backend.close(); }
       }

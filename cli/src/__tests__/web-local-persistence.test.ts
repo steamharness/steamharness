@@ -184,3 +184,98 @@ it.each(['leave', 'host exit during reply'])('returns a Studio conversation to a
     expect(runtime.dispose).not.toHaveBeenCalled();
   } finally { finish?.({ status: 'success' }); }
 });
+
+it('retains the initial empty tab when an embedded view creates the first stored conversation', async () => {
+  const { start } = await fixture();
+  const first = await start();
+  const controller = first.app.controller!;
+  const initial = controller.current.id, embedded = randomUUID();
+  await controller.navigate(embedded, [{ id: embedded, create: true, draft: { text: 'Separate', attachments: [] } }], false);
+  expect(controller.activeId).toBe(initial);
+  const next = await start();
+  expect(next.app.controller!.sessions.map(entry => entry.id).sort()).toEqual([initial, embedded].sort());
+});
+
+it('acknowledges per-page selection while a different conversation is waiting for storage', async () => {
+  const { start } = await fixture();
+  const { app, post } = await start();
+  const clientId = randomUUID(), original = app.controller!.current.id, other = randomUUID();
+  const ready = await (await post({ type: 'ready', clientId })).json();
+  expect(ready.messages[0].conversationSyncVersion).toBe(2);
+  const navigate = (id: string, requestId: number) => post({ type: 'navigate', clientId, id, requestId, updates: [], selectionOnly: true });
+  await post({ type: 'navigate', clientId, id: other, requestId: 1, updates: [{ id: other, create: true, draft: { text: '', attachments: [] } }] });
+  expect((await navigate(original, 2)).status).toBe(200);
+
+  const { ConversationHistory } = await import('../web/conversation-history');
+  const method = ConversationHistory.prototype.saveNavigation;
+  let entered!: () => void, release!: () => void;
+  const blocked = new Promise<void>(resolve => { entered = resolve; });
+  const resume = new Promise<void>(resolve => { release = resolve; });
+  vi.spyOn(ConversationHistory.prototype, 'saveNavigation').mockImplementation(async function (this: InstanceType<typeof ConversationHistory>, changed, active, initial) {
+    if (changed[0]?.draft?.text === 'Delayed') { entered(); await resume; }
+    await method.call(this, changed, active, initial);
+  });
+  const save = post({ type: 'conversation-draft', clientId, sessionId: original, requestId: 1, draft: { text: 'Delayed', attachments: [] } });
+  try {
+    await blocked;
+    const response = await (await navigate(other, 3)).json();
+    expect(response.messages).toHaveLength(1);
+    expect(response.messages[0]).toMatchObject({ type: 'navigated', activeId: other, requestId: 3 });
+    expect(response.messages[0]).not.toHaveProperty('sessions');
+    expect(app.controller!.activeId).toBe(other);
+  } finally { release(); }
+  expect((await (await save).json()).messages).toMatchObject([{ type: 'draft-saved', sessionId: original, deferred: false }]);
+  const after = await (await post({ type: 'ready', clientId })).json();
+  expect(after.messages[0].activeId).toBe(other);
+  expect(after.messages[0].sessions.find((item: any) => item.id === original).draft.text).toBe('Delayed');
+});
+
+it('isolates draft errors, validates attachment ownership and fences late writes independently of navigation', async () => {
+  const { runtime, start } = await fixture();
+  const { app, post } = await start();
+  const clientId = randomUUID(), id = app.controller!.current.id, other = randomUUID();
+  const write = (requestId: number, text: string, attachments: unknown[] = []) =>
+    post({ type: 'conversation-draft', clientId, sessionId: id, requestId, draft: { text, attachments } });
+  await post({ type: 'ready', clientId });
+  expect((await write(1, 'Initial')).status).toBe(200);
+  expect((await write(2, 'x'.repeat(100_001))).status).toBe(400);
+  expect((await write(3, 'missing file', [{ id: 'gone' }])).status).toBe(400);
+  let resume!: () => void, entered!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  vi.mocked(runtime.readFile).mockImplementationOnce(async () => {
+    entered(); await new Promise<void>(resolve => { resume = resolve; });
+    return { reference: { id: 'file', name: 'test', conversationId: id, mimeType: 'text/plain', size: 20,
+      storage: 'local', kind: 'file', createdAt: '' }, path: '/file' };
+  });
+  const stalled = write(4, 'stale', [{ id: 'file' }]);
+  try {
+    await started;
+    const response = await post({ type: 'navigate', clientId, requestId: 1, id: other, updates: [{ id: other, create: true, draft: { text: '', attachments: [] } }] });
+    expect(response.status).toBe(200);
+    expect((await write(5, 'latest')).status).toBe(200);
+  } finally { resume(); }
+  await stalled;
+  expect(app.controller!.activeId).toBe(other);
+  expect(app.controller!.sessions.find(session => session.id === id)?.draft?.text).toBe('latest');
+  expect((await post({ type: 'conversation-draft', clientId, sessionId: randomUUID(), requestId: 6, draft: { text: '', attachments: [] } })).status).toBe(400);
+  const displaced = await post({ type: 'conversation-draft', clientId: randomUUID(), sessionId: other, requestId: 7, draft: { text: 'competing', attachments: [] } });
+  expect((await displaced.json()).messages).toMatchObject([{ type: 'draft-saved', deferred: true }]);
+  expect(app.controller!.current.draft?.text).toBe('');
+});
+
+it('stores a detached offline draft once and leaves the foreground page on its selected session', async () => {
+  const { start } = await fixture();
+  const { app, post } = await start();
+  const clientId = randomUUID(), sessionId = randomUUID(), current = app.controller!.activeId;
+  await post({ type: 'ready', clientId });
+  const request = { type: 'conversation-draft', create: true, clientId, sessionId, draft: { text: 'Offline', attachments: [] } };
+  expect((await post({ ...request, requestId: 1, sessionId: 'invalid' })).status).toBe(400);
+  for (const requestId of [1, 2]) {
+    const result = await (await post({ ...request, requestId })).json();
+    expect(result.messages).toMatchObject([{ type: 'draft-saved', sessionId, requestId }]);
+  }
+  expect(app.controller!.sessions.filter(entry => entry.id === sessionId)).toMatchObject([{ draft: { text: 'Offline' } }]);
+  expect(app.controller!.activeId).toBe(current);
+  const page = await (await post({ type: 'ready', clientId })).json();
+  expect(page.messages[0].activeId).toBe(current);
+});
