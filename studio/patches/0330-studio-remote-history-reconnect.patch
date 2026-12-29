@@ -1,0 +1,162 @@
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index 449d5b84a4d2ad87c9b04e833c575a3ef280633b..bd2f3a0d298db8920fcf294b93ffa1b4e188020b 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -891,9 +891,9 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		if (this.visible && this.loaded && !this.incomplete && this.scope) { this.persist.schedule(); }
+ 		if (this.visible && this.loaded && !this.prepare.isScheduled()) { this.prepare.schedule(); }
+ 		for (const target of this.frames.keys()) {
+-			if (!groups.some(g => g.key === target.key && g.uris.includes(target.uri))) { this.frames.deleteAndDispose(target); }
++			if (!groups.some(g => !g.denied && g.key === target.key && g.uris.includes(target.uri))) { this.frames.deleteAndDispose(target); }
+ 		}
+-		if (this.selected && !groups.some(g => g.key === this.selected?.key && g.uris.includes(this.selected.uri))) {
++		if (this.selected && !groups.some(g => !g.denied && g.key === this.selected?.key && g.uris.includes(this.selected.uri))) {
+ 			this.navigation++; this.selected = undefined;
+ 		}
+ 		if (this.intent && this.contentVisible && !this.pending && this.selected) {
+@@ -1301,7 +1301,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		// Copies in one group share the same session objects, including their persisted pins.
+ 		const shortcuts = new Map<Chat, EntryCopy>();
+ 		for (const copy of copies) {
+-			if (copy.group.unavailable) { continue; }
++			if (copy.group.unavailable && !copy.group.stale) { continue; }
+ 			for (const chat of copy.group.sessions) {
+ 				if (chat.executingUri && chat.executingUri !== copy.hostUri) { continue; }
+ 				const previous = shortcuts.get(chat);
+@@ -1397,6 +1397,10 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	}
+ 
+ 	private remoteLabel(group?: Group): string {
++		if (group?.stale) {
++			return group.offline ? this.t('Host offline. Showing the last synced tasks.', '主机离线，显示上次同步的任务。')
++				: this.t('Reconnecting. Showing the last synced tasks.', '正在重连，显示上次同步的任务。');
++		}
+ 		return group?.offline ? this.t('Remote host offline', '远程主机离线') : group?.unavailable
+ 			? this.t('Remote project unavailable', '远程项目不可用') : this.t('Remote execution', '远程执行');
+ 	}
+@@ -1678,7 +1682,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		const key = this.entryKey(copy.group, copy.hostUri);
+ 		const collapsible = hasHistory(copy.group.kind) && copy.group.sessions.some(chat => !chat.pinnedAt);
+ 		const row = LaunchpadLibrary.indexRow(copy, this.t, 'entry', event => {
+-			if (!collapsible || copy.group.unavailable) { this.selectEntry(copy.group, copy.hostUri); return; }
++			if (!collapsible || copy.group.unavailable && !copy.group.stale) { this.selectEntry(copy.group, copy.hostUri); return; }
+ 			const selection = event.detail > 0 ? row.ownerDocument.getSelection() : null;
+ 			if (selection && !selection.isCollapsed && row.contains(selection.anchorNode)) { return; }
+ 			this.tips.hide();
+@@ -1704,7 +1708,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			const detail = this.remoteLabel(copy.group);
+ 			const caption = row.querySelector('.lp-index-caption');
+ 			caption?.append(this.remoteMark(copy.group));
+-			if (copy.group.unavailable) { caption?.append(element('small', 'lp-ellipsis', copy.group.offline ? this.t('Offline', '离线') : this.t('Unavailable', '不可用'))); }
++			if (copy.group.unavailable) { caption?.append(element('small', 'lp-ellipsis', copy.group.offline ? this.t('Offline', '离线') : copy.group.stale ? this.t('Reconnecting', '重连中') : this.t('Unavailable', '不可用'))); }
+ 			row.ariaDescription = [row.ariaDescription, detail].filter(Boolean).join(' · ');
+ 		}
+ 		this.status(row, copy);
+@@ -1725,9 +1729,13 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		const workflow = copy.group.kind === 'workflow';
+ 		const history = element('div', 'lp-chat-history'); history.setAttribute('role', 'group'); history.ariaLabel = workflow ? this.t('Runs', '运行记录') : this.t('Conversations', '对话');
+ 		const records = copy.group.sessions.filter(chat => !chat.pinnedAt);
+-		if (copy.group.unavailable) { history.append(button(this.t('Retry', '重试'), 'refresh', () => this.refresh(this.sources.get(copy.group.kind)!, true))); }
+-		else if (!records.length) { history.append(element('small', 'lp-chat-none', workflow ? this.t('No runs yet', '暂无运行记录') : this.t('No conversations yet', '暂无对话'))); }
++		if (!copy.group.unavailable && !records.length) { history.append(element('small', 'lp-chat-none', workflow ? this.t('No runs yet', '暂无运行记录') : this.t('No conversations yet', '暂无对话'))); }
+ 		history.append(...this.historyRows(historyKey(copy.group, copy.hostUri), records, chat => this.row(copy, chat)));
++		if (copy.group.unavailable) {
++			const retry = button(this.t('Retry', '重试'), 'refresh', () => this.refresh(this.sources.get(copy.group.kind)!, true));
++			if (copy.group.stale) { retry.title = retry.ariaDescription = this.remoteLabel(copy.group); }
++			history.append(retry);
++		}
+ 		return history;
+ 	}
+ 
+@@ -1933,11 +1941,14 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			&& shortcut === (!!chat.pinnedAt || !!this.selected.shortcut)
+ 			&& (shortcut || copy.hostUri === selectedUri);
+ 		const title = chat.title || (workflow ? t('Untitled run', '未命名运行') : t('New conversation', '新建对话'));
+-		const open = button('', '', () => void this.open(group, copy.hostUri, chat, undefined, shortcut, true), 'lp-chat-link');
++		const open = button('', '', () => {
++			if (group.stale) { this.refresh(this.sources.get(group.kind)!, true); return; }
++			void this.open(group, copy.hostUri, chat, undefined, shortcut, true);
++		}, 'lp-chat-link');
+ 		open.dataset.chatFocus = `${shortcut ? 'pin' : 'chat:' + copy.hostUri}:${group.key}:${chat.id}`;
+ 		this.watchIntent(open, copy);
+ 		open.setAttribute('aria-current', String(selected)); open.title = shortcut ? `${title} · ${copy.name}` : title;
+-		open.setAttribute('aria-haspopup', 'menu');
++		if (!group.stale) { open.setAttribute('aria-haspopup', 'menu'); }
+ 		const readOnly = chat.im ? t('IM · Read-only', 'IM · 只读') : undefined;
+ 		const projectLabel = [copy.name, copy.remote && this.remoteLabel(), readOnly].filter(Boolean).join(' · ');
+ 		const folderPath = workflow ? undefined : this.chatFolderPath(copy, chat);
+@@ -1958,10 +1969,15 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		if (recent || folderPath) {
+ 			open.ariaDescription = [recent ? details : undefined, folderPath].filter(Boolean).join(' · ');
+ 		}
+-		const controls = chat.im ? undefined : element('div', 'lp-row-tools');
+-		if (shortcut && chat.pinnedAt) { this.order.bind(open, 'pinned-chats', pinnedKey(group, chat)); }
++		const controls = chat.im || group.stale ? undefined : element('div', 'lp-row-tools');
++		if (!group.stale && shortcut && chat.pinnedAt) { this.order.bind(open, 'pinned-chats', pinnedKey(group, chat)); }
+ 		const row = createHistoryRow(open, text, controls);
+ 		row.classList.add('lp-chat-row');
++		if (group.stale) {
++			open.ariaDescription = this.remoteLabel(group);
++			open.title = [title, open.ariaDescription, t('Retry', '重试')].join(' · ');
++			return row;
++		}
+ 		if (folderPath) {
+ 			const folder = this.tool(`${t('Open working folder', '打开工作文件夹')} · ${folderPath}`, 'folder', () => this.openFolderInTools(folderPath));
+ 			folder.removeAttribute('title');
+diff --git a/src/vs/workbench/browser/studioLaunchpadWorkbenchCatalogue.ts b/src/vs/workbench/browser/studioLaunchpadWorkbenchCatalogue.ts
+index 38c5a2b0560280becfabde088dcdbd2452362ad1..dcd1053f47bdef9eee990bf8301f3e873d150648 100644
+--- a/src/vs/workbench/browser/studioLaunchpadWorkbenchCatalogue.ts
++++ b/src/vs/workbench/browser/studioLaunchpadWorkbenchCatalogue.ts
+@@ -18,10 +18,10 @@ export interface Chat {
+ 	workdir?: string;
+ }
+ interface History { key: string; archivedCount?: number; uris: string[]; projectId: string; entryId: string; sessions: Chat[]; unavailable?: boolean }
+-export interface Group extends History { kind: EntryKind; historyKey?: string; remote?: true; offline?: boolean }
++export interface Group extends History { kind: EntryKind; historyKey?: string; remote?: true; offline?: boolean; stale?: boolean; denied?: boolean }
+ interface Catalogue { groups: History[]; blocked: { uri: string; entryId?: string }[] }
+ interface Target { uri: string; projectId?: string; entryId?: string }
+-interface RemoteRead { target: Required<Target>; signature?: string; reading?: object; next: number }
++interface RemoteRead { target: Required<Target>; signature?: string; reading?: object; next: number; failures: number }
+ const remoteUri = (uri: string) => /^https?:\/\//.test(uri);
+ 
+ function includesTarget(targets: Target[], uri: string, entryId?: string, projectId?: string): boolean {
+@@ -163,7 +163,7 @@ export class WorkbenchCatalogue {
+ 		for (const { uri, projectId, entryId } of targets) {
+ 			if (!remoteUri(uri) || !entryId || !projectId) { continue; }
+ 			const key = JSON.stringify(['remote', this.kind, projectId, entryId, uri]);
+-			this.remote.set(key, { target: { uri, projectId, entryId }, signature: JSON.stringify(this.groups.find(group => group.key === key)), next: 0 });
++			this.remote.set(key, { target: { uri, projectId, entryId }, signature: JSON.stringify(this.groups.find(group => group.key === key)), next: 0, failures: 0 });
+ 		}
+ 		if (this.kind === 'folder') {
+ 			this.groups = targets.map(({ uri }) => ({ kind: this.kind, key: JSON.stringify([this.kind, uri]), uris: [uri], projectId: '', entryId: '', sessions: [] }));
+@@ -184,18 +184,26 @@ export class WorkbenchCatalogue {
+ 			if (slot.reading || !force && Date.now() < slot.next) { continue; }
+ 			const { uri, projectId, entryId } = slot.target;
+ 			const read = slot.reading = {};
+-			void commands.executeCommand<Pick<Group, 'sessions' | 'unavailable' | 'offline'>>('studio.internalRemoteWorkbenchTasks', this.kind,
++			void commands.executeCommand<Pick<Group, 'sessions' | 'unavailable' | 'offline'> & { retryable?: boolean }>('studio.internalRemoteWorkbenchTasks', this.kind,
+ 				{ owner: this.owner, uri, projectId, entryId }).catch(() => undefined).then(result => {
+ 				if (slot.reading !== read || this.remote.get(key) !== slot) { return; }
+ 				slot.reading = undefined;
+ 				const unavailable = !result || !!result.unavailable;
+-				slot.next = Date.now() + (unavailable ? 8000 : 2000);
++				slot.failures = unavailable ? Math.min(3, slot.failures + 1) : 0;
++				slot.next = Date.now() + (slot.failures > 1 ? 8000 : 2000);
++				const index = this.groups.findIndex(item => item.key === key);
++				// Reuse only this account's joined entry in memory. Access loss and successful empty
++				// responses must clear the list. A disconnected runtime cannot confirm live activity.
++				const previous = unavailable && result?.retryable ? this.groups[index]?.sessions : undefined;
++				const stale = !!previous?.length;
++				const sessions = stale ? previous.map(chat => chat.status === 'running' || chat.status === 'background' || chat.status === 'waiting'
++					? { ...chat, status: undefined, activeSince: undefined } : chat)
++					: unavailable || this.kind === 'kanban' ? [] : result.sessions;
+ 				const group: Group = { key, kind: this.kind, projectId, entryId, uris: [uri], remote: true, unavailable,
+-					offline: result?.offline, sessions: unavailable || this.kind === 'kanban' ? [] : result.sessions };
++					offline: result?.offline, stale, denied: unavailable && !result?.retryable, sessions };
+ 				const signature = JSON.stringify(group);
+ 				if (signature === slot.signature) { complete(false); return; }
+ 				slot.signature = signature;
+-				const index = this.groups.findIndex(item => item.key === key);
+ 				if (index < 0) { this.groups.push(group); } else { this.groups[index] = group; }
+ 				complete(true);
+ 			});

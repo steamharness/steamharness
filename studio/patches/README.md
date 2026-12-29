@@ -157,3 +157,5 @@
 `0326-studio-remote-execution-indicator.patch` 在远程项目窗口左上角的项目名下方显示「远程执行」。标识说明项目在哪里运行，连接中断时也会保留。
 
 `0329-studio-remote-workbench.patch` 让你从项目仓库或工作台导入远程项目。工作台用远程图标标明执行位置。展开项目即可查看任务和运行状态，主机离线时可重试。
+
+`0330-studio-remote-history-reconnect.patch` 在远程连接中断时保留已加载的任务和当前选择，暂停显示实时状态。连接恢复后，工作台自动更新列表。
