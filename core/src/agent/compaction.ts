@@ -80,45 +80,35 @@ export function estimateAgentTokens(value: string): number {
   return Math.max(1, Math.ceil((total - wide) / 4) + wide);
 }
 
-/** Pi's usage-plus-trailing-messages approach, retaining Core's CJK estimate. */
+/** The next request must also fit any input and tool results the model has not seen yet. */
 export function estimateAgentContextTokens(messages: readonly AgentMessage[]): number {
-  return contextTokens(messages, false).used;
+  const last = latestContextCount(messages, false);
+  return last ? last.tokens + estimateContextMessages(messages.slice(last.index + 1)) : estimateContextMessages(messages);
 }
 
 type ContextOccupancy = { used: number; source: "provider" | "estimate" };
 
-/** Only an unmodified model count can be presented as reported usage. */
+/** Display the latest valid count unchanged, including cached input and reasoning within output. */
 export function measureAgentContextOccupancy(messages: readonly AgentMessage[]): ContextOccupancy {
-  return contextTokens(messages, true);
+  const last = latestContextCount(messages, true);
+  return last ? { used: last.tokens, source: "provider" } : { used: estimateContextMessages(messages), source: "estimate" };
 }
 
-function contextTokens(messages: readonly AgentMessage[], forDisplay: boolean): ContextOccupancy {
+function latestContextCount(messages: readonly AgentMessage[], includeStreaming: boolean) {
   const usageStart = contextUsageStart(messages);
   for (let index = messages.length - 1; index >= usageStart; index -= 1) {
     const message = messages[index] as Message;
     if (message.role !== "assistant" || message.stopReason === "error" || message.stopReason === "aborted" ||
-        hasInvalidContextUsage(message)) continue;
+        hasInvalidContextUsage(message) || !message.usage) continue;
     const usage = message.usage;
-    const input = usage === undefined ? 0 : usage.input + usage.cacheRead + usage.cacheWrite;
-    const measuredInput = forDisplay && Number.isFinite(input) && input > 0;
-    const reported = usage === undefined ? 0 : readTokenCount(calculateContextTokens(usage));
-    const output = readTokenCount(usage?.output);
-    let tokens = reported;
     if (message.stopReason === "pending") {
-      if (!measuredInput) continue;
-      // Some providers leave the opening output count unchanged until the final frame.
-      tokens = Math.round(input) + Math.max(output, message.content.length ? estimateContextMessages([message]) : 0);
-    } else if (measuredInput) {
-      // A completed response's reasoning spend need not be replayed on the next request.
-      tokens = Math.round(input) + output - Math.min(output, readTokenCount(usage?.reasoning));
+      // Output-only progress does not measure the request's input.
+      if (!includeStreaming || !(usage.input + usage.cacheRead + usage.cacheWrite > 0 || usage.totalTokens > usage.output)) continue;
     }
-    if (tokens > 0) {
-      if (index === messages.length - 1 && tokens === reported && measuredInput &&
-          tokens === Math.round(input) + output) return { used: tokens, source: "provider" };
-      return { used: tokens + estimateContextMessages(messages.slice(index + 1)), source: "estimate" };
-    }
+    const tokens = readTokenCount(calculateContextTokens(usage));
+    if (tokens > 0) return { index, tokens };
   }
-  return { used: estimateContextMessages(messages), source: "estimate" };
+  return undefined;
 }
 
 function estimateContextMessages(messages: readonly AgentMessage[]): number {

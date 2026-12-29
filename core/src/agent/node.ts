@@ -1000,13 +1000,9 @@ async function resolvePlanResume(
 function createContextUsageItem(usage: AgentContextUsage, sessionKey: string): RunOutputItemInput {
   const contextId = /^[A-Za-z0-9_.:-]*$/.test(sessionKey) ? `context-${sessionKey}`
     : `context:${Buffer.from(sessionKey, "utf16le").toString("base64url")}`;
-  const en = readRuntimeLocaleSafe() === "en";
-  const title = usage.source === "provider" ? (en ? "Context window (model-reported)" : "上下文窗口（模型回报）")
-    : usage.source === "external" ? (en ? "Context window (external measurement)" : "上下文窗口（外部测量）")
-    : en ? "Context window (estimate)" : "上下文窗口（估算）";
   return {
     id: createAgentOutputItemId(contextId),
-    title,
+    title: readRuntimeLocaleSafe() === "en" ? "Context window" : "上下文窗口",
     content: { value: usage.used, total: usage.total, unit: "tokens" } satisfies RingContent,
     contentType: "json", display: { type: "ring", placement: "composer-right" },
   };

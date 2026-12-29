@@ -71,7 +71,7 @@ Bot 使用 GPT-6.3 Astra 且用户要求持续推理时，在 `agent.effort` 或
 - Workflow 导出具名 workflow 与 executor；Bot 导出 `const executor = steamharness.defineBot({...})`，默认导出 executor。
 - 用户可见输出必须使用 output node。当前协议是 `RunOutputPayload.items: OutputItem[]`；不要生成顶层 output `content` 作为可见聚合输出。使用 `steamharness.createOutputPayload(...)`、`steamharness.createOutputItem(...)`、`steamharness.addOutputItem(...)` 和 `steamharness.createOutputItemChunk(...)`，不要手写 id 或旧式 Markdown details 块。
 - 数值辅助输出使用 `display: { type: "ring", placement: "composer-right" }` 和 `content: { value, total?, unit? }` 可固定到 Bot 输入栏右侧；使用跨轮稳定的 item id 更新。Core Agent 的上下文用量使用此标准协议，不另写 context 专用宿主逻辑；省略 placement 时圆环在输出列表中展示。默认 Markdown/text 主回答仍直接平铺。
-- Core Agent 在运行开始就发送上下文圆环，并在流式消息、工具结果和压缩后更新。编程式运行时通过 `getContextUsage()` 查询、`updateContextUsage({ used, total })` 提交绝对测量值，运行中的更新沿用 `context_usage` 事件。按 `source` 区分模型回报、估算和外部测量，来源变化时也要刷新。计费用量由 `host.reportUsage` 按每次模型响应增量上报，不能把它的累计值当作当前上下文大小。
+- Core Agent 的圆环标题统一为“上下文窗口”。优先显示最新有效的模型用量，保留缓存和推理 token，只有当前上下文没有有效计数时才估算。使用 `getContextUsage()` 查询，`updateContextUsage({ used, total })` 提交绝对测量值。程序可从 `context_usage` 的 `usage.source` 读取来源，界面不标来源。累计计费用量由 `host.reportUsage` 按每次响应上报，不能代替当前上下文大小。
 - 编写自定义对话宿主时，按会话保存草稿，勿让切换页面等待旧会话的写入。增量读取、租约和完整备份见 `references/steamharness-api.md` 的“本地对话增量存储”。普通 Bot 项目沿用宿主提供的历史存储。
 - Agent 的持久扩展用公开 registry/task/doc/hook API；延迟工具目录、Code Mode 和远端 ExecutionEnv 均由 session 显式启用，调用仍经过授权和审批，执行目标不回退到本机。任务检查点、计时、资源释放、自定义存储及离线备份契约见 `references/steamharness-api.md` 的 Agent 章节；不要直接依赖 Pi SDK 或另写持久执行引擎。
 - 手动 `/compact` 总结全部已有上下文，自动压缩才保留最近对话；使用 Core 的压缩状态。持久会话从 `turns[].items` 读取 `compaction` 记录，用 `content.auto` 区分自动和手动请求。只有正常结束的非空摘要才替换真实 transcript，失败、截断或取消时保留原始记录，不得将不完整摘要当作成功结果。

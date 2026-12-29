@@ -883,7 +883,7 @@ test("the agent emits context usage as a standard ring output pinned to the comp
   });
 });
 
-for (const locale of ["zh-CN", "en"]) test(`the context ring distinguishes estimates from reported usage in ${locale}`, async t => {
+for (const locale of ["zh-CN", "en"]) test(`the context ring keeps a plain title as counts update in ${locale}`, async t => {
   const previous = process.env[STEAMHARNESS_RUNTIME_LOCALE_ENV];
   process.env[STEAMHARNESS_RUNTIME_LOCALE_ENV] = locale;
   t.after(() => {
@@ -907,7 +907,8 @@ for (const locale of ["zh-CN", "en"]) test(`the context ring distinguishes estim
     assert.ok(first.value?.type === "output_item_start");
     assert.deepEqual(first.value.item.display, { type: "ring", placement: "composer-right" });
     assert.deepEqual(first.value.item.content, { value: 0, total: 1_000, unit: "tokens" });
-    assert.equal(first.value.item.title, locale === "en" ? "Context window (estimate)" : "上下文窗口（估算）");
+    const title = locale === "en" ? "Context window" : "上下文窗口";
+    assert.equal(first.value.item.title, title);
     const chunks: OutputItemStreamChunk[] = [first.value];
     for (let next = await events.next(); !next.done; next = await events.next()) chunks.push(next.value);
     const updates = chunks.filter((chunk) => chunk.type === "output_item_start" && chunk.item.display?.type === "ring");
@@ -916,7 +917,8 @@ for (const locale of ["zh-CN", "en"]) test(`the context ring distinguishes estim
     const result = await node.finalize(chunks, context, input);
     const ring = result.items.find((item) => item.display?.type === "ring");
     assert.deepEqual(ring?.content, { value: result.contextUsage?.used, total: 1_000, unit: "tokens" });
-    assert.equal(ring?.title, locale === "en" ? "Context window (model-reported)" : "上下文窗口（模型回报）");
+    assert.equal(ring?.title, title);
+    assert.ok(updates.every(update => update.type === "output_item_start" && update.item.title === title));
     assert.equal(result.contextUsage?.source, "provider");
     assert.ok(result.contextUsage!.used > 0);
   });

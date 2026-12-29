@@ -72,7 +72,7 @@ const node = steamharness.createAgentNode({
 
 上下文用量由 Agent 作为标准输出项发送：`display: { type: "ring", placement: "composer-right" }`，`content: { value: used, total, unit: "tokens" }`。该项使用按 `sessionKey` 派生的稳定 id，不同会话键（包括中文和带空格的键）对应独立输出。Bot 将它固定到输入栏右侧并随会话保存和恢复；等待审批时也可从流式输出保留该项。宿主只消费 [输出展示协议](./create-output-node.mdx)，无需读取 Agent 专用字段。`contextUsage` 仍保留供程序读取。
 
-首次运行时，节点在模型响应前就发送圆环。正文、推理内容、工具参数和工具结果会更新占用，压缩后重新校准。圆环标题根据 `contextUsage.source` 标明模型回报、估算或外部测量。累计计费用量单独上报。实时查询和外部测量见 [createAgent](./create-agent.mdx) 的 `getContextUsage()` 和 `updateContextUsage()`。
+节点在模型响应前就发送圆环，标题统一为**上下文窗口**。圆环优先显示模型最近报告的完整用量。只有当前上下文没有有效计数时才估算。程序可通过 `contextUsage.source` 读取来源。实时查询和外部测量见 [createAgent](./create-agent.mdx) 的 `getContextUsage()` 和 `updateContextUsage()`。
 
 启用 Durable session 时，节点在快照的 `contexts[].outputs` 中为每个会话附带同一标准圆环输出；宿主选择当前打开会话的输出，覆盖历史消息中同 ID 的旧值。因此 fork、后续轮次、后台压缩和 reset 都会刷新当前圆环，包括尚无新回答的 fork。回答顶部使用 `turns[].usage`，不能使用常驻 owner 工作流跨会话的累计用量。
 

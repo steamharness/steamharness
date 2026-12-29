@@ -57,7 +57,7 @@ const agent = await steamharness.createAgent({
 | --- | --- |
 | `run(input, host?)` | 执行一次运行，逐条产出 `AgentStreamEvent`。 |
 | `close()` | 关闭 Harness 并释放拥有者锁；未完成工作保留，供同一存储的下次运行恢复。使用完必须调用。 |
-| `getContextUsage()` | 读取当前上下文占用 `{ used, total, source? }`，包含仍在流式生成的消息。模型窗口不可用时返回 `undefined`。 |
+| `getContextUsage()` | 读取当前上下文占用 `{ used, total, source? }`，包括流式响应已报告的用量。模型窗口不可用时返回 `undefined`。 |
 | `updateContextUsage({ used, total })` | 提交当前上下文的绝对测量值；运行中的 `context_usage` 事件立即发送该更新，不计入计费用量。 |
 | `sessionId` | 本次运行使用的会话 id。 |
 | `reset()` | 清空上下文投影，下一轮提交新的模型上下文；须先结束所有活动任务。 |
@@ -187,17 +187,17 @@ const agent = await steamharness.createAgent({
 
 ### 实时上下文
 
-`run()` 在请求模型前就发送 `context_usage`，因此首次对话开始即可展示圆环。消息的正文、reasoning、工具调用参数和工具结果进入上下文时会更新占用；流式增量最多每 100 毫秒发送一次，消息结束与压缩后的更新立即发送。失败或取消也会保留已经产生的更新。
+`run()` 在请求模型前就发送 `context_usage`。流式增量最多每 100 毫秒更新一次，消息结束或压缩后立即检查计数。失败或取消时，已经发出的更新会保留。
 
-模型在流式响应中报告输入计数时，Core 用本次输入量（含缓存）加上已生成的输出；输出计数尚未跟上时按内容估算。没有本次输入计数时，取最近一次有效响应的输入量，加上非推理输出和后续消息。上一条响应的推理用量不等于下一次会带回的内容；下一次模型报告输入后，以新计数为准。
+Core 优先使用最近一次有效响应的 `usage.totalTokens`。缺少总数时，Core 加总输入、输出、缓存读取和缓存写入。输出已包含推理用量。等待模型更新计数时，圆环保留上次读数，不额外加上流式文字或工具结果的估值。
 
 还没有有效计数时，Core 估算系统提示及命名提示段、工具定义和消息。中日韩文字按字符计，图片使用近似值。压缩后保留的旧响应不再参与校准，恢复会话后也是如此。
 
-`source` 说明 `used` 的来源。直接采用模型返回的计数时为 `provider`，采用宿主测量值时为 `external`。补算新增内容或扣除推理用量后为 `estimate`。旧快照可能没有该字段。即使数值相同，来源变化也会触发 `context_usage`。计费用量和自动压缩阈值独立计算。
+`source` 说明 `used` 的来源。`provider` 表示模型回报，`external` 表示宿主测量，`estimate` 表示没有有效计数时的估值。旧快照可能没有该字段。来源变化时，即使数值相同也会触发 `context_usage`。圆环标题不显示来源。
 
-程序可以在流式运行期间查询 `agent.getContextUsage()`。外部计量器获得更准确的当前用量时，调用 `agent.updateContextUsage({ used, total })`；`used` 必须是非负有限数，`total` 必须是正有限数。后续估算在这个测量值上增长，直到有效模型 usage 或实际压缩重新校准；`total` 不修改模型配置，下次模型校准使用本轮 `contextWindow` 或模型窗口。`reset()` 同时清除该测量值和恢复记录。
+程序可以在流式运行期间查询 `agent.getContextUsage()`。外部计量器获得更准确的当前用量时，调用 `agent.updateContextUsage({ used, total })`；`used` 必须是非负有限数，`total` 必须是正有限数。圆环保留宿主测量值，直到模型报告新用量或上下文压缩后重新校准。`total` 不修改模型配置，下次模型校准使用本轮 `contextWindow` 或模型窗口。`reset()` 同时清除该测量值和恢复记录。
 
-节点自动把这些事件转换成 [标准圆环输出](./create-agent-node.mdx)，宿主无需额外读取 Agent 字段。仅需计算一份 transcript 的上下文大小时，也可以使用 `steamharness/agent` 导出的 `estimateAgentContextTokens(messages)`。
+节点自动把这些事件转换成[标准圆环输出](./create-agent-node.mdx)。自动压缩在每次模型请求前单独检查，还会为待发送的输入及工具结果预留空间。程序可调用 `steamharness/agent` 的 `estimateAgentContextTokens(messages)` 估算下一次请求的上下文大小。
 
 ## 错误
 
