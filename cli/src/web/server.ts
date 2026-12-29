@@ -1352,13 +1352,17 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       if (message.type === 'bot-git-workspace') {
         if (!gitWorkspace || !ownership || !page) throw new Error(t('Git is unavailable for this conversation.'));
         const epoch = storageEpoch;
-        const valid = () => !closing && !page.aborted && epoch === storageEpoch && storageReady
+        const readable = () => !closing && !page.aborted && epoch === storageEpoch && storageReady
           && controller.sessions.includes(current) && selections.get(message.clientId) === current.id
-          && !isHostConversation(current.id) && gitDirectory(current, selected) === directory
-          && !selectAccess(message.clientId, current.id).readOnly && !current.agentOwnerId
+          && !isHostConversation(current.id) && gitDirectory(current, selected) === directory;
+        if (message.fileId !== undefined) {
+          if (!readable() || typeof message.fileId !== 'string' || !sessionIdPattern.test(message.fileId)) throw new Error(t('Git is unavailable for this conversation.'));
+          return [{ ...reply, file: await gitWorkspace.file(page, directory, message.fileId) }];
+        }
+        const valid = () => readable() && !selectAccess(message.clientId, current.id).readOnly && !current.agentOwnerId
           && !controller.sessions.some(session => gitDirectory(session) === directory && (sessionRunning(session)
             || session.queuedInputs?.length || session.messages.some(row => row.pendingInput)));
-        const workspace = await gitWorkspace.preview(directory, valid);
+        const workspace = await gitWorkspace.preview(directory, valid, message.lazy === true ? { page, readable } : undefined);
         return [{ ...reply, workspace }];
       }
       const repository = await gitRepository(directory, message.listBranches !== false).catch(() => undefined);

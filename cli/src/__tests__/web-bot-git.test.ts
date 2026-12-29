@@ -321,6 +321,28 @@ it('uses the authenticated session workdir, binds checkout at first send and all
     await post('bot-git-review', { messageId: randomUUID(), path: '/arbitrary' }, false);
     const [live] = await post('bot-git-workspace');
     expect(live.workspace.review.files[0].hunks[0].lines).toContain('+edit 2');
+    const selected = runs[1].workdir!;
+    await Promise.all(Array.from({ length: 175 }, (_, i) => writeFile(path.join(selected, 'file-' + i + '.txt'), 'change ' + i)));
+    await writeFile(path.join(selected, '.env'), 'private value');
+    const [listing] = await post('bot-git-workspace', { lazy: true });
+    const files = listing.workspace.review.files;
+    expect(files.length).toBeGreaterThan(175);
+    expect(files).toHaveLength(listing.workspace.repository.changed);
+    expect(listing.workspace.review.truncated).toBeUndefined();
+    expect(JSON.stringify(files)).not.toContain('private value');
+    expect(files.find((row: { path: string }) => row.path === '.env')).not.toHaveProperty('fileId');
+    const file = files[160];
+    expect(file.hunks).toBeUndefined();
+    expect(file.fileId).toBeTruthy();
+    await writeFile(path.join(selected, file.path), 'later edit');
+    const [detail] = await post('bot-git-workspace', { fileId: file.fileId, path: '.env' });
+    expect(detail.file.path).toBe(file.path);
+    expect(detail.file.hunks[0].lines.join('')).toContain('+change ');
+    expect(JSON.stringify(detail)).not.toContain('later edit');
+    await post('bot-git-workspace', { fileId: randomUUID() }, false);
+    await post('bot-git-workspace', { fileId: '../.env' }, false);
+    await post('bot-git-workspace', { lazy: true });
+    await post('bot-git-workspace', { fileId: file.fileId }, false);
     await post('studio-bot-git', { action: 'sync', confirmed: true }, false);
   } finally { await app.close(); }
 }, 30_000);

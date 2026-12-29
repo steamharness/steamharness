@@ -1,0 +1,51 @@
+@import './conversation-git.css';
+
+:root {
+  --focus: var(--vscode-foreground);
+  --muted: var(--vscode-descriptionForeground);
+  --border: var(--vscode-panel-border);
+  --control-border: var(--vscode-input-border, var(--border));
+  --hover: var(--vscode-list-hoverBackground);
+  --selection: var(--vscode-list-inactiveSelectionBackground);
+  --subtle: var(--vscode-sideBar-background);
+  --primary: var(--vscode-button-background);
+  --on-primary: var(--vscode-button-foreground);
+}
+* { box-sizing: border-box; }
+html, body, #git-dock { height: 100%; margin: 0; padding: 0; overflow: hidden; }
+body { background: var(--vscode-editor-background); color: var(--focus); font: 13px/1.5 var(--vscode-font-family, sans-serif); }
+button, select { color: inherit; font: inherit; cursor: pointer; }
+button:disabled { opacity: .52; cursor: default; }
+button:focus-visible, select:focus-visible, summary:focus-visible, [tabindex]:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.icon-button { display: inline-grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0; border-radius: 5px; border: none; background: none; }
+.icon-button:not(:disabled):hover { background: var(--hover); }
+.git-docked { display: flex; flex-direction: column; height: 100%; user-select: text; }
+.git-docked header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.git-docked h2 { flex: 1; justify-content: space-between; margin: 0; font-weight: 550; font-size: 13px; }
+.git-docked .git-workspace { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.git-docked .git-workspace-count { white-space: nowrap; }
+.git-docked .git-file-bar { padding: 6px 8px; }
+.git-docked .git-file-select { text-overflow: ellipsis; }
+.git-docked .git-file { border-radius: 5px; }
+.git-docked .git-navigation { width: clamp(174px, 28%, 300px); }
+.git-toggle-files { display: none; }
+.git-workspace:not(:hover), .git-patch:not(:hover), .git-navigation:not(:hover) { scrollbar-color: transparent transparent; }
+@media (max-width: 700px) {
+  .git-dialog-body { flex-direction: column; }
+  .git-toggle-files { display: inline-grid; }
+  .git-toggle-files[aria-expanded=true] { background: var(--selection); }
+  .git-docked .git-navigation.expanded {
+    display: block; width: 100%; max-height: 42%; border: 0; border-bottom: 1px solid var(--border);
+  }
+  .git-docked .git-navigation .git-file-name { flex-direction: row; }
+  .git-docked .git-navigation .git-directory { font-size: inherit; }
+  .git-docked .git-navigation .git-file { padding: 5px 8px; }
+  .git-workspace-commands { margin-inline-start: 0; }
+  .git-workspace-commands .git-view { padding: 5px 10px; }
+}
+@media (max-width: 380px) {
+  .git-docked .git-file-status, .git-workspace-branch .git-note, .git-file-bar .git-counts { display: none; }
+  .git-docked .git-workspace { padding: 8px 10px; }
+  .git-workspace-commands .git-view { padding-inline: 7px; }
+  .git-workspace-commands { gap: 4px; }
+}

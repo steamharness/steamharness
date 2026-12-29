@@ -12,7 +12,9 @@ export interface GitFileChange {
   status: 'added' | 'modified' | 'deleted';
   additions: number;
   deletions: number;
-  note?: 'binary' | 'protected' | 'limit' | 'mode' | 'empty';
+  note?: 'binary' | 'protected' | 'limit' | 'mode' | 'empty' | 'unchanged';
+  /** Opaque read handle for a single file from a live workspace snapshot. */
+  fileId?: string;
   hunks?: GitHunk[];
 }
 export interface GitReview { files: GitFileChange[]; truncated?: true }

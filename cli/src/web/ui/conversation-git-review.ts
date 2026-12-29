@@ -28,6 +28,7 @@ function note(file: GitFileChange) {
   switch (file.note) {
     case 'binary': return t('Binary file');
     case 'empty': return t('Empty file');
+    case 'unchanged': return t('No file content differs from HEAD.');
     case 'protected': return t('Preview hidden');
     case 'mode': return t('File permissions changed');
     default: return t('Preview size limit reached');
@@ -41,7 +42,8 @@ function fileRow(file: GitFileChange, open: () => void) {
   if (split) names.append(element('span', 'git-directory', file.path.slice(0, split)));
   names.append(element('span', 'git-basename', file.path.slice(split)));
   row.append(names);
-  if (file.note && !file.additions && !file.deletions) row.append(element('span', 'git-note', note(file)));
+  if (file.fileId) row.append(element('span', 'git-note', status(file)));
+  else if (file.note && !file.additions && !file.deletions) row.append(element('span', 'git-note', note(file)));
   else row.append(stats([file]));
   row.onclick = open;
   return row;
@@ -79,14 +81,21 @@ export function renderGitFile(file: GitFileChange): HTMLElement {
 
 export class ConversationGitReview {
   private requestId?: string;
-  private dialog?: HTMLDialogElement;
+  private dialog?: HTMLElement;
+  private readTimer?: ReturnType<typeof setTimeout>;
+  private fileRequest?: { id: string; finish: (file?: GitFileChange) => void };
   private pending?: { messageId?: string; workdir?: string; index: number };
   private actionId?: string;
   private actionTimer?: ReturnType<typeof setTimeout>;
   private notice = '';
   private readonly rendered = new WeakMap<HTMLElement, string>();
 
-  constructor(private readonly post: (request: object) => void, private readonly refreshGit: () => void) {}
+  constructor(private readonly post: (request: object) => void, private readonly refreshGit: () => void,
+    private readonly options: {
+      openTurn?: (messageId: string, index: number) => boolean;
+      panel?: HTMLElement;
+      action?: (request: { requestId: string; ticket: string; action: GitAction }) => void;
+    } = {}) {}
 
   update(root: HTMLElement, messageId?: string, review?: GitReview) {
     if (!review || !messageId || !review.files.length && !review.truncated) {
@@ -103,33 +112,42 @@ export class ConversationGitReview {
     const information = element('div', 'git-review-summary');
     information.append(element('strong', '', title(review)), stats(review.files));
     const open = element('button', 'git-view', t('View changes')); open.type = 'button';
-    open.onclick = () => this.open(messageId, 0);
+    const openTurn = (index: number) => { if (!this.options.openTurn?.(messageId, index)) this.open(messageId, index); };
+    open.onclick = () => openTurn(0);
     open.hidden = !review.files.length;
     header.append(glyph, information, open);
     const list = element('div', 'git-files');
-    review.files.forEach((file, index) => list.append(fileRow(file, () => this.open(messageId, index))));
+    review.files.forEach((file, index) => list.append(fileRow(file, () => openTurn(index))));
     root.replaceChildren(header, list);
     if (review.truncated) root.append(element('div', 'git-notice', t('Only part of this change could be captured.')));
   }
 
   openWorkspace(workdir?: string) { this.open(undefined, 0, workdir); }
 
-  private open(messageId: string | undefined, index: number, workdir?: string) {
+  open(messageId: string | undefined, index: number, workdir?: string) {
     this.close();
-    const dialog = this.dialog = element('dialog', 'conversation-dialog git-dialog');
+    const dialog = this.dialog = this.options.panel ? element('section', 'git-dialog git-docked') : element('dialog', 'conversation-dialog git-dialog');
     dialog.setAttribute('aria-label', t('View changes'));
     const header = document.createElement('header');
-    header.append(element('h2', '', t('View changes')), iconButton('close', t('Close'), () => this.close()));
+    header.append(element('h2', '', t('View changes')));
+    if (!this.options.panel) header.append(iconButton('close', t('Close'), () => this.close()));
     const body = element('div', 'git-dialog-body');
     dialog.append(header, body);
-    dialog.onclose = () => { if (this.dialog === dialog) this.close(); };
-    document.body.append(dialog); dialog.showModal();
+    if (dialog instanceof HTMLDialogElement) {
+      dialog.onclose = () => { if (this.dialog === dialog) this.close(); };
+      document.body.append(dialog); dialog.showModal();
+    } else this.options.panel!.append(dialog);
     this.pending = { messageId, index, workdir };
     this.load();
   }
 
+  refreshWorkspace() {
+    if (this.pending && !this.pending.messageId && !this.actionId) this.load();
+  }
+
   private load() {
     if (!this.dialog || !this.pending) return;
+    this.fileRequest = undefined;
     const placeholder = element('div', 'git-placeholder', t('Loading changes…'));
     placeholder.setAttribute('role', 'status');
     const feedback = this.dialog.querySelector<HTMLElement>('.git-workspace-notice');
@@ -137,7 +155,10 @@ export class ConversationGitReview {
       feedback.textContent = t('Loading changes…');
       for (const button of this.dialog.querySelectorAll<HTMLButtonElement>('.git-workspace button')) button.disabled = true;
     } else this.dialog.querySelector('.git-dialog-body')!.replaceChildren(placeholder);
-    this.requestId = crypto.randomUUID();
+    const requestId = this.requestId = crypto.randomUUID();
+    clearTimeout(this.readTimer);
+    this.readTimer = setTimeout(() => this.receive({ type: 'error', requestType: 'bot-git-review', requestId,
+      message: t('Loading changes timed out. Try again.') }), 60_000);
     this.post(this.pending.messageId ? { type: 'bot-git-review', requestId: this.requestId, messageId: this.pending.messageId }
       : { type: 'bot-git-workspace', requestId: this.requestId, workdir: this.pending.workdir });
   }
@@ -145,7 +166,15 @@ export class ConversationGitReview {
   receive(message: Record<string, any>): boolean {
     if (!['bot-git-review-result', 'bot-git-workspace-result'].includes(message.type)
       && !(message.type === 'error' && ['bot-git-review', 'bot-git-workspace'].includes(message.requestType))) return false;
+    if (this.fileRequest && this.fileRequest.id === message.requestId) {
+      clearTimeout(this.readTimer);
+      const { finish } = this.fileRequest;
+      this.fileRequest = undefined;
+      finish(message.file);
+      return true;
+    }
     if (!this.dialog || !this.requestId || this.requestId !== message.requestId) return true;
+    clearTimeout(this.readTimer);
     this.requestId = undefined;
     const body = this.dialog.querySelector<HTMLElement>('.git-dialog-body')!;
     const workspace: GitWorkspace | undefined = message.workspace;
@@ -159,12 +188,17 @@ export class ConversationGitReview {
       error.append(retry); body.replaceChildren(error); return true;
     }
     const heading = this.dialog.querySelector('h2')!;
-    heading.textContent = workspace ? t('Working tree changes') : title(review); heading.append(stats(review.files));
+    heading.textContent = workspace ? t('Working tree changes') : title(review);
+    const deferred = review.files.some(file => file.fileId);
+    if (!deferred) heading.append(stats(review.files));
     if (!review.files.length) {
       body.replaceChildren(element('div', 'git-placeholder', review.truncated ? t('Only part of this change could be captured.')
         : workspace?.repository.dirty ? t('No file content differs from HEAD.') : t('Working tree clean')));
       return true;
     }
+    const previous = body.querySelector<HTMLSelectElement>('.git-file-select')?.selectedOptions[0]?.textContent;
+    const previousPatch = body.querySelector<HTMLElement>('.git-patch');
+    const top = previousPatch?.scrollTop ?? 0, left = previousPatch?.scrollLeft ?? 0;
     const nav = element('nav', 'git-navigation');
     nav.setAttribute('aria-label', t('Changed files'));
     const main = element('section', 'git-comparison');
@@ -172,18 +206,60 @@ export class ConversationGitReview {
     const select = element('select', 'git-file-select');
     select.setAttribute('aria-label', t('Changed files'));
     const state = element('span', 'git-file-status');
+    const files = iconButton('list-unordered', t('Changed files'), () => {
+      const expanded = nav.classList.toggle('expanded');
+      files.setAttribute('aria-expanded', String(expanded));
+      if (expanded) nav.querySelector<HTMLButtonElement>('[aria-current=true]')?.focus();
+    });
+    files.classList.add('git-toggle-files'); files.setAttribute('aria-expanded', 'false');
+    if (this.options.panel) bar.append(files);
     const prev = iconButton('chevron-up', t('Previous file'), () => show(select.selectedIndex - 1));
     const next = iconButton('chevron-down', t('Next file'), () => show(select.selectedIndex + 1));
     bar.append(state, select, prev, next);
+    const cache = new Map<string, GitFileChange>();
     const show = (index: number) => {
       const file = review.files[index];
-      if (!file) return;
+      if (!file || this.requestId) return;
+      clearTimeout(this.readTimer); this.fileRequest = undefined;
       this.pending!.index = select.selectedIndex = index;
+      if (nav.classList.contains('expanded')) {
+        nav.classList.remove('expanded'); files.setAttribute('aria-expanded', 'false'); files.focus();
+      }
       state.textContent = status(file); state.dataset.status = file.status;
       prev.disabled = index === 0; next.disabled = index === review.files.length - 1;
       for (const [i, button] of Array.from(nav.children).entries()) button.setAttribute('aria-current', String(i === index));
       nav.children[index].scrollIntoView({ block: 'nearest' });
-      main.replaceChildren(bar, renderGitFile(file));
+      bar.querySelector('.git-counts')?.remove();
+      const display = (change: GitFileChange) => {
+        if (deferred && !change.note) bar.insertBefore(stats([change]), prev);
+        main.replaceChildren(bar, renderGitFile(change));
+        if (previous === change.path) {
+          const patch = main.lastElementChild!;
+          patch.scrollTop = top; patch.scrollLeft = left;
+        }
+      };
+      const { fileId } = file;
+      if (!fileId || cache.has(fileId)) { display(fileId ? cache.get(fileId)! : file); return; }
+      const loading = element('div', 'git-placeholder', t('Loading changes…'));
+      loading.setAttribute('role', 'status');
+      main.replaceChildren(bar, loading);
+      const requestId = crypto.randomUUID();
+      this.fileRequest = { id: requestId, finish: change => {
+        if (!change || change.path !== file.path) {
+          loading.textContent = t('This comparison is no longer available.');
+          const retry = element('button', 'git-view', t('Refresh'));
+          retry.onclick = () => this.load(); loading.append(retry);
+          return;
+        }
+        cache.set(fileId, change);
+        if (cache.size > 8) cache.delete(cache.keys().next().value!);
+        const item = fileRow(change, () => show(index));
+        item.setAttribute('aria-current', 'true');
+        nav.children[index].replaceWith(item);
+        display(change);
+      } };
+      this.readTimer = setTimeout(() => this.receive({ type: 'error', requestType: 'bot-git-workspace', requestId }), 15_000);
+      this.post({ type: 'bot-git-workspace', requestId, fileId });
     };
     review.files.forEach((file, i) => {
       nav.append(fileRow(file, () => show(i)));
@@ -191,7 +267,11 @@ export class ConversationGitReview {
     });
     select.onchange = () => show(select.selectedIndex);
     body.replaceChildren(nav, main);
-    show(Math.min(this.pending!.index, review.files.length - 1));
+    const active = previous ? review.files.findIndex(file => file.path === previous) : -1;
+    show(active < 0 ? Math.min(this.pending!.index, review.files.length - 1) : active);
+    if (deferred && this.options.panel && !previous) {
+      nav.classList.add('expanded'); files.setAttribute('aria-expanded', 'true');
+    }
     return true;
   }
 
@@ -227,7 +307,8 @@ export class ConversationGitReview {
         feedback.textContent = t('Waiting for Studio to confirm the Git operation…');
         const requestId = this.actionId = crypto.randomUUID();
         this.actionTimer = setTimeout(() => this.actionResult({ requestId, status: 'failed' }), 180_000);
-        window.parent.postMessage({ type: 'workflow-git-action', version: 1, ticket, requestId, action }, '*');
+        if (this.options.action) this.options.action({ ticket, requestId, action });
+        else window.parent.postMessage({ type: 'workflow-git-action', version: 1, ticket, requestId, action }, '*');
       };
       group.append(button);
     }
@@ -245,13 +326,17 @@ export class ConversationGitReview {
     clearTimeout(this.actionTimer); this.actionId = undefined;
     this.notice = result.status === 'done' ? t('Git operation completed.') : result.status === 'cancelled' ? t('Cancelled')
       : t('Git operation failed. Check the branch, remote access and working tree, then refresh.');
-    this.refreshGit(); this.load();
+    if (!this.options.panel) this.refreshGit();
+    this.load();
   }
 
   close() {
-    clearTimeout(this.actionTimer); this.actionId = undefined; this.notice = '';
+    clearTimeout(this.actionTimer); clearTimeout(this.readTimer);
+    this.actionId = undefined; this.notice = '';
     const dialog = this.dialog;
+    this.fileRequest = undefined;
     this.dialog = this.requestId = this.pending = undefined;
-    if (dialog) { dialog.onclose = null; dialog.close(); dialog.remove(); }
+    if (dialog instanceof HTMLDialogElement) { dialog.onclose = null; dialog.close(); }
+    dialog?.remove();
   }
 }

@@ -7,6 +7,7 @@ import type { ConversationAccess } from '../conversation-ownership';
 import { ParameterActions } from './parameter-actions';
 import { ConversationGit } from './conversation-git';
 import { ConversationGitReview } from './conversation-git-review';
+import { ConversationGitTool } from './conversation-git-tool';
 import { ConversationComposer } from './conversation-composer';
 import { ConversationMentions } from './conversation-mentions';
 import { mentionLabelFormatter } from '../conversation-mentions';
@@ -342,9 +343,15 @@ function initialize(): void {
     navigation: state ? (conversationView || navigationNeeded || draftUpdates.size) ? { projectUri: state.project.uri, activeId: preferredSessionId ?? state.activeId, updates: [...draftUpdates.values()] } : undefined : saved.navigation }); };
   const post = (message: Record<string, unknown>): void => { if (state) { vscode.postMessage({ projectUri: state.project.uri, sessionId: state.activeId, ...message }); } };
   const git = new ConversationGit(request => post({ ...request }), launchpad ? status => {
+    if (!status) gitTool?.reset();
     if (state) window.parent.postMessage({ type: 'workflow-bot-git', version: 1, id: state.activeId, git: status }, '*');
   } : undefined);
-  const gitReviews = new ConversationGitReview(request => post({ ...request }), () => git.refresh());
+  const gitTool = launchpad ? new ConversationGitTool(message => window.parent.postMessage(message, '*'), request => post({ ...request }),
+    () => state?.botGit && !hostHistory() && !oldEngine() && navigationReady() ? { id: state.activeId, workdir: activeSessionWorkdir() } : undefined,
+    () => git.refresh()) : undefined;
+  const gitReviews = new ConversationGitReview(request => post({ ...request }), () => git.refresh(), {
+    openTurn: (id, index) => gitTool?.openTurn(id, index) ?? false,
+  });
   const contextBar = document.createElement('div'); contextBar.className = 'git-context';
   folderSelection.before(contextBar); contextBar.append(folderSelection, git.button);
   const beginAgentNavigation = (type: 'fork' | 'open'): string => {
@@ -436,14 +443,19 @@ function initialize(): void {
   function renderFolderSelection(): void {
     const session = currentSession();
     const enabled = state?.project.projectType === 'bot' && state.project.conversation?.folderSelection?.enabled === true;
-    const locked = !!session?.messages.length;
+    // Folder and branch are both first-run choices. Hide the complete strip as
+    // soon as the first send starts, including the optimistic and queued states.
+    const locked = !session || readOnly() || !!session.agentOwnerId || !!session.gitWorktree
+      || !!session.messages.length || !!session.queuedInputs?.length || !!session.activeRunId
+      || !!state?.running || submitting || pendingSend();
+    contextBar.hidden = locked;
     folderSelection.hidden = !enabled || locked;
+    if (locked && !folderSelectionPopover.hidden) closeFolderSelectionPopover(false);
     selectedWorkdir = session?.workdir ?? selectedWorkdir;
     git.update(state?.botGit && session && !session.dependencyBinding && !embeddedConversation && !hostHistory() && !oldEngine() ? {
       scope: JSON.stringify([state.serverInstanceId, state.project.uri, session.id, selectedWorkdir]),
       workdir: selectedWorkdir, ready: connectionAvailable && navigationReady(), creating: creatingWorktree(),
-      locked: readOnly() || !!session.agentOwnerId || !!session.gitWorktree || submitting || pendingSend()
-        || session.messages.some(row => !submissions.local(row)), running: state.running,
+      locked, running: state.running,
     } : undefined);
     const selected = state?.project.conversation?.folderSelection?.options?.find(option => option.id === selectedWorkdir);
     folderSelectionLabel.textContent = selected?.name ?? (selectedWorkdir?.split(/[\\/]/).filter(Boolean).at(-1) ?? t('Bot default working folder'));
@@ -1222,11 +1234,18 @@ function initialize(): void {
     const busy = historyBusy(status);
     // A launchpad menu may pin a different conversation without selecting it.
     const pins = state.sessions.filter(historyItemPinned).map(item => [item.id, item.pinnedAt]);
-    const signature = JSON.stringify([session.id, session.title, pins, session.origin, state.sessions.length, status]);
+    let gitTurn: string | undefined;
+    if (state.botGit && !hostHistory() && !oldEngine()) {
+      for (let i = session.messages.length - 1; i >= 0; --i) {
+        const row = session.messages[i];
+        if (row.role === 'assistant' && row.gitReview?.files.length) { gitTurn = row.id; break; }
+      }
+    }
+    const signature = JSON.stringify([session.id, session.title, pins, session.origin, state.sessions.length, status, gitTurn]);
     if (notified === signature && !flushed) return;
     if (flushed) flushId = undefined;
     notified = signature;
-    window.parent.postMessage({ type: 'workflow-bot-chat', version: 1, id: session.id, busy, flushed }, '*');
+    window.parent.postMessage({ type: 'workflow-bot-chat', version: 1, id: session.id, busy, flushed, ...(gitTurn && { gitTurn }) }, '*');
   }
 
   function dispatchSubmissions(): void {
@@ -1692,7 +1711,9 @@ function initialize(): void {
     const submissionCount = submissions.list().length;
     if (fromServer) submissions.retain(next.project.uri, new Set(next.sessions.map(session => session.id)));
     next = { ...next, sessions: next.sessions.map(session => submissions.project(next.project.uri, session, fromServer)) };
-    if (state?.activeId !== next.activeId || state?.project.uri !== next.project.uri || state?.serverInstanceId !== next.serverInstanceId) gitReviews.close();
+    if (state?.activeId !== next.activeId || state?.project.uri !== next.project.uri || state?.serverInstanceId !== next.serverInstanceId) {
+      gitTool?.reset(); gitReviews.close();
+    }
     state = next;
     queueView.reconcilePromotions(next.project.uri, next.sessions);
     if (settingsDialog && (settingsDialog.session !== next.activeId || settingsDialog.readOnly !== readOnly() || !next.botSettings || hostHistory())) settingsDialog.close();
@@ -2249,7 +2270,7 @@ function initialize(): void {
   let renderScheduled = false;
   window.addEventListener('message', (event) => {
     if (event.source !== null && event.source !== window.parent) return;
-    if (git.receive(event.data ?? {}) || gitReviews.receive(event.data ?? {}) || conversationMentions.receive(event.data ?? {})) return;
+    if (git.receive(event.data ?? {}) || gitTool?.receive(event.data ?? {}) || gitReviews.receive(event.data ?? {}) || conversationMentions.receive(event.data ?? {})) return;
     if (event.data?.type === 'project-skills-result' || event.data?.type === 'error' && event.data.requestType === 'project-skills') {
       dialogs.skillsResult(event.data.requestId, event.data.value, event.data.type === 'error' ? event.data.message : undefined); return;
     }
@@ -2270,10 +2291,12 @@ function initialize(): void {
       return;
     }
     if (launchpad && event.source === window.parent && message?.type === 'workflow-host' && message.gitResult) {
-      gitReviews.actionResult(message.gitResult); return;
+      if (!gitTool?.actionResult(message.gitResult)) gitReviews.actionResult(message.gitResult);
+      return;
     }
     if (launchpad && event.source === window.parent && message?.type === 'workflow-host' && message.botChat) {
       const request = message.botChat;
+      if (gitTool?.handle(request)) return;
       if (request.action === 'git-preview' && state?.botGit && request.id === state.activeId && !hostHistory() && navigationReady()) {
         gitReviews.openWorkspace(activeSessionWorkdir()); return;
       }

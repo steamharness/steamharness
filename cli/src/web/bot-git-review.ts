@@ -123,7 +123,21 @@ async function compareFile(name: string, before: Version | undefined, after: Ver
   return { ...file, hunks };
 }
 
-export async function compareGitSnapshots(before: Snapshot, after: Snapshot): Promise<GitReview | undefined> {
+function deferredFile(name: string, a: Version | undefined, b: Version | undefined,
+  register: (load: () => Promise<GitFileChange>) => string): GitFileChange {
+  const file: GitFileChange = { path: name, status: !a ? 'added' : !b ? 'deleted' : 'modified', additions: 0, deletions: 0 };
+  const note = a?.note ?? b?.note;
+  if (note) return { ...file, note };
+  // Capture only the two versions, never a path supplied by the view or a
+  // reference to the entire repository index. An edit after listing belongs
+  // to the next refresh, not to this comparison.
+  const fileId = register(async () => await compareFile(name, a, b, { bytes: 512 * 1024, until: Date.now() + 5_000 })
+    ?? { ...file, note: 'unchanged' });
+  return { ...file, fileId };
+}
+
+export async function compareGitSnapshots(before: Snapshot, after: Snapshot,
+  defer?: (load: () => Promise<GitFileChange>) => string): Promise<GitReview | undefined> {
   const files: GitFileChange[] = [];
   const budget = { bytes: 512 * 1024, until: Date.now() + 5_000 };
   let truncated = before.truncated || after.truncated;
@@ -133,8 +147,8 @@ export async function compareGitSnapshots(before: Snapshot, after: Snapshot): Pr
     if (a && b && a.mode === b.mode && (a.object && a.object === b.object
       || a.bytes && b.bytes && a.bytes.equals(b.bytes)
       || a.stamp && a.stamp === b.stamp && (!a.bytes || !b.bytes))) continue;
-    if (files.length >= 150) { truncated = true; break; }
-    const file = await compareFile(name, a, b, budget);
+    if (files.length >= (defer ? 2000 : 150)) { truncated = true; break; }
+    const file = defer ? deferredFile(name, a, b, defer) : await compareFile(name, a, b, budget);
     if (file) files.push(file);
   }
   if (files.length || truncated) return { files: files.sort((a, b) => a.path.localeCompare(b.path)), ...(truncated && { truncated }) };

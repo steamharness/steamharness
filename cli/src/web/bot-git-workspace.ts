@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { gitEnvironment, gitRepository, gitRoot, gitText } from './bot-git-repository';
 import { compareGitSnapshots, gitSnapshot } from './bot-git-review';
 import { t } from './localization';
-import type { GitAction, GitCommand, GitWorkspace, GitRepository } from './bot-git-types';
+import type { GitAction, GitCommand, GitWorkspace, GitRepository, GitFileChange } from './bot-git-types';
 
 interface Target { directory: string; branch: string; head: string; remote: string; destination: string; upstream?: string; address: string; identity: string }
 const run = promisify(execFile);
@@ -90,12 +90,34 @@ interface Ticket {
 export class BotGitWorkspace {
   private readonly tickets = new Map<string, Ticket>();
   private busy = false;
+  private readonly previews = new WeakMap<AbortSignal, {
+    files: Map<string, () => Promise<GitFileChange>>; workdir: string; expires: number; readable: () => boolean;
+  }>();
 
-  async preview(workdir: string, valid?: () => boolean): Promise<GitWorkspace> {
+  async file(page: AbortSignal, workdir: string, fileId: string): Promise<GitFileChange> {
+    const preview = this.previews.get(page);
+    const read = preview?.files.get(fileId);
+    const current = () => !page.aborted && preview && preview.workdir === workdir && this.previews.get(page) === preview
+      && Date.now() < preview.expires && preview.readable();
+    if (!read || !current()) throw unavailable();
+    const file = await read();
+    if (!current()) throw unavailable();
+    return file;
+  }
+
+  async preview(workdir: string, valid?: () => boolean, source?: { page: AbortSignal; readable: () => boolean }): Promise<GitWorkspace> {
+    // Only the most recent preview for a live page can resolve a file handle.
+    const files = new Map<string, () => Promise<GitFileChange>>();
+    if (source) this.previews.set(source.page, { files, workdir, expires: Date.now() + 180_000, readable: source.readable });
     const directory = await realpath(workdir);
     const [repo, base, current] = await Promise.all([gitRepository(directory, false), gitSnapshot(directory, true), gitSnapshot(directory)]);
     if (!repo || !base || !current) throw unavailable();
-    const review = await compareGitSnapshots(base, current) ?? { files: [] };
+    const defer = source && repo.changed > 16 ? (load: () => Promise<GitFileChange>) => {
+      const id = randomUUID();
+      files.set(id, load);
+      return id;
+    } : undefined;
+    const review = await compareGitSnapshots(base, current, defer) ?? { files: [] };
     const result: GitWorkspace = { repository: repo, review, actions: [], incoming: [], outgoing: [] };
     const target = await remoteTarget(directory, repo).catch(() => undefined);
     if (!target) return result;

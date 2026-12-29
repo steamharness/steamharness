@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ConversationGitTool } from '../web/ui/conversation-git-tool';
 import { ConversationGit } from '../web/ui/conversation-git';
 import { ConversationGitReview, renderGitFile } from '../web/ui/conversation-git-review';
 import type { GitRepository, GitReview } from '../web/bot-git-types';
@@ -55,7 +56,7 @@ it('ignores stale repository replies, scopes choices and defers linked worktrees
   respond(initial.requestId, repository);
   expect(git.button.hidden).toBe(true);
   respond(post.mock.calls.at(-1)![0].requestId, repository);
-  expect(report).toHaveBeenLastCalledWith({ changed: 1, branch: 'dev', ahead: 2, behind: 3 });
+  expect(report).toHaveBeenLastCalledWith({ changed: 1, branch: 'dev', repository: 'one', ahead: 2, behind: 3 });
   expect(git.start).toBeUndefined();
   git.button.click();
   const toggle = document.querySelector<HTMLButtonElement>('#git-options [role=switch]')!;
@@ -73,6 +74,8 @@ it('ignores stale repository replies, scopes choices and defers linked worktrees
   expect(git.button.disabled).toBe(true); expect(git.button.getAttribute('aria-busy')).toBe('true');
   git.update({ ...context, scope: 'b', locked: true });
   expect(git.button.disabled).toBe(false);
+  expect(git.button.hidden).toBe(true);
+  expect(git.retryStart(restored)).toEqual(restored);
   expect(git.start).toBeUndefined();
   git.update({ ...context, scope: 'other' });
   respond(post.mock.calls.at(-1)![0].requestId);
@@ -132,6 +135,32 @@ it('reuses branch choices while the popup stays open and only refreshes on relev
   expect(post.mock.calls.at(-1)![0].listBranches).toBe(false);
 });
 
+it('routes only the active conversation to the Studio tool and keeps its own workdir and ticket checks', () => {
+  const host = vi.fn(), post = vi.fn(), refresh = vi.fn();
+  const bridge = new ConversationGitTool(host, post, () => ({ id: 'a', workdir: '/current' }), refresh);
+  expect(bridge.openTurn('turn', 2)).toBe(false);
+  bridge.handle({ action: 'git-tool-ready', id: 'a' });
+  expect(bridge.openTurn('turn', 2)).toBe(true);
+  expect(host).toHaveBeenLastCalledWith({ type: 'workflow-git-open', version: 1, id: 'a', messageId: 'turn', index: 2 });
+  bridge.handle({ action: 'git-read', id: 'b', requestId: 'other' });
+  expect(post).not.toHaveBeenCalled();
+  bridge.handle({ action: 'git-read', id: 'a', requestId: 'workspace', workdir: '/wrong' });
+  expect(post).toHaveBeenLastCalledWith({ type: 'bot-git-workspace', requestId: 'workspace', workdir: '/current', lazy: true });
+  bridge.handle({ action: 'git-read', id: 'a', requestId: 'snapshot', messageId: 'turn' });
+  expect(post).toHaveBeenLastCalledWith({ type: 'bot-git-review', requestId: 'snapshot', messageId: 'turn' });
+  expect(bridge.receive({ type: 'bot-git-workspace-result', requestId: 'workspace' })).toBe(false);
+  expect(bridge.receive({ type: 'bot-git-review-result', requestId: 'snapshot', review })).toBe(true);
+  expect(host.mock.calls.at(-1)![0]).toMatchObject({ type: 'workflow-git-reply', id: 'a', requestId: 'snapshot', result: { review } });
+  bridge.handle({ action: 'git-run', id: 'a', requestId: 'run', ticket: 'key', operation: 'pull', confirmed: true });
+  expect(host).toHaveBeenLastCalledWith({ type: 'workflow-git-action', version: 1, requestId: 'run', ticket: 'key', action: 'pull' });
+  expect(bridge.actionResult({ requestId: 'run', status: 'cancelled' })).toBe(true);
+  expect(refresh).toHaveBeenCalledTimes(1);
+  bridge.handle({ action: 'git-read', id: 'a', requestId: 'old' });
+  bridge.reset();
+  expect(bridge.receive({ type: 'bot-git-workspace-result', requestId: 'old' })).toBe(false);
+  expect(bridge.openTurn('turn', 2)).toBe(false);
+});
+
 it('requests a saved comparison only on click and displays text, line numbers and binary notices safely', () => {
   const post = vi.fn(), card = new ConversationGitReview(post, vi.fn());
   const root = document.createElement('section'); document.body.append(root);
@@ -151,6 +180,56 @@ it('requests a saved comparison only on click and displays text, line numbers an
   expect(document.querySelector('.git-patch .git-placeholder')).toBeTruthy();
   card.close(); expect(document.querySelector('dialog')).toBeNull();
   expect(renderGitFile(review.files[1]).querySelector('.git-line')).toBeNull();
+});
+
+it('refreshes a docked workspace in place, preserves file selection, and recovers from an interrupted read', () => {
+  const post = vi.fn(), panel = document.createElement('main');
+  document.body.append(panel);
+  const card = new ConversationGitReview(post, vi.fn(), { panel });
+  const reply = (files: GitReview['files']) => card.receive({
+    type: 'bot-git-workspace-result', requestId: post.mock.calls.at(-1)![0].requestId,
+    workspace: { repository, review: { files }, actions: [], incoming: [], outgoing: [] },
+  });
+  card.openWorkspace();
+  expect(document.querySelector('dialog')).toBeNull();
+  reply(review.files);
+  panel.querySelectorAll<HTMLButtonElement>('.git-navigation button')[1].click();
+  const patch = panel.querySelector<HTMLElement>('.git-patch')!;
+  patch.scrollTop = 23;
+  card.refreshWorkspace();
+  expect(panel.querySelector('.git-patch')).toBe(patch);
+  reply([...review.files].reverse());
+  expect(panel.querySelector('select')?.selectedIndex).toBe(0);
+  expect(panel.querySelector('.git-patch')?.scrollTop).toBe(23);
+  card.open('answer', 0);
+  vi.advanceTimersByTime(61_000);
+  expect(panel.querySelector('[role=alert]')).toBeTruthy();
+  panel.querySelector<HTMLButtonElement>('[role=alert] button')!.click();
+  expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'bot-git-review', messageId: 'answer' });
+  card.close();
+  expect(panel.childElementCount).toBe(0);
+});
+
+it('reads only the selected working file, drops late responses and reuses viewed patches', () => {
+  const post = vi.fn(), panel = document.createElement('main');
+  document.body.append(panel);
+  const card = new ConversationGitReview(post, vi.fn(), { panel });
+  const files = review.files.map(({ hunks: _hunks, ...file }, i) => ({ ...file, fileId: 'key-' + i }));
+  card.openWorkspace();
+  card.receive({ type: 'bot-git-workspace-result', requestId: post.mock.calls.at(-1)![0].requestId,
+    workspace: { repository, review: { files }, actions: [], incoming: [], outgoing: [] } });
+  const first = post.mock.calls.at(-1)![0];
+  expect(first).toEqual({ type: 'bot-git-workspace', requestId: expect.any(String), fileId: 'key-0' });
+  panel.querySelectorAll<HTMLButtonElement>('.git-navigation button')[1].click();
+  const second = post.mock.calls.at(-1)![0];
+  expect(second.fileId).toBe('key-1');
+  card.receive({ type: 'bot-git-workspace-result', requestId: first.requestId, file: review.files[0] });
+  expect(panel.querySelector('.git-code')).toBeNull();
+  card.receive({ type: 'bot-git-workspace-result', requestId: second.requestId, file: review.files[1] });
+  expect(panel.querySelector('.git-patch')?.ariaLabel).toBe('image.png');
+  panel.querySelectorAll<HTMLButtonElement>('.git-navigation button')[1].click();
+  expect(post).toHaveBeenCalledTimes(3);
+  card.close();
 });
 
 it('sends only preview tickets to the parent and ignores a late action after closing a different view', () => {

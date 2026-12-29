@@ -1,4 +1,5 @@
 {
+  "Loading changes timed out. Try again.": "加载变更超时，请重试。",
   "Creating worktree…": "正在创建工作树…",
   "Choose a working folder outside the Git worktree storage location.": "所选仓库包含工作树存储目录，请改用其他工作文件夹。",
   "Git settings": "Git 设置",
@@ -18,7 +19,6 @@
   "Use the current folder. Choosing another branch creates a new worktree.": "当前使用原目录。选择其他分支会自动开启新工作树。",
   "Start from the selected commit in a new worktree on first send.": "首次发送时，从所选提交创建独立工作树。",
   "Copy local changes to a new worktree on first send.": "首次发送时，将本地修改复制到新工作树。",
-  "Start a new conversation to choose a Git worktree.": "如需选择其他工作树，请新建对话。",
   "The Git selection changed. Select a branch again.": "Git 分支已变化，请重新选择。",
   "Could not copy local changes safely. Choose a committed branch or keep using the current folder.": "无法安全复制本地修改。请选用已提交的分支，或继续使用当前目录。",
   "Could not create a Git worktree. Check the selected branch and available disk space.": "无法创建 Git 工作树，请检查所选分支和磁盘可用空间。",

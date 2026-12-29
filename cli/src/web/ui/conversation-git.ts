@@ -38,7 +38,7 @@ export class ConversationGit {
   private timer?: ReturnType<typeof setTimeout>;
 
   constructor(private readonly post: (request: object) => void,
-    private readonly report?: (value: Pick<GitRepository, 'changed' | 'ahead' | 'behind'> & { branch: string } | undefined) => void) {
+    private readonly report?: (value: Pick<GitRepository, 'changed' | 'ahead' | 'behind'> & { branch: string; repository: string } | undefined) => void) {
     this.button.type = 'button'; this.button.className = 'git-picker'; this.button.hidden = true;
     this.button.innerHTML = iconHtml('git-branch');
     this.label.className = 'git-picker-name';
@@ -110,7 +110,7 @@ export class ConversationGit {
   retryStart(previous?: GitStart) {
     // After a reload the saved submission may be the only record of an isolated checkout.
     // Never silently retry it in the original working folder.
-    return this.context && this.choices.has(this.context.scope) ? this.start : previous;
+    return this.context && !this.context.locked && this.choices.has(this.context.scope) ? this.start : previous;
   }
 
   update(next?: Context): void {
@@ -148,7 +148,7 @@ export class ConversationGit {
   // the conversation, turn completion and explicit Git actions, never on a timer.
   refresh() {
     clearTimeout(this.timer);
-    if (!this.context?.ready || !this.visible || document.hidden) return;
+    if (!this.context?.ready || !this.visible || document.hidden || (this.context.locked && !this.report)) return;
     this.refreshPending = !!this.requestId;
     if (this.requestId) return;
     this.requestId = crypto.randomUUID();
@@ -165,7 +165,7 @@ export class ConversationGit {
     const repo: GitRepository | undefined = message.repository;
     const previous = this.repository;
     this.repository = repo;
-    const report = repo && { branch: branchName(repo), changed: repo.changed, ahead: repo.ahead, behind: repo.behind };
+    const report = repo && { branch: branchName(repo), repository: repo.id, changed: repo.changed, ahead: repo.ahead, behind: repo.behind };
     const signature = JSON.stringify(report ?? null);
     if (signature !== this.lastReport) { this.report?.(report); this.lastReport = signature; }
     // A new file count may update the Studio toolbar without changing any option.
@@ -185,7 +185,7 @@ export class ConversationGit {
 
   private render(preserveSelection = false) {
     const repo = this.repository, context = this.context;
-    if (!repo || !context) { this.button.hidden = true; this.close(); return; }
+    if (!repo || !context || context.locked) { this.button.hidden = true; this.close(); return; }
     const choice = this.start;
     const name = startLabel(repo, choice);
     this.button.hidden = false;
@@ -194,17 +194,16 @@ export class ConversationGit {
     this.button.title = [t('Branch'), name, repo.dirty && !choice && t('Local changes'), context.workdir].filter(Boolean).join(' · ');
     this.button.setAttribute('aria-label', this.button.title);
     if (!this.popup.matches(':popover-open')) return;
-    const fixed = context.locked || !repo.head;
+    const fixed = !repo.head;
     this.popup.dataset.fixed = String(fixed);
     this.toggle.hidden = fixed;
     this.toggle.setAttribute('aria-checked', String(!!choice));
     this.branch.querySelector('strong')!.textContent = name;
     this.branch.disabled = fixed;
     this.hint.textContent = !repo.head ? t('Create a commit before starting a new worktree.')
-      : context.locked ? [context.workdir, t('Start a new conversation to choose a Git worktree.')].filter(Boolean).join('\n')
-        : choice?.local ? t('Copy local changes to a new worktree on first send.')
-          : choice ? t('Start from the selected commit in a new worktree on first send.')
-            : t('Use the current folder. Choosing another branch creates a new worktree.');
+      : choice?.local ? t('Copy local changes to a new worktree on first send.')
+        : choice ? t('Start from the selected commit in a new worktree on first send.')
+          : t('Use the current folder. Choosing another branch creates a new worktree.');
     if (!fixed) this.renderChoices(preserveSelection);
     else this.position();
   }
