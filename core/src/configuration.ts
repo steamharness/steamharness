@@ -10,7 +10,7 @@ import { mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promis
 import { DatabaseSync } from "node:sqlite";
 import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
 import path from "node:path";
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, statSync } from "node:fs";
 import ts from "typescript";
 import { getUserSettings, type UserSettings } from "./user-settings";
 import { setTimeout as delay } from "node:timers/promises";
@@ -325,7 +325,7 @@ async function createProjectConfigurationStoreForIdentity(projectDir: string, op
     try { return isDeepStrictEqual(JSON.parse(await readFile(configurationTemplateCachePath(value,options.templateCacheDir), "utf8")),value); }
     catch(error) { if((error as NodeJS.ErrnoException).code==='ENOENT')return false;throw error; }
   };
-  const load = async (restoring = false): Promise<ProjectConfigurationState> => {
+  const readState = async (restoring = false) => {
     let stored: unknown;
     try { stored = JSON.parse(await readFile(filename, "utf8")); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
@@ -373,24 +373,38 @@ async function createProjectConfigurationStoreForIdentity(projectDir: string, op
     }
     if(options.profilePolicy)state=bindConfigurationProfiles(state,options.profilePolicy);
     // Views and snapshots enforce the current role while preserving the saved selection.
-    const changed = !isDeepStrictEqual(stored,state);
-    if (!stored || changed) {
-      if (stored && changed && state.revision === (stored as ProjectConfigurationState).revision) state.revision++;
-      await atomic(filename, state);
-    }
+    const changed = !isDeepStrictEqual(stored, state);
+    if (stored && changed && state.revision === (stored as ProjectConfigurationState).revision) state.revision++;
+    return { state, changed };
+  };
+  const loadLocked = async (restoring = false) => {
+    const { state, changed } = await readState(restoring);
+    if (changed) await atomic(filename, state);
     return state;
   };
-  const atomic = async (target: string, value: unknown) => {
+  const atomic = async (target: string, value: unknown, creationLock?: string): Promise<boolean> => {
     await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
     const temporary = `${target}.${randomUUID()}.tmp`;
-    try { await writeFile(temporary, JSON.stringify(value), { mode: 0o600, flag: "wx" }); await rename(temporary, target); }
-    finally { await rm(temporary, { force: true }); }
+    try {
+      await writeFile(temporary, JSON.stringify(value), { mode: 0o600, flag: "wx" });
+      if (creationLock) {
+        // Run snapshots are write-once. Only serialize the existence check and
+        // rename so a slow checkpoint in another process cannot delay readers.
+        return await exclusive(() => {
+          if (statSync(target, { throwIfNoEntry: false })) return false;
+          renameSync(temporary, target);
+          return true;
+        }, creationLock);
+      }
+      await rename(temporary, target);
+      return true;
+    } finally { await rm(temporary, { force: true }); }
   };
-  const exclusive = async <T>(run: () => Promise<T>): Promise<T> => {
-    await mkdir(root, { recursive: true, mode: 0o700 });
+  const exclusive = async <T>(run: () => T | Promise<T>, guardPath = lock): Promise<T> => {
+    await mkdir(path.dirname(guardPath), { recursive: true, mode: 0o700 });
     // SQLite releases this cross-process guard on crash; stale PID-file recovery cannot remove a new owner's lock.
     // SQLite opens files outside Node's fs layer, so long Windows paths need an explicit prefix.
-    const guard = new DatabaseSync(sqliteFilename(lock));
+    const guard = new DatabaseSync(sqliteFilename(guardPath));
     const started = Date.now();
     try {
       guard.exec("PRAGMA busy_timeout = 0");
@@ -406,7 +420,37 @@ async function createProjectConfigurationStoreForIdentity(projectDir: string, op
     } finally { guard.close(); }
   };
   const capabilities = (state: ProjectConfigurationState): ProjectConfigurationState => ({...configurationAccessView(state,options.access),fieldCapabilities:Object.fromEntries(state.fields.map(field=>[field.name,{...configurationCapability(state,field),paths:Object.fromEntries(Object.keys(field.paths??{}).map(pointer=>[pointer,configurationCapability(state,field,pointer)]))}]))});
-  const read = async () => capabilities(view(await exclusive(load)));
+  const loadForRead = async (restoring = false) => {
+    // Atomic rename gives readers a complete version. Initialization and migrations
+    // must re-read under the writer guard in case another process saved first.
+    const { state, changed } = await readState(restoring);
+    return changed ? exclusive(() => loadLocked(restoring)) : state;
+  };
+  const readRunSnapshot = async (runFile: string) => {
+    let source: string;
+    try { source = await readFile(runFile, "utf8"); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    const persisted = JSON.parse(source);
+    const wrapped = persisted && typeof persisted === "object" && !Array.isArray(persisted) && Object.hasOwn(persisted, "snapshot");
+    const saved = parseSnapshot(wrapped ? persisted.snapshot : persisted);
+    let state = await loadForRead(true);
+    if (wrapped) {
+      // Keep the verified template values, but recheck access and model policy.
+      const template = parseConfigurationTemplate(persisted.template);
+      const trusted = isDeepStrictEqual(template, state.template) || await verifiedTemplate(template);
+      if (!trusted || template.projectId !== state.template?.projectId || template.entryId !== options.entryId
+        || !template.configurations.some(profile => profile.id === persisted.templateId)) {
+        throw new ProjectConfigurationError("Invalid run configuration snapshot.");
+      }
+      state = { ...state, template, fields: template.fields, configurations: state.configurations.map(profile =>
+        profile.id === saved.id ? { ...profile, templateId: persisted.templateId } : profile) };
+    }
+    return validateSnapshot(state, saved);
+  };
+  const read = async () => capabilities(view(await loadForRead()));
   return {
     read,
     async dispatch(call: ProjectConfigurationAction) {
@@ -415,40 +459,31 @@ async function createProjectConfigurationStoreForIdentity(projectDir: string, op
       if (call.action === "get") return read();
       if (call.action === "export") return exportConfigurations(await read(), call.id,options.access);
       return exclusive(async () => {
-        const next = applyConfigurationAction(await load(), call, randomUUID,undefined,options.access);
+        const next = applyConfigurationAction(await loadLocked(), call, randomUUID,undefined,options.access);
         await atomic(filename, next); return capabilities(view(next));
       });
     },
     async snapshot(snapshotOptions: { id?: string; runId?: string; required?: boolean; configuration?: ProjectConfigurationSnapshot; requireExisting?:boolean } = {}): Promise<ProjectConfigurationSnapshot> {
       const provided = snapshotOptions.configuration === undefined ? undefined : structuredClone(parseSnapshot(snapshotOptions.configuration));
       const runFile = snapshotOptions.runId ? path.join(root, "snapshots", runKey, `${createHash("sha256").update(snapshotOptions.runId).digest("hex")}.json`) : undefined;
-      if (runFile) return exclusive(async () => {
-        try {
-          const persisted=JSON.parse(await readFile(runFile, "utf8"));
-          const wrapped=persisted && typeof persisted==='object' && !Array.isArray(persisted) && Object.hasOwn(persisted,'snapshot');
-          const saved=parseSnapshot(wrapped?persisted.snapshot:persisted);
-          let state=await load(true);
-          if(wrapped) {
-            // Values stay frozen to the run's verified template. Authority and
-            // model restrictions still come from the current project state.
-            const template=parseConfigurationTemplate(persisted.template);
-            const trusted=isDeepStrictEqual(template,state.template)||await verifiedTemplate(template);
-            if(!trusted || template.projectId!==state.template?.projectId || template.entryId!==options.entryId || !template.configurations.some(profile=>profile.id===persisted.templateId))throw new ProjectConfigurationError('Invalid run configuration snapshot.');
-            state={...state,template,fields:template.fields,configurations:state.configurations.map(profile=>profile.id===saved.id?{...profile,templateId:persisted.templateId}:profile)};
-          }
-          return validateSnapshot(state,saved);
-        }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+      if (runFile) {
+        const existing = await readRunSnapshot(runFile);
+        if (existing) return existing;
         if (snapshotOptions.requireExisting && options.profilePolicy) throw new ProjectConfigurationError('This restricted run has no verified configuration snapshot. Start a new task.', 'CONFIGURATION_FORBIDDEN');
-        const state=await load();
-        if(snapshotOptions.id && state.profilePolicy && !configurationAccessView(state,options.access).configurations.some(profile=>profile.id===snapshotOptions.id))throw new ProjectConfigurationError('This configuration is not available to this account.','CONFIGURATION_FORBIDDEN');
-        const snapshot = validateSnapshot(state,provided ?? configurationSnapshot(configurationAccessView(view(state),options.access), snapshotOptions.id, snapshotOptions.required !== false));
-        await atomic(runFile, state.template ? {snapshot,template:state.template,templateId:state.configurations.find(profile=>profile.id===snapshot.id)?.templateId??state.template.defaultConfigurationId} : snapshot);
-        return snapshot;
-      });
-      const state=await exclusive(load);
-      if(snapshotOptions.id && state.profilePolicy && !configurationAccessView(state,options.access).configurations.some(profile=>profile.id===snapshotOptions.id))throw new ProjectConfigurationError('This configuration is not available to this account.','CONFIGURATION_FORBIDDEN');
-      return validateSnapshot(state,provided ?? configurationSnapshot(configurationAccessView(view(state),options.access),snapshotOptions.id,snapshotOptions.required!==false));
+      }
+      const state = await loadForRead();
+      const accessible = configurationAccessView(view(state), options.access);
+      if (snapshotOptions.id && state.profilePolicy && !accessible.configurations.some(profile => profile.id === snapshotOptions.id)) {
+        throw new ProjectConfigurationError("This configuration is not available to this account.", "CONFIGURATION_FORBIDDEN");
+      }
+      const snapshot = validateSnapshot(state, provided ?? configurationSnapshot(accessible, snapshotOptions.id, snapshotOptions.required !== false));
+      if (!runFile) return snapshot;
+      const frozen = state.template ? { snapshot, template: state.template,
+        templateId: state.configurations.find(profile => profile.id === snapshot.id)?.templateId ?? state.template.defaultConfigurationId } : snapshot;
+      if (await atomic(runFile, frozen, path.join(path.dirname(runFile), "publish.lock.sqlite"))) return snapshot;
+      const committed = await readRunSnapshot(runFile);
+      if (!committed) throw new ProjectConfigurationError("Run configuration snapshot disappeared during creation.");
+      return committed;
     },
   };
 }

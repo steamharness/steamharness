@@ -110,6 +110,10 @@ export function createLocalRuntimePersistence(options: LocalRuntimePersistenceOp
       return db().prepare("SELECT record FROM history WHERE kind=? AND deleted=0 ORDER BY key").all(kind)
         .map(row => JSON.parse(row.record as string) as RuntimeHistoryRecord);
     },
+    async listRevisions(kind) {
+      return db().prepare("SELECT key,revision FROM history WHERE kind=? AND deleted=0 ORDER BY key").all(kind)
+        .map(row => ({ key: row.key as string, revision: row.revision as number }));
+    },
     async acquire(scope) {
       if (leases.has(scope)) throw conflict();
       const owner = own(`history:${scope}`);

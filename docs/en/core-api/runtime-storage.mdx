@@ -93,6 +93,8 @@ Commits and ID allocation keep stable request IDs, returning the original result
 
 Core, CLI, and Studio default to `~/.steamharness/accounts/<account-key>/projects/<project-id>/entries/<entry-id>/runtime/`. For instance and workspace scopes, see [Runtime and file storage](/en/concepts/data-storage). Agent nodes select independent storage by conversationId and sessionKey. Trusted hosts may inject local or Server repositories through storage.local.runtimePersistence or storage.server.runtimePersistence. Tests may explicitly use createMemoryRuntimePersistence(), which is never a failure fallback.
 
+The local SQLite backend supports the optional `listRevisions(kind)` method. It returns only the `key` and `revision` of each live record. When polling, compare those pairs and call `list(kind)` to load the full history when a record is added, deleted or updated. If the backend omits `listRevisions`, call `list(kind)` directly.
+
 The following helpers are exported from steamharness/agent and accept persistence:
 
 | Helper | Purpose |

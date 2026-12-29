@@ -11,45 +11,58 @@ const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(va
 export class ConversationHistory {
   private records = new Map<string, RuntimeHistoryRecord>();
   private versions = new Map<string, string>();
-  private stamp = '';
+  private folderRevision?: number | null;
   private pending: Promise<unknown> = Promise.resolve();
   private epoch = 0;
   constructor(private readonly persistence: () => RuntimePersistence | undefined, private readonly ownership: ConversationOwnership) {}
   async reset(): Promise<void> {
     this.epoch++;
     await this.pending;
-    this.records.clear(); this.versions.clear(); this.stamp = '';
+    this.records.clear(); this.versions.clear(); this.folderRevision = undefined;
   }
   private backend(): RuntimePersistence { const backend = this.persistence(); if (!backend) throw new Error('Conversation history is not ready.'); return backend; }
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
     const next = this.pending.then(operation, operation); this.pending = next.catch(() => undefined); return next;
   }
-  private async load(): Promise<History> {
-    const records = await this.backend().list('conversation');
-    this.records = new Map(records.map(record => [record.key, record]));
+  private load(records: RuntimeHistoryRecord[]): History {
     const sessions = records.map(decodeSession);
     for (const session of sessions) this.ownership.rememberScope(session.id, session.agentOwnerId ?? session.id);
+    this.records = new Map(records.map(record => [record.key, record]));
     return { sessions };
   }
   read(): Promise<History> { return this.enqueue(async () => {
-    const history = await this.load();
+    const history = this.load(await this.backend().list('conversation'));
     const workflow = await this.backend().list('workflow');
     const selection = workflow.find(record => record.key === 'conversation-selection');
     if (typeof selection?.state.activeId === 'string') { history.activeId = selection.state.activeId; history.selectionVersion = 1; }
     const folder = workflow.find(record => record.key === 'conversation-folder-selection');
+    this.folderRevision = folder?.revision ?? null;
     if (folder && (typeof folder.state.lastWorkdir === 'string' || folder.state.lastWorkdir === null)) history.lastWorkdir = folder.state.lastWorkdir;
     for (const session of history.sessions ?? []) this.versions.set(session.id, digest(session)); return history;
   }); }
   refresh(acquired: Set<string> = new Set()): Promise<History | undefined> {
+    const epoch = this.epoch;
     return this.enqueue(async () => {
-      const history = await this.load();
-      const folder = (await this.backend().list('workflow')).find(record => record.key === 'conversation-folder-selection');
+      const backend = this.backend();
+      const folder = (await backend.list('workflow')).find(record => record.key === 'conversation-folder-selection');
+      const folderRevision = folder?.revision ?? null;
+      // A new owner always needs the persisted state, even at the same revision.
+      const checkVersions = !acquired.size && folderRevision === this.folderRevision;
+      const unchanged = (rows: Pick<RuntimeHistoryRecord, 'key' | 'revision'>[]) =>
+        rows.length === this.records.size && rows.every(row => this.records.get(row.key)?.revision === row.revision);
+      if (checkVersions && backend.listRevisions && unchanged(await backend.listRevisions('conversation'))) return;
+      const records = await backend.list('conversation');
+      if (checkVersions && unchanged(records)) return;
+      const history = this.load(records);
       if (folder && (typeof folder.state.lastWorkdir === 'string' || folder.state.lastWorkdir === null)) history.lastWorkdir = folder.state.lastWorkdir;
-      const stamp = digest([...[...this.records.values()].map(record => [record.key, record.revision]), ['conversation-folder-selection', folder?.revision ?? null]]);
-      if (stamp === this.stamp && !acquired.size) return;
-      this.stamp = stamp;
+      this.folderRevision = folderRevision;
       for (const session of history.sessions ?? []) if (!this.ownership.owns(session.id) || acquired.has(this.ownership.scope(session.id))) this.versions.set(session.id, digest(session));
       return history;
+    }).catch(error => {
+      // The host drained these markers before the read. Losing them would let
+      // the new owner retain its stale draft on the next revision check.
+      if (epoch === this.epoch) this.ownership.retryAcquired(acquired);
+      throw error;
     });
   }
   saveLastWorkdir(lastWorkdir: string | null): Promise<void> {

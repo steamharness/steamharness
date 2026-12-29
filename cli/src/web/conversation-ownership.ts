@@ -50,6 +50,9 @@ export class ConversationOwnership {
     return this.owners.get(this.scope(id))!.lease;
   }
   takeAcquired(): Set<string> { const acquired = new Set(this.acquired); this.acquired.clear(); return acquired; }
+  retryAcquired(scopes: ReadonlySet<string>): void {
+    for (const scope of scopes) if (this.owners.has(scope)) this.acquired.add(scope);
+  }
   async acquire(id: string): Promise<Owner | undefined> {
     if (this.closed) return;
     const scope = this.scope(id);
