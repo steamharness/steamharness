@@ -1930,16 +1930,43 @@ try {
       && inventory.conversationWorkingFolders.workbenchTitlebar && inventory.conversationWorkingFolders.transcriptNotice);
     const folderLabel = lang==='zh-cn' ? '打开工作文件夹' : 'Open working folder';
     assert.ok(inventory.conversationGit.workbenchTitlebar && inventory.conversationGit.nativeConfirmation);
-    const gitTitle = page.locator('.lp-titlebar .lp-chat-git');
+    const gitTitle = page.locator('.lp-location > .lp-chat-git');
+    const topFolder = page.locator('.lp-location > .lp-chat-working-folder');
+    const projectTitle = page.locator('.lp-location > .lp-current-project');
+    const checkTitleLayout = async () => {
+      const [title, git, folder, actions] = await Promise.all([projectTitle, gitTitle, topFolder, page.locator('.lp-window-actions')].map(item => item.boundingBox()));
+      assert.ok(title.width > 0 && git.width > 0 && folder.width > 0);
+      for (const [left, right] of [[title, git], [git, folder]]) {
+        const gap = right.x - (left.x + left.width);
+        assert.ok(gap >= -0.5 && gap <= 8, 'Git and the working folder must follow the project title on the left');
+        assert.ok(Math.abs(left.y + left.height / 2 - right.y - right.height / 2) < 1);
+      }
+      assert.ok(folder.x + folder.width <= actions.x + 0.5, 'Location controls must not overlap the right-side actions');
+    };
     assert.ok(await gitTitle.isHidden());
     await page.evaluate(() => original.git({branch:'dev', changed:2, ahead:3, behind:1}));
     await gitTitle.waitFor();
     assert.equal(await gitTitle.locator('.lp-git-branch').textContent(), 'dev');
     assert.equal(await gitTitle.locator('.lp-git-count').textContent(), '2');
     assert.equal(await gitTitle.locator('.lp-git-sync').textContent(), '↓1 ↑3');
+    await checkTitleLayout();
+    assert.equal(await page.locator('.lp-window-actions > .lp-open-folder-bot').count(), 1);
+    assert.ok(await topFolder.locator('.lp-chat-working-folder-name').isVisible());
     await gitTitle.click();
     assert.equal(await page.evaluate(() => window.gitPreviewRequest === original.id), true);
     if (lang === 'zh-cn' && process.env.STUDIO_GIT_SCREENSHOT) await page.screenshot({ path: process.env.STUDIO_GIT_SCREENSHOT });
+    await page.evaluate(() => original.git({branch:'feature/' + 'long-branch-'.repeat(12), changed:219, ahead:12, behind:1}));
+    const gitViewport = page.viewportSize();
+    for (const width of [1024, 841, 640, 375, 320]) {
+      await page.setViewportSize({ ...gitViewport, width });
+      await checkTitleLayout();
+    }
+    assert.ok(await gitTitle.locator('.codicon-git-branch').isHidden());
+    assert.ok(await gitTitle.locator('.codicon-sync').isHidden());
+    assert.ok(await gitTitle.locator('.lp-git-count').isVisible());
+    assert.ok(await topFolder.locator('.lp-chat-working-folder-name').isHidden());
+    assert.ok(await topFolder.locator('.codicon-folder').isVisible());
+    await page.setViewportSize(gitViewport);
     await page.evaluate(() => original.git({branch:'dev', changed:2, ahead:3, behind:1, repository:'a'.repeat(64)}));
     assert.ok(await page.evaluate(() => window.dockId === original.id));
     await gitTitle.click();
@@ -1964,7 +1991,6 @@ try {
     await page.evaluate(() => original.git({branch:'invalid',changed:-1,ahead:0,behind:0}));
     assert.ok(await gitTitle.isHidden());
     await page.evaluate(() => original.git(undefined));
-    const topFolder=page.locator('.lp-titlebar .lp-chat-working-folder');
     const groupedFolder=projectUpdate.locator('..').getByRole('button',{name:`${folderLabel} · /Documents/Project`});
     const recentFolder=recentUpdate.locator('..').getByRole('button',{name:`${folderLabel} · /Documents/Project`});
     assert.equal(await topFolder.getAttribute('aria-label'),`${folderLabel} · /Documents/Selected folder`);
