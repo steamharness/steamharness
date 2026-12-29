@@ -13,6 +13,7 @@ import { RuntimeStorageError, type AgentSessionSnapshot, type RuntimeHistoryReco
 import { agentRuntimeSessionKey, type RuntimeHistoryLease, type RuntimePersistence } from "./history";
 import { SnapshotMemoryStorage } from "./memory";
 import { createLocalOutputJournal } from "./output-journal";
+import { CONVERSATION_SCHEMA, conversationChanges, conversationEvents, conversationRevision, conversationRevisions, fullConversation, prepareConversation, readConversations, removeConversation, writeConversationDraft } from "./conversation-journal";
 import { createSqliteBotMemoryStore, type BotMemoryStore } from "./bot-memory";
 import { BOT_SETTINGS_SCHEMA, openBotSettings, reconcileConversationSettings } from "./bot-settings";
 import { createBotFileWorkspace } from "./bot-files";
@@ -49,6 +50,7 @@ export function createLocalRuntimePersistence(options: LocalRuntimePersistenceOp
       database = new DatabaseSync(sqliteFilename(path.join(directory, "history.sqlite")), { timeout: 5_000 });
       database.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
         CREATE TABLE IF NOT EXISTS history(kind TEXT NOT NULL,key TEXT NOT NULL,scope TEXT NOT NULL,revision INTEGER NOT NULL,deleted INTEGER NOT NULL DEFAULT 0,record TEXT NOT NULL,PRIMARY KEY(kind,key));
+        ${CONVERSATION_SCHEMA}
         CREATE TABLE IF NOT EXISTS usage(id TEXT PRIMARY KEY,run_id TEXT NOT NULL,conversation_id TEXT,record TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS agent_sessions(key TEXT PRIMARY KEY,file TEXT NOT NULL,deleted INTEGER NOT NULL DEFAULT 0);`);
     }
@@ -106,11 +108,17 @@ export function createLocalRuntimePersistence(options: LocalRuntimePersistenceOp
     async readRunOutputTimeline(runId, query) { return outputs.timeline(runId, query); },
     async readRunOutputDetails(runId) { return outputs.details(runId); },
     async readRunOutputReferences(runId) { return outputs.references(runId); },
+    async readConversationChanges(known) { return readConversations(db(), () => conversationChanges(db(), known)); },
+    async readConversationEvents(key, revision, messageId) { return readConversations(db(), () => conversationEvents(db(), key, revision, messageId)); },
     async list(kind) {
+      if (kind === "conversation") return readConversations(db(), () =>
+        db().prepare("SELECT record FROM history WHERE kind='conversation' AND deleted=0 ORDER BY key").all()
+          .map(row => fullConversation(db(), JSON.parse(String(row.record)))));
       return db().prepare("SELECT record FROM history WHERE kind=? AND deleted=0 ORDER BY key").all(kind)
         .map(row => JSON.parse(row.record as string) as RuntimeHistoryRecord);
     },
     async listRevisions(kind) {
+      if (kind === "conversation") return conversationRevisions(db()).map(({ key, revision, draftRevision }) => ({ key, revision: draftRevision ?? revision }));
       return db().prepare("SELECT key,revision FROM history WHERE kind=? AND deleted=0 ORDER BY key").all(kind)
         .map(row => ({ key: row.key as string, revision: row.revision as number }));
     },
@@ -119,7 +127,7 @@ export function createLocalRuntimePersistence(options: LocalRuntimePersistenceOp
       const owner = own(`history:${scope}`);
       let released = false;
       const assertOwned = () => { assertOpen(); if (released) throw new RuntimeStorageError("RUNTIME_STORAGE_LEASE_LOST", "The local execution owner was released."); };
-      const write = (record: RuntimeHistoryRecord, deleted: boolean): RuntimeHistoryRecord => {
+      const write = (record: RuntimeHistoryRecord, deleted: boolean, checkpoint?: Awaited<ReturnType<typeof prepareConversation>>): RuntimeHistoryRecord => {
         assertOwned();
         if (record.scope !== scope) throw new RuntimeStorageError("RUNTIME_STORAGE_ACCESS_DENIED", "History writes require the matching execution owner.");
         const previous = db().prepare("SELECT scope,revision FROM history WHERE kind=? AND key=?").get(record.kind, record.key);
@@ -128,25 +136,38 @@ export function createLocalRuntimePersistence(options: LocalRuntimePersistenceOp
         try {
           return transaction(database => {
             const row = database.prepare("SELECT revision FROM history WHERE kind=? AND key=?").get(record.kind, record.key);
-            if (Number(row?.revision ?? 0) !== record.revision) throw revisionConflict();
+            const revision = Number(row?.revision ?? 0);
+            if ((record.kind === "conversation" ? conversationRevision(database, record.key, revision) : revision) !== record.revision) throw revisionConflict();
+            if (record.kind === "conversation") database.prepare("DELETE FROM conversation_drafts WHERE key=?").run(record.key);
             if (record.kind === "conversation" && options.botScope && (deleted || previous && previous.scope !== scope && scope === record.key)
               && (settingsReady || database.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bot_settings'").get())) {
               const previousOwner = previous?.scope as string | undefined;
               const child = previousOwner && previousOwner !== record.key ? database.prepare("SELECT json_extract(record,'$.state.agentConversationId') AS child FROM history WHERE kind='conversation' AND key=?").get(record.key)?.child : undefined;
               reconcileConversationSettings(database, botKey(options.botScope.projectId, options.botScope.entryId), record.key, previousOwner, child, deleted);
             }
-            const saved = JSON.parse(JSON.stringify({ ...record, revision: record.revision + 1 })) as RuntimeHistoryRecord;
+            const saved = { ...record, revision: record.revision + 1 };
+            if (record.kind === "conversation" && !checkpoint) removeConversation(database, record.key);
+            const encoded = checkpoint ? checkpoint(database) : JSON.stringify(saved);
             database.prepare("INSERT INTO history(kind,key,scope,revision,deleted,record) VALUES(?,?,?,?,?,?) ON CONFLICT(kind,key) DO UPDATE SET scope=excluded.scope,revision=excluded.revision,deleted=excluded.deleted,record=excluded.record")
-              .run(record.kind, record.key, scope, saved.revision, Number(deleted), JSON.stringify(saved));
+              .run(record.kind, record.key, scope, saved.revision, Number(deleted), encoded);
             if (deleted && record.kind === "run") outputs.delete(record.key);
             if (deleted && record.kind === "state") database.prepare("DELETE FROM usage WHERE conversation_id=?").run(record.key);
-            return saved;
+            return checkpoint ? saved : JSON.parse(encoded) as RuntimeHistoryRecord;
           });
         } finally { sourceOwner?.close(); }
       };
       const lease: RuntimeHistoryLease = {
         assertOwned,
         async write(record) { return write(record, false); },
+        async writeConversation(record, traces) {
+          assertOwned();
+          const captured = { ...record };
+          return write(captured, false, await prepareConversation(captured, traces)).revision;
+        },
+        async writeConversationDraft(key, revision, draft) {
+          assertOwned();
+          return transaction(database => writeConversationDraft(database, scope, key, revision, draft));
+        },
         async delete(record) { if (record.kind === "run") outputs.page(record.key, 1, 1); write({ ...record, state: {}, messages: [], queue: [], events: [], values: [] }, true); },
         async appendRunOutput(runId, input) {
           assertOwned();

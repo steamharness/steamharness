@@ -4,7 +4,7 @@ import { localEntryDirectory } from '@steamharness/project-manifest/node';
 import { createLocalRuntimePersistence } from '../../../../core/dist/runtime-storage';
 import { ChatArchive, type ArchivedChat } from './chat-archive';
 import { readDatabase } from './project-usage-reader';
-import { chatHistoryKey, type BotChatSource } from './bot-chat-history';
+import { chatHistoryKey, conversationDraftSource, conversationHasDraft, type BotChatSource } from './bot-chat-history';
 import { projectConversationId } from './workflow-webview';
 
 export interface CleanupJob { storage: string; source: BotChatSource; expired: ArchivedChat[] }
@@ -53,8 +53,10 @@ export async function cleanArchivedChats({ storage, source, expired }: CleanupJo
         if (!state) continue;
         try {
           const record = await readDatabase(storage, history, undefined, db => db.prepare(`
-            SELECT revision,(SELECT revision FROM history WHERE kind='state' AND key=$id AND deleted=0) AS stateRevision
-            FROM history WHERE kind='conversation' AND key=$id AND scope=key AND deleted=0
+            SELECT coalesce(d.revision,h.revision) AS revision,(SELECT revision FROM history WHERE kind='state' AND key=$id AND deleted=0) AS stateRevision
+            FROM history h LEFT JOIN ${conversationDraftSource(db)} d ON d.key=h.key
+            WHERE kind='conversation' AND h.key=$id AND scope=h.key AND deleted=0
+              AND NOT (${conversationHasDraft}) AND coalesce(json_array_length(record,'$.queue'),0)=0
               AND json_extract(record,'$.state.origin') IS NULL
               AND json_extract(record,'$.state.agentOwnerId') IS NULL
               AND coalesce(json_extract(record,'$.state.agent.backgroundCount'),0)=0

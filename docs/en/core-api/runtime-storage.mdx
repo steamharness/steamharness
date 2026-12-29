@@ -35,6 +35,23 @@ copyRuntimePersistence copies history and corresponding Agent checkpoints into a
 
 Locally, history.sqlite stores host history and usage, agents/ stores native Pi Durable SQLite files, and owners/ uses operating-system file locks to prevent concurrent execution of one session across processes. Different sessions can run concurrently. Process exit releases ownership without waiting for a cloud lease. Exportable commits and native Agent state share one SQLite transaction.
 
+## Local conversation drafts and traces
+
+When you switch Bot conversations in CLI Web or Studio, the page saves your draft in the background. If the save fails, the page keeps your input and retries automatically. Keep the page open until the retry notice clears. Switching conversations does not resend a message or take editing rights from another window.
+
+A custom host can use the local repository’s incremental methods. Start with an empty `Map`. For subsequent calls to `readConversationChanges(known)`, map each conversation key to its latest `revision`.
+
+| Method | When to use it |
+| --- | --- |
+| `readConversationChanges(known)` | Apply `changed` records, update the draft and revision for each entry in `drafts`, and evict keys in `removed`. With `journaled: true`, the record contains display events only. |
+| `lease.writeConversationDraft(key, revision, draft)` | Update just the draft of an existing conversation. Write an empty draft to clear it. Returns the new revision. |
+| `lease.writeConversation(record, traces)` | Commit a conversation and new raw events together. Put display summaries in `record.events`. Each batch has a stable `messageId` and an `append` array of events. Set `replace: true` to replace that message’s entire trace. Returns the new revision. |
+| `readConversationEvents(key, revision, messageId)` | Read the separate trace for one message at the specified revision. Older records still contain raw events in `record.events`. |
+
+Both writes require the matching conversation lease and revision. On `RUNTIME_STORAGE_REVISION_CONFLICT`, reread the conversation before merging unsaved edits. For a full export or backup, use `list("conversation")` or `copyRuntimePersistence`. Both include raw events.
+
+If several windows share local history, update Core and CLI in all affected projects and restart older processes. Older runtimes cannot read the complete conversation once traces are stored separately. Attempts to overwrite these records prompt you to upgrade.
+
 ## Connect and reopen
 
 ```ts
@@ -93,7 +110,7 @@ Commits and ID allocation keep stable request IDs, returning the original result
 
 Core, CLI, and Studio default to `~/.steamharness/accounts/<account-key>/projects/<project-id>/entries/<entry-id>/runtime/`. For instance and workspace scopes, see [Runtime and file storage](/en/concepts/data-storage). Agent nodes select independent storage by conversationId and sessionKey. Trusted hosts may inject local or Server repositories through storage.local.runtimePersistence or storage.server.runtimePersistence. Tests may explicitly use createMemoryRuntimePersistence(), which is never a failure fallback.
 
-The local SQLite backend supports the optional `listRevisions(kind)` method. It returns only the `key` and `revision` of each live record. When polling, compare those pairs and call `list(kind)` to load the full history when a record is added, deleted or updated. If the backend omits `listRevisions`, call `list(kind)` directly.
+The local SQLite backend supports the optional `listRevisions(kind)` method. It returns only the `key` and `revision` of each live record. Draft and transcript edits advance the same revision. For conversations, prefer `readConversationChanges(known)`. If only revision polling is available, call `list(kind)` when the key or revision set changes. If neither method is available, call `list(kind)` directly.
 
 The following helpers are exported from steamharness/agent and accept persistence:
 

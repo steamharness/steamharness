@@ -9,9 +9,26 @@ import { ServerAgentStorage, runtimeStorageRequest, type ServerAgentStorageOptio
 import type { RuntimeOutputAppend, RuntimeOutputDetails, RuntimeOutputPage, RuntimeOutputSummary, RuntimeOutputTimeline, RuntimeTimelineQuery } from "./output-journal";
 export type { RuntimeOutputAppend, RuntimeOutputDetails, RuntimeOutputPage, RuntimeOutputSummary, RuntimeOutputTimeline, RuntimeTimelinePoint, RuntimeTimelineQuery } from "./output-journal";
 
+/** A local checkpoint carries display events. Detailed trace batches use stable message IDs. */
+export interface ConversationTraceBatch {
+  messageId: string;
+  append: Record<string, unknown>[];
+  replace?: boolean;
+}
+
+export interface ConversationChanges {
+  changed: { record: RuntimeHistoryRecord; journaled: boolean }[];
+  drafts: { key: string; revision: number; draft: unknown }[];
+  removed: string[];
+}
+
 export interface RuntimeHistoryLease {
   assertOwned(): void;
   write(record: RuntimeHistoryRecord): Promise<RuntimeHistoryRecord>;
+  /** Atomically commit a conversation checkpoint and its new trace events. Returns the committed revision. */
+  writeConversation?(record: RuntimeHistoryRecord, traces: ConversationTraceBatch[]): Promise<number>;
+  /** Update one existing draft without serializing the transcript. */
+  writeConversationDraft?(key: string, revision: number, draft: unknown): Promise<number>;
   /** Local run journal; the matching execution lease is required for writes. */
   appendRunOutput?(runId: string, input: RuntimeOutputAppend): Promise<RuntimeOutputSummary>;
   delete(record: Pick<RuntimeHistoryRecord, "kind" | "key" | "scope" | "revision">): Promise<void>;
@@ -44,6 +61,9 @@ export interface RuntimePersistence {
   list(kind: RuntimeHistoryKind): Promise<RuntimeHistoryRecord[]>;
   /** Live keys and revisions for polling without loading messages or trace events. */
   listRevisions?(kind: RuntimeHistoryKind): Promise<Pick<RuntimeHistoryRecord, "key" | "revision">[]>;
+  /** Local incremental view. list("conversation") always returns full records for backup. */
+  readConversationChanges?(known: ReadonlyMap<string, number>): Promise<ConversationChanges>;
+  readConversationEvents?(key: string, revision: number, messageId: string): Promise<Record<string, unknown>[]>;
   readRunOutputPage?(runId: string, page?: number, pageSize?: number): Promise<RuntimeOutputPage>;
   readRunOutputTimeline?(runId: string, query?: RuntimeTimelineQuery): Promise<RuntimeOutputTimeline>;
   readRunOutputDetails?(runId: string): Promise<RuntimeOutputDetails>;

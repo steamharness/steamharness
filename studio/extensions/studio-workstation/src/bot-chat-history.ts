@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { lstat } from 'node:fs/promises';
+import type { DatabaseSync } from 'node:sqlite';
 import { localEntryDirectory } from '@steamharness/project-manifest/node';
 import { readDatabase } from './project-usage-reader';
 import { directoryKey, readEntryActivity } from './library-activity';
@@ -38,6 +39,19 @@ export function chatHistoryKey(source: BotChatSource): string {
 
 export interface ChatSearchTarget { source: BotChatSource; sessions: { id: string; updatedAt: number }[] }
 export interface ChatSearchHit { key: string; id: string; excerpt: string }
+
+/** Read-only workers also inspect projects that have not opened the new runtime yet. */
+export function conversationDraftSource(db: DatabaseSync): string {
+  return db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='conversation_drafts'").get()
+    ? 'conversation_drafts' : '(SELECT NULL AS key, NULL AS revision, NULL AS draft WHERE 0)';
+}
+
+// An empty edit clears the draft in the earlier checkpoint, including its attachments.
+export const conversationHasDraft = `CASE WHEN d.key IS NOT NULL THEN
+  (length(coalesce(json_extract(d.draft,'$.draft.text'),''))>0 OR coalesce(json_array_length(d.draft,'$.draft.attachments'),0)>0
+    OR coalesce(json_array_length(d.draft,'$.draft.references'),0)>0 OR json_extract(d.draft,'$.draft.editingQueueId') IS NOT NULL)
+  ELSE (length(coalesce(json_extract(record,'$.state.draft.text'),''))>0 OR coalesce(json_array_length(record,'$.state.draft.attachments'),0)>0
+    OR coalesce(json_array_length(record,'$.state.draft.references'),0)>0 OR json_extract(record,'$.state.draft.editingQueueId') IS NOT NULL) END`;
 
 /** Run only for an explicit query. Never search raw records, drafts, tool events or model diagnostics. */
 export async function searchBotChats({ storage, targets, query }: { storage: string; targets: ChatSearchTarget[]; query: string }) {
@@ -132,10 +146,9 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
           coalesce(json_extract(record,'$.state.durationMs'), json_extract(record,'$.state.report.durationMs')) AS durationMs,
           json_extract(record,'$.state.status') AS status, json_type(record,'$.state.pendingInput') AS pending
           FROM history WHERE kind='run' AND deleted=0 AND json_valid(record)`).all()
-          : db.prepare(`SELECT key, json_extract(record,'$.state.title') AS title,
-          json_extract(record,'$.revision') AS revision, json_extract(record,'$.state.origin') AS origin,
-          (length(coalesce(json_extract(record,'$.state.draft.text'),''))>0 OR coalesce(json_array_length(record,'$.state.draft.attachments'),0)>0
-           OR coalesce(json_array_length(record,'$.state.draft.references'),0)>0 OR coalesce(json_array_length(record,'$.queue'),0)>0
+          : db.prepare(`SELECT h.key, json_extract(record,'$.state.title') AS title,
+          coalesce(d.revision,json_extract(record,'$.revision')) AS revision, json_extract(record,'$.state.origin') AS origin,
+          (${conversationHasDraft} OR coalesce(json_array_length(record,'$.queue'),0)>0
            OR coalesce(json_extract(record,'$.state.agent.backgroundCount'),0)>0 OR json_extract(record,'$.state.agentOwnerId') IS NOT NULL) AS protected, json_extract(record,'$.state.pinnedAt') AS pinned,
           json_extract(record,'$.state.updatedAt') AS updated, json_extract(record,'$.state.createdAt') AS created,
           json_extract(record,'$.messages[0].value.createdAt') AS firstMessageAt,
@@ -148,7 +161,8 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
           json_extract(record,'$.messages[#-1].value.status') AS status,
           json_type(record,'$.messages[#-1].value.pendingInput') AS pending,
           json_extract(record,'$.state.agent.backgroundCount') AS background
-          FROM history WHERE kind='conversation' AND deleted=0 AND json_valid(record)`).all();
+          FROM history h LEFT JOIN ${conversationDraftSource(db)} d ON d.key=h.key
+          WHERE kind='conversation' AND deleted=0 AND json_valid(record)`).all();
         return rows.flatMap<ChatSummary>(row => {
           if (!projectConversationId(row.key) || typeof row.title !== 'string') return [];
           const active = live.get(row.key);

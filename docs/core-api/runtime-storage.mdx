@@ -35,6 +35,23 @@ void copyRuntimePersistence({ source: local, target: cloud })
 
 本地 `history.sqlite` 保存宿主历史和用量，`agents/` 保存原生 Pi Durable SQLite，`owners/` 使用操作系统文件锁防止同一会话在多个进程中执行。不同会话可并行；进程退出即释放锁，不等待云端租约。本地导出的提交日志与原生状态在同一个事务中保存。
 
+## 本地对话的草稿和追踪
+
+在 CLI Web 或 Studio 切换 Bot 对话时，原页面会在后台保存草稿。保存失败时，页面保留输入并自动重试。在重试提示消失前，请保持页面打开。切换对话不会重发消息，也不会接管其他窗口的编辑权。
+
+自定义宿主可以使用本地仓储的增量接口。先用空的 `Map` 读取会话，之后把每条会话的键和最新 `revision` 传给 `readConversationChanges(known)`。
+
+| 方法 | 何时使用 |
+| --- | --- |
+| `readConversationChanges(known)` | 用 `changed` 更新会话，用 `drafts` 更新草稿和版本，按 `removed` 删除本地缓存。已分开存储追踪的记录标有 `journaled: true`，其中的事件只供显示。 |
+| `lease.writeConversationDraft(key, revision, draft)` | 只更新已有会话的草稿，返回新版本。清空草稿时也要写入空内容。 |
+| `lease.writeConversation(record, traces)` | 一次提交会话和新增的原始事件。`record.events` 保存显示摘要。每批追踪提供稳定的 `messageId` 和 `append` 事件数组，替换该消息的全部追踪时加 `replace: true`。返回新版本。 |
+| `readConversationEvents(key, revision, messageId)` | 读取指定版本中已分开存储的单条消息追踪。旧记录的原始事件仍在 `record.events` 中。 |
+
+两种写操作都要求匹配的会话租约和版本。遇到 `RUNTIME_STORAGE_REVISION_CONFLICT` 时，先重新读取会话，再合并尚未提交的编辑。完整导出或备份使用 `list("conversation")` 或 `copyRuntimePersistence`，它们会读取原始事件。
+
+多个窗口共用本地历史时，请同时更新各项目的 Core 和 CLI，并重启旧进程。旧版运行时无法读取分开存储的完整对话，尝试覆盖这类记录时会收到升级提示。
+
 ## 连接与重开
 
 ```ts
@@ -93,7 +110,7 @@ const agent = await createAgent({
 
 Core、CLI 和 Studio 默认在 `~/.steamharness/accounts/<账号键>/projects/<项目ID>/entries/<入口ID>/runtime/` 保存本地状态。分身和绑定工作区的路径见[运行与文件存储](/concepts/data-storage)。Agent 节点按 conversationId 与 sessionKey 选择独立存储。可信宿主可在 `storage.local.runtimePersistence` 或 `storage.server.runtimePersistence` 注入本地或 Server 仓储；测试可用 `createMemoryRuntimePersistence()`，它不是失败后的降级后端。
 
-本地 SQLite 仓储提供可选方法 `listRevisions(kind)`。它只返回现存记录的 `key` 和 `revision`。轮询时可先比较这两项，发现记录增删或版本变化后，再用 `list(kind)` 读取完整历史。其他仓储未实现这个方法时，直接调用 `list(kind)`。
+本地 SQLite 仓储提供可选方法 `listRevisions(kind)`。它只返回现存记录的 `key` 和 `revision`。草稿和正文共用一个递增版本。轮询对话时优先用 `readConversationChanges(known)`。如果仓储只提供版本查询，检测到变化后再用 `list(kind)` 读取完整历史。两种接口都不可用时，直接调用 `list(kind)`。
 
 `steamharness/agent` 提供以下存储操作，均传入 `persistence`：
 
