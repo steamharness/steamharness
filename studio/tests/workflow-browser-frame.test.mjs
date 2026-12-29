@@ -51,10 +51,15 @@ test('launchpad only accepts conversation and draft receipts from the selected C
       const url = new URL(frame.src);
       assert.equal(url.searchParams.has('studioBotChats'), botChats);
       assert.equal(url.searchParams.get('conversationId'), id);
-      const send = (from, target) => dom.window.dispatchEvent(new dom.window.MessageEvent('message', { source: frame.contentWindow, origin: from,
-        data: { type: 'workflow-bot-chat', version: 1, id: target, busy: true, flushed, draft: 'private draft' } }));
+      const send = (from, target, extra) => dom.window.dispatchEvent(new dom.window.MessageEvent('message', { source: frame.contentWindow, origin: from,
+        data: { type: 'workflow-bot-chat', version: 1, id: target, busy: true, flushed, draft: 'private draft', ...extra } }));
       send('https://other.test', id); send(origin, 'invalid'); send(origin, id);
-      assert.deepEqual(posted.filter(row => row.type === 'workflow-bot-chat').map(row => ({ ...row })), botChats ? [{ type: 'workflow-bot-chat', id, busy: true, flushed }] : []);
+      const selectionRequestId = webcrypto.randomUUID();
+      send(origin, id, { selectionRequestId, unsaved: true });
+      send(origin, id, { selectionRequestId: 'untrusted', unsaved: 'text' });
+      const receipt = { type: 'workflow-bot-chat', id, busy: true, flushed };
+      assert.deepEqual(posted.filter(row => row.type === 'workflow-bot-chat').map(row => ({ ...row })), botChats
+        ? [receipt, { ...receipt, selectionRequestId, unsaved: true }, receipt] : []);
     } finally { dom.window.close(); }
   }
 });

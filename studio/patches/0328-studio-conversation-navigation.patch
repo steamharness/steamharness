@@ -1,0 +1,208 @@
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts b/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts
+index 3c88df2cb68a5862206c31b7ee64ddde9665a9d7..a2374ed4bd2c64b72b88bec887d6317285f0b384 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts
+@@ -43,8 +43,15 @@ export class BotChatFrame extends Disposable {
+ 	private readonly visibility = this._register(new Emitter<boolean>());
+ 	private readonly surface = document.createElement('div');
+ 	private readonly deadline: RunOnceScheduler;
++	private readonly selectionDeadline: RunOnceScheduler;
+ 	private readonly webview: IWebviewElement;
+ 	private flushRequest?: { id: string; done(value: boolean): void };
++	private selectionRequest?: BotChatRequest;
++	private lastSelectionRequest?: string;
++	private taggedSelections = false;
++	private renderedId?: string;
++	private unsaved = false;
++	private visible: boolean;
+ 	private cancelNavigation?: () => void;
+ 	private ready = false;
+ 	private loaded = false;
+@@ -54,7 +61,8 @@ export class BotChatFrame extends Disposable {
+ 	private lastToolsInset?: number;
+ 	get connected(): boolean { return this.ready; }
+ 	get running(): boolean { return this.busy; }
+-	get dirty(): boolean { return this.busy || !!this.tools?.dirty; }
++	get dirty(): boolean { return this.busy || this.unsaved || !!this.tools?.dirty; }
++	get selecting(): boolean { return !!this.selectionRequest; }
+ 	get toolsOpen(): boolean { return !!this.tools?.isOpen; }
+ 
+ 	constructor(private readonly kind: WorkbenchKind, actions: BotChatActions, body: HTMLElement, title: string, target: BotChatTarget, selected: (id?: string) => void, error: (reason: string) => void, standby = false,
+@@ -62,6 +70,7 @@ export class BotChatFrame extends Disposable {
+ 		super();
+ 		const viewType = entryWorkbenches[kind].view;
+ 		this.surface.className = 'lp-chat-surface';
++		this.visible = !standby;
+ 		this.surface.inert = standby;
+ 		body.prepend(this.surface);
+ 		const source = new CancellationTokenSource();
+@@ -71,10 +80,12 @@ export class BotChatFrame extends Disposable {
+ 		webview.state = JSON.stringify({ ...target, request: this.request });
+ 		const fail = (reason: string) => { if (!this._store.isDisposed) { error(reason); } };
+ 		this.deadline = this._register(new RunOnceScheduler(() => fail('timeout'), 60000));
++		this.selectionDeadline = this._register(new RunOnceScheduler(() => fail('selection'), 15000));
+ 		this._register(webview.onFatalError(() => fail('failed')));
+ 		this._register(webview.onMessage(({ message }) => {
+ 			if (message?.type === 'workflow-frame-ready') {
+ 				this.loaded = true;
++				this.taggedSelections = false;
+ 				this.syncToolsInset(true);
+ 			}
+ 			if (kind === 'kanban') {
+@@ -86,6 +97,22 @@ export class BotChatFrame extends Disposable {
+ 			} else {
+ 				if (message?.type !== 'workflow-bot-chat' || typeof message.id !== 'string' || !isUUID(message.id)) { return; }
+ 				if (!this.ready && target.conversationId && target.explicitConversation !== false && message.id !== target.conversationId) { return; }
++				if (message.selectionRequestId) {
++					if (message.selectionRequestId !== this.lastSelectionRequest) { return; }
++					this.taggedSelections = true;
++				} else if (this.taggedSelections) { return; }
++				const request = this.selectionRequest;
++				if (request) {
++					// Older projects acknowledge by conversation ID. A background flush
++					// is never evidence that the requested conversation was rendered.
++					if (!message.selectionRequestId && message.flushed && message.flushed !== request.requestId) { return; }
++					if (!request.avoidOccupied && (request.id ? message.id !== request.id : message.id === this.renderedId)) { return; }
++					this.selectionDeadline.cancel();
++					this.selectionRequest = undefined;
++					this.surface.inert = !this.visible;
++				} else if (message.flushed && this.renderedId && message.id !== this.renderedId) { return; }
++				this.renderedId = message.id;
++				this.unsaved = message.unsaved === true;
+ 			}
+ 			this.busy = kind !== 'kanban' && message.busy === true;
+ 			this.deadline.cancel();
+@@ -98,7 +125,7 @@ export class BotChatFrame extends Disposable {
+ 		void actions.views.resolve(viewType, { title, webview, onDidChangeVisibility: this.visibility.event, onDispose: webview.onDidDispose,
+ 			dispose: () => fail('closed'), show: preserveFocus => { if (!preserveFocus && !this.surface.inert && !this._store.isDisposed) { webview.focus(); } },
+ 		}, source.token).then(() => {
+-			if (!this._store.isDisposed && this.surface.inert) { this.visibility.fire(false); }
++			if (!this._store.isDisposed && !this.visible) { this.visibility.fire(false); }
+ 		}, () => fail('failed'));
+ 	}
+ 
+@@ -157,9 +184,13 @@ export class BotChatFrame extends Disposable {
+ 	}
+ 
+ 	setVisible(visible: boolean): void {
+-		if (this.surface.inert === !visible) { return; }
++		if (this.visible === visible) { return; }
++		this.visible = visible;
+ 		if (!visible) { this.cancelNavigation?.(); }
+-		this.surface.inert = !visible;
++		this.surface.inert = !visible || this.selecting;
++		if (this.selecting) {
++			if (visible) { this.selectionDeadline.schedule(); } else { this.selectionDeadline.cancel(); }
++		}
+ 		this.tools?.setVisible(visible);
+ 		this.visibility.fire(visible);
+ 		// Background frames can have their first paint throttled by Chromium.
+@@ -171,7 +202,7 @@ export class BotChatFrame extends Disposable {
+ 	/** Only the destination document can confirm the rendered selection. */
+ 	navigate(target: EntryNavigation): Promise<boolean> {
+ 		this.cancelNavigation?.();
+-		if (this.surface.inert || this._store.isDisposed) { return Promise.resolve(false); }
++		if (!this.visible || this._store.isDisposed) { return Promise.resolve(false); }
+ 		return new Promise(resolve => {
+ 			const done = (ok: boolean) => {
+ 				this.cancelNavigation = undefined;
+@@ -187,7 +218,7 @@ export class BotChatFrame extends Disposable {
+ 				if (message?.type === 'workflow-entry-ready' && message.version === 1 && message.requestId === target.requestId &&
+ 					message.projectId === target.projectId && message.entryId === target.entryId &&
+ 					message.runId === target.runId && message.conversationId === target.conversationId &&
+-					(!target.turnId || message.turnId === target.turnId) && !this.surface.inert) { done(true); }
++					(!target.turnId || message.turnId === target.turnId) && this.visible) { done(true); }
+ 			});
+ 			if (this.loaded) { send(); }
+ 		});
+@@ -195,9 +226,22 @@ export class BotChatFrame extends Disposable {
+ 
+ 	post(botChat: BotChatRequest): void {
+ 		if (this.kind === 'kanban') { return; }
++		if (this.kind === 'bot' && (botChat.action === 'open' || botChat.action === 'new')) {
++			this.lastSelectionRequest = generateUuid();
++			botChat = { ...botChat, requestId: this.lastSelectionRequest };
++			this.selectionRequest = botChat;
++			this.surface.inert = true;
++			if (this.visible) { this.selectionDeadline.schedule(); }
++		}
+ 		void this.webview.postMessage(this.kind === 'workflow' ? { type: 'workflow-host', workflowRun: botChat } : { type: 'workflow-host', botChat });
+ 	}
+ 
++	retrySelection(): void {
++		if (!this.visible || !this.selectionRequest || this._store.isDisposed) { return; }
++		this.selectionDeadline.schedule();
++		void this.webview.postMessage({ type: 'workflow-host', botChat: this.selectionRequest });
++	}
++
+ 	flush(background = false): Promise<boolean> {
+ 		if (!this.ready || this.kind === 'kanban') { return Promise.resolve(true); }
+ 		this.flushRequest?.done(false);
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index f13f2a5fd01b5f6c8e0f94a9f503a807f031fd2b..bbcec6e35bbf69311ac7e1581a79152dd2b176f6 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -2169,7 +2169,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		}
+ 		const chat = group?.sessions.find(item => item.id === request.id);
+ 		if (!chat || chat.executingUri && chat.executingUri !== target.uri) { return; }
+-		if (request.action === 'open' && chat.id === target.id) { return; }
++		if (request.action === 'open' && chat.id === target.id && group?.kind !== 'bot') { return; }
+ 		if (chat.im && request.action !== 'open' && request.action !== 'export') { return; }
+ 		if (request.action === 'pin' && !!chat.pinnedAt === request.pinned) { return; }
+ 		const frame = this.frames.get(target);
+@@ -2235,14 +2235,25 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		if (frame?.connected) {
+ 			frame.setVisible(true);
+ 			this.placeholder.hidden = true;
+-			if (!action && (!chat || chat.id === target.id)) {
++			const selecting = frame instanceof BotChatFrame && frame.selecting;
++			if (!action && (!chat || chat.id === target.id) && !selecting) {
+ 				if (!explicit && group.kind === 'bot' && frame instanceof BotChatFrame) { frame.post({ action: 'avoid-occupied' }); }
+ 				this.remember(target, group);
+ 				return;
+ 			}
++			if (group.kind === 'bot') {
++				// The retained page owns all its drafts. Only parking, archiving and
++				// closing need a durable flush. Navigation waits for rendering alone.
++				if (chat || action) { this.dispatchHistory(target, request); }
++				if (frame instanceof BotChatFrame && frame.selecting) {
++					if (chat && !action) { target.id = chat.id; this.revealSelection(); }
++					this.showProjectTransition(uri, group.kind, group.entryId);
++				}
++				return;
++			}
+ 			const saved = await frame.flush();
+ 			if (visit !== this.navigation || this.frames.get(target) !== frame) { return; }
+-			if (!saved) { this.notifications.warn(this.t('The draft is not saved yet. Try again.', '草稿尚未保存，请稍后重试。')); return; }
++			if (!saved) { this.notifications.warn(this.t('Workflow parameters are still pending. Try switching runs again shortly.', '工作流参数仍在处理中，请稍后再切换运行记录。')); return; }
+ 			this.dispatchHistory(target, request);
+ 			return;
+ 		}
+@@ -2402,6 +2413,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			target.id = id;
+ 			const pending = target.pending; target.pending = undefined;
+ 			if (pending) { this.dispatchHistory(target, pending); }
++			if (created.selecting) { return; }
+ 			// A fresh Workflow is already on the form and may emit no second selection receipt.
+ 			if (!pending || group.kind === 'workflow' && pending.action === 'new' && !id) {
+ 				if (changed || !target.saved) { this.remember(target, group); }
+@@ -2424,6 +2436,18 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	}
+ 
+ 	private failed(target: Selection, reason: string): void {
++		if (reason === 'selection') {
++			// A failed selection must leave the draft-owning document alive.
++			const frame = this.frames.get(target);
++			if (this.selected === target && !this._store.isDisposed && frame instanceof BotChatFrame) {
++				this.showRetry(this.t('The conversation did not open.', '对话未能打开。'), () => {
++					if (this.selected !== target || this.frames.get(target) !== frame || !frame.selecting) { return; }
++					this.showProjectTransition(target.uri, target.kind, this.groups.find(g => g.key === target.key)?.entryId);
++					frame.retrySelection();
++				});
++			}
++			return;
++		}
+ 		this.frames.deleteAndDispose(target);
+ 		if (target === this.selected) { this.updateToolsToggle(); }
+ 		if (target.waitingForInstall || storeInstallation(target.uri)) { return; }

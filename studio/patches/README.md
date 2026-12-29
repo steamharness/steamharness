@@ -163,3 +163,5 @@
 `0326-studio-workbench-assistant.patch` 允许在内置助手右侧再开一个助手。浏览普通文件夹、项目源码或使用文件夹 Bot 时，右侧助手自动选中对应的工作目录。没有指定目录时，可以在新对话中选择文件夹。
 
 `0327-studio-launchpad-macos-fullscreen.patch` 让 macOS 启动台在进入全屏时收回窗口按钮的预留空间。标题栏和设置页的「返回启动台」按钮随之左移，退出全屏后恢复原位。
+
+`0328-studio-conversation-navigation.patch` 让工作台按最近一次点击切换 Bot 对话。等待新对话显示时，旧对话不可操作。草稿在原页面后台保存，打开失败时可重试。

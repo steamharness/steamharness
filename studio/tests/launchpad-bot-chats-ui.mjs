@@ -153,7 +153,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const botChats={storage,instantiation,localUri:p=>p.uri.replace('vscode-remote://host','file://'), workspace:(p,entry,id)=>events.push(['workspace',p.uri,entry,id]),
     openFolder:path=>folderOpens.push(path),
     keys:{createScoped(){return {dispose(){}};}},webviews:{createWebviewElement({providedViewType}){
-      const emitter=new Emitter(); let id, uri;
+      const emitter=new Emitter(); let id, uri, selectionRequestId;
       if(providedViewType==='studio.launchpadKanban'){
         return {setContextKeyService(){},onFatalError:Event.None,onDidDispose:Event.None,onMessage:emitter.event,
           mountTo(surface){const input=JSON.parse(this.state);uri=input.uri+'#'+input.entryId;events.push(['boardMount',uri,input.conversationId]);
@@ -197,11 +197,17 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
             return;
           }
           events.push([b.action,b.id,b.pinned]);if(b.action==='open')id=b.id;
+          if((b.action==='open'||b.action==='new') && (selectionRequestId||uri===window.holdSelections))selectionRequestId=b.requestId;
+          if(b.action==='open' && uri===window.holdSelections){
+            const selected=id;
+            window.finishSelections.push(()=>emitter.fire({message:{type:'workflow-bot-chat',id:selected,selectionRequestId:b.requestId,unsaved:true}}));return;
+          }
           if(b.action==='flush' && uri===window.unsaved){
-            window.finishSave=()=>emitter.fire({message:{type:'workflow-bot-chat',id,flushed:b.requestId}});return;
+            const saved=id;
+            window.finishSave=()=>emitter.fire({message:{type:'workflow-bot-chat',id:saved,flushed:b.requestId,selectionRequestId}});return;
           }
           if(b.action==='pin')groups.flatMap(g=>g.sessions).find(chat=>chat.id===b.id).pinnedAt=b.pinned?Date.now():0;
-          if(b.action==='new')id=crypto.randomUUID();queueMicrotask(()=>emitter.fire({message:{type:'workflow-bot-chat',id,flushed:b.requestId,busy:uri===window.busyBot}}));},
+          if(b.action==='new')id=crypto.randomUUID();queueMicrotask(()=>emitter.fire({message:{type:'workflow-bot-chat',id,flushed:b.action==='flush'?b.requestId:undefined,selectionRequestId,busy:uri===window.busyBot}}));},
         dispose(){emitter.dispose();pages.delete(uri);events.push(['dispose',uri]);}};}},views:{async resolve(viewType,page,token){
           const input=JSON.parse(page.webview.state);
           const entry=viewType==='studio.launchpadKanban'?boardPages.get(input.uri+'#'+input.entryId):(viewType==='studio.launchpadProjectRuns'?workflowPages:pages).get(input.uri);entry.token=token;entry.visible=true;
@@ -1707,6 +1713,34 @@ try {
     assert.equal(await pins.locator('.lp-chat-link[aria-current=true] .lp-chat-text > span').textContent(), 'IM discussion');
     assert.equal(await rail.locator('.lp-chat-link[aria-current=true]').count(),1);
     assert.equal(await botPanel.locator('.lp-chat-placeholder').isVisible(), false);
+    assert.ok(inventory.conversationNavigation.independentDrafts && inventory.conversationNavigation.selectionReceipts);
+    const firstSwitch = await page.evaluate(() => {
+      window.unsaved = window.holdSelections = 'file:///source';
+      window.finishSelections = [];
+      return actions.length;
+    });
+    await link.click();
+    await page.waitForFunction(() => finishSelections.length === 1);
+    const inactive = page.locator('.lp-chat-surface[data-uri="file:///source"]');
+    assert.equal(await inactive.evaluate(el => el.inert), true, 'stale content is not interactive during selection');
+    await pins.getByText('IM discussion',{exact:true}).click();
+    await page.waitForFunction(() => finishSelections.length === 2);
+    await page.evaluate(() => { finishSelections[1](); finishSelections[0](); });
+    assert.equal(await inactive.evaluate(el => el.inert), false);
+    assert.deepEqual(await page.evaluate(start => actions.slice(start).map(a => a[0]), firstSwitch), ['open','open']);
+    await pins.locator('.lp-chat-link[aria-current=true]').filter({hasText:'IM discussion'}).waitFor();
+    await page.locator('#lp-tab-library').click();
+    await page.locator('#lp-tab-workbench').click();
+    await selectRecord(variant('source'), 'Compare the proposal');
+    await page.waitForFunction(() => finishSelections.length === 3);
+    await page.evaluate(() => {
+      finishSelections[2](); finishSelections[1]();
+      window.unsaved = window.holdSelections = undefined;
+    });
+    await history.locator('[aria-current=true]').filter({hasText:'Compare the proposal'}).waitFor();
+    assert.equal(await inactive.evaluate(el => el.inert), false);
+    assert.ok(!await page.evaluate(start => actions.slice(start).some(a => a[0] === 'warn' || a[0] === 'dispose'), firstSwitch));
+    await pins.getByText('IM discussion',{exact:true}).click();
     await link.click();
     await history.locator('[aria-current=true]').filter({hasText:'Compare the proposal'}).waitFor();
     await pins.getByText('IM discussion',{exact:true}).click();

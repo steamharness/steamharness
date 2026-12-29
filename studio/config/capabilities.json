@@ -1,6 +1,7 @@
 {
   "projectDependencyModes": { "default": "studio", "choices": ["studio", "fixed", "npm"] },
   "schemaVersion": 1,
+  "conversationNavigation": { "independentDrafts": true, "selectionReceipts": true, "incrementalHistory": true },
   "notifications": {
     "locations": ["online", "local"], "categories": ["store", "library", "collaboration", "models", "billing", "security", "system"],
     "actions": ["read", "archive", "restore", "respond"], "sectionCounts": true, "latestPreview": true, "chatReadIndependent": true, "readChatSummaries": true,
