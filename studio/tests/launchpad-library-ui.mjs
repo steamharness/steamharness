@@ -468,6 +468,12 @@ export async function checkLaunchpadResources({ page, language, hasAccountServic
   assert.equal(bounds.width, 308);
   assert.equal(bounds.x, 0, 'Settings sidebar starts at the left window edge');
   await settings.locator('[data-section=general]').click();
+  const back = page.locator('.studio-launchpad-app-close');
+  assert.equal((await back.boundingBox()).x, 76 + 12);
+  await page.evaluate(() => window.setWorkbenchFullscreen(true));
+  assert.equal((await back.boundingBox()).x, 12, 'Back to Launchpad ignores a stale control width in fullscreen');
+  await page.evaluate(() => window.setWorkbenchFullscreen(false));
+  assert.equal((await back.boundingBox()).x, 76 + 12);
   if (process.env.STUDIO_SETTINGS_EDGE_SCREENSHOT) {
     await page.screenshot({path:process.env.STUDIO_SETTINGS_EDGE_SCREENSHOT.replace('.png', `-${language}.png`)});
   }
@@ -479,7 +485,7 @@ export async function checkLaunchpadResources({ page, language, hasAccountServic
     await page.screenshot({path:process.env.STUDIO_SETTINGS_EDGE_SCREENSHOT.replace('.png', `-${language}-compact.png`)});
   }
   await page.setViewportSize(initial);
-  await page.locator('.studio-launchpad-app-close').click();
+  await back.click();
   await sidebar.locator('[role=separator]').press('ArrowLeft');
   await toggle.click();
   await sidebar.waitFor({state:'hidden'});

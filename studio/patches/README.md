@@ -161,3 +161,5 @@
 `0325-studio-notification-reconciliation.patch` 在首次连接 IM 时核对通知缓存，补齐启动台预取后到达的会话摘要。新人套餐在 Studio 账号页领取，已处理的待办可在列表中查看原文。
 
 `0326-studio-workbench-assistant.patch` 允许在内置助手右侧再开一个助手。浏览普通文件夹、项目源码或使用文件夹 Bot 时，右侧助手自动选中对应的工作目录。没有指定目录时，可以在新对话中选择文件夹。
+
+`0327-studio-launchpad-macos-fullscreen.patch` 让 macOS 启动台在进入全屏时收回窗口按钮的预留空间。标题栏和设置页的「返回启动台」按钮随之左移，退出全屏后恢复原位。

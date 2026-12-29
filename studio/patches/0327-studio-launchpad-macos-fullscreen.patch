@@ -1,0 +1,38 @@
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index aaf4f6ecd27245bf39819eb9c583c75da83a12ef..5c0fdde4e4507af3caa6014a29a221076c027dd3 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -4,6 +4,7 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
+ import type { ProjectTransfer } from '../browser/studioLaunchpadTransfers.js';
++import { isFullscreen, onDidChangeFullscreen } from '../../base/browser/browser.js';
+ import { DataTransfers } from '../../base/browser/dnd.js';
+ import { addDisposableListener, DisposableResizeObserver, DragAndDropObserver } from '../../base/browser/dom.js';
+ import { mainWindow } from '../../base/browser/window.js';
+@@ -338,12 +339,14 @@ export class StudioLaunchpad extends Disposable {
+ 		const resize = () => {
+ 			const nativeHeight = titlebar?.offsetHeight;
+ 			const height = nativeHeight || STUDIO_LAUNCHPAD_BAR_HEIGHT;
+-			const controls = titleService.windowControls;
++			const mac = root.classList.contains('mac');
++			const macFullscreen = mac && isFullscreen(mainWindow);
++			const controls = macFullscreen ? undefined : titleService.windowControls;
+ 			const left = controls?.left?.getBoundingClientRect().width ?? 0;
+ 			const right = controls?.right?.getBoundingClientRect().width ?? 0;
+ 			// Before titlebar CSS loads an unstyled control placeholder can span the entire row.
+ 			if (Math.round(left + right) < (titlebar?.clientWidth || root.clientWidth)) {
+-				const macInset = root.classList.contains('mac') && !root.classList.contains('fullscreen') && nativeHeight && !right ? 76 : 0;
++				const macInset = mac && !macFullscreen && nativeHeight && !right ? 76 : 0;
+ 				root.style.setProperty('--lp-controls-left', `${Math.max(left, macInset)}px`);
+ 				root.style.setProperty('--lp-controls-right', `${right}px`);
+ 			}
+@@ -356,6 +359,8 @@ export class StudioLaunchpad extends Disposable {
+ 		};
+ 		resize();
+ 		this._register(layout.onDidLayoutMainContainer(resize));
++		// Native macOS traffic lights can disappear after the last layout without resizing a DOM element.
++		this._register(Event.filter(onDidChangeFullscreen, windowId => windowId === mainWindow.vscodeWindowId)(resize));
+ 		// Late styles and overlay changes resize the buttons without resizing the window.
+ 		const observer = this._register(new DisposableResizeObserver('StudioLaunchpad.titlebar', resize));
+ 		const controls = titleService.windowControls;

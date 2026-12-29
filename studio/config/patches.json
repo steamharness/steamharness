@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "5e837532f70d845162ba3c1e4792fa8de1dc9c53",
+  "commit": "d29ea3684fbb469e1f7f396fea49b8f09c2ec36a",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -323,6 +323,7 @@
     "0323-studio-welcome-pack.patch": "285248c77a6f8647e600ed4c96e0bf68f09be554b324959dcbe0ed94bb151d92",
     "0324-studio-project-notification-history.patch": "28a31a66d6819246665fe744919478b75a14c42ff4bdc28580b23603eb044b1b",
     "0325-studio-notification-reconciliation.patch": "b8d4b5642f13e026b58d6d1e6d0aa7468fb2d31d0b7b7865f442371b1d60ca9c",
-    "0326-studio-workbench-assistant.patch": "33c5cf6328874265c8f290e17511589092497a61403774c2accea6a700e46bba"
+    "0326-studio-workbench-assistant.patch": "33c5cf6328874265c8f290e17511589092497a61403774c2accea6a700e46bba",
+    "0327-studio-launchpad-macos-fullscreen.patch": "24beb342ac501e19aba3ae57db38d8ed81ef12d6bd21ed08e0f2509a3296594a"
   }
 }

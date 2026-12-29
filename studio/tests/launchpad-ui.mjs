@@ -25,6 +25,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import { StudioLaunchpad } from './src/vs/workbench/electron-browser/studioLaunchpad.ts';
   import { StudioLibrarySnapshot } from './src/vs/workbench/electron-browser/studioLibrarySnapshot.ts';
   import { StudioProjectCreateDialog } from './src/vs/workbench/contrib/studioStart/browser/studioProjectCreateDialog.ts';
+  import { setFullscreen } from './src/vs/base/browser/browser.ts';
   import { URI } from './src/vs/base/common/uri.ts';
   import { decodeBase64, VSBuffer } from './src/vs/base/common/buffer.ts';
   import { StudioNotificationInbox } from './src/vs/workbench/browser/studioNotificationInbox.ts';
@@ -86,6 +87,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     focus:()=>root.querySelector('.studio-launchpad')?.focus() };
   const resize = () => layoutChange.fire();
   window.addEventListener('resize', resize);
+  window.setWorkbenchFullscreen = fullscreen => {
+    root.classList.toggle('fullscreen', fullscreen);
+    setFullscreen(fullscreen, window);
+  };
   window.placeWindowControls = (side, width) => {
     const controls=root.querySelector('.window-controls-container'); root.querySelector('.titlebar-'+side).append(controls);
     const windows = side==='right';
@@ -975,6 +980,15 @@ async function checkWindowControlLayout(page) {
   await frame();
   assert.equal((await bar.boundingBox()).width, (await controls.boundingBox()).x);
   await page.evaluate(() => window.placeWindowControls('left'));
+  // Native macOS traffic lights have no DOM box to resize when fullscreen changes.
+  await controls.evaluate(el => { el.style.display = 'none'; });
+  await frame();
+  assert.equal((await bar.boundingBox()).x, 76);
+  await page.evaluate(() => window.setWorkbenchFullscreen(true));
+  assert.equal((await bar.boundingBox()).x, 0, 'fullscreen reclaims the space without another layout');
+  await page.evaluate(() => window.setWorkbenchFullscreen(false));
+  assert.equal((await bar.boundingBox()).x, 76, 'leaving fullscreen restores the traffic light inset');
+  await controls.evaluate(el => { el.style.display = ''; });
 }
 
 async function checkProjectDrop(page, language, hasAccountService) {
