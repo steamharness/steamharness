@@ -220,15 +220,18 @@ try {
   assert.equal(await page.evaluate(() => window.quick.state.values.effort), 'low');
   assert.match(await page.locator('[data-action-id=model]').innerText(), /Short/);
 
-  // Verify compact model list + clicking selected row -> Effort & Context Size config view.
+  // Verify compact model list + hover effort/context preview + clicking right pill -> Effort & Context Size config view.
   await page.evaluate(() => {
     const { state, controls, parameters } = window.quick;
     const modelField = parameters.fields.find(field => field.name === 'model');
+    modelField.userModelSources = { gemini: 'system', long: 'system', short: 'system' };
     modelField.userModelContextWindows = {
+      gemini: { defaultWindow: 1_000_000, options: [] },
       short: { defaultWindow: 272_000, options: [272_000, 1_000_000] },
       long: { defaultWindow: 272_000, options: [272_000, 1_000_000] },
     };
     state.states.model.resolvedOptions = [
+      { value: 'gemini', label: 'Gemini 4 Hydrogen', description: 'gemini-4-hydrogen' },
       { value: 'long', label: 'GPT-6.2 Sol', description: 'gpt-6.2-sol' },
       { value: 'short', label: 'GPT-6.3 Astra', description: 'gpt-6.3-astra' },
     ];
@@ -238,8 +241,14 @@ try {
   });
   assert.equal(await page.locator('[data-action-id=effort]').innerText(), 'Medium · 272K');
   await page.locator('[data-action-id=model]').click();
-  assert.equal(await page.locator('.quick-model-meta-text').innerText(), 'Medium · 272K');
+  assert.equal(await page.locator('[data-focus-key="config:short"] .quick-model-meta-text').innerText(), 'Medium · 272K');
+  assert.equal(await page.locator('[data-focus-key="config:gemini"]').isHidden(), true);
   await page.screenshot({ path: path.join(proofDir, 'model-compact-en.png') });
+  // Hovering an unselected model reveals its effort and context size on the right.
+  await page.locator('[data-focus-key="option:gemini"]').hover();
+  assert.equal(await page.locator('[data-focus-key="config:gemini"]').isVisible(), true);
+  assert.equal(await page.locator('[data-focus-key="config:gemini"] .quick-model-meta-text').innerText(), 'Medium · 1M');
+  await page.screenshot({ path: path.join(proofDir, 'model-compact-hover-unselected-en.png') });
   // Clicking the model name area confirms/selects directly and closes.
   await page.locator('[role=option][aria-selected=true]').click();
   assert.equal(await page.locator('#parameter-popover').isHidden(), true);
@@ -255,9 +264,9 @@ try {
   assert.equal(await page.evaluate(() => window.quick.state.values.contextWindow), '1000000');
   assert.equal(await page.locator('[data-action-id=effort]').innerText(), 'Medium · 1M');
   await page.locator('[data-focus-key=back]').click();
-  assert.equal(await page.locator('.quick-model-meta-text').innerText(), 'Medium · 1M');
+  assert.equal(await page.locator('[data-focus-key="config:short"] .quick-model-meta-text').innerText(), 'Medium · 1M');
   await page.keyboard.press('Escape');
-  proof.push('Compact model pill pairs effort & context size; clicking model name selects directly while clicking right pill enters effort/context config.');
+  proof.push('Compact model pill pairs effort & context size; hovering unselected rows previews their effort & context, clicking model name selects directly, and clicking the right pill enters effort/context config.');
   for (const language of ['en', 'zh-CN']) {
     for (const theme of ['light', 'dark']) {
       for (const width of [1280, 640, 360, 280]) {
@@ -354,14 +363,17 @@ try {
             const field = parameters.fields.find(field => field.name === 'model');
             field.userModelContextWindows = {
               saved: { defaultWindow: 272_000, options: [272_000, 1_000_000] },
+              'system-0': { defaultWindow: 1_000_000, options: [] },
             };
             state.states.model.resolvedOptions[0] = { value: 'saved', label: 'GPT-6.3 Astra', description: 'gpt-6.3-astra' };
+            state.states.model.resolvedOptions[1] = { value: 'system-0', label: 'Gemini 4 Hydrogen', description: 'gemini-4-hydrogen' };
             state.values.effort = 'medium';
             state.values.contextWindow = '';
             controls.render(parameters);
           });
           await model.click();
-          await page.locator('[data-focus-key="config:saved"]').hover();
+          await page.locator('[data-focus-key="option:system-0"]').hover();
+          assert.equal(await page.locator('[data-focus-key="config:system-0"] .quick-model-meta-text').innerText(), 'Medium · 1M');
           await page.screenshot({ path: path.join(proofDir, `model-compact-${language}-${theme}.png`) });
           await page.locator('[data-focus-key="config:saved"]').click();
           await page.screenshot({ path: path.join(proofDir, `model-config-${language}-${theme}.png`) });

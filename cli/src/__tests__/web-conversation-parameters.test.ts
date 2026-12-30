@@ -897,10 +897,12 @@ it('persists model context window selection, emits --context-window, and clears 
   const sent = host.postMessage.mock.calls.map(([message]) => message).find(message => message.type === 'send');
   expect(sent.params.contextWindow).toBe('1000000');
 
-  // Switching to a model that does not support 1M clears the stale contextWindow override.
+  // Switching to a model that does not support 1M clears the stale contextWindow override while displaying its own 128K window.
   f.action('ai').click();
+  expect(document.querySelector('#parameter-popover [data-focus-key="config:sol"] .quick-model-meta-text')?.textContent).toBe('High · 1M');
+  expect(document.querySelector('#parameter-popover [data-focus-key="config:other"] .quick-model-meta-text')?.textContent).toBe('High · 128K');
   document.querySelector<HTMLButtonElement>('#parameter-popover [data-focus-key="option:other"]')!.click();
-  expect(f.action('effort').textContent).toBe('High');
+  expect(f.action('effort').textContent).toBe('High · 128K');
   expect(host.setState.mock.calls.at(-1)![0].params['file:///parameters:first:'].contextWindow).toBe('');
 });
 

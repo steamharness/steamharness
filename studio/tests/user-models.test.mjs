@@ -252,7 +252,8 @@ test('open Bots receive Persistent capability changes even when the model list s
   for (const [next, expected] of [
     [{ persistent: 'persistent' }, 'models'],
     [{ persistent: 'codex' }, 'models'],
-    [{ persistent: 'codex', contextWindow: 128000 }, 'display'],
+    [{ persistent: 'codex', maxTokens: 32000 }, 'display'],
+    [{ persistent: 'codex', contextWindow: 128000 }, 'models'],
     [{ persistent: 'codex', contextWindow: 272000, contextWindowOptions: [272000, 1000000] }, 'models'],
     [{ persistent: 'codex', contextWindow: 1000000, contextWindowOptions: [272000, 1000000] }, 'models'],
     [{ persistent: null }, 'models'],
@@ -266,6 +267,7 @@ test('open Bots receive Persistent capability changes even when the model list s
     assert.deepEqual(changes, [expected]);
     assert.equal(store.models()[0].id, id);
     assert.equal(store.attributes()?.[id]?.thinkingLevelMap?.persistent, next.persistent);
+    assert.equal(store.attributes()?.[id]?.contextWindow, next.contextWindow);
     const actualOptions = store.attributes()?.[id]?.contextWindowOptions;
     assert.deepEqual(actualOptions ? Array.from(actualOptions) : undefined, next.contextWindowOptions);
   }

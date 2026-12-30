@@ -305,7 +305,7 @@ export class ParameterActions {
     const effortLabel = effortVisible ? parameterSelectionLabel(effortField, values[effortField.name], states[effortField.name]) : undefined;
     const context = modelContextWindowState(this.parameters.fields, values);
     const hasContextOptions = context.options.length > 1;
-    const contextLabel = hasContextOptions && context.effectiveWindow !== undefined ? formatContextWindowTokens(context.effectiveWindow) : undefined;
+    const contextLabel = context.effectiveWindow !== undefined ? formatContextWindowTokens(context.effectiveWindow) : undefined;
     const parts = [effortLabel, contextLabel].filter((part): part is string => !!part);
     return {
       effortField: effortVisible ? effortField : undefined,
@@ -316,6 +316,34 @@ export class ParameterActions {
       summary: parts.join(' \u00b7 '),
       hasConfig: effortVisible || hasContextOptions,
     };
+  }
+
+  private modelRowSummary(
+    modelField: Field,
+    modelValue: string,
+    selected: boolean,
+    info: ReturnType<ParameterActions['compactModelConfigInfo']>,
+  ): { summary: string; hasContextOptions: boolean } {
+    const { values, states } = this.options.current();
+    let effortLabel = info.effortLabel;
+    if (!selected && info.effortField) {
+      const effectiveEffort = projectParamEffectiveValue(info.effortField, values[info.effortField.name]);
+      if (effectiveEffort === 'persistent' && modelField.userPersistentModels && !modelField.userPersistentModels.includes(modelValue)) {
+        const fallback = info.effortField.defaultValue && info.effortField.defaultValue !== 'persistent'
+          ? info.effortField.defaultValue
+          : 'high';
+        effortLabel = parameterSelectionLabel(info.effortField, fallback, states[info.effortField.name]);
+      }
+    }
+    const context = selected
+      ? info.context
+      : modelContextWindowState(this.parameters.fields, { ...values, [modelField.name]: modelValue });
+    const hasContextOptions = context.options.length > 1;
+    const contextLabel = context.effectiveWindow !== undefined
+      ? formatContextWindowTokens(context.effectiveWindow)
+      : undefined;
+    const summary = [effortLabel, contextLabel].filter((part): part is string => !!part).join(' \u00b7 ');
+    return { summary, hasContextOptions };
   }
 
   update(): void {
@@ -389,8 +417,9 @@ export class ParameterActions {
       const configureUserModel = action.kind === 'quick' && this.needsUserModelSetup(this.groupFields(action));
       const noExecutableUserModel = action.kind === 'quick' && this.groupFields(action).some(field => field.userSetting?.key === 'agent.model' && this.visibleOptions(field).length === 0);
       if (fixed || configureUserModel) { view.button.removeAttribute('aria-haspopup'); view.button.removeAttribute('aria-controls'); view.button.removeAttribute('aria-expanded'); }
-      const compactSuffix = view.compactModel && !configureUserModel && !noExecutableUserModel && view.button.dataset.configureModel !== 'true'
-        ? this.compactModelConfigInfo(view).summary : '';
+      const compactInfo = view.compactModel ? this.compactModelConfigInfo(view) : undefined;
+      const compactSuffix = compactInfo?.hasConfig && !configureUserModel && !noExecutableUserModel && view.button.dataset.configureModel !== 'true'
+        ? compactInfo.summary : '';
       const displaySummary = [view.summary?.textContent, compactSuffix].filter(Boolean).join(' \u00b7 ');
       view.button.title = view.button.ariaLabel = [view.label.textContent, displaySummary,
         configureUserModel ? t('No available models. Open Settings to add a model.') : fixed ? t('Change in user settings') : undefined].filter(Boolean).join(': ');
@@ -729,7 +758,9 @@ export class ParameterActions {
       selectedModel,
       !!modelState?.disabled,
       visibleModels.map(option => [option.value, option.label, option.description,
-        field.userModelSources?.[option.value], !!modelState?.options?.[option.value]?.disabled]),
+        field.userModelSources?.[option.value], !!modelState?.options?.[option.value]?.disabled,
+        field.userPersistentModels?.includes(option.value),
+        field.userModelContextWindows?.[option.value]]),
       unavailableModels,
       info.effortField?.name,
       info.effortField ? projectParamEffectiveValue(info.effortField, values[info.effortField.name]) : undefined,
@@ -823,15 +854,16 @@ export class ParameterActions {
         configTrigger.dataset.focusKey = `config:${option.value}`;
         configTrigger.dataset.modelConfig = option.value;
         const modelLabel = option.label || option.value;
-        const configHeading = info.effortField && (field.userModelContextWindows?.[option.value]?.options.length ?? 0) > 1
+        const rowInfo = this.modelRowSummary(field, option.value, selected, info);
+        const configHeading = info.effortField && rowInfo.hasContextOptions
           ? t('Effort & context')
           : info.effortField ? (info.effortField.label || t('Effort')) : t('Context size');
-        if (selected && info.summary) {
+        if (rowInfo.summary) {
           const metaText = document.createElement('span');
           metaText.className = 'quick-model-meta-text';
-          metaText.textContent = info.summary;
+          metaText.textContent = rowInfo.summary;
           configTrigger.append(metaText, icon('chevron-right'));
-          configTrigger.title = configTrigger.ariaLabel = `${modelLabel} \u00b7 ${info.summary}`;
+          configTrigger.title = configTrigger.ariaLabel = `${modelLabel} \u00b7 ${rowInfo.summary}`;
         } else {
           configTrigger.append(icon('chevron-right'));
           configTrigger.title = configTrigger.ariaLabel = `${modelLabel} \u00b7 ${configHeading}`;

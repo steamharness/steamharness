@@ -169,17 +169,16 @@ export class UserModels implements vscode.Disposable {
       const next = models.filter((model): model is NonNullable<typeof model> => !!model);
       const nextConfigured = catalog.unavailable ? undefined : structuredClone(configuredModels);
       const nextUnavailable = JSON.stringify(this.computeUnavailableSystemModels(next, nextConfigured));
-      // Persistent transport, selectable context windows, and listed built-in models
+      // Persistent transport, context windows, and listed built-in models
       // affect open Bots even when executable model ids stay the same.
       modelsChanged = JSON.stringify(this.systemModels) !== JSON.stringify(next) ||
         prevUnavailable !== nextUnavailable ||
         next.some(model => {
           const prev = this.modelDetails[model.id];
           const curr = details[model.id];
-          const hasWindowOptions = (prev?.contextWindowOptions?.length ?? 0) > 0 || (curr?.contextWindowOptions?.length ?? 0) > 0;
           return prev?.persistent !== curr?.persistent
-            || JSON.stringify(prev?.contextWindowOptions) !== JSON.stringify(curr?.contextWindowOptions)
-            || hasWindowOptions && prev?.contextWindow !== curr?.contextWindow;
+            || prev?.contextWindow !== curr?.contextWindow
+            || JSON.stringify(prev?.contextWindowOptions) !== JSON.stringify(curr?.contextWindowOptions);
         });
       this.systemModels = next;
       this.providerNames = providers;
@@ -277,9 +276,9 @@ export class UserModels implements vscode.Disposable {
       if (!detail) continue;
       const entry: AgentModelAttributes = {};
       if (detail.persistent !== undefined) entry.thinkingLevelMap = { persistent: detail.persistent };
+      if (detail.contextWindow !== undefined) entry.contextWindow = detail.contextWindow;
       if (detail.contextWindowOptions?.length) {
         entry.contextWindowOptions = [...detail.contextWindowOptions];
-        if (detail.contextWindow !== undefined) entry.contextWindow = detail.contextWindow;
       }
       if (!Object.keys(entry).length) continue;
       const saved = this.stored.models.find(entry => entry.source === 'system' && entry.credentialId === model.credentialId && entry.model === model.model);

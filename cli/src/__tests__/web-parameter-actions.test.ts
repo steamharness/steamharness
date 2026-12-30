@@ -256,6 +256,8 @@ describe('Quick parameter menus', () => {
     expect(selectedRow.dataset.focusKey).toBe('option:short');
     const selectedConfig = f.popup.querySelector('[data-focus-key=config:short]')!;
     expect(selectedConfig.querySelector('.quick-model-meta-text')?.textContent).toBe('Medium · 272K');
+    const unselectedConfig = f.popup.querySelector('[data-focus-key=config:long]')!;
+    expect(unselectedConfig.querySelector('.quick-model-meta-text')?.textContent).toBe('Medium · 200K');
     expect(f.popup.children).toHaveLength(1); expect(f.popup.style.width).toBe('320px');
     expect(f.popup.querySelectorAll('.quick-param-row, .quick-detail-heading')).toHaveLength(0);
     expect(f.popup.querySelector('[data-focus-key=manage-models]')?.textContent).toBe('Add model');
@@ -290,16 +292,18 @@ describe('Quick parameter menus', () => {
     // Navigating back returns to the compact model list; clicking the right config pill of another model selects it and opens its config panel.
     f.popup.querySelector('[data-focus-key=back]')!.dispatchEvent(new Event('click'));
     expect(f.popup.querySelectorAll('.quick-model-group')).toHaveLength(2);
+    expect(f.popup.querySelector('[data-focus-key=config:long]')!.querySelector('.quick-model-meta-text')?.textContent).toBe('Low · 200K');
     f.popup.querySelector('[data-focus-key=config:long]')!.dispatchEvent(new Event('click'));
     expect(f.onChange).toHaveBeenLastCalledWith('model', 'long');
     expect(f.popup.hidden).toBe(false);
     expect(f.popup.querySelector('.quick-model-config-title')?.textContent).toBe('A long selected model');
     expect(f.popup.querySelector('[data-param=contextWindow]')).toBeNull();
-    // Model 'long' has only a single 200K window, so the pill shows effort only.
-    expect(configBtn.children.find(child => child.className === 'param-action-summary')?.textContent).toBe('Low');
+    // Model 'long' has only a single 200K window, so the config view omits the switcher while the pill still displays 200K alongside effort.
+    expect(configBtn.children.find(child => child.className === 'param-action-summary')?.textContent).toBe('Low · 200K');
 
     // Selecting another model from the main row selects it directly and closes.
     f.popup.querySelector('[data-focus-key=back]')!.dispatchEvent(new Event('click'));
+    expect(f.popup.querySelector('[data-focus-key=config:short]')!.querySelector('.quick-model-meta-text')?.textContent).toBe('Low · 272K');
     f.popup.querySelector('[data-focus-key=option:short]')!.dispatchEvent(new Event('click'));
     expect(f.onChange).toHaveBeenLastCalledWith('model', 'short');
     expect(f.popup.hidden).toBe(true);
@@ -348,6 +352,29 @@ describe('Quick parameter menus', () => {
     f.state.values.model = 'long'; f.actions.update();
     expect(configBtn.hidden).toBe(true);
     expect(modelBtn.dataset.hasConfig).toBe('false');
+  });
+
+  it('falls back from persistent effort when previewing an unselected model that does not support persistent reasoning', () => {
+    const f = fixture();
+    const model = f.parameters.fields[0];
+    model.userSetting = { key: 'agent.model', mode: 'default' }; model.userSettingValue = 'short';
+    model.userModelSources = { short: 'system', long: 'system' };
+    model.userPersistentModels = ['short'];
+    model.userModelContextWindows = {
+      short: { defaultWindow: 272_000, options: [272_000, 1_000_000] },
+      long: { defaultWindow: 1_000_000, options: [] },
+    };
+    f.parameters.fields.push({ name: 'effort', type: 'string', label: 'Effort', control: 'select', defaultValue: 'high', options: [
+      { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }, { value: 'persistent', label: 'Persistent' },
+    ] });
+    f.parameters.paramLayout!.actions.push({ kind: 'quick', id: 'effort', label: 'Effort', params: ['effort'], summary: ['effort'] });
+    f.state.values.model = '';
+    f.state.values.effort = 'persistent';
+    f.actions.render(f.parameters); f.flush();
+
+    f.container.children[0].dispatchEvent(new Event('click'));
+    expect(f.popup.querySelector('[data-focus-key=config:short]')!.querySelector('.quick-model-meta-text')?.textContent).toBe('Persistent · 272K');
+    expect(f.popup.querySelector('[data-focus-key=config:long]')!.querySelector('.quick-model-meta-text')?.textContent).toBe('High · 1M');
   });
 
   it('shows built-in models in the composer dropdown even when the user has no plan or quota', () => {
