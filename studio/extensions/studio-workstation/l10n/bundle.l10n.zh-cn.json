@@ -760,7 +760,7 @@
   "Monthly model quota exhausted. Try again after it resets.": "本月模型额度已用完，请在额度重置后再试。",
   "Too many model requests. Try again later.": "模型请求过于频繁，请稍后重试。",
   "SteamHarness Server request failed ({0}).": "SteamHarness Server 请求失败 ({0})。",
-  "The model gateway rejected its request credential.": "模型网关拒绝了本次请求的临时凭据。",
+  "The model reply was interrupted.": "模型回复中断。",
   "Model capacity is still busy.": "模型服务仍在处理其他请求。",
   "Workspace": "工作区",
   "Write": "写入",

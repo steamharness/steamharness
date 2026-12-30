@@ -174,6 +174,13 @@ test('only recognized system model failures preserve their codes across the rela
     const body=await result.json();
     assert.equal(body.error.code,code);
     assert.doesNotMatch(JSON.stringify(body),/private/);
+    if (status===502) {
+      assert.equal(body.error.message,'The model reply was interrupted.');
+      mod.exports.configureLocalization(chinese,'zh-CN');
+      try {
+        assert.deepEqual((await (await post()).json()).error,{code,message:'模型回复中断。'});
+      } finally { mod.exports.configureLocalization({},'en'); }
+    }
   }
   status=502; code='private-unrecognized';
   assert.equal(await (await post()).text(),'');

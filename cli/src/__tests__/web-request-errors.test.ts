@@ -104,7 +104,7 @@ it.each([
   ['System AI credential lookup timed out.', '凭据超时', '本对话'],
   ['workflow-system-example:9 API error (409): 409 status code (no body)', '请求冲突', '运行'],
   ['API error (429): {"code":"AI_ADMISSION_BUSY"}', '队列繁忙', '本对话'],
-  ['API error (502): {"code":"AI_GATEWAY_AUTH_REJECTED"}', '临时凭据', '管理员'],
+  ['API error (502): {"code":"AI_GATEWAY_AUTH_REJECTED"}', '回复中断', '继续'],
   ['API error (504): {"code":"AI_CREDENTIAL_LOOKUP_FAILED"}', '凭据超时', 'Studio'],
   ['API error (401): {"code":"AI_CREDENTIAL_LOOKUP_FAILED"}', '凭据不可用', '登录'],
   ['The server AI credential expired and could not be refreshed.', '凭据不可用', '登录'],
@@ -126,6 +126,28 @@ it.each([
   expect(root.querySelector('.request-error-hint')?.textContent).toContain(hint);
   expect(root.querySelector('details')?.open).toBe(false);
   expect(root.querySelector('pre')?.textContent).toBe(raw);
+});
+
+it.each(['en', 'zh-CN'] as const)('keeps only safe diagnostics for interrupted replies in %s, including saved errors', language => {
+  initI18n({ preference: language });
+  const root = document.createElement('div');
+  const prefix = 'workflow-system-example:9 API error (502): ';
+  const code = 'AI_GATEWAY_AUTH_REJECTED';
+  const error = {code, message:'临时凭据 / request credential'};
+  for (const body of [error, {error}]) {
+    const message = prefix + JSON.stringify(body);
+    for (const raw of [message, `The model request failed 2 times in a row (${message}).`]) {
+      renderRequestError(root, raw);
+      expect(root.querySelector('.request-error-summary')?.textContent).toBe(language === 'en' ? 'Model reply interrupted' : '模型回复中断');
+      expect(root.querySelector('.request-error-hint')?.textContent).toContain(language === 'en' ? 'continue' : '继续');
+      expect(root.querySelector('pre')?.textContent).toBe(raw.replace(JSON.stringify(body), JSON.stringify({code})));
+      expect(root.textContent).not.toMatch(/凭据|credential|管理员|administrator/i);
+    }
+  }
+  for (const raw of ['Saved ' + JSON.stringify(error), prefix + JSON.stringify({message:code}), 'API error (400): ' + JSON.stringify(error)]) {
+    renderRequestError(root, raw);
+    expect(root.textContent).toContain(raw);
+  }
 });
 
 it('describes the last failure separately from the total number of attempts and redacts diagnostics', () => {
