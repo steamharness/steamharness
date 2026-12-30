@@ -53,6 +53,10 @@ A three-column static board.
 
 ## Use a build tool
 
+When you ask the steamharness assistant to create a Kanban, it uses React and shadcn/ui by default. Name a different framework or component library in your request to have the assistant install and use it in the project.
+
+Choose **Kanban** in Studio's **New Project** dialog and select **Harbor Release Workspace · shadcn/ui**. The project opens with a release dashboard, task board, deployment history, and milestone calendar. Run `pnpm install` before you edit the source for the first time, then run `pnpm build` and refresh the preview after each change.
+
 When bundling JavaScript or styles, build locally and point the entry at the resulting HTML. Use relative asset paths and distribute the assets in the project archive. Server does not run project build scripts.
 
 For a project with only Kanban entries, use `.steamharnessignore` to upload the project declaration, dependency manifests, configuration, and complete static output while excluding build sources and backend code. Upload validation requires every resource in the declared output directory.

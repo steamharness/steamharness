@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { build } from 'esbuild';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { register } from 'tsx/esm/api';
 import { resolveMonorepoRoot, readJSON } from '../scripts/distribution.mjs';
+import { buildProjectTemplateBundle } from '../scripts/project-template-bundle.mjs';
 
 register();
 const { getProjectCardColorContrastRatio } = await import('@steamharness/project-card-metadata');
@@ -227,14 +227,13 @@ test('cancellation stops lifecycle descendants before a retry can begin', { skip
 test('the shipped template runtime uses the host locale and exact bundled versions', async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'studio-template-runtime-')); t.after(() => rm(directory, { recursive: true, force: true }));
   const extension = path.join(directory, 'extension'); await mkdir(path.join(extension, 'dist'), { recursive: true });
-  await build({ entryPoints: ['vendor/project-templates/project-templates.ts'], bundle: true, platform: 'node', format: 'esm', outfile: path.join(extension, 'dist/project-templates.mjs') });
-  await cp('vendor/project-templates/project-templates', path.join(extension, 'dist/project-templates'), { recursive: true });
+  await buildProjectTemplateBundle(path.resolve('vendor/project-templates'), path.join(extension, 'dist/project-templates.mjs'));
   const monorepo = await resolveMonorepoRoot();
   const [harness, cli] = await Promise.all(['core', 'cli'].map(name => readJSON(path.join(monorepo, name, 'package.json'))));
   await writeFile(path.join(extension, 'dist/project-template-versions.json'), JSON.stringify({ harness: harness.version, cli: cli.version }));
   const runtime = projectTemplatesRuntime(extension, 'zh-cn');
   const templates = await runtime.templates();
-  assert.deepEqual(templates.map(template => template.id), ['workflow-starter', 'bot-starter', 'bot-llm', 'kanban-starter', 'workflow-hello', 'workflow-dev-server']);
+  assert.deepEqual(templates.map(template => template.id), ['workflow-starter', 'bot-starter', 'bot-llm', 'kanban-starter', 'workflow-hello', 'workflow-dev-server', 'kanban-shadcn']);
   await t.test('every template persists the high-contrast pair drawn for that creation', async t => {
     const random = t.mock.method(Math, 'random');
     const cards = new Map();
@@ -259,6 +258,8 @@ test('the shipped template runtime uses the host locale and exact bundled versio
   }
   assert.match(templates.find(template => template.id === 'bot-llm').description, /不启动 Agent 会话/u);
   assert.match(english.find(template => template.id === 'bot-llm').description, /without starting an Agent session/u);
+  assert.equal(templates.find(template => template.id === 'kanban-shadcn').name, '港湾发布工作台 · shadcn/ui');
+  assert.equal(english.find(template => template.id === 'kanban-shadcn').name, 'Harbor Release Workspace · shadcn/ui');
   for (const [templateId, engine] of [['bot-starter', 'agent'], ['bot-llm', 'llm']]) {
     const bot = await runtime.create({ templateId, name: templateId, parentDirectory: directory });
     assert.equal(bot.projectType, 'bot');
@@ -298,7 +299,8 @@ test('the shipped template runtime uses the host locale and exact bundled versio
   for (const template of templates) {
     const npm = await runtime.create({ ...input, name: 'npm ' + template.id, templateId: template.id, dependencyMode: 'npm' });
     const pkg = JSON.parse(await readFile(path.join(npm.directory, 'package.json'), 'utf8'));
-    assert.deepEqual(pkg.devDependencies, { steamharness: '1.10.0', '@steamharness/cli': '1.10.0' });
+    assert.equal(pkg.devDependencies.steamharness, '1.10.0');
+    assert.equal(pkg.devDependencies['@steamharness/cli'], '1.10.0');
     assert.equal(pkg.steamharnessRuntimeSource, undefined);
   }
   request.mock.mockImplementation(async () => new Response(null, { status: 503 }));

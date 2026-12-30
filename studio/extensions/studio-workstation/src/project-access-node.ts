@@ -315,7 +315,7 @@ export async function projectAccess(options: AccessOptions) {
         if (requestSignal.aborted) return forbidden();
         if (detail?.code === 'AI_GATEWAY_AUTH_REJECTED') {
           res.writeHead(502,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
-          res.end(JSON.stringify({error:{code:detail.code,message:t('The model gateway rejected its request credential.')}}));
+          res.end(JSON.stringify({error:{code:detail.code,message:t('The model reply was interrupted.')}}));
         } else {
           res.writeHead(502); res.end();
         }

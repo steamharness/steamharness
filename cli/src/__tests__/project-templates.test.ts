@@ -14,6 +14,7 @@ import { runtimeStorageService } from './runtime-storage-service';
 
 const folders: string[] = [];
 const versions = { harness: '0.2.4-20260929001', cli: '0.2.4-20261013009.codex-studio-integration' };
+const packagedTemplates = await import(new URL('../../dist/project-templates.mjs', import.meta.url).href) as typeof import('../project-templates');
 afterEach(async () => { for (const folder of folders.splice(0)) { await rm(folder, { recursive: true, force: true }); } });
 async function parent() {
   const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'project-templates-')));
@@ -29,15 +30,16 @@ describe('project templates', () => {
   it('inspects every Studio template offline and runs both source and release without a local SDK', async () => {
     const parentDirectory = await parent();
     const entry = fileURLToPath(new URL('../../dist/index.js', import.meta.url));
-    for (const template of await listProjectTemplates()) {
-      const { directory } = await createProjectFromTemplate({ templateId: template.id, name: template.id, parentDirectory, dependencyMode: 'studio' });
+    for (const template of await packagedTemplates.listProjectTemplates()) {
+      const { directory } = await packagedTemplates.createProjectFromTemplate({ templateId: template.id, name: template.id, parentDirectory, dependencyMode: 'studio' });
       const run = async (cwd: string, ...args: string[]) => JSON.parse((await promisify(execFile)(process.execPath, [entry, ...args], {
         cwd, env: { ...process.env, STEAMHARNESS_STUDIO_RUNTIME: '1', HOME: parentDirectory, USERPROFILE: parentDirectory }, timeout: 30_000,
       })).stdout);
       const check = async (root: string) => {
         const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
         expect(pkg.steamharnessRuntimeSource).toBe('studio');
-        expect(pkg.devDependencies).toBeUndefined();
+        expect(pkg.devDependencies?.steamharness).toBeUndefined();
+        expect(pkg.devDependencies?.['@steamharness/cli']).toBeUndefined();
         expect(pkg.scripts?.dev).toBeUndefined();
         expect(await readdir(root)).not.toContain('node_modules');
         expect(await readdir(root)).not.toContain('vendor');
@@ -60,7 +62,7 @@ describe('project templates', () => {
       'workflow-starter', 'bot-starter', 'bot-llm', 'kanban-starter',
     ]);
     expect(templates.filter(template => template.projectType === 'bot').map(template => template.id)).toEqual(['bot-starter', 'bot-llm']);
-    expect(templates.filter(template => template.kind === 'example').map(template => template.id)).toEqual(['workflow-hello', 'workflow-dev-server']);
+    expect(templates.filter(template => template.kind === 'example').map(template => template.id)).toEqual(['workflow-hello', 'workflow-dev-server', 'kanban-shadcn']);
     expect(templates.every(template => template.name.en && template.name['zh-CN'] && template.description.en && template.description['zh-CN'])).toBe(true);
   });
 
@@ -71,13 +73,41 @@ describe('project templates', () => {
     expect(await readFile(path.join(project.directory, 'README.md'), 'utf8')).toBe(readme.replace('__PROJECT_TITLE__', name));
   });
 
+  it('ships the editable shadcn example and all assets needed to preview it immediately', async () => {
+    const { directory, entryFile } = await packagedTemplates.createProjectFromTemplate({
+      templateId: 'kanban-shadcn', name: 'Release planning', parentDirectory: await parent(), versions,
+    });
+    const json = async (filename: string) => JSON.parse(await readFile(path.join(directory, filename), 'utf8'));
+    const pkg = await json('package.json');
+    expect(pkg.name).toBe('release-planning');
+    expect(pkg.scripts.build).toBe('node build.mjs');
+    expect(pkg.dependencies).toHaveProperty('react');
+    expect(pkg.devDependencies.steamharness).toBe(versions.harness);
+    expect(pkg.devDependencies['@steamharness/cli']).toBe(versions.cli);
+    expect((await json('steamharness.json')).entries[0]).toMatchObject({ entry: entryFile, type: 'kanban' });
+    expect(await json('components.json')).toMatchObject({ style: 'base-nova', rsc: false });
+    expect(await readFile(path.join(directory, 'README.md'), 'utf8')).toContain('sidebar-07');
+    for (const component of ['calendar', 'chart', 'dialog', 'field', 'sidebar', 'table']) {
+      expect(await readFile(path.join(directory, 'src/components/ui', `${component}.tsx`), 'utf8')).not.toBe('');
+    }
+    const html = await readFile(path.join(directory, entryFile), 'utf8');
+    const assets = [...html.matchAll(/(?:src|href)="(\.\/assets\/[^"]+)"/g)].map(match => match[1]);
+    expect(assets.some(file => file.endsWith('.js'))).toBe(true);
+    expect(assets.some(file => file.endsWith('.css'))).toBe(true);
+    for (const file of assets) {
+      expect(await readFile(path.join(directory, path.dirname(entryFile), file), 'utf8')).not.toBe('');
+    }
+    expect(await readdir(directory)).not.toContain('node_modules');
+  });
+
   it('runs every offline template with its own stable local identity and no authored ID', async () => {
     const connection = await runtimeStorageService().start();
     const model = await offlineModel();
     try {
     const parentDirectory = await parent(), ids = new Set<string>();
-    for (const template of await listProjectTemplates()) {
-      const created = await createProjectFromTemplate({ templateId: template.id, name: template.id, parentDirectory, versions });
+    const templates = await packagedTemplates.listProjectTemplates();
+    for (const template of templates) {
+      const created = await packagedTemplates.createProjectFromTemplate({ templateId: template.id, name: template.id, parentDirectory, versions });
       expect(created.id).toMatch(/^[a-f0-9-]{36}$/);
       const manifest = JSON.parse(await readFile(path.join(created.directory, 'steamharness.json'), 'utf8'));
       const npm = JSON.parse(await readFile(path.join(created.directory, 'package.json'), 'utf8'));
@@ -153,7 +183,7 @@ describe('project templates', () => {
         }
       } finally { runtime.dispose(); }
     }
-    expect(ids.size).toBe(6);
+    expect(ids.size).toBe(templates.length);
     } finally { await connection.close(); await model.close(); }
   }, 60_000);
 

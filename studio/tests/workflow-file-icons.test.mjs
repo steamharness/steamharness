@@ -156,3 +156,18 @@ test('handles missing or disabled themes and read failures as empty icon descrip
   await new Promise(resolve => setTimeout(resolve, 120));
   result = await f.request([resource('/unknown')]); assert.deepEqual(result.icons, [resource('/unknown')]);
 });
+
+test('ignores open and close events for unrelated or virtual documents', async t => {
+  const f = fixture(); t.after(f.dispose);
+  await f.request([resource('/source/extensionless')]);
+  const before = f.replies.length;
+  f.events.open.fire({ uri: { scheme: 'git', path: '/source/extensionless' }, languageId: 'custom' });
+  f.events.open.fire({ uri: Uri.file('/unrelated/other.ts'), languageId: 'typescript' });
+  f.events.close.fire({ uri: Uri.file('/unrelated/other.ts'), languageId: 'typescript' });
+  await new Promise(resolve => setTimeout(resolve, 120));
+  assert.equal(f.replies.length, before, 'unrelated and virtual document events must not broadcast fileIconsChanged');
+  f.events.open.fire({ uri: Uri.file('/source/extensionless'), languageId: 'custom' });
+  await new Promise(resolve => setTimeout(resolve, 120));
+  assert.equal(f.replies.length, before + 1);
+  assert.equal(f.replies.at(-1).fileIconsChanged.version, 1);
+});

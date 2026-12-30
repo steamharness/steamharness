@@ -50,7 +50,7 @@ import { createLocalActivityWriter, summarizeLocalRuns } from './local-analysis'
 import { ConversationOwnership } from './conversation-ownership';
 import { ConversationPages } from './conversation-pages';
 import { ConversationHistory } from './conversation-history';
-import { createGitWorktree, gitRepository } from './bot-git-repository';
+import { createGitWorktree, gitFolderStatuses, gitRepository } from './bot-git-repository';
 import type { GitCommand } from './bot-git-types';
 import { BotGitWorkspace } from './bot-git-workspace';
 import { BotGitReviews } from './bot-git-review';
@@ -617,7 +617,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     // LLM Bots have no Workflow diagram. Static call definitions can contain the authored system prompt.
     const stateProject = project.conversation?.engine === 'llm' ? { ...publicProject(), definitions: undefined } : publicProject();
     const result = publicState({ type: 'state', serverInstanceId, runtimeStorage: { ready: storageReady, error: storageError }, aggregate: options.mount?.catalog(), project: stateProject, configurationError: configurations.error,
-    ...(isKanban ? { kanban: kanbanController!.state(), kanbanViewRevision: viewRevision } : isProject ? projectActions!.state() : { localWorkingFolders, conversationSyncVersion: 2, ...(gitEnabled && { botGit: true }) }),
+    ...(isKanban ? { kanban: kanbanController!.state(), kanbanViewRevision: viewRevision } : isProject ? projectActions!.state() : { localWorkingFolders, conversationSyncVersion: 2, ...(gitEnabled && { botGit: true, ...(canChooseWorkdir && { botGitFolders: true }) }) }),
     account: platformUi || aiConnection ? { ...account, signInPending: browserLogin.busy || undefined, user: account.user && { userId: account.user.userId, email: account.user.email, displayName: account.user.displayName, avatarUrl: account.user.avatarUrl } } : undefined,
     authenticationRevision: authRevision, parameterRevision, resourceRevision: resources.revision, botCredentials: !!credentialHost,
     ...(settingsHost && { botSettings: settingsAvailable ? 'ready' : 'upgrade', botSettingsChildren: descriptor.runtime?.botSettingsChildVersion === 1 }),
@@ -1398,10 +1398,20 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     const replies: Message[] = [];
     let current = (message.sessionId ? conversationController?.sessions.find(entry => entry.id === message.sessionId) : conversationController?.current) as ConversationSession;
     if (!isKanban && !isProject && !current) { throw new Error(t("Conversation no longer exists.")); }
-    if (message.type === 'bot-git-repository' || message.type === 'bot-git-review' || message.type === 'bot-git-workspace') {
+    if (message.type === 'bot-git-folders' || message.type === 'bot-git-repository' || message.type === 'bot-git-review' || message.type === 'bot-git-workspace') {
       if (!gitEnabled || pinnedId || !current || !message.sessionId || current.dependencyBinding || isHostConversation(current.id)
         || typeof message.requestId !== 'string' || !sessionIdPattern.test(message.requestId)) throw new Error(t('Git is unavailable for this conversation.'));
       const reply = { type: message.type + '-result', requestId: message.requestId, projectUri: project.uri, sessionId: current.id };
+      if (message.type === 'bot-git-folders') {
+        if (!canChooseWorkdir || current.agentOwnerId || current.messages.length || current.activeRunId || current.queuedInputs?.length
+          || !Array.isArray(message.ids) || message.ids.length > 8) throw new Error(t('Git is unavailable for this conversation.'));
+        // Never probe paths supplied by a webview. Resolve only current host-listed options.
+        const ids = new Set(message.ids);
+        const folders = conversationWorkspaceOptions().filter(option => ids.has(option.id));
+        const statuses = await gitFolderStatuses(folders, page);
+        checkPage();
+        return [{ ...reply, statuses }];
+      }
       if (message.type === 'bot-git-review') {
         const answer = current.messages.find(row => row.role === 'assistant' && row.id === message.messageId);
         if (!answer?.gitReview) throw new Error(t('This comparison is no longer available.'));
@@ -1990,7 +2000,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           const credentialAccess = previewCredentialKey ? sameHost && !!mount && typeof proof === 'string' && /^[a-f\d]{64}$/.test(proof)
             && timingSafeEqual(Buffer.from(proof), previewCredentialKey) : local;
           const operation = () => handleMessage(message, local && (!!artifactStore || message.type === 'bot-settings' && localBot), (credentialAccess || !!remoteCredentialHost) && !!credentialHost, page).then(value => { messages = value; });
-          const concurrent = ['stop', 'workflow-stop', 'bot-credential-input', 'bot-credentials-manage', 'navigate', 'conversation-draft', 'conversation-takeover', 'resolve', 'ready', 'bot-git-repository', 'bot-git-review', 'bot-git-workspace', 'project-server-check', 'verify', 'logout', 'usage', 'resource', 'resource-data', 'resource-refresh', 'resource-select', 'resource-bridge', 'resource-method-state', 'resource-method-reply', 'resource-method-close', 'resource-kanban-diagnostics', 'kanban-bridge', 'kanban-board', 'kanban-method-state', 'kanban-page-close', 'kanban-method-reply', 'kanban-methods', 'kanban-diagnostics'].includes(message.type)
+          const concurrent = ['stop', 'workflow-stop', 'bot-credential-input', 'bot-credentials-manage', 'navigate', 'conversation-draft', 'conversation-takeover', 'resolve', 'ready', 'bot-git-folders', 'bot-git-repository', 'bot-git-review', 'bot-git-workspace', 'project-server-check', 'verify', 'logout', 'usage', 'resource', 'resource-data', 'resource-refresh', 'resource-select', 'resource-bridge', 'resource-method-state', 'resource-method-reply', 'resource-method-close', 'resource-kanban-diagnostics', 'kanban-bridge', 'kanban-board', 'kanban-method-state', 'kanban-page-close', 'kanban-method-reply', 'kanban-methods', 'kanban-diagnostics'].includes(message.type)
             || message.type === 'agent-command' && message.command?.type === 'cancel';
           const task = concurrent ? operation() : mutations.catch(() => undefined).then(operation);
           if (!concurrent) { mutations = task; }
@@ -2383,7 +2393,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         check();
         const current = state(clientId, id);
         // Project/account configuration is managed by the enclosing host.
-        return { ...current, aggregate: undefined, configurations: undefined, account: undefined, botMemoryDirectories: undefined, botGit: undefined,
+        return { ...current, aggregate: undefined, configurations: undefined, account: undefined, botMemoryDirectories: undefined, botGit: undefined, botGitFolders: undefined,
           sessions: current.sessions.filter((session: ConversationSession) => !isHostConversation(session.id) && (layout === 'workspace' || session.id === id)), activeId: id };
       };
       const botState = () => {

@@ -2,6 +2,7 @@ import { cp, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import capabilities from '../config/capabilities.json' with { type: 'json' };
 
 const studioTypesEntry = 'node_modules/@steamharness/studio-types/index.js';
 const studioTypesSource = new URL('../extensions/studio-workstation/runtime/studio-types.cjs', import.meta.url);
@@ -23,7 +24,8 @@ export async function verifyWorkbenchPayload(extension, { createProjects = false
     'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css',
     'dist/kanban-launch-ui.js', 'dist/kanban-launch-ui.css',
     'dist/document-preview/main.js', 'dist/document-preview/main.css', 'dist/developer-assistant/project/steamharness.release.json',
-    'dist/analysis/steamharness.release.json'];
+    'dist/analysis/steamharness.release.json',
+    ...capabilities.kanbanProjectCreation.assistantSkills.map(skill => `dist/developer-assistant/skills/${skill}/SKILL.md`)];
   for (const file of new Set(files)) {
     const info = typeof file === 'string' && await stat(path.join(extension, file)).catch(error => {
       if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
@@ -36,6 +38,11 @@ export async function verifyWorkbenchPayload(extension, { createProjects = false
   const templates = await bundle.listProjectTemplates();
   for (const type of ['workflow', 'bot', 'kanban']) {
     if (!templates.some(item => item.projectType === type && item.kind === 'starter')) throw new Error(`Missing Studio starter template: ${type}`);
+  }
+  for (const id of capabilities.kanbanProjectCreation.exampleTemplates) {
+    if (!templates.some(item => item.id === id && item.projectType === 'kanban' && item.kind === 'example')) {
+      throw new Error(`Missing Studio Kanban example: ${id}`);
+    }
   }
   if (createProjects) {
     const versions = await json('dist/project-template-versions.json');

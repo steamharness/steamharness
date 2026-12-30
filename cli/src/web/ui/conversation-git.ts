@@ -191,7 +191,7 @@ export class ConversationGit {
     this.button.hidden = false;
     this.label.textContent = context.creating ? t('Creating worktree…') : choice ? t('New worktree · {0}', name) : name;
     this.button.dataset.dirty = String(choice ? !!choice.local : repo.dirty);
-    this.button.title = [t('Branch'), name, repo.dirty && !choice && t('Local changes'), context.workdir].filter(Boolean).join(' · ');
+    this.button.title = [t('Branch'), name, !choice && (repo.dirty ? t('With local changes') : t('Working tree clean')), context.workdir].filter(Boolean).join(' · ');
     this.button.setAttribute('aria-label', this.button.title);
     if (!this.popup.matches(':popover-open')) return;
     const fixed = !repo.head;

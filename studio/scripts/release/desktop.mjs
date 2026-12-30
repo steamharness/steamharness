@@ -99,8 +99,8 @@ export async function verifyDesktopWorkbench(app) {
       .map(file => readFile(path.join(extension, 'dist', file), 'utf8')));
     for (const [asset, identifiers] of [
       [bundle, ['workflow-bot-git', 'workflow-git-action', 'studio-bot-git', 'studio.launchpadGitReview', 'workflow-git-reply']],
-      [chat, ['bot-git-repository', 'bot-git-review', 'bot-git-workspace', 'workflow-bot-git', 'workflow-git-action', 'git-tool-ready']],
-      [styles, ['.git-picker', '.git-review', '.git-patch']],
+      [chat, ['bot-git-repository', 'bot-git-review', 'bot-git-workspace', 'workflow-bot-git', 'workflow-git-action', 'git-tool-ready', 'bot-git-folders']],
+      [styles, ['.git-picker', '.git-review', '.git-patch', '.folder-git']],
       [git, ['git-ready', 'git-display', 'git-action']],
       [gitStyles, ['.git-docked']],
       [service, ['studio-bot-git']],

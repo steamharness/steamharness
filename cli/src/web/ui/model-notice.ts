@@ -9,11 +9,10 @@ const windowCodes = ['DAILY_LIMIT_EXCEEDED', 'WEEKLY_LIMIT_EXCEEDED', 'MONTHLY_L
 
 // Older conversations contain only the provider's formatted diagnostic. Parse
 // the envelope, not status-like numbers or instructions inside arbitrary text.
-export function modelNotice(raw: string): ModelNotice | undefined {
+function failureEnvelope(raw: string) {
   const message = raw.slice(0, 16_000).trim();
   const failed = /^The model request failed (\d{1,3}) times in a row \(/.exec(message);
   const text = failed ? message.slice(failed[0].length).replace(/\)\.$/, '') : message;
-  const notice = (summary: string, hint: string): ModelNotice => ({summary, hint, ...(failed && {attempts: Number(failed[1])})});
   const server = /^(?:SteamHarness Server (?:returned an invalid response|request failed|返回了无效响应|请求失败)|The private AI service credential request failed|内部 AI 服务凭据请求失败)\s*[(（](?:HTTP )?(\d{3})[)）]/i.exec(text);
   const api = /^(?:(?:[^\r\n]{1,180} )?API error \(([45]\d\d)\):\s*|(?:HTTP )?([45]\d\d)(?=[:\s]|$)[:\s]*)/i.exec(text);
   const status = Number(server?.[1] ?? api?.[1] ?? api?.[2] ?? /; HTTP ([45]\d\d)(?:;|$)/.exec(text)?.[1]);
@@ -28,10 +27,17 @@ export function modelNotice(raw: string): ModelNotice | undefined {
   }
   const codes = [error?.code, error?.type, error?.reason].filter((v): v is string => typeof v === 'string').map(v => v.toUpperCase());
   const has = (...values: string[]) => values.some(value => codes.includes(value));
+  const interrupted = !!api && status === 502 && has('AI_GATEWAY_AUTH_REJECTED');
+  return { failed, text, server, api, status, system, detail, error, has, interrupted };
+}
+
+export function modelNotice(raw: string): ModelNotice | undefined {
+  const { failed, text, server, api, status, system, detail, error, has, interrupted } = failureEnvelope(raw);
+  const notice = (summary: string, hint: string): ModelNotice => ({summary, hint, ...(failed && {attempts: Number(failed[1])})});
   if (api && status === 429 && has('AI_ADMISSION_BUSY')) return notice(t('Model request queue busy'),
     t('Wait for a running request to finish, then retry in this conversation.'));
-  if (api && status === 502 && has('AI_GATEWAY_AUTH_REJECTED')) return notice(t('Model gateway rejected the temporary credential'),
-    t('Retry in this conversation. If this keeps happening, ask the service administrator to check the gateway.'));
+  if (interrupted) return notice(t('Model reply interrupted'),
+    t('Review any changes already made, then send “continue” in this conversation.'));
   if (status === 409 && system) return notice(t('Conflicting model requests'),
     t('Wait for a running request to finish, then retry in this conversation.'));
   if (text === 'System AI credential lookup timed out.' || api && status === 504 && has('AI_CREDENTIAL_LOOKUP_FAILED')) {
@@ -142,6 +148,16 @@ export function modelNotice(raw: string): ModelNotice | undefined {
 
 export function diagnosticText(raw: string): string {
   const limit = 16_000;
-  const text = maskDiagnostic(raw.slice(0, limit));
+  let value = raw.slice(0, limit);
+  // Saved failures can contain implementation details from older relays.
+  // Keep the provider, status and code without rewriting the stored message.
+  if (/AI_GATEWAY_AUTH_REJECTED/i.test(value)) {
+    const { failed, text, detail, interrupted } = failureEnvelope(value);
+    if (interrupted) {
+      const prefix = text.slice(0, -detail.length);
+      value = (failed?.[0] ?? '') + prefix + '{"code":"AI_GATEWAY_AUTH_REJECTED"}' + (failed ? ').' : '');
+    }
+  }
+  const text = maskDiagnostic(value);
   return raw.length > limit ? `${text}\n${t('The response was shortened.')}` : text;
 }

@@ -29,6 +29,7 @@
   "conversationGit": {
     "surfaces": ["cli-web", "studio"], "branchSearch": true, "worktrees": ["localChanges", "branch"],
     "turnDiff": true, "fileStats": true, "workbenchTitlebar": true, "workspaceDiff": true,
+    "folderPicker": ["branch", "dirtyDot"], "savedFolderSourceControl": true,
     "firstRunContextOnly": true, "rightTool": ["workspace", "turn", "scm"], "nativeSourceControl": true,
     "workbenchActions": ["refresh", "fetch", "pull", "push", "sync", "publish"], "nativeConfirmation": true, "fastForwardOnly": true
   },
@@ -105,6 +106,7 @@
   },
   "embeddedEntryCards": { "sources": ["bot", "workflow"], "targets": ["bot", "workflow", "kanban"], "action": "open", "preview": "inline", "selection": "confirmed", "pane": "beside", "temporaryEntries": false, "kanbanParams": true },
   "kanbanBoards": ["call", "instances", "invoke", "mount"],
+  "kanbanProjectCreation": { "assistantDefaultStack": ["react", "shadcn"], "assistantSkills": ["steamharness-generator", "shadcn"], "exampleTemplates": ["kanban-shadcn"] },
   "kanbanLaunch": { "surfaces": ["workbench", "editor"], "states": ["open", "starting", "running", "failed"], "actions": ["start", "stop", "retry", "close"], "independentWindows": true, "activity": true, "legacyAdapter": true },
   "embeddedTrace": { "entries": ["bot", "workflow"], "tool": "trace", "readOnly": true },
   "projectDependencies": { "manifest": ["imports", "exports"], "selector": "entries.project", "types": ["bot", "workflow", "kanban"] },

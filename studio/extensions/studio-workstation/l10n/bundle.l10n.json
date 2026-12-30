@@ -760,7 +760,7 @@
   "Monthly model quota exhausted. Try again after it resets.": "Monthly model quota exhausted. Try again after it resets.",
   "Too many model requests. Try again later.": "Too many model requests. Try again later.",
   "SteamHarness Server request failed ({0}).": "SteamHarness Server request failed ({0}).",
-  "The model gateway rejected its request credential.": "The model gateway rejected its request credential.",
+  "The model reply was interrupted.": "The model reply was interrupted.",
   "Model capacity is still busy.": "Model capacity is still busy.",
   "Workspace": "Workspace",
   "Write": "Write",

@@ -542,7 +542,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       storage.store('studio.launchpad.'+name+'.joined:'+JSON.stringify(owner),
         [JSON.stringify([source.uri,source.projectId,id])],StorageScope.PROFILE,StorageTarget.MACHINE);
     }
-    groups[0].sessions=[{id:first,title:'Live conversation',updatedAt:Date.now()+1000,status:'running',executingUri:source.uri,pinnedAt:100}];
+    groups[0].sessions=[{id:first,title:'Live conversation',workdir:'/docs',messageCount:2,updatedAt:Date.now()+1000,status:'running',executingUri:source.uri,pinnedAt:100}];
     workflows[0].key=groups[0].key;
     view.update({...state,account:{workspaceOwner:owner},recent:[project,plain,remote],builtinProjects:[]});
     view.select('workbench');
@@ -1899,6 +1899,10 @@ try {
     assert.equal(await page.evaluate(() => previewChat(original.request)), 2);
     const tools = page.locator('.lp-chat-editors:visible');
     await tools.waitFor();
+    assert.deepEqual(await tools.evaluate(el => [
+      el.parentElement?.classList.contains('lp-tools-editor-slot') ?? false,
+      getComputedStyle(el).position,
+    ]), [true, 'absolute'], 'Embedded tool editors mount inline inside the editor slot without fixed anchor overlays');
     assert.equal(await toolsToggle.isVisible(), false);
     assert.equal(await toolsClose.getAttribute('aria-expanded'), 'true');
     assert.equal(await tools.getAttribute('aria-label'), lang === 'zh-cn' ? '对话预览' : 'Chat preview');
@@ -1942,6 +1946,7 @@ try {
     assert.deepEqual(await page.evaluate(() => simpleBrowser),['simpleBrowser.show','https://example.com/',{forceNew:true,viewColumn:4}]);
     await page.evaluate(() => previewParts[2].activeGroup.close());
     await tools.waitFor({state:'hidden'});
+    assert.equal(await page.locator('.lp-chat-editors').count(), 2, 'closing a tool tab disposes its embedded editor part');
     assert.equal((await body.boundingBox()).width,1280-chatRect.x);
     assert.deepEqual(await page.evaluate(() => [original.token.isCancellationRequested, original.visible, original.surface.isConnected, original.surface.inert]),
       [false, false, true, true], 'switching away hides the live page without detaching its webview or cancelling the host');
@@ -2878,6 +2883,17 @@ try {
     await pins.locator('.lp-chat-link[aria-current=true]').filter({hasText:'Live conversation'}).waitFor();
     await tools.waitFor({state:'hidden'});
     assert.ok(await page.evaluate(()=>pages.get('file:///source')===firstPage && firstPage.visible),'switching across types preserves the running Bot');
+    // A pre-Git project CLI still has a saved workspace in the host's chat list.
+    await gitTitle.waitFor();
+    assert.equal(await gitTitle.locator('.lp-git-branch').textContent(),'main');
+    assert.equal(await topFolder.locator('.lp-chat-working-folder-name').textContent(),'docs');
+    await checkTitleLayout();
+    if(lang==='zh-cn' && process.env.STUDIO_CHAT_FOLDER_GIT_SCREENSHOT) await page.screenshot({path:process.env.STUDIO_CHAT_FOLDER_GIT_SCREENSHOT});
+    await gitTitle.click();
+    await toolsPane.locator('.native-folder-scm').waitFor();
+    assert.equal(await toolsPane.locator('.native-folder-scm').textContent(),'/docs');
+    await toolsPane.locator('.lp-tools-tab[data-tool=git] .lp-tools-tab-close').click();
+    await toolsPane.waitFor({state:'hidden'});
     await variant('docs').click();
     await tools.waitFor();
     assert.equal(await folderView.locator('.sf-grid').getAttribute('aria-pressed'),'true');

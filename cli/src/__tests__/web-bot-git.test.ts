@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createGitWorktree, gitRepository } from '../web/bot-git-repository';
+import { createGitWorktree, gitFolderStatuses, gitRepository } from '../web/bot-git-repository';
 import { compareGitSnapshots, gitSnapshot, BotGitReviews } from '../web/bot-git-review';
 import { BotGitWorkspace } from '../web/bot-git-workspace';
 import { ConversationController } from '../web/conversation-controller';
@@ -46,6 +46,60 @@ async function fixture() {
   await repo('add', '.'); await repo('commit', '-qm', 'initial');
   return { base, root, repo, put };
 }
+
+it('shows light folder status for clean, modified and detached checkouts without expanding files', async () => {
+  const { root, base, repo, put } = await fixture();
+  const options = [{ id: 'plain', path: base }, { id: 'missing', path: path.join(base, 'missing') }, { id: 'repo', path: root }];
+  expect(await gitFolderStatuses(options)).toEqual([{ id: 'repo', branch: 'main', dirty: false }]);
+  await put('new/subdir/data', 'local');
+  expect(await gitFolderStatuses(options)).toEqual([{ id: 'repo', branch: 'main', dirty: true }]);
+  await repo('switch', '--detach');
+  expect(await gitFolderStatuses(options)).toEqual([{ id: 'repo', branch: (await repo('rev-parse', 'HEAD')).slice(0, 9), dirty: true }]);
+  expect(await gitFolderStatuses(options, AbortSignal.abort())).toEqual([]);
+});
+
+it('reports only registered choices and keeps using the chosen repository after the first send', async () => {
+  const { root, base } = await fixture();
+  const directory = path.join(base, 'assistant'); await mkdir(directory);
+  const bot = project(directory);
+  bot.conversation!.folderSelection = { enabled: true };
+  await writeProjectFixture(path.join(directory, 'package.json'), JSON.stringify({ id: bot.id, name: 'assistant', version: '0.1.0', entries: bot.entries, defaultEntry: 'main' }));
+  await writeFile(path.join(directory, 'index.ts'), 'export {};');
+  const runtime = {
+    available: true, inspect: async () => ({ projects: [bot], errors: [] }), dispose() {}, cancel() {},
+    run: async (request: Run) => {
+      await writeFile(path.join(request.workdir!, 'edited.txt'), 'modified');
+      return { status: 'success' };
+    },
+  } as unknown as Runtime;
+  vi.stubEnv('STEAMHARNESS_WEB_HOST', 'studio');
+  const app = await startEntryWebServer({ projectDir: directory, dataDir: testDataDirectory(directory),
+    host: { surface: 'editor', resourceProjects: [root] }, runtime });
+  try {
+    const clientId = randomUUID(), sessionId = app.controller!.current.id;
+    const token = new URLSearchParams(new URL(app.url).hash.slice(1)).get('session');
+    const post = async (type: string, extra: object = {}, success = true) => {
+      const response = await fetch(app.origin + '/api/message', { method: 'POST',
+        headers: { Authorization: 'Bearer ' + token, Origin: app.origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type, clientId, sessionId, requestId: randomUUID(), ...extra }) });
+      const body = await response.json();
+      expect(response.ok, JSON.stringify(body).slice(0,200)).toBe(success);
+      return body.messages?.[0];
+    };
+    expect(await post('ready')).toMatchObject({ botGit: true, botGitFolders: true });
+    const ids = [directory, root, root, path.join(root, 'src')];
+    expect((await post('bot-git-folders', { ids })).statuses).toEqual([{ id: root, branch: 'main', dirty: false }]);
+    await post('bot-git-folders', { ids: Array(9).fill(root) }, false);
+    const before = (await post('bot-git-repository', { workdir: root })).repository;
+    expect(before).toMatchObject({ branch: 'main', dirty: false });
+    await post('send', { text: 'edit', workdir: root, params: {}, attachments: [] });
+    await app.controller!.idle();
+    await post('bot-git-folders', { ids }, false);
+    const after = (await post('bot-git-repository', { workdir: directory, listBranches: false })).repository;
+    expect(after).toMatchObject({ id: before.id, branch: 'main', changed: 1, dirty: true, branches: [] });
+    expect((await post('bot-git-workspace')).workspace.review.files[0].path).toBe('edited.txt');
+  } finally { await app.close(); }
+}, 20_000);
 
 it('uses only indexed refs, ignores non-repositories, handles detached HEAD and tracks the selected folder', async () => {
   const { root, base, repo, put } = await fixture();

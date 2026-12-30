@@ -1,13 +1,35 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { register } from 'tsx/esm/api';
-import { copyAssistantTemplate } from '../scripts/assistant-template.mjs';
+import { copyAssistantTemplate, linkedAssistantCliNeedsBuild } from '../scripts/assistant-template.mjs';
 
 register();
 const { resolveProjectEntry } = await import('../../shared/project-manifest/node.ts');
+
+test('development refreshes an outdated linked CLI without changing independently installed project CLIs', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'studio-linked-cli-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cli = path.join(root, 'cli'), project = path.join(root, 'assistant');
+  const dependency = path.join(project, 'node_modules/@steamharness/cli');
+  await mkdir(dependency, { recursive: true });
+  await mkdir(path.join(cli,'src/web/ui'), { recursive: true });
+  assert.equal(await linkedAssistantCliNeedsBuild(root, project), false);
+  await rm(dependency, {recursive:true});
+  await symlink(cli, dependency, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.equal(await linkedAssistantCliNeedsBuild(root, project), true);
+  await mkdir(path.join(cli, 'dist/web'), { recursive: true });
+  for (const file of ['src/web.ts','src/web/ui/main.ts','dist/index.js','dist/web/workflow-ui.js','dist/web/workflow-ui.css']) {
+    await writeFile(path.join(cli, file), '');
+    const time = file.startsWith('src') ? 1000 : 2000;
+    await utimes(path.join(cli, file), time, time);
+  }
+  assert.equal(await linkedAssistantCliNeedsBuild(root, project), false);
+  await utimes(path.join(cli, 'src/web/ui/main.ts'), 3000, 3000);
+  assert.equal(await linkedAssistantCliNeedsBuild(root, project), true);
+});
 
 test('assistant bundles resolve every registered entry', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'studio-assistant-template-'));
