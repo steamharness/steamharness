@@ -55,17 +55,18 @@ function requestHint(status?: number): string {
 }
 
 /** Use the same guidance for live failures, saved conversations and workflow runs. */
-export function renderRequestError(root: HTMLElement, error?: string): void {
+export function renderRequestError(root: HTMLElement, error?: string, options?: { failed?: boolean }): void {
   const message = error ?? '';
+  const failed = options?.failed === true;
   root.hidden = !message;
-  const signature = JSON.stringify([message, locale()]);
+  const signature = JSON.stringify([message, locale(), failed]);
   if (rendered.get(root) === signature) return;
   rendered.set(root, signature);
   const htmlOffset = message.search(/<(?:!doctype\s+html\b|html\b|head\b|body\b|title\b)[^>]*>/i);
   const status = htmlOffset >= 0 ? responseStatus(message, htmlOffset) : undefined;
   const htmlResponse = htmlOffset >= 0 && (status !== undefined || !message.slice(0, htmlOffset).trim()
     || /\bAPI\s+error\b/i.test(message.slice(0, htmlOffset)) || /<!doctype\s+html\b|<\/(?:html|head|body|title)\s*>/i.test(message));
-  const model = message ? modelNotice(message) : undefined;
+  const model = message ? modelNotice(message, { failed }) : undefined;
   // Markup in a JSON error message is not a gateway page. Keep the attempt
   // count and system-account guidance even when the gateway did return HTML.
   const notice = !htmlResponse || model?.attempts || /^workflow-system-/i.test(message)

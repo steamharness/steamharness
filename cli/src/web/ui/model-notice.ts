@@ -31,7 +31,7 @@ function failureEnvelope(raw: string) {
   return { failed, text, server, api, status, system, detail, error, has, interrupted };
 }
 
-export function modelNotice(raw: string): ModelNotice | undefined {
+export function modelNotice(raw: string, options?: { failed?: boolean }): ModelNotice | undefined {
   const { failed, text, server, api, status, system, detail, error, has, interrupted } = failureEnvelope(raw);
   const notice = (summary: string, hint: string): ModelNotice => ({summary, hint, ...(failed && {attempts: Number(failed[1])})});
   if (api && status === 429 && has('AI_ADMISSION_BUSY')) return notice(t('Model request queue busy'),
@@ -68,7 +68,7 @@ export function modelNotice(raw: string): ModelNotice | undefined {
   if (/^(?:The session closed before the request started\. Retry after reconnecting\.|请求开始前会话已关闭，请重新连接后重试。)$/.test(text)) {
     return notice(t('Session closed before sending'), t('Reconnect or reload this view, then retry sending the message.'));
   }
-  if (/^(?:The request was interrupted before the model responded\. Click Retry to send the message again\.|模型尚未开始响应，请求就被中断了。点击重试可重新发送这条消息。)$/.test(text)) {
+  if (options?.failed && /^(?:Stopped|已停止)$/.test(text)) {
     return notice(t('Request interrupted before completion'), t('The session was reset or stopped before the model responded. Click Retry to send the message again.'));
   }
   if (/^(?:The agent owner disconnected\.|The agent session disconnected before confirming the request\. Retry sending the message\.|智能体会话在确认请求前意外断开，请重试发送消息。|The workflow ended without an active agent session\.|Workflow runtime exited \([^)]+\)\.)$/.test(text)) {

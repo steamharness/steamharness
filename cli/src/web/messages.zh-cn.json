@@ -1511,7 +1511,6 @@
   "Session settings changed while starting the agent. Retry sending the message.": "启动智能体期间会话设置已更新，请重试发送消息。",
   "The session closed before the request started. Retry after reconnecting.": "请求开始前会话已关闭，请重新连接后重试。",
   "The agent session disconnected before confirming the request. Retry sending the message.": "智能体会话在确认请求前意外断开，请重试发送消息。",
-  "The request was interrupted before the model responded. Click Retry to send the message again.": "模型尚未开始响应，请求就被中断了。点击重试可重新发送这条消息。",
   "Session settings updated while sending": "发送期间会话设置已更新",
   "Retry sending the message to use the latest model and session settings.": "请点击重试，以使用最新的模型和会话设置重新发送。",
   "Session closed before sending": "发送前会话已关闭",

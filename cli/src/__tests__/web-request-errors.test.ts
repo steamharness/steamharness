@@ -319,6 +319,7 @@ it('formats saved Conversation failures, retry errors and request alerts without
   expect(error.hidden).toBe(false);
   expect(error.querySelector('.request-error-summary')!.textContent).toBe('Request interrupted before completion');
   expect(error.querySelector('.request-error-hint')!.textContent).toContain('Retry');
+  expect(error.querySelector('details pre')!.textContent).toBe('Stopped');
 
   emit({ type: 'state', project, sessions: [{ id: 'session', title: 'Error', messages: [{ ...answer, status: 'aborted', error: 'Stopped' }] }], activeId: 'session', running: false });
   await vi.advanceTimersByTimeAsync(1);
