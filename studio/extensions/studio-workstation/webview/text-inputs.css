@@ -3,7 +3,3 @@
   outline: none;
   caret-color: currentColor;
 }
-
-:root :is(input:read-write, textarea):focus::placeholder {
-  color: var(--vscode-input-foreground, currentColor);
-}

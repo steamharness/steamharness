@@ -55,6 +55,17 @@ try {
     assert.equal(await dialog.isVisible(), true);
     assert.equal(await page.locator('#user-model-source').isVisible(), false, 'OSS does not offer a system AI source');
     assert.equal(await page.locator('#user-model-name').evaluate(input => document.activeElement === input), true);
+    for (const key of ['name', 'baseUrl', 'model']) {
+      const field = dialog.locator(`#user-model-${key}`);
+      const placeholderColor = () => field.evaluate(input => getComputedStyle(input, '::placeholder').color);
+      await cancel.focus();
+      await page.mouse.move(0, 0);
+      const restingColor = await placeholderColor();
+      await field.hover();
+      assert.equal(await placeholderColor(), restingColor, `${key} placeholder color stays the same on hover`);
+      await field.click();
+      assert.equal(await placeholderColor(), restingColor, `${key} placeholder color stays the same on focus`);
+    }
     await page.locator('#settings-search').evaluate(input => input.focus());
     assert.equal(await dialog.evaluate(element => element.contains(document.activeElement)), true, 'Background settings cannot receive focus');
     await cancel.focus(); await page.keyboard.press('Tab');
