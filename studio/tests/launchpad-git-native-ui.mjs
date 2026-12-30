@@ -172,6 +172,10 @@ try {
   await page.locator('.lp-native-scm .scm-view .scm-input').waitFor();
   await page.getByText('current.ts').first().waitFor();
   await page.getByText('Commit', {exact:true}).waitFor();
+  assert.deepEqual(await page.locator('.lp-native-scm').evaluate(el => [
+    el.parentElement?.id,
+    getComputedStyle(el).position,
+  ]), ['source', 'relative'], 'Native SCM mounts inline without a fixed anchor overlay');
   assert.ok(await page.locator('.lp-native-scm .scm-input').evaluate(input=>{
     const r=input.getBoundingClientRect();
     return input.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
@@ -182,10 +186,13 @@ try {
   assert.deepEqual(await page.evaluate(()=>window.gitCalls[0]),['git.openRepository','/current']);
   await page.evaluate(()=>window.change());
   assert.equal(await page.evaluate(()=>window.gitCalls.at(-1)), 'refresh');
+  await page.evaluate(()=>{ window.warmScmInput = document.querySelector('.lp-native-scm .scm-input'); });
   await page.evaluate(()=>window.native.setVisible(false));
   assert.equal(await page.locator('.lp-native-scm').isVisible(),false);
   await page.evaluate(()=>window.native.setVisible(true));
   await page.locator('.lp-native-scm .scm-view').waitFor();
+  assert.equal(await page.evaluate(()=>document.querySelector('.lp-native-scm .scm-input') === window.warmScmInput), true,
+    'Switching away from and back to Git keeps the native SCM tree and commit input warm');
   await page.evaluate(()=>window.mount(true,true));
   await page.getByText('current.ts').first().waitFor();
   assert.equal(await page.evaluate(()=>window.gitCalls.filter(row=>row[0]==='git.openRepository').length),1,'reuse an existing repository');
