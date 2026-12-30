@@ -2,7 +2,7 @@ import type * as vscode from 'vscode';
 import { parseAgentModels } from '../../../../shared/project-configuration/agent-models';
 import { parseCustomModelAttributes, parseModelAttributes, type AgentModelAttributes } from '../../../../shared/project-configuration/model-attributes';
 import { t } from './localization';
-import type { ConfiguredAgentModel, UserModelsState, UserModelCatalogProvider, UserModelCatalog, UserModelWriteLock } from './user-model-types';
+import type { ConfiguredAgentModel, UnavailableSystemModel, UserModelsState, UserModelCatalogProvider, UserModelCatalog, UserModelWriteLock } from './user-model-types';
 import type { UserModelDetails } from './user-model-catalog-types';
 import type { UserModelPlans } from './user-model-plan-types';
 
@@ -165,9 +165,14 @@ export class UserModels implements vscode.Disposable {
         return parseAgentModels([{ id, name: model.name, model: model.id, source: 'system', credentialId: credential.id }])[0] as Extract<ConfiguredAgentModel, { source: 'system' }>;
       })));
       if (controller.signal.aborted || this.disposed || this.catalogAbort !== controller) throw new Error(t('Model catalogue changed. Refresh and try again.'));
+      const prevUnavailable = JSON.stringify(this.unavailableSystemModels());
       const next = models.filter((model): model is NonNullable<typeof model> => !!model);
-      // Persistent transport and selectable context windows affect running Bots even when ids stay the same.
+      const nextConfigured = catalog.unavailable ? undefined : structuredClone(configuredModels);
+      const nextUnavailable = JSON.stringify(this.computeUnavailableSystemModels(next, nextConfigured));
+      // Persistent transport, selectable context windows, and listed built-in models
+      // affect open Bots even when executable model ids stay the same.
       modelsChanged = JSON.stringify(this.systemModels) !== JSON.stringify(next) ||
+        prevUnavailable !== nextUnavailable ||
         next.some(model => {
           const prev = this.modelDetails[model.id];
           const curr = details[model.id];
@@ -180,7 +185,7 @@ export class UserModels implements vscode.Disposable {
       this.providerNames = providers;
       this.modelDetails = details;
       this.catalogError = undefined;
-      this.configuredModels = catalog.unavailable ? undefined : structuredClone(configuredModels);
+      this.configuredModels = nextConfigured;
       if ((this.systemModels.length && !this.configuredModels) || catalog.unavailable) { this.invalidatePlans(); this.plansValue = undefined; }
       this.catalogValue = { value: structuredClone(catalog), checkedAt: Date.now() };
       return catalog;
@@ -243,6 +248,27 @@ export class UserModels implements vscode.Disposable {
   }
   models(): ConfiguredAgentModel[] {
     return structuredClone(this.effectiveModels());
+  }
+  private computeUnavailableSystemModels(
+    systemModels: readonly Extract<ConfiguredAgentModel, { source: 'system' }>[],
+    configuredModels?: UserModelCatalog['configuredModels'],
+  ): UnavailableSystemModel[] | undefined {
+    if (!configuredModels?.length) return undefined;
+    const executable = new Set(systemModels.map(model => model.model));
+    const listed: UnavailableSystemModel[] = [];
+    for (const item of configuredModels) {
+      if (item.available && executable.has(item.id)) continue;
+      listed.push({
+        model: item.id,
+        name: item.name,
+        ...(item.temporarilyUnavailable || item.available ? { temporarilyUnavailable: true as const } : {}),
+      });
+    }
+    return listed.length ? listed : undefined;
+  }
+  unavailableSystemModels(): UnavailableSystemModel[] | undefined {
+    const listed = this.computeUnavailableSystemModels(this.systemModels, this.configuredModels);
+    return listed ? structuredClone(listed) : undefined;
   }
   attributes(): Record<string, AgentModelAttributes> | undefined {
     const attributes: Record<string, AgentModelAttributes> = structuredClone(this.stored.modelAttributes ?? {});

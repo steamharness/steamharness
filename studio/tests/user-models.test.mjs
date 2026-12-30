@@ -487,4 +487,32 @@ test('an exhausted reference is removed from execution, restored on balance fall
   assert.equal(f.store.models().length, 1);
   assert.equal(f.store.models()[0].id, id);
   assert.equal(f.store.state().configuredModels[0].balance, true);
+  assert.deepEqual(f.store.unavailableSystemModels(), [
+    { model: 'ungranted', name: 'No reference', temporarilyUnavailable: true },
+  ]);
+});
+
+test('unavailable built-in models are exposed for composer preview without plan, quota, credentials, or prices', async t => {
+  const changes = [];
+  const store = new UserModels({ get: async () => undefined }, kind => changes.push(kind));
+  t.after(() => store.dispose());
+  let configuredModels = [
+    { id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', available: false, price: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, multiplier: 1 }, plansUrl: 'https://store.test/plans' },
+    { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', available: false, temporarilyUnavailable: true },
+  ];
+  store.registerCatalogProvider({
+    load: async () => ({ entries: [], configuredModels }),
+  });
+  store.setConnection({ serverUrl: 'https://server.test', accessToken: 'test-only' });
+  changes.length = 0;
+  await store.refreshCatalog();
+  assert.deepEqual(changes, ['models'], 'Open Bots receive built-in preview updates even when no models are executable');
+  assert.deepEqual(store.models(), [], 'Listed models without quota never enter executable models');
+  assert.deepEqual(store.unavailableSystemModels(), [
+    { model: 'gpt-6.3-astra', name: 'GPT-6.3 Astra' },
+    { model: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', temporarilyUnavailable: true },
+  ]);
+  assert.doesNotMatch(JSON.stringify(store.unavailableSystemModels()), /price|plansUrl|credentialId/);
+  store.setConnection(undefined);
+  assert.equal(store.unavailableSystemModels(), undefined);
 });

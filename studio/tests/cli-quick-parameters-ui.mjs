@@ -358,6 +358,24 @@ try {
           await page.locator('[role=option][aria-selected=true]').click();
           await page.screenshot({ path: path.join(proofDir, `model-config-${language}-${theme}.png`) });
           await page.keyboard.press('Escape');
+          await page.evaluate(() => {
+            const { state, controls, parameters } = window.quick;
+            const field = parameters.fields.find(field => field.name === 'model');
+            field.userSettingValue = '';
+            field.userModelSources = {};
+            field.userUnavailableModels = [
+              { model: 'gpt-6.3-astra', name: 'GPT-6.3 Astra' },
+              { model: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' },
+              { model: 'claude-sonnet-5', name: 'Claude Sonnet 5', temporarilyUnavailable: true },
+            ];
+            state.values.model = '';
+            state.states.model = { resolvedOptions: [] };
+            controls.render(parameters);
+          });
+          await model.click();
+          assert.equal(await page.locator('#parameter-popover .quick-model-unavailable').count(), 3);
+          await page.screenshot({ path: path.join(proofDir, `model-no-quota-${language}-${theme}.png`) });
+          await page.keyboard.press('Escape');
         }
         proof.push(`${language}/${theme}/${width}px: grouped model list scrolls with a fixed add-model action; effort and context open in the model config panel.`);
 

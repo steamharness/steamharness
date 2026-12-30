@@ -100,6 +100,21 @@
 .quick-model-row:is(:hover, :focus-visible):not(:disabled) .quick-model-meta { color: var(--focus); }
 .quick-model-check { flex: 0 0 14px; justify-content: center; }
 .quick-model-check .codicon { font-size: 14px; }
+.quick-model-unavailable .quick-model-name { color: var(--muted); }
+.quick-model-unavailable > .model-brand, .quick-model-unavailable > .codicon { opacity: .65; }
+.quick-model-badge {
+  flex: none; margin-inline-start: auto; padding: 1px 7px; border-radius: 999px;
+  font-size: 11px; font-weight: 500; line-height: 1.45; white-space: nowrap;
+  background: color-mix(in srgb, var(--vscode-textLink-foreground, var(--focus)) 18%, transparent);
+  color: color-mix(in srgb, var(--vscode-textLink-foreground, var(--focus)) 78%, var(--vscode-editor-foreground));
+}
+.quick-model-badge[data-unavailable-reason=temporary] {
+  background: color-mix(in srgb, var(--muted) 16%, transparent);
+  color: var(--muted);
+}
+.quick-model-unavailable:is(:hover, :focus-visible):not(:disabled) .quick-model-name { color: var(--vscode-editor-foreground); }
+.quick-model-unavailable:is(:hover, :focus-visible):not(:disabled) > .model-brand,
+.quick-model-unavailable:is(:hover, :focus-visible):not(:disabled) > .codicon { opacity: 1; }
 .quick-model-footer {
   display: flex; flex: none; align-items: center; gap: 4px;
   margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--border);

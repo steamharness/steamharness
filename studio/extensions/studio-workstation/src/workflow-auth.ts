@@ -453,6 +453,7 @@ export class AccountController implements vscode.Disposable {
   }
   getUserAgentModels() { return this.userModels.models(); }
   getUserAgentModelAttributes() { return this.userModels.attributes(); }
+  getUserAgentUnavailableSystemModels() { return this.userModels.unavailableSystemModels(); }
   loadUserModels(): Promise<void> { return this.userModelsLoad ??= this.userModels.reload(); }
   getSystemModelCatalog(signal: AbortSignal) { return this.userModels.catalog(signal); }
   registerModelCatalogProvider(provider: UserModelCatalogProvider): vscode.Disposable {

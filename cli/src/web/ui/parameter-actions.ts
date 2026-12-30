@@ -254,9 +254,42 @@ export class ParameterActions {
     return action.params.map((name) => this.field(name)).filter((field): field is Field =>
       !!field && this.options.current().states[field.name]?.visible !== false);
   }
+  private hasUnavailableUserModels(field: Field): boolean {
+    return field.userSetting?.key === 'agent.model' && !!field.userUnavailableModels?.length;
+  }
   private needsUserModelSetup(fields: readonly Field[]): boolean {
     return !!this.options.onOpenUserSetting && fields.some(field => field.userSetting?.key === 'agent.model'
-      && (!this.options.current().loading || field.userSettingValue === '') && this.visibleOptions(field).length === 0);
+      && (!this.options.current().loading || field.userSettingValue === '')
+      && this.visibleOptions(field).length === 0
+      && !this.hasUnavailableUserModels(field));
+  }
+  private createUnavailableModelRow(entry: { model: string; name: string; temporarilyUnavailable?: true }): HTMLButtonElement {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'quick-option-row quick-model-row quick-model-unavailable';
+    button.setAttribute('role', 'menuitem');
+    button.dataset.focusKey = `unavailable:${entry.model}`;
+    button.dataset.unavailableModel = entry.model;
+    button.title = entry.temporarilyUnavailable
+      ? t('Temporarily unavailable. Open Settings for details.')
+      : t('No available quota. Open Settings to get a plan or use balance.');
+    const leading = modelIcon(entry.model, 'sparkle');
+    const copy = document.createElement('span');
+    copy.className = 'quick-option-copy';
+    const label = document.createElement('span');
+    label.className = 'quick-model-name';
+    label.textContent = entry.name || entry.model;
+    copy.append(label);
+    const badge = document.createElement('span');
+    badge.className = 'quick-model-badge';
+    badge.dataset.unavailableReason = entry.temporarilyUnavailable ? 'temporary' : 'quota';
+    badge.textContent = entry.temporarilyUnavailable ? t('Unavailable') : t('Get plan');
+    button.append(leading, copy, badge);
+    button.addEventListener('click', () => {
+      this.close(true);
+      this.options.onOpenUserSetting?.('agent.model');
+    });
+    return button;
   }
 
   private compactModelConfigInfo(view: ActionView) {
@@ -292,6 +325,7 @@ export class ParameterActions {
       } else if (action.kind !== 'slash') {
         const fields = this.groupFields(action);
         const configureUserModel = action.kind === 'quick' && this.needsUserModelSetup(fields);
+        const noExecutableUserModel = action.kind === 'quick' && fields.some(field => field.userSetting?.key === 'agent.model' && this.visibleOptions(field).length === 0);
         const configureModel = configureUserModel || action.kind === 'quick' && fields.some(field => field.name === 'model' && field.userSetting?.key !== 'agent.model') && modelConfigurationRequired && !!this.options.onConfigureModel;
         const userModels = action.kind === 'quick' && fields.some(field => field.userSetting?.key === 'agent.model');
         const shortcut = fields.length === 1 && settingsShortcut(fields[0]);
@@ -321,7 +355,7 @@ export class ParameterActions {
         }) ?? [];
         view.label.textContent = action.label;
         view.label.hidden = action.kind === 'quick';
-        if (view.summary) { view.summary.textContent = configureModel ? t('Configure model') : summaries.join(' \u00b7 ') || t("Not selected"); }
+        if (view.summary) { view.summary.textContent = configureModel || noExecutableUserModel ? t('Configure model') : summaries.join(' \u00b7 ') || t("Not selected"); }
         if (view.count) { view.count.textContent = String(fields.length); }
         view.button.dataset.configureModel = String(!!configureModel);
         view.button.setAttribute('aria-haspopup', configureModel ? 'dialog' : action.kind === 'quick' ? 'menu' : 'dialog');
@@ -330,7 +364,7 @@ export class ParameterActions {
 
         if (view.compactModel) {
           const info = this.compactModelConfigInfo(view);
-          const showConfig = !view.button.hidden && !configureModel && info.hasConfig;
+          const showConfig = !view.button.hidden && !configureModel && !noExecutableUserModel && info.hasConfig;
           view.button.dataset.hasConfig = String(showConfig && !!view.configButton);
           if (view.configButton && view.configSummary) {
             view.configButton.hidden = !showConfig;
@@ -347,8 +381,9 @@ export class ParameterActions {
       }
       const fixed = action.kind === 'quick' && this.groupFields(action).length === 1 && settingsShortcut(this.groupFields(action)[0]);
       const configureUserModel = action.kind === 'quick' && this.needsUserModelSetup(this.groupFields(action));
+      const noExecutableUserModel = action.kind === 'quick' && this.groupFields(action).some(field => field.userSetting?.key === 'agent.model' && this.visibleOptions(field).length === 0);
       if (fixed || configureUserModel) { view.button.removeAttribute('aria-haspopup'); view.button.removeAttribute('aria-controls'); view.button.removeAttribute('aria-expanded'); }
-      const compactSuffix = view.compactModel && !configureUserModel && view.button.dataset.configureModel !== 'true'
+      const compactSuffix = view.compactModel && !configureUserModel && !noExecutableUserModel && view.button.dataset.configureModel !== 'true'
         ? this.compactModelConfigInfo(view).summary : '';
       const displaySummary = [view.summary?.textContent, compactSuffix].filter(Boolean).join(' \u00b7 ');
       view.button.title = view.button.ariaLabel = [view.label.textContent, displaySummary,
@@ -523,7 +558,8 @@ export class ParameterActions {
       const state = states[field.name];
       return [field.name, projectParamEffectiveValue(field, values[field.name]), !!state?.disabled,
         projectParamOptions(field, state).map(option => [option.value, option.label, option.description,
-          field.userModelSources?.[option.value], state?.options?.[option.value]?.visible !== false, !!state?.options?.[option.value]?.disabled])];
+          field.userModelSources?.[option.value], state?.options?.[option.value]?.visible !== false, !!state?.options?.[option.value]?.disabled]),
+        field.userUnavailableModels];
     })]);
     if (signature === this.quickSignature) return;
     this.quickSignature = signature;
@@ -579,21 +615,16 @@ export class ParameterActions {
       list.setAttribute('role', 'listbox'); list.ariaLabel = field.label || field.name;
       const multiple = field.multiple || field.control === 'checkboxes';
       if (multiple) { list.setAttribute('aria-multiselectable', 'true'); }
-      if (field.userSetting?.key === 'agent.model' && this.visibleOptions(field).length === 0) {
+      const visible = this.visibleOptions(field);
+      const unavailable = field.userSetting?.key === 'agent.model' ? (field.userUnavailableModels ?? []) : [];
+      if (field.userSetting?.key === 'agent.model' && visible.length === 0 && unavailable.length === 0) {
         const hint = document.createElement('div'); hint.className = 'quick-option-row'; hint.setAttribute('role', 'status');
         hint.textContent = loading ? t('Loading...') : t('No available models. Open Settings to add a model.'); list.append(hint);
       }
-      const visible = this.visibleOptions(field);
-      const groupedModels = field.userSetting?.key === 'agent.model' && !!field.userModelSources;
-      const choices = groupedModels ? [...visible.filter(option => field.userModelSources![option.value] === 'system'), ...visible.filter(option => field.userModelSources![option.value] !== 'system')] : visible;
-      let previousGroup: 'system' | 'third-party' | undefined;
-      for (const option of choices) {
-        const source = field.userModelSources?.[option.value] ?? 'third-party';
-        if (groupedModels && source !== previousGroup) {
-          const heading = document.createElement('div'); heading.className = 'quick-model-group';
-          heading.textContent = source === 'system' ? t('Built-in models') : t('Custom models'); heading.setAttribute('role', 'presentation'); list.append(heading);
-          previousGroup = source;
-        }
+      const groupedModels = field.userSetting?.key === 'agent.model' && (!!field.userModelSources || unavailable.length > 0);
+      const systemChoices = groupedModels ? visible.filter(option => field.userModelSources?.[option.value] === 'system') : [];
+      const customChoices = groupedModels ? visible.filter(option => field.userModelSources?.[option.value] !== 'system') : visible;
+      const appendOptionRow = (option: NonNullable<Field['options']>[number], source: 'system' | 'third-party') => {
         const selected = multiple ? Array.isArray(values[field.name]) && values[field.name].includes(option.value) : projectParamEffectiveValue(field, values[field.name]) === option.value;
         const button = document.createElement('button'); button.type = 'button'; button.className = 'quick-option-row';
         button.setAttribute('role', 'option'); button.setAttribute('aria-selected', String(selected));
@@ -619,6 +650,21 @@ export class ParameterActions {
           }
         });
         list.append(button);
+      };
+      if (groupedModels) {
+        if (systemChoices.length > 0 || unavailable.length > 0) {
+          const heading = document.createElement('div'); heading.className = 'quick-model-group';
+          heading.textContent = t('Built-in models'); heading.setAttribute('role', 'presentation'); list.append(heading);
+          for (const option of systemChoices) appendOptionRow(option, 'system');
+          for (const entry of unavailable) list.append(this.createUnavailableModelRow(entry));
+        }
+        if (customChoices.length > 0) {
+          const heading = document.createElement('div'); heading.className = 'quick-model-group';
+          heading.textContent = t('Custom models'); heading.setAttribute('role', 'presentation'); list.append(heading);
+          for (const option of customChoices) appendOptionRow(option, 'third-party');
+        }
+      } else {
+        for (const option of customChoices) appendOptionRow(option, 'third-party');
       }
       detail.append(list);
       if (!single) { panels.push(detail); }
@@ -651,6 +697,7 @@ export class ParameterActions {
     const modelState = states[field.name];
     const selectedModel = projectParamEffectiveValue(field, values[field.name]);
     const visibleModels = this.visibleOptions(field);
+    const unavailableModels = field.userSetting?.key === 'agent.model' ? (field.userUnavailableModels ?? []) : [];
     const effortOptions = info.effortField ? this.visibleOptions(info.effortField) : [];
 
     const signature = JSON.stringify([
@@ -661,6 +708,7 @@ export class ParameterActions {
       !!modelState?.disabled,
       visibleModels.map(option => [option.value, option.label, option.description,
         field.userModelSources?.[option.value], !!modelState?.options?.[option.value]?.disabled]),
+      unavailableModels,
       info.effortField?.name,
       info.effortField ? projectParamEffectiveValue(info.effortField, values[info.effortField.name]) : undefined,
       !!effortState?.disabled,
@@ -675,7 +723,7 @@ export class ParameterActions {
     const focused = this.popup.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focusKey : undefined;
     const previousScroll = this.popup.querySelector<HTMLElement>('.quick-options-list')?.scrollTop ?? 0;
 
-    if (this.modelView === 'config' && info.hasConfig) {
+    if (this.modelView === 'config' && info.hasConfig && visibleModels.length > 0) {
       this.renderCompactModelConfig(view, field, info, focused);
       return;
     }
@@ -687,7 +735,7 @@ export class ParameterActions {
     list.setAttribute('role', 'listbox');
     list.ariaLabel = field.label || field.name;
 
-    if (field.userSetting?.key === 'agent.model' && visibleModels.length === 0) {
+    if (field.userSetting?.key === 'agent.model' && visibleModels.length === 0 && unavailableModels.length === 0) {
       const hint = document.createElement('div');
       hint.className = 'quick-option-row';
       hint.setAttribute('role', 'status');
@@ -695,21 +743,10 @@ export class ParameterActions {
       list.append(hint);
     }
 
-    const groupedModels = field.userSetting?.key === 'agent.model' && !!field.userModelSources;
-    const choices = groupedModels
-      ? [...visibleModels.filter(option => field.userModelSources![option.value] === 'system'), ...visibleModels.filter(option => field.userModelSources![option.value] !== 'system')]
-      : visibleModels;
-    let previousGroup: 'system' | 'third-party' | undefined;
-    for (const option of choices) {
-      const source = field.userModelSources?.[option.value] ?? 'third-party';
-      if (groupedModels && source !== previousGroup) {
-        const heading = document.createElement('div');
-        heading.className = 'quick-model-group';
-        heading.textContent = source === 'system' ? t('Built-in models') : t('Custom models');
-        heading.setAttribute('role', 'presentation');
-        list.append(heading);
-        previousGroup = source;
-      }
+    const groupedModels = field.userSetting?.key === 'agent.model' && (!!field.userModelSources || unavailableModels.length > 0);
+    const systemChoices = groupedModels ? visibleModels.filter(option => field.userModelSources?.[option.value] === 'system') : [];
+    const customChoices = groupedModels ? visibleModels.filter(option => field.userModelSources?.[option.value] !== 'system') : visibleModels;
+    const appendModelRow = (option: NonNullable<Field['options']>[number], source: 'system' | 'third-party') => {
       const selected = selectedModel === option.value;
       const configurable = selected && info.hasConfig && !disabled && !loading;
       const button = document.createElement('button');
@@ -756,6 +793,27 @@ export class ParameterActions {
         this.options.onChange(field.name, option.value);
       });
       list.append(button);
+    };
+    if (groupedModels) {
+      if (systemChoices.length > 0 || unavailableModels.length > 0) {
+        const heading = document.createElement('div');
+        heading.className = 'quick-model-group';
+        heading.textContent = t('Built-in models');
+        heading.setAttribute('role', 'presentation');
+        list.append(heading);
+        for (const option of systemChoices) appendModelRow(option, 'system');
+        for (const entry of unavailableModels) list.append(this.createUnavailableModelRow(entry));
+      }
+      if (customChoices.length > 0) {
+        const heading = document.createElement('div');
+        heading.className = 'quick-model-group';
+        heading.textContent = t('Custom models');
+        heading.setAttribute('role', 'presentation');
+        list.append(heading);
+        for (const option of customChoices) appendModelRow(option, 'third-party');
+      }
+    } else {
+      for (const option of customChoices) appendModelRow(option, 'third-party');
     }
     panel.append(list);
 
@@ -777,7 +835,7 @@ export class ParameterActions {
         reset.className = 'quick-reset quick-reset-icon';
         reset.setAttribute('role', 'menuitem');
         reset.dataset.focusKey = 'reset';
-        reset.disabled = disabled || loading;
+        reset.disabled = disabled || loading || visibleModels.length === 0;
         reset.title = reset.ariaLabel = t('Reset to user settings');
         reset.append(icon('discard'));
         reset.addEventListener('click', () => {

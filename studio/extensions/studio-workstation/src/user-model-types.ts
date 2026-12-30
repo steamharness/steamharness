@@ -6,6 +6,11 @@ import type { UserModelDetails } from './user-model-catalog-types';
 export type { ConfiguredAgentModel, AgentModelCatalogEntry };
 export type { AgentModelAttributes };
 export type { UserModelCatalog, UserModelCatalogProvider } from './user-model-catalog-types';
+export interface UnavailableSystemModel {
+  readonly model: string;
+  readonly name: string;
+  readonly temporarilyUnavailable?: true;
+}
 export type UserModelEntry = Exclude<ConfiguredAgentModel, { source: 'third-party' }>
   | (Omit<Extract<ConfiguredAgentModel, { source: 'third-party' }>, 'apiKey'> & { hasApiKey: boolean });
 export interface UserModelsState {

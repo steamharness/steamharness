@@ -904,6 +904,29 @@ it('persists model context window selection, emits --context-window, and clears 
   expect(host.setState.mock.calls.at(-1)![0].params['file:///parameters:first:'].contextWindow).toBe('');
 });
 
+it('displays unavailable built-in models in the composer when user has no plan or quota and opens settings on click', async () => {
+  const f = await fixture({ dynamic: false });
+  const descriptor: Project = { ...f.project, fields: f.project.fields.map(field => field.name === 'model'
+    ? { ...field, userSetting: { key: 'agent.model', mode: 'default' } } : field) };
+  const project = projectWithUserSettings(descriptor, {
+    agent: {
+      permissionPolicy: 'auto',
+      models: [],
+      unavailableSystemModels: [
+        { model: 'gpt-6.3-astra', name: 'GPT-6.3 Astra' },
+        { model: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' },
+      ],
+    },
+  });
+  f.receive({ project, parameterRevision: 2 });
+  expect(f.action('ai').textContent).toContain('Configure model');
+  f.action('ai').click();
+  const rows = Array.from(document.querySelectorAll<HTMLButtonElement>('#parameter-popover .quick-model-unavailable'));
+  expect(rows.map(row => row.dataset.unavailableModel)).toEqual(['gpt-6.3-astra', 'gpt-6.2-sol']);
+  rows[0].click();
+  expect(host.postMessage).toHaveBeenCalledWith({ type: 'open-user-setting', key: 'agent.model' });
+});
+
 it('opens Studio permissions from Auto approve without changing the current policy', async () => {
   const f = await fixture({ dynamic: false });
   f.project.fields.push({ name: 'permissionPolicy', flag: '--permission-policy', type: 'string', control: 'select', panel: 'quick',

@@ -335,6 +335,66 @@ describe('Quick parameter menus', () => {
     expect(modelBtn.dataset.hasConfig).toBe('false');
   });
 
+  it('shows built-in models in the composer dropdown even when the user has no plan or quota', () => {
+    const f = fixture();
+    const model = f.parameters.fields[0];
+    model.userSetting = { key: 'agent.model', mode: 'default' };
+    model.userSettingValue = '';
+    model.options = [];
+    model.userUnavailableModels = [
+      { model: 'gpt-6.3-astra', name: 'GPT-6.3 Astra' },
+      { model: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', temporarilyUnavailable: true },
+    ];
+    f.parameters.fields.push({ name: 'effort', type: 'string', label: 'Effort', control: 'select', defaultValue: 'high', options: [
+      { value: 'low', label: 'Low' }, { value: 'high', label: 'High' },
+    ] });
+    f.parameters.paramLayout!.actions.push({ kind: 'quick', id: 'effort', label: 'Effort', params: ['effort'], summary: ['effort'] });
+    f.state.values.model = '';
+    f.state.states.model = { resolvedOptions: [] };
+    f.actions.render(f.parameters); f.flush();
+
+    const [modelBtn, configBtn] = f.container.children;
+    expect(modelBtn.disabled).toBe(false);
+    expect(modelBtn.children.find(child => child.className === 'param-action-summary')?.textContent).toBe('Configure model');
+    expect(modelBtn.getAttribute('aria-haspopup')).toBe('menu');
+    expect(configBtn.hidden).toBe(true);
+
+    // Clicking opens the compact dropdown instead of jumping straight to Settings without previewing models.
+    modelBtn.dispatchEvent(new Event('click'));
+    expect(f.popup.hidden).toBe(false);
+    expect(f.onOpenUserSetting).not.toHaveBeenCalled();
+    expect(f.popup.querySelectorAll('.quick-model-group').map(group => group.textContent)).toEqual(['Built-in models']);
+    expect(f.popup.querySelectorAll('[role=option]')).toHaveLength(0);
+    const unavailable = f.popup.querySelectorAll('.quick-model-unavailable');
+    expect(unavailable).toHaveLength(2);
+    expect(unavailable.map(row => row.querySelector('.quick-model-name')?.textContent)).toEqual(['GPT-6.3 Astra', 'GPT-6.2 Sol']);
+    expect(unavailable.map(row => row.querySelector('.quick-model-badge')?.textContent)).toEqual(['Get plan', 'Unavailable']);
+    expect(unavailable[0].children[0].className).toBe('model-brand model-brand-openai');
+    expect(f.popup.querySelector('[data-focus-key=reset]')?.disabled).toBe(true);
+
+    // Clicking a locked built-in model opens model settings without selecting an unrunnable value.
+    unavailable[0].dispatchEvent(new Event('click'));
+    expect(f.popup.hidden).toBe(true);
+    expect(f.onOpenUserSetting).toHaveBeenCalledWith('agent.model');
+    expect(f.onChange).not.toHaveBeenCalled();
+  });
+
+  it('lists unavailable built-in models alongside unlocked built-in and custom models', () => {
+    const f = fixture();
+    const model = f.parameters.fields[0];
+    model.userSetting = { key: 'agent.model', mode: 'default' };
+    model.userSettingValue = 'short';
+    model.userModelSources = { short: 'system', long: 'third-party' };
+    model.userUnavailableModels = [{ model: 'gpt-6.3-astra', name: 'GPT-6.3 Astra' }];
+    f.state.values.model = '';
+    f.actions.render(f.parameters); f.flush();
+
+    f.container.children[0].dispatchEvent(new Event('click'));
+    expect(f.popup.querySelectorAll('.quick-model-group').map(group => group.textContent)).toEqual(['Built-in models', 'Custom models']);
+    expect(f.popup.querySelectorAll('[role=option]').map(row => row.dataset.focusKey)).toEqual(['option:short', 'option:long']);
+    expect(f.popup.querySelectorAll('.quick-model-unavailable').map(row => row.dataset.unavailableModel)).toEqual(['gpt-6.3-astra']);
+  });
+
   it('renders project model brands in the trigger and list without a host settings binding', () => {
     const f = fixture();
     const trigger = f.container.children[0];

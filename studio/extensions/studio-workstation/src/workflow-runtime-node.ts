@@ -92,7 +92,11 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     });
   });
   let settingsTimer: ReturnType<typeof setTimeout> | undefined;
-  const settingsSnapshot = () => readUserSettings(account.getUserAgentModels?.(), account.getUserAgentModelAttributes?.());
+  const settingsSnapshot = () => readUserSettings(
+    account.getUserAgentModels?.(),
+    account.getUserAgentModelAttributes?.(),
+    account.getUserAgentUnavailableSystemModels?.(),
+  );
   const syncUserSettings = () => {
     clearTimeout(settingsTimer);
     settingsTimer = setTimeout(() => {

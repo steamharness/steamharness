@@ -31,6 +31,7 @@ export interface Field {
   userModelSources?: Record<string, 'system' | 'third-party'>;
   userPersistentModels?: string[];
   userModelContextWindows?: Record<string, { defaultWindow?: number; options: number[] }>;
+  userUnavailableModels?: { model: string; name: string; temporarilyUnavailable?: true }[];
   multiple?: boolean;
   resolveOnInput?: boolean;
   options?: { value: string; label?: string; description?: string; command?: string }[];
@@ -471,20 +472,25 @@ export function projectWithUserSettings(project: Project, settings: import('stea
       modelContextWindows[model.id] = resolved;
     }
   }
+  const executableSystemModels = new Set(models.filter(model => model.source === 'system').map(model => model.model));
+  const unavailableModels = (settings.agent.unavailableSystemModels ?? [])
+    .filter(item => !executableSystemModels.has(item.model))
+    .map(item => ({ model: item.model, name: item.name, ...(item.temporarilyUnavailable ? { temporarilyUnavailable: true as const } : {}) }));
   // The composer can open during a run, when background parameter resolution is paused.
   const modelOptions = models.map(model => ({ value: model.id, label: model.name, description: model.model }));
   const fields = (parameters: Parameters) => parameters.fields.map(field => {
     if (!field.userSetting) return field;
     if (field.userSetting.key === 'agent.model' && settings.agent.models === undefined) {
       // Standalone CLI Web has no settings editor. The resolver supplies project models.
-      const { userSetting: _binding, userSettingValue: _value, userModelSources: _sources, userPersistentModels: _persistent, userModelContextWindows: _contextWindows, ...fallback } = field;
+      const { userSetting: _binding, userSettingValue: _value, userModelSources: _sources, userPersistentModels: _persistent, userModelContextWindows: _contextWindows, userUnavailableModels: _unavailable, ...fallback } = field;
       return fallback;
     }
     return field.userSetting.key === 'agent.model'
       ? { ...field, options: modelOptions, userModelSources: sources, userSettingValue: models[0]?.id ?? '',
         ...(parameters.fields.some(f => isEffortSelector(f) && f.options?.some(o => o.value === 'persistent'))
           && { userPersistentModels: persistentModels }),
-        ...(Object.keys(modelContextWindows).length ? { userModelContextWindows: modelContextWindows } : {}) }
+        ...(Object.keys(modelContextWindows).length ? { userModelContextWindows: modelContextWindows } : {}),
+        ...(unavailableModels.length ? { userUnavailableModels: unavailableModels } : {}) }
       : { ...field, userSettingValue: settings.agent.permissionPolicy };
   });
   return { ...project, fields: fields(project), entrypoints: project.entrypoints.map(entry => ({ ...entry, fields: fields(entry) })) };

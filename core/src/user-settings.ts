@@ -6,6 +6,13 @@ import { AGENT_MODELS_CONFIGURATION_KEY, isPersistentTarget, parseAgentModels, p
 /** A user model reference or third-party connection accepted by the execution host. */
 export type UserAgentModel = ConfiguredAgentModel;
 
+/** Display-only built-in model without active quota or plan. Never selectable for execution. */
+export interface UnavailableSystemModel {
+  readonly model: string;
+  readonly name: string;
+  readonly temporarilyUnavailable?: true;
+}
+
 /** User preferences supplied by the execution host, separate from project configuration. */
 export interface UserSettings {
   readonly agent: {
@@ -13,6 +20,7 @@ export interface UserSettings {
     /** Ordered host models; [] means settings are supported but empty. Omit to use project models. */
     readonly models?: readonly Readonly<UserAgentModel>[];
     readonly modelAttributes?: Readonly<Record<string, Readonly<AgentModelAttributes>>>;
+    readonly unavailableSystemModels?: readonly Readonly<UnavailableSystemModel>[];
   };
 }
 
@@ -65,9 +73,38 @@ export function parseUserSettings(value: unknown): UserSettings {
     Object.freeze(entry.thinkingLevelMap);
     Object.freeze(entry);
   }
+  const unavailableSystemModels = parseUnavailableSystemModels(settings.agent.unavailableSystemModels, models);
   return Object.freeze({ agent: Object.freeze({ permissionPolicy: settings.agent.permissionPolicy,
     ...(models === undefined ? {} : { models }),
-    ...(Object.keys(attributes).length ? { modelAttributes: Object.freeze(attributes) } : {}) }) });
+    ...(Object.keys(attributes).length ? { modelAttributes: Object.freeze(attributes) } : {}),
+    ...(unavailableSystemModels?.length ? { unavailableSystemModels } : {}) }) });
+}
+
+function parseUnavailableSystemModels(
+  value: unknown,
+  models?: readonly Readonly<UserAgentModel>[],
+): readonly Readonly<UnavailableSystemModel>[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  const executable = new Set((models ?? []).filter(entry => entry.source === "system").map(entry => entry.model));
+  const seen = new Set<string>();
+  const parsed: Readonly<UnavailableSystemModel>[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const entry = raw as Record<string, unknown>;
+    const model = typeof entry.model === "string" ? entry.model.trim() : "";
+    const name = typeof entry.name === "string" ? entry.name.trim() : "";
+    if (!model || model.length > 200 || /[\0\r\n]/u.test(model)) continue;
+    if (executable.has(model) || seen.has(model)) continue;
+    const label = name && name.length <= 200 && !/[\0\r\n]/u.test(name) ? name : model;
+    seen.add(model);
+    parsed.push(Object.freeze({
+      model,
+      name: label,
+      ...(entry.temporarilyUnavailable === true ? { temporarilyUnavailable: true as const } : {}),
+    }));
+    if (parsed.length >= 200) break;
+  }
+  return parsed.length ? Object.freeze(parsed) : undefined;
 }
 
 /** The account catalogue is not subject to the saved custom-model limit. */

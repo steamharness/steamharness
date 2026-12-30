@@ -280,16 +280,21 @@ export class ConversationController {
     if (!this.disposed) { this.options.changed(session?.id); }
   }
   private currentUserSettings(): UserSettings { return parseUserSettings(this.options.userSettings?.() ?? getUserSettings()); }
+  private runtimeUserSettings(settings: UserSettings): UserSettings {
+    if (!settings.agent.unavailableSystemModels) return settings;
+    const { unavailableSystemModels: _displayOnly, ...agent } = settings.agent;
+    return { ...settings, agent };
+  }
   private settingsChanged(owner: ConversationSession, profile = this.options.folderBotProfile?.()): boolean {
     if (!owner.agentParameters) return false;
     if (!isDeepStrictEqual(owner.agentParameters.folderBotProfile, profile)) return true;
-    const current = this.currentUserSettings();
-    const saved = owner.agentParameters.userSettings;
+    const current = this.runtimeUserSettings(this.currentUserSettings());
+    const saved = owner.agentParameters.userSettings && this.runtimeUserSettings(owner.agentParameters.userSettings);
     if (saved?.agent.models === undefined || current.agent.models === undefined) return !isDeepStrictEqual(saved, current);
     // Persisted history omits credentials. Restore the matching reference before
     // comparing so resuming an approval cannot retire an unchanged model owner.
     try {
-      const previous = parseUserSettings(hydrateUserSettings(saved, current));
+      const previous = this.runtimeUserSettings(parseUserSettings(hydrateUserSettings(saved, current)));
       if (isDeepStrictEqual(previous, current)) return false;
       // A live worker keeps its snapshot until idle. Reordering the host catalog
       // must not block a parent input when the effective model is unchanged.

@@ -34,6 +34,26 @@ test("host settings are validated, copied and isolated across asynchronous execu
   assert.equal(getUserSettings().agent.permissionPolicy, "auto");
   assert.throws(() => withUserSettings({ agent: { permissionPolicy: "read-only" } }, () => { throw new Error("host failure"); }), /host failure/);
   assert.equal(getUserSettings().agent.permissionPolicy, "auto");
+
+  const parsed = parseUserSettings({
+    agent: {
+      permissionPolicy: "auto",
+      models: [{ id: "sys-1", name: "GPT-6.2 Sol", source: "system", credentialId: "plan", model: "gpt-6.2-sol" }],
+      unavailableSystemModels: [
+        { model: "gpt-6.2-sol", name: "Duplicate active" },
+        { model: "gpt-6.3-astra", name: "GPT-6.3 Astra", price: 999 } as never,
+        { model: "gpt-6.3-astra", name: "Duplicate unavailable" },
+        { model: "claude-sonnet-5", name: "Claude Sonnet 5", temporarilyUnavailable: true },
+        { model: "bad\nid", name: "Bad" },
+      ],
+    },
+  });
+  assert.deepEqual(parsed.agent.unavailableSystemModels, [
+    { model: "gpt-6.3-astra", name: "GPT-6.3 Astra" },
+    { model: "claude-sonnet-5", name: "Claude Sonnet 5", temporarilyUnavailable: true },
+  ]);
+  assert.ok(Object.isFrozen(parsed.agent.unavailableSystemModels));
+  assert.ok(Object.isFrozen(parsed.agent.unavailableSystemModels?.[0]));
 });
 
 test("permission inheritance preserves input precedence and the existing omitted default", () => {
