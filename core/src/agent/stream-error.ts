@@ -66,6 +66,14 @@ function providerErrorDetail(error: { status: number; detail: string }): Record<
   } catch { /* Opaque gateway responses retain the normal retry policy. */ }
 }
 
+/** Use a longer cooldown only for connection failures and temporary upstream errors. */
+export function providerConnectionFailure(message: AssistantMessage): boolean {
+  const error = providerHttpError(message);
+  if (error) return [408, 500, 502, 503, 504].includes(error.status);
+  return message.stopReason === "error" &&
+    /\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|UND_ERR_[A-Z_]+|TimeoutError|fetch failed|socket hang up|connection (?:error|lost|reset)|request timed out|stream (?:was interrupted|ended without))\b|^terminated$/i.test(message.errorMessage ?? "");
+}
+
 export function persistentRequestError(message: AssistantMessage) {
   const error = providerHttpError(message);
   if (!error) return;

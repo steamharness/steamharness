@@ -14,9 +14,26 @@ test("empty 429s back off longer than ordinary transport errors without classify
     const delay = providerRetryDelay(throttled, attempt);
     assert.ok(delay !== false && delay >= max * 0.75 && delay <= max);
   }
-  assert.equal(providerRetryDelay(failure("503 upstream error 429"), 10), 0);
+  assert.equal(providerRetryDelay(failure("503 upstream error 429"), 1), 0);
   assert.notEqual(providerRetryDelay(failure('429 {"message":"insufficient_quota"}'), 1), false);
   assert.equal(providerRetryDelay(failure('429 {"error":{"type":"billing_hard_limit_reached"}}'), 1), false);
+});
+
+test("connection failures extend the final waits without extending other errors or overriding cancellation", async () => {
+  const failure = (errorMessage: string) => fauxAssistantMessage([], { stopReason: "error", errorMessage });
+  for (const reason of ["503 upstream error 429", "example API error (502): unavailable", "fetch failed",
+    "read ECONNRESET", "Upstream response stream was interrupted", "The model stream ended without a terminal event"]) {
+    assert.equal(providerRetryDelay(failure(reason), 5), 0);
+    const delay = providerRetryDelay(failure(reason), 10);
+    assert.ok(delay !== false && delay >= 15_000 && delay <= 20_000);
+    assert.equal(providerRetryDelay(failure(reason), 10, 0), 0);
+    const controller = new AbortController();
+    const pending = waitBeforeRetry(10, controller.signal, 500, delay);
+    controller.abort();
+    assert.equal(await pending, false);
+  }
+  assert.equal(providerRetryDelay(failure("400 invalid parameter"), 10), 0);
+  assert.equal(providerRetryDelay(failure('502 {"code":"AI_GATEWAY_AUTH_REJECTED"}'), 10), false);
 });
 
 test("structured usage limits stop immediately while request throttles still retry", async () => {

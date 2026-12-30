@@ -126,14 +126,17 @@ test("an agent option API key bypasses configured system AI", async () => {
   }
 });
 
-test("an unavailable configured AI service is surfaced instead of using project credentials", async () => {
+test("an unavailable configured AI service is surfaced instead of using project credentials", async t => {
   const previousEnv = snapshotEnv();
   const previousFetch = globalThis.fetch;
+  let elapsed = 0;
+  t.mock.method(performance, "now", () => elapsed);
   try {
     clearEnv();
     process.env.STEAMHARNESS_AI_SERVER_URL = "https://private-ai.example.test";
     process.env.STEAMHARNESS_AI_API_KEY = "project-token";
     globalThis.fetch = (async () => {
+      elapsed = 120_000;
       throw new Error("connection refused");
     }) as typeof fetch;
 

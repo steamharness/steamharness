@@ -1,16 +1,22 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { isTerminalModelRequest, normalizeAssistantError, providerThrottle } from "./stream-error";
+import { isTerminalModelRequest, normalizeAssistantError, providerConnectionFailure, providerThrottle } from "./stream-error";
 import { ProjectConfigurationError } from "../configuration";
 
 /** One initial model request plus at most ten fallback requests. */
 export const AGENT_PROVIDER_MAX_RETRIES = 10;
 
-/** Extra minimum wait for a throttled request. Never shorten a server deadline
+/** Minimum wait for a transient or throttled request. Never shorten a server deadline
  * to fit the automatic retry window or retry a known billing rejection. */
 export function providerRetryDelay(message: AssistantMessage, attempt: number, baseDelayMs = 500): number | false {
   if (isTerminalModelRequest(message)) return false;
   const throttle = providerThrottle(message);
-  if (!throttle) return 0;
+  if (!throttle) {
+    // Keep the initial fast retries. Longer outages need more time for the
+    // connection to recover, without increasing the number of model calls.
+    const backoff = baseDelayMs * 2 ** (attempt - 1);
+    if (backoff <= 8_000 || !providerConnectionFailure(message)) return 0;
+    return Math.ceil(Math.min(backoff, 20_000) * (1 - Math.random() * 0.25));
+  }
   if (throttle.exhausted) return false;
   if (throttle.retryAfterMs > 120_000) {
     message.errorMessage = `${message.errorMessage} (Retry-After: ${Math.ceil(throttle.retryAfterMs / 1000)}s exceeds the 120s automatic retry limit.)`;
