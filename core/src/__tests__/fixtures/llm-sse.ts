@@ -3,6 +3,12 @@ import type { LLMProviderType } from "../../provider/llm/factory";
 const sse = (value: Record<string, unknown>) => `${value.type ? `event: ${value.type}\n` : ""}data: ${JSON.stringify(value)}\n\n`;
 
 export function llmFrames(type: LLMProviderType, text = "hello", complete = true): string[] {
+  if (type === "google-generative-ai") {
+    return [sse({ candidates: [{ content: { role: "model", parts: [{ text }] } }] }),
+      ...(complete ? [sse({ candidates: [{ finishReason: "STOP" }], usageMetadata: {
+        promptTokenCount: 10, cachedContentTokenCount: 2, candidatesTokenCount: 4, totalTokenCount: 14,
+      } })] : [])];
+  }
   if (type === "openai-completion") {
     const base = { id: "chatcmpl_test", model: "test-model", object: "chat.completion.chunk" };
     const choices = (delta: object, finish_reason: string | null = null) => [{ index: 0, delta, finish_reason }];

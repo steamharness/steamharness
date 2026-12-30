@@ -89,7 +89,7 @@ export async function resolveAgentSystemAIInput(
     const { credential } = selection;
     const runtime = await startAgentSystemLLMRuntime({ provider: credential.id, model: selected.model, credentials: [credential], signal });
     return { input: { ...input, provider: runtime.providerId, model: runtime.model, baseUrl: runtime.baseUrl,
-      apiKey: runtime.apiKey, apiKind: runtime.protocol === "anthropic" ? "anthropic-messages" : "openai-responses",
+      apiKey: runtime.apiKey, apiKind: runtime.protocol === "anthropic" ? "anthropic-messages" : runtime.protocol,
       modelAttributes: mergeModelAttributes(runtime.modelAttributes, input.modelAttributes) }, close: runtime.close };
   }
 
@@ -127,7 +127,7 @@ export async function resolveAgentSystemAIInput(
       model: runtime.model,
       baseUrl: runtime.baseUrl,
       apiKey: runtime.apiKey,
-      apiKind: runtime.protocol === "anthropic" ? "anthropic-messages" : "openai-responses",
+      apiKind: runtime.protocol === "anthropic" ? "anthropic-messages" : runtime.protocol,
       modelAttributes: mergeModelAttributes(runtime.modelAttributes, input.modelAttributes),
     },
     close: () => runtime.close(),

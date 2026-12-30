@@ -158,6 +158,44 @@ test('session-bound model credentials skip catalog reads while rechecking each l
   assert.equal(posts,4);
 });
 
+test('the system relay pins Gemini native streaming to the granted path model', async t => {
+  const f = fixture(t);
+  f.select('Always allow');
+  const protocol = 'google-generative-ai', model = 'gemini-4-carbon';
+  const proxyPath = '/api/auth/sub2api/llm-proxy/v1beta';
+  const suffix = `/models/${model}:streamGenerateContent?alt=sse`;
+  const body = { contents: [{ role: 'user', parts: [{ text: 'hello' }] }] };
+  let posts = 0;
+  const relay = await projectAccess({ ...f, target, current: async () => true, fetcher: async (url, init) => {
+    const headers = new Headers(init.headers);
+    if (url.pathname === '/api/ai/catalog') {
+      assert.equal(headers.get('x-steamharness-ai-protocol'), protocol);
+      return Response.json({ errCode: 0, data: { credentials: [{ id: 'carbon', providerType: protocol, models: [model],
+        proxyPath, credentialToken: 'server-scoped-key', expiresAt: new Date(Date.now() + 3600_000).toISOString(), revalidateOnUse: true }] } });
+    }
+    posts++;
+    assert.equal(url.pathname + url.search, proxyPath + suffix);
+    assert.equal(headers.get('x-goog-api-key'), 'server-scoped-key');
+    assert.deepEqual(JSON.parse(init.body), body);
+    return new Response('data: fixture\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  } });
+  const [, ai] = relay.auth(undefined, connection);
+  const read = headers => request(ai.serverUrl + '/api/ai/catalog', ai.accessToken, undefined, headers).then(res => res.json());
+  assert.deepEqual((await read()).data.credentials, []);
+  const { data } = await read({ 'x-steamharness-ai-protocol': protocol });
+  assert.doesNotMatch(JSON.stringify(data), /server-scoped-key|studio-account-original/);
+  const [record] = data.credentials;
+  const post = (path, input = body) => fetch(ai.serverUrl + record.proxyPath + path, { method: 'POST',
+    headers: { 'x-goog-api-key': record.credentialToken, 'content-type': 'application/json' }, body: JSON.stringify(input) });
+  assert.equal((await post(suffix.replace(model, 'gemini-4-neon'))).status, 403);
+  assert.equal((await post(suffix, { ...body, model: 'gemini-4-neon' })).status, 403);
+  assert.equal((await post(suffix.replace('?alt=sse', '?alt=json'))).status, 403);
+  assert.equal(await (await post(suffix)).text(), 'data: fixture\n\n');
+  await f.grants.revoke((await f.grants.list())[0].id);
+  assert.equal((await post(suffix)).status, 403);
+  assert.equal(posts, 1);
+});
+
 test('new workers share an active catalog while a single refresh is slow, with hard expiry and logout',async t=>{
   const f=fixture(t), started=Promise.withResolvers(), slow=Promise.withResolvers();
   let reads=0, now=Date.now();

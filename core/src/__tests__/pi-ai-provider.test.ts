@@ -11,14 +11,27 @@ const input: LLMChatInput = { system: "System instructions", messages: [
 for (const type of LLM_PROVIDER_TYPES) {
   test(`${type} buffers or streams one request with history and usage`, async () => {
     const requests: string[] = [];
-    const provider = createLLMProvider({ type, model: "test-model", apiKey: "fixture-key", baseURL: "https://model.example.test/proxy/v1/",
+    const gemini = type === "google-generative-ai";
+    const base = `https://model.example.test/proxy/${gemini ? 'v1beta' : 'v1'}`;
+    const provider = createLLMProvider({ type, model: "test-model", apiKey: "fixture-key", baseURL: `${base}/`,
       async fetch(url, init) {
-        assert.equal(new URL(String(url)).pathname, `/proxy/v1/${type === "anthropic" ? "messages" : type === "openai-responses" ? "responses" : "chat/completions"}`);
-        assert.equal(new Headers(init?.headers).get(type === "anthropic" ? "x-api-key" : "authorization"), type === "anthropic" ? "fixture-key" : "Bearer fixture-key");
-        const body = String(init?.body);
+        const endpoint = gemini ? "models/test-model:streamGenerateContent?alt=sse" :
+          type === "anthropic" ? "messages" : type === "openai-responses" ? "responses" : "chat/completions";
+        const actual = new URL(String(url));
+        assert.equal(actual.origin + actual.pathname + (gemini ? actual.search : ''), `${base}/${endpoint}`);
+        assert.equal(new Headers(init?.headers).get(gemini ? "x-goog-api-key" : type === "anthropic" ? "x-api-key" : "authorization"),
+          gemini || type === "anthropic" ? "fixture-key" : "Bearer fixture-key");
+        const body = await new Response(init?.body).text();
         requests.push(body);
         const data = JSON.parse(body);
-        assert.equal(data.model, "test-model"); assert.equal(data.stream, true);
+        if (gemini) {
+          assert.equal(data.model, undefined);
+          assert.equal(data.generationConfig.maxOutputTokens, 128);
+          assert.equal(data.contents.length, 3);
+        } else {
+          assert.equal(data.model, "test-model");
+          assert.equal(data.stream, true);
+        }
         assert.ok(data.tools === undefined || data.tools.length === 0);
         return llmSSE(type, "返事");
       },

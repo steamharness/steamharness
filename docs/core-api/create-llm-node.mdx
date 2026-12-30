@@ -81,9 +81,9 @@ steamharness.createLLMNode<Input, Output>(
 | `system` | `string` | system prompt。 |
 | `temperature` | `number` | 采样温度。 |
 | `maxOutputTokens` | `number` | 最大输出 token 数。 |
-| `topP` | `number` | 采样参数，适用于 Chat Completions 和 Anthropic Messages。 |
+| `topP` | `number` | 采样参数，适用于 Chat Completions、Anthropic Messages 和 Gemini。 |
 | `presencePenalty` / `frequencyPenalty` | `number` | Chat Completions 的重复惩罚参数。 |
-| `stopSequences` | `string[]` | 停止序列，适用于 Chat Completions 和 Anthropic Messages。 |
+| `stopSequences` | `string[]` | 停止序列，适用于 Chat Completions、Anthropic Messages 和 Gemini。 |
 | `seed` | `number` | Chat Completions 的随机种子。 |
 | `maxRetries` | `number` | SDK 请求重试次数，默认 `0`。 |
 | `timeout` | `number` | 调用超时（毫秒）。 |

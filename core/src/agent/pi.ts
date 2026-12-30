@@ -132,7 +132,7 @@ export function resolveAgentModelContextWindow(modelId: unknown): number {
  * exactly one of these, so the agent is told which rather than inferring it
  * from the provider id.
  */
-export type AgentApiKind = "anthropic-messages" | "openai-responses" | "openai-completions";
+export type AgentApiKind = "anthropic-messages" | "openai-responses" | "openai-completions" | "google-generative-ai";
 
 export interface PiRuntimeOptions {
   provider?: string;
@@ -409,7 +409,7 @@ function createCustomModel(
   return {
     id: modelId,
     name: attributes?.name ?? modelId,
-    api: CUSTOM_API_ID,
+    api: options.apiKind === "google-generative-ai" ? options.apiKind : CUSTOM_API_ID,
     provider: providerId,
     baseUrl: options.baseUrl ?? "",
     // Have pi send strict: false for ordinary functions. Omitting strict lets
@@ -434,7 +434,7 @@ async function createCustomProvider(
     ? "anthropic-messages"
     : "openai-completions"));
 
-  const apiKey = options.apiKey ?? readProviderConfigApiKey(providerId);
+  const apiKey = options.apiKey ?? readProviderConfigApiKey(providerId, options.apiKind);
 
   return ai.createProvider({
     id: providerId,
@@ -453,6 +453,9 @@ async function createCustomProvider(
 }
 
 async function createApiAdapter(kind: AgentApiKind) {
+  if (kind === "google-generative-ai") {
+    return (await import("../provider/llm/gemini")).geminiApi();
+  }
   if (kind === "anthropic-messages") {
     return (await import("@earendil-works/pi-ai/api/anthropic-messages.lazy")).anthropicMessagesApi();
   }
@@ -468,10 +471,12 @@ function readSupportedThinkingLevels(ai: PiAiModule, model: Model<Api>): AgentTh
   return levels.length === 0 ? ["off"] : levels;
 }
 
-export function readProviderConfigApiKey(providerId: string): string | undefined {
-  const candidates = providerId === "anthropic"
-    ? ["ANTHROPIC_API_KEY", "PI_ANTHROPIC_API_KEY", "PI_API_KEY"]
-    : ["OPENAI_API_KEY", "PI_OPENAI_API_KEY", "PI_API_KEY"];
+export function readProviderConfigApiKey(providerId: string, apiKind?: AgentApiKind): string | undefined {
+  const candidates = apiKind === "google-generative-ai"
+    ? ["GEMINI_API_KEY"]
+    : providerId === "anthropic"
+      ? ["ANTHROPIC_API_KEY", "PI_ANTHROPIC_API_KEY", "PI_API_KEY"]
+      : ["OPENAI_API_KEY", "PI_OPENAI_API_KEY", "PI_API_KEY"];
 
   for (const name of candidates) {
     const value = getConfig(name);

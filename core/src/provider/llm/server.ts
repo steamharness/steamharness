@@ -4,7 +4,7 @@ import { currentPlatformConnections, type PlatformConnection } from "../../platf
 import { HarnessError } from "../../workflow/errors";
 import { toAgentModelAttributes } from "./model-attributes";
 import { readRetryAfterMs } from "./retry-after";
-import { createLLMProvider } from "./factory";
+import { createLLMProvider, LLM_PROVIDER_TYPES, type LLMProviderType } from "./factory";
 import {
   startLLMProxyBridge,
   modelEndpoint,
@@ -13,7 +13,6 @@ import {
   type ServerOpenAIProxyBridge,
 } from "./openai-proxy-bridge";
 import type { LLMCallSettings, LLMProvider } from "./types";
-import type { LLMProviderType } from "./factory";
 
 export type {
   ServerLLMProxyBridge,
@@ -27,7 +26,7 @@ const CATALOG_ATTEMPT_TIMEOUT_MS = 15_000;
 const RETRYABLE_CATALOG_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 type ServerLLMSupportedProviderType = Extract<
   LLMProviderType,
-  "openai-responses" | "anthropic"
+  "openai-responses" | "anthropic" | "google-generative-ai"
 >;
 
 export interface ServerLLMCredential {
@@ -52,6 +51,7 @@ export interface ServerLLMCredential {
   startLLMProxyBridge(options?: {
     signal?: AbortSignal;
     protocol?: LLMProviderType;
+    model?: string;
   }): Promise<ServerLLMProxyBridge>;
 }
 
@@ -223,6 +223,7 @@ class ServerLLMCredentialManager {
       if (!protocols.includes(protocol)) throw new HarnessError({ type: 'input_validation', message: `Unsupported system AI protocol: ${protocol}` });
       return protocol;
     };
+    const proxyBase = joinServerUrl(this.connection.serverUrl, record.proxyPath).replace(/\/+$/, "");
     return Object.freeze({
       id: record.id,
       name: record.name,
@@ -269,14 +270,14 @@ class ServerLLMCredentialManager {
         return createLLMProvider({
           type: protocol,
           apiKey: "steamharness-server-proxy",
-          baseURL: joinServerUrl(this.connection.serverUrl, record.proxyPath),
+          baseURL: proxyBase,
           model,
           system: options.system,
           defaults: options.defaults,
           webSearch: options.webSearch,
           modelAttributes: toAgentModelAttributes(modelDetailsById.get(model), model),
-          fetch: this.createCredentialFetch(record.id, protocol,
-            joinServerUrl(this.connection.serverUrl, `${record.proxyPath.replace(/\/+$/, "")}/${modelEndpoint(protocol)}`)),
+          fetch: this.createCredentialFetch(record.id, protocol, protocol === 'google-generative-ai' ? undefined
+            : `${proxyBase}/${modelEndpoint(protocol)}`),
         });
       },
       startOpenAIProxyBridge: async (options: { signal?: AbortSignal } = {}) => {
@@ -302,16 +303,18 @@ class ServerLLMCredentialManager {
           signal: options.signal,
         });
       },
-      startLLMProxyBridge: async (options: { signal?: AbortSignal; protocol?: LLMProviderType } = {}) => {
+      startLLMProxyBridge: async (options: { signal?: AbortSignal; protocol?: LLMProviderType; model?: string } = {}) => {
         const protocol = selectProtocol(options.protocol);
-        const endpoint = modelEndpoint(protocol);
+        const model = options.model ?? defaultModelId ?? models[0];
+        if (protocol === 'google-generative-ai' && (model === undefined || !models.includes(model))) {
+          throw new HarnessError({ type: 'input_validation', message: `Select a model from AI configuration "${record.name}".` });
+        }
+        const endpoint = modelEndpoint(protocol, model);
         return startLLMProxyBridge({
-          targetUrl: joinServerUrl(
-            this.connection.serverUrl,
-            `${record.proxyPath.replace(/\/+$/, "")}/${endpoint}`,
-          ),
+          targetUrl: `${proxyBase}/${endpoint}${protocol === 'google-generative-ai' ? '?alt=sse' : ''}`,
           fetchImpl: this.createCredentialFetch(record.id, protocol),
           protocol,
+          model,
           signal: options.signal,
         });
       },
@@ -346,8 +349,11 @@ class ServerLLMCredentialManager {
       new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
       headers.delete("authorization");
       headers.delete("x-api-key");
+      headers.delete("x-goog-api-key");
       if (providerType === "anthropic") {
         headers.set("x-api-key", token);
+      } else if (providerType === "google-generative-ai") {
+        headers.set("x-goog-api-key", token);
       } else {
         headers.set("authorization", `Bearer ${token}`);
       }
@@ -449,6 +455,7 @@ class ServerLLMCredentialManager {
           headers: {
             Accept: "application/json",
             Authorization: `Bearer ${this.connection.token}`,
+            "X-SteamHarness-AI-Protocol": "google-generative-ai",
           },
           signal: attemptSignal,
         });
@@ -637,9 +644,9 @@ function validateCredentialRecord(value: unknown): ServerLLMCredentialRecord {
     typeof value.id !== "string" ||
     typeof value.name !== "string" ||
     typeof value.platform !== "string" ||
-    (value.providerType !== "anthropic" && value.providerType !== "openai-responses") ||
+    (value.providerType !== "anthropic" && value.providerType !== "openai-responses" && value.providerType !== "google-generative-ai") ||
     (value.protocols !== undefined && (!Array.isArray(value.protocols) || !value.protocols.includes(value.providerType) ||
-      !value.protocols.every(p => ['anthropic', 'openai-responses', 'openai-completion'].includes(p)))) ||
+      !value.protocols.every(p => LLM_PROVIDER_TYPES.includes(p)))) ||
     !Array.isArray(value.models) || !value.models.every((model) => typeof model === "string" && model.trim() !== "") ||
     typeof value.proxyPath !== "string" || !value.proxyPath.startsWith("/") ||
     typeof value.credentialToken !== "string" || value.credentialToken.trim() === "" ||

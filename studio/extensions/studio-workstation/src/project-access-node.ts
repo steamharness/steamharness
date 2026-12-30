@@ -15,8 +15,11 @@ const forbidden = () => { throw new Error('Access denied'); };
 const systemRoutes = new Map([
   ['/system/v1/responses', 'openai-responses'], ['/system/v1/chat/completions', 'openai-completion'], ['/system/v1/messages', 'anthropic'],
 ]);
+const geminiProtocol = 'google-generative-ai';
+const geminiSystemPath = /^\/system\/v1beta\/models\/([A-Za-z0-9][A-Za-z0-9._-]{0,149}):streamGenerateContent$/u;
+const systemProtocols = new Set([...systemRoutes.values(), geminiProtocol]);
 function allowedProtocols(record: { providerType: string; protocols?: string[] }) {
-  return (Array.isArray(record.protocols) ? record.protocols : [record.providerType]).filter(p => [...systemRoutes.values()].includes(p));
+  return (Array.isArray(record.protocols) ? record.protocols : [record.providerType]).filter(p => systemProtocols.has(p));
 }
 class ModelServiceError extends Error {
   constructor(readonly status: number, readonly retryAfter?: string | null) {
@@ -240,7 +243,7 @@ export async function projectAccess(options: AccessOptions) {
   }
   async function fetchCatalog(connection: Connection, abort: AbortSignal) {
     const response = await modelFetch(endpoint(connection.serverUrl,'/api/ai/catalog'), {redirect:'error',credentials:'omit',signal:abort,
-      headers:{Authorization:`Bearer ${connection.accessToken}`}});
+      headers:{Authorization:`Bearer ${connection.accessToken}`,'X-SteamHarness-AI-Protocol':geminiProtocol}});
     if (!response.ok) {
       await response.body?.cancel().catch(()=>{});
       if (abort.aborted) return forbidden();
@@ -258,7 +261,7 @@ export async function projectAccess(options: AccessOptions) {
     if (retired || req.headers.host!==address || req.headers.origin !== undefined || req.headers.cookie !== undefined || !req.url?.startsWith('/') || req.url.includes('\\')) return forbidden();
     const url = new URL(req.url,origin);
     if (url.origin!==origin || url.hash || url.pathname+url.search!==req.url) return forbidden();
-    const token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/i)?.[1] ?? req.headers['x-api-key'];
+    const token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/i)?.[1] ?? req.headers['x-api-key'] ?? req.headers['x-goog-api-key'];
     const path=url.pathname;
     const json=(data:unknown)=>{res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({errCode:0,errMessage:'',data}));};
     const closed = new AbortController();
@@ -301,21 +304,26 @@ export async function projectAccess(options: AccessOptions) {
         }
         const available = new Set(records.map(record => record.id));
         for (const id of system.keys()) if (!available.has(id)) system.delete(id);
-        const credentials = records.map(item=>{
+        const nativeGemini = req.headers['x-steamharness-ai-protocol'] === geminiProtocol;
+        const credentials = records.filter(item => nativeGemini || item.providerType !== geminiProtocol).map(item=>{
           const {id,name,models,modelDetails,platform,providerType,defaultModelId,expiresAt}=item;
           const protocols=allowedProtocols(item);
           const key = system.get(id)?.key ?? nonce();
           // Only the host retains the server credential. Reuse is opt-in:
           // the server must check the originating login on every model POST.
           system.set(id,{key,id,models,protocols,grant:item.revalidateOnUse === true ? item : undefined});
-          return {id,name,models,modelDetails,platform,providerType,protocols,defaultModelId,expiresAt,proxyPath:'/system/v1',credentialToken:key};
+          return {id,name,models,modelDetails,platform,providerType,protocols,defaultModelId,expiresAt,
+            proxyPath:providerType===geminiProtocol ? '/system/v1beta' : '/system/v1',credentialToken:key};
         });
         return json({credentials,fetchedAt:new Date().toISOString(),warnings:[]});
       }
       response=await fetcher(endpoint(ai.serverUrl,path),{redirect:'error',credentials:'omit',signal:requestSignal,headers:{Authorization:`Bearer ${ai.accessToken}`}});
     } else {
-      if (req.method!=='POST'||url.search||!/^application\/json(?:;|$)/i.test(req.headers['content-type']??'')) return forbidden();
-      const input=JSON.parse((await readBody(req)).toString()), model=input.model;
+      const geminiModel = geminiSystemPath.exec(path)?.[1];
+      if (req.method!=='POST'||(geminiModel ? url.search!=='?alt=sse' : url.search)||!/^application\/json(?:;|$)/i.test(req.headers['content-type']??'')) return forbidden();
+      const input = JSON.parse((await readBody(req)).toString());
+      if (!input || typeof input !== 'object' || Array.isArray(input) || geminiModel && Object.hasOwn(input, 'model')) return forbidden();
+      const model = geminiModel ?? input.model;
       if (typeof model!=='string' || !model) return forbidden();
       let targetUrl: URL, key: string, anthropic: boolean, systemId: string | undefined;
       const entry = Array.from(custom.values()).find(item=>item.key===token);
@@ -328,7 +336,7 @@ export async function projectAccess(options: AccessOptions) {
         key=item.apiKey;
       } else {
         const record=Array.from(system.values()).find(item=>item.key===token);
-        const protocol = systemRoutes.get(path);
+        const protocol = geminiModel ? geminiProtocol : systemRoutes.get(path);
         if (!record || !ai || !record.models.includes(model) || !protocol || !record.protocols.includes(protocol)) return forbidden();
         // Concurrent catalog reads replace the record object while retaining
         // its scoped key. Recheck the grant itself after each asynchronous step.
@@ -338,7 +346,8 @@ export async function projectAccess(options: AccessOptions) {
         };
         if (!await allowed('system', !background, true) || requestSignal.aborted || !stillGranted()) return forbidden();
         anthropic=protocol==='anthropic';
-        const suffix=path.slice('/system/v1'.length);
+        const suffix = geminiModel ? path.slice('/system/v1beta'.length) + '?alt=sse' : path.slice('/system/v1'.length);
+        const proxyPath = geminiModel ? /^\/api\/[a-z0-9/-]+\/v1beta$/ : /^\/api\/[a-z0-9/-]+\/v1$/;
         const connection=ai;
         systemId = record.id;
         const cached = system.get(record.id)?.grant;
@@ -347,12 +356,13 @@ export async function projectAccess(options: AccessOptions) {
         if (!live || !allowedProtocols(live).includes(protocol) || !live.models.includes(model) ||
           !await current() || requestSignal.aborted || connection!==ai || !stillGranted() ||
           (live.revalidateOnUse === true && !(Date.parse(live.expiresAt) > Date.now())) ||
-          !/^\/api\/[a-z0-9/-]+\/v1$/.test(live.proxyPath)) return forbidden();
+          !proxyPath.test(live.proxyPath)) return forbidden();
         targetUrl=endpoint(connection.serverUrl,live.proxyPath+suffix);
         key=live.credentialToken;
       }
       const headers:Record<string,string>={'Content-Type':'application/json'};
       if (anthropic) { headers['x-api-key']=key; headers['anthropic-version']='2023-06-01'; }
+      else if (geminiModel) headers['x-goog-api-key']=key;
       else headers.Authorization=`Bearer ${key}`;
       if (requestSignal.aborted) return forbidden();
       response=await modelFetch(targetUrl,{method:'POST',body:JSON.stringify(input),headers,redirect:'error',credentials:'omit',signal:requestSignal});

@@ -80,7 +80,8 @@
     "usageHover": ["launchpadAccount", "projectAvatar", "balance", "monthlyLimits", "creditPacks"],
     "account": ["balance", "recharge", "plans", "recentOrders", "payments", "usage"],
     "models": ["configuredModels", "effectiveTokenPrices", "billingSource", "planOffers", "browsePlans", "balance", "balanceFallback", "planPriority", "accountDefaultModel", "recharge"],
-    "displayOnlyCatalog": true
+    "displayOnlyCatalog": true,
+    "systemAiProtocols": ["openai-responses", "openai-completion", "anthropic", "google-generative-ai"]
   },
   "builtins": [
     "developer-assistant/project",

@@ -9,6 +9,8 @@ Declare model capabilities, enable native search, and choose reasoning effort.
 
 Create the runtime with [createAgent](/en/core-api/create-agent). The sections below describe its related options and behavior.
 
+To connect `createAgent` to a native Gemini endpoint, set `apiKind: "google-generative-ai"` and include `/v1beta` in `baseUrl`. When you select a Gemini model through System AI, the runtime reads its protocol and address from the credential catalogue.
+
 ## Model attributes
 
 `modelAttributes` describes a model on a **custom endpoint** — the runtime's own catalogue does not know it, so only the caller can say what it is:

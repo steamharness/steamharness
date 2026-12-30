@@ -57,6 +57,20 @@ function providerHttpError(message: AssistantMessage): { status: number; detail:
   if (prefix) return { status: Number(prefix[1] ?? prefix[2]), detail: text.slice(prefix[0].length) };
   const status = /; HTTP ([45]\d{2})(?=;|$)/.exec(text);
   if (status) return { status: Number(status[1]), detail: text };
+  if (message.api === "google-generative-ai") {
+    // The Google SDK can leave only the JSON error message. Preserve the
+    // terminal quota and admission decisions returned by the system AI relay.
+    try {
+      const body = JSON.parse(text);
+      const code = body?.error?.code;
+      const numeric = typeof code === "number" ? code : body?.errCode;
+      if (Number.isInteger(numeric) && numeric >= 400 && numeric <= 599) return { status: numeric, detail: text };
+      if (typeof code === "string" && (QUOTA_CODES.has(code.toUpperCase()) || code === "AI_ADMISSION_BUSY")) {
+        return { status: 429, detail: text };
+      }
+      if (code === "AI_GATEWAY_AUTH_REJECTED") return { status: 502, detail: text };
+    } catch { /* Preserve the adapter's normal classification for non-JSON errors. */ }
+  }
 }
 
 function providerErrorDetail(error: { status: number; detail: string }): Record<string, unknown> | undefined {

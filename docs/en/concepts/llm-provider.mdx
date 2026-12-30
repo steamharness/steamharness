@@ -7,11 +7,13 @@ description: "Declare an owned LLM provider, its project configuration fields, a
 
 An LLM Provider connects model calls to a workflow. Projects can configure their own endpoint, model, and API key. Server neither stores nor proxies those third-party credentials.
 
-Built-in providers use pi-ai with OpenAI Responses, Chat Completions, or Anthropic Messages. The endpoint must support SSE even when `createLLMNode` returns the completed response all at once. Workflows can still opt in to native web search; [LLM Bots](/en/core-api/define-bot) do not enable it.
+Built-in providers use pi-ai with OpenAI Responses, Chat Completions, Anthropic Messages, or the native Google Gemini API. The endpoint must support SSE even when `createLLMNode` returns the completed response all at once. Workflows can use native web search with OpenAI Responses or Anthropic Messages.
 
 ## System AI catalogue
 
-Select a model by ID. You don't need a separate provider for each plan that covers the same model. Check `credential.protocols` before passing `protocol` to `credential.createProvider({ model, protocol })` or `credential.startLLMProxyBridge({ protocol })`. Supported values are `openai-responses`, `openai-completion` (Chat Completions), and `anthropic` (Messages). The default is `credential.providerType`. Changing protocols keeps the same model and quota.
+Select a model by ID. Plans that cover the same model share its configuration. `credential.protocols` lists the available protocols, including `openai-responses`, `openai-completion`, `anthropic`, and `google-generative-ai`. Both `credential.createProvider({ model, protocol })` and `credential.startLLMProxyBridge({ model, protocol })` default to `credential.providerType`.
+
+The Gemini bridge is scoped to the model you select and streams responses through `/v1beta/models/{model}:streamGenerateContent`. Pass its returned `baseUrl` to the SDK.
 
 Call `getServerLLMCredentials({ signal })` to obtain the catalogue available to the current account. Catalogues are reused for 30 seconds in the process, scoped to service URL and account; concurrent refreshes are merged.
 
@@ -80,6 +82,8 @@ Declare the model fields in `configuration.json`, then enter values in Project c
 - `LLM_MODEL`
 
 Each run reads its frozen configuration snapshot, without falling back to `.env` or process variables. `LLM_BASE_URL` must be an HTTP(S) URL without a username, password, query, or fragment.
+
+For the native Gemini API, set `LLM_TYPE` to `google-generative-ai` and specify `LLM_MODEL`. A custom `LLM_BASE_URL` includes the API version, as in `https://generativelanguage.googleapis.com/v1beta`.
 
 Third-party services use their own fields through `steamharness.getConfig()`. Host account credentials and transport settings remain host managed.
 

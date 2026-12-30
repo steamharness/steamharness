@@ -117,8 +117,12 @@ describe("configured Agent models", () => {
   it("whitelists catalogue display metadata and excludes unsupported providers", () => {
     expect(parseAgentModelCatalog({ credentials: [
       { id: "account", name: "Subscribed", providerType: "anthropic", models: ["model", "model"], modelDetails: [{ id: "model", name: "Model" }], apiKey: "never-copy-this" },
+      { id: "gemini", name: "Gemini", providerType: "google-generative-ai", models: ["gemini-4-neon"], credentialToken: "never-copy-this" },
       { id: "other", name: "Unsupported", providerType: "unsupported", models: ["model"] },
-    ] })).toEqual([{ id: "account", name: "Subscribed", models: [{ id: "model", name: "model" }] }]);
+    ] })).toEqual([
+      { id: "account", name: "Subscribed", models: [{ id: "model", name: "model" }] },
+      { id: "gemini", name: "Gemini", models: [{ id: "gemini-4-neon", name: "gemini-4-neon" }] },
+    ]);
     expect(parseAgentModelCatalog({ credentials: [null, false, { id: "account", name: "Plan", providerType: "openai-responses", models: ["model"], modelDetails: {} }] })).toEqual([{ id: "account", name: "Plan", models: [{ id: "model", name: "model" }] }]);
   });
 });

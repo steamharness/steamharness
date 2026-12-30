@@ -971,6 +971,8 @@ const llmNode = steamharness.createLLMStreamNode<Input>({
 
 `steamharness.createLLMProviderFromConfig()` 通过 `steamharness.getConfig(name)` 读取 `LLM_TYPE`、`LLM_API_KEY`、`LLM_BASE_URL` 和 `LLM_MODEL`。
 
+Gemini 原生 API 使用 `LLM_TYPE=google-generative-ai`。自定义地址包含 `/v1beta`，例如 `https://generativelanguage.googleapis.com/v1beta`。在 `createAgent` 直接连接时使用 `apiKind: "google-generative-ai"`。
+
 `getServerLLMCredentials()` 是系统 AI 接口，需要连接服务器。CLI 先运行 `steamharness workspace login --ai --server <URL>`，再在运行命令上指定 `--online ai`；增强版 Studio 从系统 AI 入口连接。SDK 自己不打开浏览器。调用示例：
 
 ```ts
@@ -979,7 +981,7 @@ const credential = credentials[0];
 const provider = credential.createProvider({ model: credential.models[0] });
 ```
 
-用模型 ID 选择系统模型，不按套餐复制配置。`credential.createProvider({ model, protocol })` 和 `credential.startLLMProxyBridge({ protocol })` 可从 `credential.protocols` 选择 `openai-responses`、`openai-completion` 或 `anthropic`。未指定协议时使用 `credential.providerType`。
+用模型 ID 选择系统模型，同一模型共用一份配置。`credential.createProvider({ model, protocol })` 和 `credential.startLLMProxyBridge({ model, protocol })` 从 `credential.protocols` 选择 `openai-responses`、`openai-completion`、`anthropic` 或 `google-generative-ai`。未指定协议时使用 `credential.providerType`。Gemini 桥绑定 `model`，SDK 通过 `/v1beta/models/{model}:streamGenerateContent` 收取 SSE。
 
 系统 AI 目录按服务地址和账号在进程内复用 30 秒，合并并发刷新；设置或显式刷新可传 `{ signal: abortSignal, fresh: true }`。临近过期的代理凭据仍在线刷新，401/403 后不得复用旧 token。目录和短期 token 不落盘，取消一次等待不取消其他调用的共享刷新。
 
