@@ -254,13 +254,19 @@ describe('Quick parameter menus', () => {
     expect(f.popup.querySelectorAll('[role=option]').map(option => option.dataset.focusKey)).toEqual(['option:short', 'option:long']);
     const selectedRow = f.popup.querySelector('[role=option][aria-selected=true]')!;
     expect(selectedRow.dataset.focusKey).toBe('option:short');
-    expect(selectedRow.querySelector('.quick-model-meta-text')?.textContent).toBe('Medium · 272K');
+    const selectedConfig = f.popup.querySelector('[data-focus-key=config:short]')!;
+    expect(selectedConfig.querySelector('.quick-model-meta-text')?.textContent).toBe('Medium · 272K');
     expect(f.popup.children).toHaveLength(1); expect(f.popup.style.width).toBe('320px');
     expect(f.popup.querySelectorAll('.quick-param-row, .quick-detail-heading')).toHaveLength(0);
     expect(f.popup.querySelector('[data-focus-key=manage-models]')?.textContent).toBe('Add model');
 
-    // Clicking the currently selected model enters its effort & context configuration view.
+    // Clicking the model name area itself selects/confirms directly and closes the popover.
     selectedRow.dispatchEvent(new Event('click'));
+    expect(f.popup.hidden).toBe(true);
+
+    // Reopen and click the right config pill area on the selected model to enter effort & context config.
+    modelBtn.dispatchEvent(new Event('click'));
+    f.popup.querySelector('[data-focus-key=config:short]')!.dispatchEvent(new Event('click'));
     expect(f.popup.hidden).toBe(false);
     expect(f.popup.querySelector('.quick-model-config-title')?.textContent).toBe('Short');
     expect(f.popup.querySelector('[data-param=effort]')!.querySelectorAll('[role=option]').map(option => option.dataset.focusKey)).toEqual(['option:low', 'option:medium']);
@@ -281,16 +287,25 @@ describe('Quick parameter menus', () => {
     expect(f.onChange).toHaveBeenLastCalledWith('contextWindow', '');
     expect(configBtn.children.find(child => child.className === 'param-action-summary')?.textContent).toBe('Low · 272K');
 
-    // Navigating back returns to the compact model list, where choosing another model selects it.
+    // Navigating back returns to the compact model list; clicking the right config pill of another model selects it and opens its config panel.
     f.popup.querySelector('[data-focus-key=back]')!.dispatchEvent(new Event('click'));
     expect(f.popup.querySelectorAll('.quick-model-group')).toHaveLength(2);
-    f.popup.querySelector('[data-focus-key=option:long]')!.dispatchEvent(new Event('click'));
+    f.popup.querySelector('[data-focus-key=config:long]')!.dispatchEvent(new Event('click'));
     expect(f.onChange).toHaveBeenLastCalledWith('model', 'long');
-    expect(f.popup.hidden).toBe(true);
+    expect(f.popup.hidden).toBe(false);
+    expect(f.popup.querySelector('.quick-model-config-title')?.textContent).toBe('A long selected model');
+    expect(f.popup.querySelector('[data-param=contextWindow]')).toBeNull();
     // Model 'long' has only a single 200K window, so the pill shows effort only.
     expect(configBtn.children.find(child => child.className === 'param-action-summary')?.textContent).toBe('Low');
 
-    // Clicking the right half of the pill opens the config view directly.
+    // Selecting another model from the main row selects it directly and closes.
+    f.popup.querySelector('[data-focus-key=back]')!.dispatchEvent(new Event('click'));
+    f.popup.querySelector('[data-focus-key=option:short]')!.dispatchEvent(new Event('click'));
+    expect(f.onChange).toHaveBeenLastCalledWith('model', 'short');
+    expect(f.popup.hidden).toBe(true);
+    f.state.values.model = 'long'; f.actions.update();
+
+    // Clicking the right half of the composer pill opens the config view directly.
     configBtn.dispatchEvent(new Event('click'));
     expect(f.popup.querySelectorAll('.quick-model-group')).toHaveLength(0);
     expect(f.popup.querySelector('[data-param=effort]')!.querySelectorAll('[role=option]').map(option => option.dataset.focusKey)).toEqual(['option:low', 'option:medium']);

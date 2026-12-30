@@ -95,7 +95,13 @@ export class ParameterActions {
         const focused = document.activeElement as HTMLElement | null;
         if (this.modelView === 'list' && event.key === 'ArrowRight' && focused?.dataset.configurable === 'true') {
           event.preventDefault();
-          this.switchModelView('config');
+          const modelField = this.groupFields(this.active.action).find(item => item.userSetting?.key === 'agent.model' || isProjectModel(item, this.active!.action));
+          const optionValue = focused.dataset.optionValue;
+          if (modelField && optionValue !== undefined) {
+            this.openModelConfig(this.active, modelField, optionValue, focused.getAttribute('aria-selected') === 'true');
+          } else {
+            this.switchModelView('config');
+          }
           return;
         }
         if (this.modelView === 'config') {
@@ -489,6 +495,22 @@ export class ParameterActions {
     target?.focus();
   }
 
+  private openModelConfig(view: ActionView & { action: GroupAction }, field: Field, value: string, alreadySelected: boolean): void {
+    if (alreadySelected) {
+      this.switchModelView('config');
+      return;
+    }
+    this.modelView = 'config';
+    this.quickSignature = undefined;
+    this.syncExpanded(view);
+    this.options.onChange(field.name, value);
+    this.renderQuick();
+    this.position();
+    const target = this.popup.querySelector<HTMLButtonElement>('[role=option][aria-selected=true]:not(:disabled)')
+      ?? this.popup.querySelector<HTMLButtonElement>('[role=option]:not(:disabled), [role=menuitem]:not(:disabled), button:not(:disabled)');
+    target?.focus();
+  }
+
   private open(view: ActionView & { action: GroupAction }, name?: string, modelView: 'list' | 'config' = 'list'): void {
     this.close();
     this.active = view;
@@ -748,22 +770,29 @@ export class ParameterActions {
     const customChoices = groupedModels ? visibleModels.filter(option => field.userModelSources?.[option.value] !== 'system') : visibleModels;
     const appendModelRow = (option: NonNullable<Field['options']>[number], source: 'system' | 'third-party') => {
       const selected = selectedModel === option.value;
-      const configurable = selected && info.hasConfig && !disabled && !loading;
+      const rowDisabled = disabled || loading || field.userSetting?.mode === 'fixed'
+        || modelState?.disabled === true || modelState?.options?.[option.value]?.disabled === true;
+      const rowHasConfig = !disabled && !loading && (selected
+        ? info.hasConfig
+        : !rowDisabled && (!!info.effortField || (field.userModelContextWindows?.[option.value]?.options.length ?? 0) > 1));
+
+      const item = document.createElement('div');
+      item.className = 'quick-model-item';
+      item.dataset.selected = String(selected);
+      item.dataset.disabled = String(rowDisabled);
+
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'quick-option-row quick-model-row';
       button.setAttribute('role', 'option');
       button.setAttribute('aria-selected', String(selected));
       button.dataset.focusKey = `option:${option.value}`;
-      button.dataset.configurable = String(configurable);
-      button.disabled = disabled || loading || field.userSetting?.mode === 'fixed'
-        || modelState?.disabled === true || modelState?.options?.[option.value]?.disabled === true;
+      button.dataset.optionValue = option.value;
+      button.dataset.configurable = String(rowHasConfig);
+      button.disabled = rowDisabled;
       if (option.description && option.description !== (option.label || option.value)) {
         button.title = `${option.label || option.value} (${option.description})`;
       }
-      const check = document.createElement('span');
-      check.className = 'quick-option-check quick-model-check';
-      if (selected) { check.append(icon('check')); }
       const leading = modelIcon(option.description || option.label || option.value, groupedModels && source === 'third-party' ? 'plug' : 'sparkle');
       const copy = document.createElement('span');
       copy.className = 'quick-option-copy';
@@ -772,27 +801,48 @@ export class ParameterActions {
       label.textContent = option.label || option.value;
       copy.append(label);
       button.append(leading, copy);
-      const showMeta = selected && info.hasConfig && !!info.summary;
-      if (showMeta) {
-        const meta = document.createElement('span');
-        meta.className = 'quick-model-meta';
-        const metaText = document.createElement('span');
-        metaText.className = 'quick-model-meta-text';
-        metaText.textContent = info.summary;
-        meta.append(metaText, icon('chevron-right'));
-        button.append(meta);
-      } else {
+      if (!rowHasConfig) {
+        const check = document.createElement('span');
+        check.className = 'quick-option-check quick-model-check';
+        if (selected) { check.append(icon('check')); }
         button.append(check);
       }
       button.addEventListener('click', () => {
-        if (selected && info.hasConfig) {
-          this.switchModelView('config');
-          return;
-        }
         this.close(true);
-        this.options.onChange(field.name, option.value);
+        if (!selected) {
+          this.options.onChange(field.name, option.value);
+        }
       });
-      list.append(button);
+      item.append(button);
+
+      if (rowHasConfig) {
+        const configTrigger = document.createElement('button');
+        configTrigger.type = 'button';
+        configTrigger.className = 'quick-model-config-trigger';
+        configTrigger.tabIndex = -1;
+        configTrigger.dataset.focusKey = `config:${option.value}`;
+        configTrigger.dataset.modelConfig = option.value;
+        const modelLabel = option.label || option.value;
+        const configHeading = info.effortField && (field.userModelContextWindows?.[option.value]?.options.length ?? 0) > 1
+          ? t('Effort & context')
+          : info.effortField ? (info.effortField.label || t('Effort')) : t('Context size');
+        if (selected && info.summary) {
+          const metaText = document.createElement('span');
+          metaText.className = 'quick-model-meta-text';
+          metaText.textContent = info.summary;
+          configTrigger.append(metaText, icon('chevron-right'));
+          configTrigger.title = configTrigger.ariaLabel = `${modelLabel} \u00b7 ${info.summary}`;
+        } else {
+          configTrigger.append(icon('chevron-right'));
+          configTrigger.title = configTrigger.ariaLabel = `${modelLabel} \u00b7 ${configHeading}`;
+        }
+        configTrigger.addEventListener('click', (event) => {
+          event.stopPropagation();
+          this.openModelConfig(view, field, option.value, selected);
+        });
+        item.append(configTrigger);
+      }
+      list.append(item);
     };
     if (groupedModels) {
       if (systemChoices.length > 0 || unavailableModels.length > 0) {

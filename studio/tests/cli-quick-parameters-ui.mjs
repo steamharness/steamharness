@@ -240,7 +240,14 @@ try {
   await page.locator('[data-action-id=model]').click();
   assert.equal(await page.locator('.quick-model-meta-text').innerText(), 'Medium · 272K');
   await page.screenshot({ path: path.join(proofDir, 'model-compact-en.png') });
+  // Clicking the model name area confirms/selects directly and closes.
   await page.locator('[role=option][aria-selected=true]').click();
+  assert.equal(await page.locator('#parameter-popover').isHidden(), true);
+  // Reopen and click the right config pill to enter Effort & Context config.
+  await page.locator('[data-action-id=model]').click();
+  await page.locator('[data-focus-key="config:short"]').hover();
+  await page.screenshot({ path: path.join(proofDir, 'model-compact-hover-en.png') });
+  await page.locator('[data-focus-key="config:short"]').click();
   assert.equal(await page.locator('.quick-model-config-title').innerText(), 'GPT-6.3 Astra');
   assert.equal(await page.locator('[data-param=contextWindow] [role=option]').count(), 2);
   await page.screenshot({ path: path.join(proofDir, 'model-config-en.png') });
@@ -250,7 +257,7 @@ try {
   await page.locator('[data-focus-key=back]').click();
   assert.equal(await page.locator('.quick-model-meta-text').innerText(), 'Medium · 1M');
   await page.keyboard.press('Escape');
-  proof.push('Compact model pill pairs effort & context size; clicking selected row or right pill switches to effort/context config and back.');
+  proof.push('Compact model pill pairs effort & context size; clicking model name selects directly while clicking right pill enters effort/context config.');
   for (const language of ['en', 'zh-CN']) {
     for (const theme of ['light', 'dark']) {
       for (const width of [1280, 640, 360, 280]) {
@@ -354,8 +361,9 @@ try {
             controls.render(parameters);
           });
           await model.click();
+          await page.locator('[data-focus-key="config:saved"]').hover();
           await page.screenshot({ path: path.join(proofDir, `model-compact-${language}-${theme}.png`) });
-          await page.locator('[role=option][aria-selected=true]').click();
+          await page.locator('[data-focus-key="config:saved"]').click();
           await page.screenshot({ path: path.join(proofDir, `model-config-${language}-${theme}.png`) });
           await page.keyboard.press('Escape');
           await page.evaluate(() => {
