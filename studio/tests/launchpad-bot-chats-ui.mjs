@@ -958,7 +958,7 @@ try {
       await page.evaluate(()=>stopChat());await page.close();continue;
     }
     if (lang==='assistant-zh') {
-      assert.deepEqual(inventory.workbenchAssistant, {besideAssistant:true,automaticFolder:['folder','source','folderBot']});
+      assert.deepEqual(inventory.workbenchAssistant, {besideAssistant:true,automaticFolder:['folder','source','folderBot'],resumeLastConversation:true});
       await page.evaluate(()=>assistantToolsFixture());
       const toggle=page.locator('.lp-chat-tools-toggle:visible');
       for (const [key,directory] of [['files','/files'],['source','/source'],['review.code-workspace','/Documents/Project'],['assistant',undefined]]) {
@@ -974,6 +974,10 @@ try {
         assert.equal(request.workbench,true);
         assert.equal(request.folderPath,directory);
         assert.ok(request.viewColumn>1);
+        const [kind, uri, , entry] = JSON.parse(request.assistantEntry);
+        assert.equal(kind,key==='files'?'folder':'bot');
+        assert.equal(uri,key==='assistant'?null:'file:///'+key);
+        assert.equal(entry,key==='files'?null:'main');
         await page.evaluate(()=>openAssistantTrace());
         await tools.locator('.lp-tools-tab.active[data-tool=trace]').waitFor();
         assert.deepEqual(await page.evaluate(()=>createdTools.at(-1)),{kind:'trace',projectUri:'studio-assistant-tool:proof#entry=main'});

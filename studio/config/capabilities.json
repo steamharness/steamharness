@@ -34,7 +34,7 @@
     "workbenchActions": ["refresh", "fetch", "pull", "push", "sync", "publish"], "nativeConfirmation": true, "fastForwardOnly": true
   },
   "conversationWorkingFolders": { "transcriptNotice": true, "historyButton": true, "recentProjectIcon": true, "workbenchTitlebar": true },
-  "workbenchAssistant": { "besideAssistant": true, "automaticFolder": ["folder", "source", "folderBot"] },
+  "workbenchAssistant": { "besideAssistant": true, "automaticFolder": ["folder", "source", "folderBot"], "resumeLastConversation": true },
   "markdownContextMenu": ["open", "copy", "openLink", "copyLink", "copyLinkText", "copyPath", "copyCode", "copyFormula", "copyMarkdown", "selectAll"],
   "projectWindowActions": [
     "studio.library.open",

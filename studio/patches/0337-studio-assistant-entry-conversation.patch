@@ -1,0 +1,43 @@
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts b/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
+index 590525f05bbc443f4cecc2bd3cf9ae1fe9ae2de9..0a4f45cf52eeb8ae0760de620c549cb2c8ef108a 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
+@@ -51,6 +51,7 @@ export interface BotChatToolsContext {
+ 	readonly id: string;
+ 	readonly projectUri: string;
+ 	readonly entryId?: string;
++	readonly assistantEntry: string;
+ 	readonly isPlatform: () => boolean;
+ 	readonly git?: GitToolConnection;
+ 	readonly folderGit?: StudioFolderGit;
+@@ -854,6 +855,7 @@ export class BotChatTools extends Disposable {
+ 				await this.ctx.commands.executeCommand('studio.createToolInstance', 'assistant', {
+ 					viewColumn: editorGroupToColumn(this.ctx.groups, entry.part.activeGroup) + 1,
+ 					workbench: true,
++					...(forceNew ? {} : { assistantEntry: this.ctx.assistantEntry }),
+ 					...(folder?.fsPath && { folderPath: folder.fsPath, folderName: folder.name }),
+ 				});
+ 			} finally {
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index f0db0dbb30a9a37b134958ab9bf456d4e11f5d98..5f9bdeb82a1cda42b33ae38b3bc4ba770aabcb06 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -2531,6 +2531,10 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	}
+ 
+ 	private makeToolsContext(target: Selection, kind: EntryKind, id: string, label: string, entryId?: string): (accessor: ServicesAccessor) => BotChatToolsContext {
++		const project = this.projects.get(target.uri);
++		// Built-in builds can move on upgrade. Other copies retain their own entry selection.
++		const uri = project?.builtin && project.projectId ? undefined : target.uri;
++		const assistantEntry = JSON.stringify([kind, uri, project?.projectId, entryId]);
+ 		return accessor => ({
+ 			t: this.t,
+ 			kind,
+@@ -2538,6 +2542,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			id,
+ 			projectUri: target.uri,
+ 			entryId,
++			assistantEntry,
+ 			isPlatform: () => this.platform,
+ 			folderTarget: tool => this.toolsFolderTarget(target, tool === 'assistant'),
+ 			gitDraftFolders: () => {

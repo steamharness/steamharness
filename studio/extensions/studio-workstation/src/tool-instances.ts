@@ -10,6 +10,7 @@ export interface ToolInstanceOptions {
   viewColumn?: vscode.ViewColumn;
   projectUri?: string;
   workbench?: true;
+  assistantEntry?: string;
   folderPath?: string;
   folderName?: string;
 }

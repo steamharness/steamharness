@@ -8,7 +8,7 @@ import { PublishedProjectLookup, type PublishedProjects } from '../../../upstrea
 import { projectDisplayName, projectWindowKey, type Project } from './workflow-types';
 import type { AccountController } from './workflow-auth';
 import type { Launcher, WebSession } from './workflow-cli-types';
-import { projectFrameHtml, projectOpeningHtml, projectConversationId, type ProjectWindowChrome } from './workflow-webview';
+import { projectFrameHtml, projectOpeningHtml, projectConversationId, type ConversationSelection, type ProjectWindowChrome } from './workflow-webview';
 import { AssistantViewProvider, type AssistantConversation, type BotManagementPanel } from './assistant-view';
 import { ToolInstances } from './tool-instances';
 import { TraceView } from './workflow-trace-view';
@@ -77,6 +77,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   const fileIcons = new ProjectFileIcons();
   const sideResourcePreview = new SideResourcePreview();
   const resourceBindings = new Map<vscode.WebviewPanel, vscode.Disposable[]>();
+  const assistantEntries = new WeakMap<vscode.WebviewView, { entry: string; hasFolder: boolean }>();
   context.subscriptions.push(sideResourcePreview);
   context.subscriptions.push(fileIcons);
   const workspaces = new Map<vscode.WebviewPanel, { panel: vscode.WebviewPanel; project: Project; session: WebSession; running: boolean; loaded: boolean; ready: Promise<void>; close(): Promise<void>; openConversation(id: string): void; openBotPanel(panel: BotManagementPanel): void }>();
@@ -293,6 +294,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     let scopeListener: vscode.Disposable | undefined;
     let session: WebSession;
     let sources: ProjectProcessSources;
+    let assistantSelectionKey: string | undefined;
     const initialResourceEpoch = resourceEpoch;
     try {
       if ('reveal' in panel && loadingLabel) {
@@ -305,6 +307,11 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       controller.signal.throwIfAborted();
       const scope = account.workspace?.();
       scopeListener = account.onDidChange?.(() => { if (account.workspace?.() !== scope) controller.abort(); });
+      const assistantEntry = sidebar && assistantEntries.get(sidebar);
+      if (assistantEntry && project.assistant) {
+        const folder = assistantEntry.hasFolder ? project.assistant.workdir : undefined;
+        assistantSelectionKey = 'studio.assistantConversation:' + JSON.stringify([scope?.owner ?? 'local', assistantEntry.entry, folder]);
+      }
       const resourceProjects = [...new Set([...provider.projects.map(project => project.folderPath), ...await waitForStartup(resourceProjectDirectories(context, launcher.readLocalProjectId, !scope))])];
       controller.signal.throwIfAborted();
       sources = [project.folderPath, ...resourceProjects];
@@ -597,6 +604,14 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         () => !closed && panel.visible && projectAvailable(project)) : undefined;
       if (showViewer) listeners.push(account.onDidChange(() => publishViewer()));
       listeners.push({ dispose: () => traceBinding.dispose() }, clipboardBinding, pickerBinding, pathOpenBinding, browserOpenBinding, downloadBinding, fileIconsBinding, resourceBinding, usageBinding, panel.webview.onDidReceiveMessage(message => {
+        if (message?.type === 'workflow-navigation') {
+          if (assistantSelectionKey && message.version === 1 && message.create === false && projectConversationId(message.id) && !closed && panel.visible
+            && projectAvailable(project) && sessionScopes.get(session) === account.workspace?.() && context.globalState.get(assistantSelectionKey) !== message.id) {
+            void Promise.resolve(context.globalState.update(assistantSelectionKey, message.id))
+              .catch(error => output.appendLine(`Remember assistant conversation: ${String(error)}`));
+          }
+          return;
+        }
         if (message?.type === 'workflow-git-action') { void workbenchGit?.(message); return; }
         if (message?.type === 'workflow-store-update' && message.version === 1) {
           if (!closed && panel.visible && !project.assistant && project.uri.startsWith('file:')) {
@@ -758,7 +773,10 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
           traceBinding.receive(message);
         }
       }));
-      let selection = conversationId ? { id: conversationId, revision: globalThis.crypto.randomUUID(), ...(toolTab && conversationView === 'restore' && {entry:true}), ...(explicitConversation === false ? { linked: false } : {}) } : undefined;
+      const rememberedConversation = assistantSelectionKey && context.globalState.get(assistantSelectionKey);
+      let selection: ConversationSelection | undefined = conversationId
+        ? { id: conversationId, revision: globalThis.crypto.randomUUID(), ...(toolTab && conversationView === 'restore' && { entry: true }), ...(explicitConversation === false && { linked: false }) }
+        : projectConversationId(rememberedConversation) ? { id: rememberedConversation, revision: globalThis.crypto.randomUUID(), resume: true } : undefined;
       let frameLoaded = false, botPanelPending: BotManagementPanel | undefined;
       const botVisible = () => !closed && frameLoaded && panel.visible && project.projectType === 'bot';
       const checkWelcomePack = () => {
@@ -800,7 +818,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         const initialChrome = sidebar?.viewType.startsWith('studio.launchpad')
           ? { active: true, height: 52, left: 0, right: 36, revision: 0, toolsOnly: true }
           : chromeFor(project.uri, panel);
-        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, initialChrome, conversationView, false, account.platform, !launcher.previewWeb, selection, { contextMenuId: webviewContextMenuId(context, panel), botChats, workflowWorkbench, kanbanLaunch: legacyKanban && adapterPort ? 'legacy' : kanbanLaunch, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel, ...(initialRunId && {showScheduledRun:initialRunId}) });
+        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, initialChrome, conversationView, false, account.platform, !launcher.previewWeb, selection, { contextMenuId: webviewContextMenuId(context, panel), botChats, workflowWorkbench, kanbanLaunch: legacyKanban && adapterPort ? 'legacy' : kanbanLaunch, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel, rememberConversation: !!assistantSelectionKey, ...(initialRunId && {showScheduledRun:initialRunId}) });
       };
       let pendingConversation: { id: string; turnId?: string } | undefined;
       const openConversation = (id: string, turnId?: string) => {
@@ -1077,7 +1095,13 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
             throw error;
           }
         }, false, subscriptions, false, workbench);
-      return { update() {}, resolve: view => instance.resolveWebviewView(view) };
+      return { update() {}, resolve: view => {
+        const entry = options?.assistantEntry;
+        if (workbench && typeof entry === 'string' && entry.length > 0 && entry.length <= 32_768) {
+          assistantEntries.set(view, { entry, hasFolder: !!fixedFolder });
+        }
+        return instance.resolveWebviewView(view);
+      } };
     }
     throw new Error(t('The project entry has changed or is no longer available.'));
   }, false);

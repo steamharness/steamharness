@@ -33,7 +33,7 @@ function load(name, bindings = {}) {
   return runInNewContext(compiled, { resourceEpoch: 0, setTimeout, clearTimeout, clearInterval, setInterval: (...args) => setInterval(...args).unref(),
     webviewContextMenuId: (_context, owner) => { assert.ok(owner.webview); return globalThis.crypto.randomUUID(); },
     t: (text, ...args) => text.replace(/\{(\d+)\}/g, (_match, index) => String(args[index])), Error, Promise, AbortController, URL, URLSearchParams, crypto: globalThis.crypto, vscode: { ViewColumn: { One: 1 } }, entryAvatar: (_project, view) => view.avatarUrl, appearance: p => ({ projectId: p.id, name: p.name, avatarUrl: 'data:image/svg+xml,icon' }),
-    projectEntryCatalog, usesProjectIdentity: p => !p.assistant && !p.folderBot && !p.builtin, appearanceChanges: { event: () => ({ dispose() {} }) }, projectWindowKey: p => `${p.uri}#entry=${p.entryId}`, provider:{projects:[]},resourceProjectDirectories:async()=>[],context:{}, account: { platform: false }, ...bindings });
+    projectEntryCatalog, usesProjectIdentity: p => !p.assistant && !p.folderBot && !p.builtin, appearanceChanges: { event: () => ({ dispose() {} }) }, projectWindowKey: p => `${p.uri}#entry=${p.entryId}`, provider:{projects:[]},resourceProjectDirectories:async()=>[],context:{}, account: { platform: false }, assistantEntries: new WeakMap(), ...bindings });
 }
 const revealProject = load('revealProject');
 
@@ -357,6 +357,67 @@ test('only a compatible pre-launch Kanban CLI uses the bundled adapter and repor
   assert.equal(f.frames.at(-1).at(-1).kanbanLaunch, true);
   assert.equal(mounted, 0);
   await next.dispose();
+});
+
+test('reopening an assistant tool remembers the selected conversation for that entry, folder, and account', async () => {
+  const f = workspaceFixture({ assistant: true });
+  const [project] = f.projects;
+  const pinnedEntry = new WeakMap(), saved = new Map(), writes = [];
+  const firstAccount = { owner: 'first-account' };
+  let account = firstAccount;
+  f.bindings.assistantEntries = pinnedEntry;
+  f.bindings.account.workspace = () => account;
+  f.bindings.context = { globalState: {
+    get: key => saved.get(key),
+    update: async (key, value) => { saved.set(key, value); writes.push(value); },
+  } };
+  const createWorkspace = load('createWorkspace', f.bindings);
+  const open = async (entry, target = project, explicit) => {
+    const panel = f.makePanel('studio.tool.assistant');
+    delete panel.reveal;
+    panel.visible = true;
+    pinnedEntry.set(panel, { entry, hasFolder: true });
+    const opened = await createWorkspace(target, undefined, panel, undefined, undefined, false, 'new', explicit);
+    const select = (id, create = false) => panel.receive({ type: 'workflow-navigation', version: 1, id, create });
+    return { panel, opened, select, selection: f.frames.at(-1)[11], options: f.frames.at(-1)[12] };
+  };
+  const entry = 'project:agent', first = crypto.randomUUID(), last = crypto.randomUUID(), other = crypto.randomUUID();
+  const initial = await open(entry);
+  assert.equal(initial.selection, undefined);
+  assert.equal(initial.options.rememberConversation, true);
+  initial.select('invalid');
+  initial.select(other, true);
+  initial.select(first);
+  initial.select(first);
+  initial.select(last);
+  initial.panel.visible = false;
+  initial.select(other);
+  initial.panel.visible = true;
+  account = { owner: 'different-account' };
+  initial.select(other);
+  await initial.opened.dispose();
+  initial.select(other);
+  assert.deepEqual(writes, [first, last]);
+  const differentAccount = await open(entry);
+  assert.equal(differentAccount.selection, undefined);
+  await differentAccount.opened.dispose();
+  account = firstAccount;
+  const differentEntry = await open('project:workflow');
+  assert.equal(differentEntry.selection, undefined);
+  await differentEntry.opened.dispose();
+  const differentFolder = await open(entry, { ...project, assistant: { ...project.assistant, workdir: '/another-folder',
+    roots: [{ uri: 'file:///another-folder', folderPath: '/another-folder', name: 'Another folder' }],
+  } });
+  assert.equal(differentFolder.selection, undefined);
+  await differentFolder.opened.dispose();
+  const reopened = await open(entry);
+  assert.equal(reopened.selection.id, last);
+  assert.equal(reopened.selection.resume, true);
+  await reopened.opened.dispose();
+  const explicit = await open(entry, project, other);
+  assert.equal(explicit.selection.id, other);
+  assert.equal(explicit.selection.resume, undefined);
+  await explicit.opened.dispose();
 });
 
 test('Workbench and Steam editor Kanban use the same launch surface without delaying built-in tools', async () => {
