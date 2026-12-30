@@ -28,6 +28,7 @@ description: "模型错误、续写预算与停止行为。"
 | HTTP 429 明确提示日、周、月额度耗尽，或返回 `USAGE_LIMIT_EXCEEDED`、`insufficient_quota`、`billing_hard_limit_reached` | 停止自动重试。检查套餐或余额，等额度重置后再试。切换到共享同一额度的模型仍会受限 |
 | 系统 AI 返回 `AI_ADMISSION_BUSY` 或 `AI_CREDENTIAL_LOOKUP_FAILED` | 停止自动重试，提示请求队列繁忙或获取凭据失败。解决问题后可在原对话中继续 |
 | 系统 AI 返回 `AI_GATEWAY_AUTH_REJECTED` | 停止自动重试。CLI Web 提示“模型回复中断”。核对已完成的操作后，在原对话中发送“继续” |
+| 系统 AI 以 HTTP 400 拒绝请求 | 不原样重发。若收到 `AI_MODEL_HISTORY_REJECTED`，且本次回复尚无内容、上一步已有工具结果，持久 Agent 会保留结果并尝试续接一次。再次被拒绝时停止 |
 | HTTP 429 要求等待超过 120 秒 | 停止自动重试，按服务指定的时间再试 |
 | Studio 明确返回项目授权已取消或已拒绝 | 本次模型请求不再自动重试。需要使用该模型时，先检查项目权限再重新发送。仅有 HTTP 403 不能判断用户是否取消授权 |
 | 提供方以 HTTP 400 明确拒绝某个请求参数 | 不重复发送同一请求，保留原始错误。上下文超限和可兼容的搜索参数仍可单独恢复 |

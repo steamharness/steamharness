@@ -335,7 +335,7 @@ class ServerLLMCredentialManager {
         return Response.json({ error: {
           code: "AI_CREDENTIAL_LOOKUP_FAILED",
           message: denied ? "System AI credential access was denied." : timeout
-            ? "System AI credential lookup timed out." : "System AI credentials are unavailable.",
+            ? "Model service connection timed out." : "System AI credentials are unavailable.",
         } }, { status: denied ? status : timeout ? 504 : 503 });
       }
       const headers = new Headers(input instanceof Request ? input.headers : undefined);
@@ -436,7 +436,7 @@ class ServerLLMCredentialManager {
         throw new HarnessError({
           type: "provider_call",
           message: timedOut
-            ? "System AI credential lookup timed out."
+            ? "Model service connection timed out."
             : `Could not connect to the private AI service to load credentials: ${this.connection.serverUrl}`,
           metadata: {
             timedOut,

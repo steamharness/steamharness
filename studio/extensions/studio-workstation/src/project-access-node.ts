@@ -123,6 +123,10 @@ interface ServerModelGrant {
   revalidateOnUse?: boolean;
 }
 
+function reusableCatalog(records: ServerModelGrant[]) {
+  return records.length > 0 && records.every(r => r.revalidateOnUse === true && Date.parse(r.expiresAt) > Date.now() + 60_000);
+}
+
 async function readBody(req: IncomingMessage) {
   const chunks: Buffer[] = [];
   let size=0;
@@ -141,9 +145,14 @@ export async function projectAccess(options: AccessOptions) {
   const fetcher = options.fetcher ?? fetch;
   const custom = new Map<string,{model:Custom; key:string}>();
   const system = new Map<string,{key:string;id:string;models:string[];protocols:string[];grant?:ServerModelGrant}>();
+  // The relay outlives individual CLI workers. Keep only grants whose login
+  // and billing permissions the server checks again on every dispatch.
+  let snapshot: { records: ServerModelGrant[]; refreshAt: number } | undefined;
+  let reading: Promise<ServerModelGrant[]> | undefined;
+  const forgetCatalog = () => { snapshot = undefined; reading = undefined; };
   let project: Connection | undefined, ai: Connection | undefined;
   let projectKey=nonce(), aiKey=nonce(), requests = new AbortController();
-  const invalidate = () => { requests.abort(); requests = new AbortController(); };
+  const invalidate = () => { forgetCatalog(); requests.abort(); requests = new AbortController(); };
   let retired = false;
   const scopedAuth = (): [Connection | undefined, Connection | undefined] => [
     project && { serverUrl: origin, accessToken: projectKey }, ai && { serverUrl: origin, accessToken: aiKey },
@@ -186,15 +195,48 @@ export async function projectAccess(options: AccessOptions) {
       throw new ModelServiceError(error instanceof Error && error.name === 'TimeoutError' ? 504 : 502);
     }
   }
-  async function catalog(connection: Connection, signal: AbortSignal) {
-    const deadline = AbortSignal.timeout(15_000);
-    const abort = AbortSignal.any([signal, deadline]);
-    try {
-      return await fetchCatalog(connection, abort);
-    } catch (error) {
-      if (!signal.aborted && deadline.aborted) throw new ModelServiceError(504);
+  function refreshCatalog(connection: Connection) {
+    if (reading) return reading;
+    // A worker may abandon its first 15 s attempt. Let the next reader join
+    // the original lookup, still within Core's 30 s total budget.
+    const deadline = AbortSignal.timeout(28_000);
+    const abort = AbortSignal.any([requests.signal, signal, deadline]);
+    const pending = fetchCatalog(connection, abort).then(records => {
+      if (abort.aborted || reading !== pending) return forbidden();
+      snapshot = reusableCatalog(records) ? {records,refreshAt:Date.now()+30_000} : undefined;
+      // A refresh can finish after a worker has already received a catalog.
+      // Narrow its existing scopes immediately. Only a new GET can expand them.
+      const available = new Map(records.map(r => [r.id,r]));
+      for (const [id, scoped] of system) {
+        const next = available.get(id);
+        if (!next) { system.delete(id); continue; }
+        scoped.models = scoped.models.filter(model => next.models.includes(model));
+        scoped.protocols = scoped.protocols.filter(protocol => allowedProtocols(next).includes(protocol));
+        scoped.grant = next.revalidateOnUse === true ? next : undefined;
+      }
+      return records;
+    }).catch(error => {
+      if (reading === pending && error instanceof ModelServiceError && [401,403,404].includes(error.status)) {
+        snapshot = undefined;
+        system.clear();
+      }
+      if (deadline.aborted) throw new ModelServiceError(504);
       throw error;
+    }).finally(() => { if (reading === pending) reading = undefined; });
+    reading = pending;
+    return pending;
+  }
+  async function catalog(connection: Connection, caller: AbortSignal) {
+    if (caller.aborted || connection !== ai) return forbidden();
+    const cached = snapshot;
+    if (cached && reusableCatalog(cached.records)) {
+      if (Date.now() >= cached.refreshAt) {
+        cached.refreshAt = Date.now()+30_000;
+        void refreshCatalog(connection).catch(() => {});
+      }
+      return cached.records;
     }
+    return refreshCatalog(connection);
   }
   async function fetchCatalog(connection: Connection, abort: AbortSignal) {
     const response = await modelFetch(endpoint(connection.serverUrl,'/api/ai/catalog'), {redirect:'error',credentials:'omit',signal:abort,
@@ -208,7 +250,7 @@ export async function projectAccess(options: AccessOptions) {
       if (abort.aborted) return forbidden();
       throw new ModelServiceError(502);
     }) as {errCode:number;data:{credentials:ServerModelGrant[]}};
-    if (payload?.errCode!==0) return forbidden();
+    if (payload?.errCode!==0) throw new ModelServiceError(403);
     if (!Array.isArray(payload.data?.credentials)) throw new ModelServiceError(502);
     return payload.data.credentials;
   }
@@ -248,8 +290,15 @@ export async function projectAccess(options: AccessOptions) {
     } else if (token===aiKey && ai && req.method==='GET' && !url.search && ['/api/ai/catalog','/api/ai/usage'].includes(path)) {
       if (!await allowed('system', !background, true) || token!==aiKey || !ai) return forbidden();
       if (path==='/api/ai/catalog') {
-        const records = await catalog(ai,requestSignal);
+        let records = await catalog(ai,requestSignal);
+        const reusable = reusableCatalog(records);
         if (!await current() || requestSignal.aborted || token!==aiKey) return forbidden();
+        // A background refresh or denial may have superseded the cached read
+        // while checking the project. Never restore a withdrawn grant.
+        if (reusable) {
+          if (!snapshot) return forbidden();
+          records = snapshot.records;
+        }
         const available = new Set(records.map(record => record.id));
         for (const id of system.keys()) if (!available.has(id)) system.delete(id);
         const credentials = records.map(item=>{
@@ -308,7 +357,10 @@ export async function projectAccess(options: AccessOptions) {
       response=await modelFetch(targetUrl,{method:'POST',body:JSON.stringify(input),headers,redirect:'error',credentials:'omit',signal:requestSignal});
       if (systemId && (response.status === 401 || response.status === 403)) {
         const scoped = system.get(systemId);
-        if (scoped?.grant?.credentialToken === key) scoped.grant = undefined;
+        if (scoped?.grant?.credentialToken === key) {
+          forgetCatalog();
+          for (const item of system.values()) item.grant = undefined;
+        }
       }
       if (systemId && response.status === 502) {
         const detail = await readModelError(response, requestSignal);
@@ -321,10 +373,17 @@ export async function projectAccess(options: AccessOptions) {
         }
         return;
       }
-      if ([400,403,422].includes(response.status) &&
-        (input.reasoning?.experimental?.persistent || input.reasoning?.effort === 'disabled')) {
-        const code = persistentRejection(response.status, await readModelError(response, requestSignal));
+      const persistent = input.reasoning?.experimental?.persistent || input.reasoning?.effort === 'disabled';
+      if ((systemId && response.status===400) || (persistent && [400,403,422].includes(response.status))) {
+        const detail = await readModelError(response, requestSignal);
         if (requestSignal.aborted) return forbidden();
+        if (systemId && response.status===400 && (detail?.code === 'AI_MODEL_HISTORY_REJECTED' ||
+          (typeof detail?.message === 'string' && /^The `reasoning_text` in the thinking mode must be passed back to the API\./.test(detail.message)))) {
+          res.writeHead(400,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+          res.end(JSON.stringify({error:{code:'AI_MODEL_HISTORY_REJECTED',message:t('The model reply was interrupted.')}}));
+          return;
+        }
+        const code = persistent && persistentRejection(response.status, detail);
         if (code) {
           const message = code === 'PERSISTENT_CLOCK_UNSUPPORTED'
             ? t('This endpoint does not support the hosted clock required by Persistent.')
@@ -385,7 +444,7 @@ export async function projectAccess(options: AccessOptions) {
   if (!socket || typeof socket==='string') throw new Error('Unavailable loopback');
   const address=`127.0.0.1:${socket.port}`, origin=`http://${address}`;
   const unwatch = grants?.watch(rotate,target,background ? 'background' : signal);
-  const dispose=()=>{ unwatch?.();server.close();server.closeAllConnections();requests.abort();custom.clear();system.clear(); };
+  const dispose=()=>{ unwatch?.();server.close();server.closeAllConnections();forgetCatalog();requests.abort();custom.clear();system.clear(); };
   if (signal.aborted) {dispose();signal.throwIfAborted();}
   signal.addEventListener('abort',dispose,{once:true});
   const same=(a?:Connection,b?:Connection)=>a?.accessToken===b?.accessToken && a?.serverUrl===b?.serverUrl;

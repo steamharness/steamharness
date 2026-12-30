@@ -32,7 +32,7 @@ import { AgentExtensionResources, mergeAgentRegistries, type AgentToolCatalog } 
 import { DurableAgentSession } from "./session";
 import { contextUsageStart, durableContextMessages, hasInvalidContextUsage, insertRequestSystemMessage, readCompactionSummary,
   withoutStaleContextUsage } from "./durable-context";
-import { createAssistantErrorMessage, normalizeAssistantError, observeProviderThrottle } from "./stream-error";
+import { createAssistantErrorMessage, normalizeAssistantError, observeProviderThrottle, systemModelFailure } from "./stream-error";
 import { AGENT_PROVIDER_MAX_RETRIES, providerRetryDelay, retryAgentConfigurationAccess } from "./provider-retry";
 import { agentSleepResult, agentSleepSeconds, waitForAgentSleep } from "./tools";
 import { withEnvironmentByteReads } from "./environment-read";
@@ -446,6 +446,15 @@ export class DurableAgent {
             const failures = await root.commit(async tx => Number((await tx.doc(RunDoc, root.id, logicalRequestId, null))
               .continuations["count:transport"] ?? 0) + 1, context);
             const delay = providerRetryDelay(message, failures, this.options.retryDelayMs);
+            if (systemModelFailure(message)?.code === "AI_MODEL_HISTORY_REJECTED" && !message.content.length &&
+              failures <= AGENT_PROVIDER_MAX_RETRIES) {
+              const history = await root.context(context);
+              const last = [...durableContextMessages(history)].reverse().find(item => item.role !== "system");
+              const run = await harness.snapshot(RunDoc, root.id, logicalRequestId, context);
+              // A different upstream can reject the previous tool round's reasoning.
+              // Only resume a complete tool result, once per user submission.
+              if (last?.role === "toolResult" && !run?.continuations["history-repaired"]) return;
+            }
             if (delay === false) return { retry: false as const };
             if (failures > AGENT_PROVIDER_MAX_RETRIES) {
               message.errorMessage = `The model request failed ${failures} times in a row (${message.errorMessage || "Model request failed"}).`;
@@ -582,10 +591,17 @@ export class DurableAgent {
           }
           // A new submission can still see the previous generation's terminal
           // error. Only the task that produced it may charge a retry or wait.
+          let repairedHistory = false;
           if (last?.byTaskId === api.taskId && message?.role === "assistant" && message.stopReason === "error") {
             const failure = await root.commit(async tx => {
               const run = await tx.doc(RunDoc, root.id, logicalRequestId, null);
-              if (last.id <= run.cutoff || run.retries[last.id] !== undefined) return;
+              const rejectedHistory = systemModelFailure(message)?.code === "AI_MODEL_HISTORY_REJECTED";
+              if (last.id <= run.cutoff) return;
+              if (run.retries[last.id] !== undefined) {
+                repairedHistory = run.continuations["history-repaired"] === last.id;
+                return;
+              }
+              if (rejectedHistory && run.continuations["history-repaired"]) return message.errorMessage;
               const attempt = Number(run.continuations["count:transport"] ?? 0) + 1;
               run.continuations["count:transport"] = attempt;
               run.retries[last.id] = attempt;
@@ -593,7 +609,14 @@ export class DurableAgent {
                 run.failure = `The model request failed ${attempt} times in a row (${message.errorMessage ?? "Model request interrupted"}).`;
                 return run.failure;
               }
-              await tx.appendEntry(root.id, { kind: "project.retry", data: {
+              if (rejectedHistory) {
+                run.continuations["history-repaired"] = last.id;
+                repairedHistory = true;
+              }
+              await tx.appendEntry(root.id, { kind: "project.retry",
+                ...(rejectedHistory && { model: [{ role: "user" as const, timestamp: Date.now(), content:
+                  "Continue the current task from the tool results above. Verify uncertain writes and do not repeat completed actions." }] }),
+                data: {
                 attempt, maxAttempts: AGENT_PROVIDER_MAX_RETRIES, kind: "dropped", reason: message.errorMessage ?? "Model request interrupted",
                 ...(message.projectRetryAt && { retryAt: message.projectRetryAt }),
               } });
@@ -608,7 +631,7 @@ export class DurableAgent {
           }
           requestContext.abortSignal?.throwIfAborted();
           const compacted = await this.compactBeforeRequest(root, api, requestContext);
-          const replaced = notifications || compacted || partials.length > 0;
+          const replaced = repairedHistory || notifications || compacted || partials.length > 0;
           let messages = replaced ? durableContextMessages(await root.context(context)) as readonly Message[] : request.messages;
           if (replaced) {
             // Preserve the prepared prompt and declarations when replacing
