@@ -30,7 +30,8 @@ test('Windows packaging requires the complete command inventory in addition to e
     'dist/account-ui.js', 'dist/account-ui.css', 'dist/login-ui.js', 'dist/login-ui.css',
     'l10n/bundle.l10n.json', 'l10n/bundle.l10n.zh-cn.json', 'dist/workflow-process-service.cjs', 'dist/project-usage-worker.cjs',
     'dist/bot-management-worker.mjs', 'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css', 'dist/git-review-ui.js', 'dist/git-review-ui.css', 'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css', 'dist/kanban-launch-ui.js', 'dist/kanban-launch-ui.css', 'dist/document-preview/main.js', 'dist/document-preview/main.css',
-    'dist/developer-assistant/project/steamharness.release.json', 'dist/analysis/steamharness.release.json']) {
+    'dist/developer-assistant/project/steamharness.release.json', 'dist/analysis/steamharness.release.json',
+    ...capabilities.kanbanProjectCreation.assistantSkills.map(skill => `dist/developer-assistant/skills/${skill}/SKILL.md`)]) {
     await write(source, file, '{}');
   }
   await buildProjectTemplateBundle(fileURLToPath(new URL('../vendor/project-templates', import.meta.url)), path.join(source, 'dist/project-templates.mjs'));

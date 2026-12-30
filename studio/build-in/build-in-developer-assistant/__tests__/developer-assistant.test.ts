@@ -249,6 +249,21 @@ describe("steamharness assistant workflow", () => {
     expect(repairReference).toContain("代码工作区授权");
   });
 
+  it("loads the bundled shadcn skill for Kanban UI work and follows the requested stack", async () => {
+    const [prompt, skill, reference] = await Promise.all([
+      readFile(path.join(projectDir, "assistant-prompt.ts"), "utf8"),
+      readFile(path.join(projectDir, "skills", "shadcn", "SKILL.md"), "utf8"),
+      readFile(path.join(projectDir, "skills", "shadcn", "rules", "composition.md"), "utf8"),
+    ]);
+
+    expect(prompt).toContain("read the bundled shadcn skill with the skill tool");
+    expect(prompt).toContain("Default to React and shadcn/ui for a new Kanban UI.");
+    expect(prompt).toContain("install and use their requested stack in the target project");
+    expect(skill).toMatch(/^name: shadcn$/m);
+    expect(skill).toContain("shadcn@latest info");
+    expect(reference).toContain("CardTitle");
+  });
+
   it("documents how each parameter action renders", async () => {
     const [generatorSkill, panelReference] = await Promise.all([
       readFile(path.join(projectDir, "skills", "steamharness-generator", "SKILL.md"), "utf8"),

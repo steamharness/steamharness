@@ -204,6 +204,8 @@ Structure 将预设返回给宿主，但导入、打开或发布项目都不会�
 
 ## Kanban 静态入口
 
+新建看板 UI 默认用 React、Vite 和 shadcn/ui，用户可指定其它技术栈。初始化后运行一次性构建，将 `entry` 指向实际生成的 HTML。已存在的看板沿用当前构建工具。
+
 在 entries 注册 type: "kanban"，root 指向代码目录，entry 指向已构建 HTML 产物（例如 dist/steamharness/build/main/index.html）。不生成 executor。宿主只消费产物，不安装依赖、执行构建脚本或连接 dev server。HTML/CSS/JS、图片和字体使用产物内相对路径。页面位于 allow-scripts sandbox 和离线 CSP，不能访问 Node、父页面 DOM、公网或顶层导航。
 
 `window.steamHarnessKanban.getConfiguration()` 读取当前命名配置；监听 `steamharness:kanban-configuration-change`。`getPresentation()` 返回 full/card 展示，监听 `steamharness:kanban-presentation-change`。无参数时使用全幅布局，在手机、平板、低高度卡片中保留页面状态。

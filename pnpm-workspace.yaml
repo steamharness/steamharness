@@ -1,6 +1,7 @@
 packages:
   - core
   - cli
+  - cli/src/project-templates/kanban-shadcn
   - shared
   - shared/*
   - studio/build-in/*

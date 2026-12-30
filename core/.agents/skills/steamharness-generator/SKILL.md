@@ -97,7 +97,7 @@ Bot 使用 GPT-6.3 Astra 且用户要求持续推理时，在 `agent.effort` 或
 
 - steamharness 助手和其它开发 agent 处在开发者侧，运行在用户本机的项目目录里。依赖没装不是停下来的理由：先判断环境，再决定装还是停。
 - 安装前确认本轮权限允许写入目标项目，包管理器可用，且确实需要安装才能构建或验证。满足条件后说明原因，在返回的 `projectDir` 中按项目声明安装一次并重跑检查。保留 Studio 模板选定的依赖，不因项目位于 Documents 下就切回 steamharness 助手目录。
-- 安装只补「缺」，不动「依赖图」：只运行 `<manager> install`，并优先使用与现有 lockfile 对齐的不可变模式（`pnpm install --frozen-lockfile`、`npm ci`、`yarn install --immutable` 或等价形式）。不得 `add`、`remove`、`update` 或 `upgrade` 任何依赖，不得修改 `package.json` 里的依赖版本，不得创建或改写 `build` 脚本——这些是设计决策，必须先问用户。只有当不可变模式因为 lockfile 与 `package.json` 不一致而失败时，才退回普通安装让包管理器补齐 lockfile，并在结论里说明 lockfile 变了什么。
+- 初始化新看板的前端技术栈、按需求添加组件或执行用户指定的技术栈变更时，可以添加所需依赖并配置构建。为现有项目补装已声明的依赖时，优先与现有 lockfile 对齐（`pnpm install --frozen-lockfile`、`npm ci`、`yarn install --immutable` 或等价形式），保留依赖版本和构建脚本。若现有 lockfile 与声明不一致，恢复普通安装后说明 lockfile 的改动。
 - 环境不满足时不要绕路：没有可用包管理器、无网络、目录只读或运行在不可写的宿主沙箱里时，保留真实错误，说明哪一步、哪个版本没有验证，不要改用其它 registry、手工下载 tarball、往 `node_modules` 里塞包，也不要为了绕开缺失的依赖去改项目源码。
 
 ## 本地 CLI 与服务器身份
@@ -107,9 +107,10 @@ Bot 使用 GPT-6.3 Astra 且用户要求持续推理时，在 `agent.effort` 或
 
 ## Kanban 项目
 
+- 新建看板 UI 默认用 React 和 shadcn/ui。先创建 Studio 的 Kanban starter，再在返回的项目目录初始化 Vite 和 shadcn/ui，保留项目 UUID、运行时引用和配置。用户指定框架或组件库时，在目标目录安装并使用指定技术栈。编辑已有看板沿用现有技术栈，除非用户要求迁移。steamharness 助手编写看板 UI 前先用 skill 工具读取内置的 `shadcn`，使用 shadcn/ui 时按该技能检查 `components.json`、查找和安装组件。
 - Kanban 注册项的 `root` 和 `entry` 必须是使用 `/` 语义的安全相对路径，禁止绝对路径、盘符、上级目录和越界链接。`entry` 指向构建产物 `.html`，iframe 资源限定在其产物目录内。
-- Vue、React、Vite 等构建工具由项目开发者维护，SteamHarness Desktop/Server 宿主不会自动安装依赖、运行构建或连接 dev server。使用本 skill 修改框架源码时，steamharness 助手或其它开发 agent 属于开发者侧：如果 `package.json` 已定义非 watch 的一次性 `build` 脚本，完成源码修改后必须执行该脚本，使注册的 `root` / `entry` 与源码一致；依赖缺失时按「依赖安装与环境」判断环境并补齐，而不是跳过构建。
-- 执行构建前先读取脚本内容，优先使用 `packageManager` 声明的包管理器，否则按现有 lockfile 选择，并只运行现有的 `<manager> run build`。禁止启动 `dev`、`watch`、`serve`、HMR 或任何长期占用端口的任务；安装的许可条件与边界（只补缺、不改依赖图、不编造构建脚本）以「依赖安装与环境」为准。
+- 初始化新看板的前端框架时，添加一次性的 `build` 脚本，将入口指向声明的构建目录，资源使用相对路径（Vite 配置 `base: "./"`）。SteamHarness 宿主只加载静态产物。每次修改框架源码后运行项目的 `build`，并按「依赖安装与环境」补齐缺失的依赖。
+- 执行构建前先读取脚本内容，优先使用 `packageManager` 声明的包管理器，否则按现有 lockfile 选择。验证使用一次性的 `<manager> run build`，避免启动 `dev`、`watch`、`serve`、HMR 或其它长期占用端口的任务。
 - 构建完成后必须确认聚合根下的 `<entry>` 存在，再运行 Kanban structure 检查。构建脚本缺失、依赖装不上、脚本实际是 watch 任务或构建失败时，保留真实错误并明确说明预览产物未更新，不能声称预览已经更新；直接修改产物目录内静态文件时不需要额外构建。
 - 项目需要单独选择子 Agent 模型时，声明 `control: "agent-model"` 的非敏感单字符串字段，空值跟随、非空保存已有模型条目 ID；用 `session.subagents.modelConfiguration` 绑定并复用现有 AI 模型列表。首版所有子 Agent 共用一个选择，不另建凭据表单或多选。
 - 只允许系统 AI 的项目在 `configuration.json` 显式声明 `STEAMHARNESS_AGENT_MODELS`（`type: "json"`、`control: "ai-models"`、`allowThirdParty: false`、`defaultValue: []`、`secret: true`），并保留模型字段的发布结构；不要生成自定义 URL/API Key 直连分支。省略限制时仍可添加第三方模型。

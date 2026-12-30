@@ -42,7 +42,7 @@ export class ProjectTemplateError extends Error {
   }
 }
 
-// Studio embeds the template assets during bundling. The standalone CLI reads its installed files.
+// Studio and the packaged CLI embed the assets. Read source files during development.
 declare const __STEAMHARNESS_PROJECT_TEMPLATE_ASSETS__: Readonly<Record<string, string>>;
 
 const templateRoot = fileURLToPath(new URL('./project-templates/', import.meta.url));
@@ -117,10 +117,22 @@ async function createProject(request: Omit<CreateProjectFromTemplateRequest, 'te
     if (!(await stat(parent)).isDirectory()) { throw new Error('Not a directory'); }
   } catch { throw new ProjectTemplateError('invalid-parent', 'Choose an existing parent folder.'); }
   const directory = path.join(parent, name);
+  if (!template.files.includes(template.entryFile)) {
+    throw new ProjectTemplateError('invalid-template', `Missing built template entry: ${template.entryFile}`);
+  }
   const projectCard = generateProjectCardMetadata(template.projectType);
   const projectInfo: DeclaredProjectInfo = { localizedNames: { en: name, 'zh-CN': name }, declarations: [], platformSupport: { mode: 'agnostic' } };
   const packageName = name.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'project';
-  const devDependencies = { ...runtimeDependencies, ...(template.files.includes('build.mjs') ? { esbuild: '0.28.2' } : {}) };
+  const templatePackage = template.files.includes('package.json')
+    ? JSON.parse(await readTemplateAsset(template.sources?.['package.json'] ?? `${template.id}/package.json`)) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    } : undefined;
+  const devDependencies = {
+    ...(template.files.includes('build.mjs') && !templatePackage ? { esbuild: '0.28.2' } : {}),
+    ...templatePackage?.devDependencies,
+    ...runtimeDependencies,
+  };
   const build = template.files.includes('build.mjs') ? { build: 'node build.mjs' } : {};
   const manifest = {
     name: packageName, version: '0.1.0', private: true, type: 'module',
@@ -128,6 +140,7 @@ async function createProject(request: Omit<CreateProjectFromTemplateRequest, 'te
       scripts: { dev: 'steamharness web .', release: 'steamharness release .', inspect: 'steamharness structure .', ...build,
         ...(template.projectType === 'kanban' ? {} : { 'run:json': 'steamharness json .' }) },
     }),
+    ...(templatePackage?.dependencies && { dependencies: templatePackage.dependencies }),
     ...(Object.keys(devDependencies).length && { devDependencies }),
   };
   const projectManifest = {
@@ -139,8 +152,8 @@ async function createProject(request: Omit<CreateProjectFromTemplateRequest, 'te
       projectInfo,
   };
   // Read and render everything before reserving the destination folder.
-  const files = await Promise.all(template.files.map(async filename => {
-    const content = studio && filename === 'README.md'
+  const files = await Promise.all(template.files.filter(filename => filename !== 'package.json').map(async filename => {
+    const content = studio && filename === 'README.md' && !templatePackage
       ? '# __PROJECT_TITLE__\n\nOpen this project in SteamHarness Studio to edit and run it. It uses the Core and CLI bundled with your current Studio.\n\n在 SteamHarness Studio 中打开项目即可编辑和运行。项目使用当前 Studio 自带的 Core 和 CLI。\n'
       : await readTemplateAsset(template.sources?.[filename] ?? `${template.id}/${filename}`);
     return { filename, content: content.replaceAll('__PROJECT_NAME_HTML__', () => escapeHtml(name)).replaceAll('__PROJECT_TITLE__', () => name) };
