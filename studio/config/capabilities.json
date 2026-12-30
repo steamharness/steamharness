@@ -29,6 +29,7 @@
   "conversationGit": {
     "surfaces": ["cli-web", "studio"], "branchSearch": true, "worktrees": ["localChanges", "branch"],
     "turnDiff": true, "fileStats": true, "workbenchTitlebar": true, "workspaceDiff": true,
+    "folderPicker": ["branch", "dirtyDot"], "savedFolderSourceControl": true,
     "firstRunContextOnly": true, "rightTool": ["workspace", "turn", "scm"], "nativeSourceControl": true,
     "workbenchActions": ["refresh", "fetch", "pull", "push", "sync", "publish"], "nativeConfirmation": true, "fastForwardOnly": true
   },

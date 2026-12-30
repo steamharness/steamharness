@@ -1,3 +1,4 @@
+export interface GitFolderStatus { id: string; branch: string; dirty: boolean }
 export interface GitBranch { ref: string; name: string; commit: string }
 export interface GitRepository {
   id: string; branch?: string; head?: string; dirty: boolean; branches: GitBranch[];

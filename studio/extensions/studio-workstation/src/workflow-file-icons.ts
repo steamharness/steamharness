@@ -66,6 +66,7 @@ export class ProjectFileIcons implements vscode.Disposable {
   private themeRevision = 0;
   private theme?: Promise<LoadedTheme | undefined>;
   private readonly assets = new Map<string, Promise<string | undefined>>();
+  private readonly requestedPaths = new Set<Set<string>>();
   private readonly change = new vscode.EventEmitter<boolean>();
   private timer?: ReturnType<typeof setTimeout>;
   private disposed = false;
@@ -79,25 +80,40 @@ export class ProjectFileIcons implements vscode.Disposable {
       clearTimeout(this.timer);
       this.timer = setTimeout(() => { if (!this.disposed) this.change.fire(resetFonts); resetFonts = false; }, 100);
     };
+    const invalidateDocument = (document?: vscode.TextDocument): void => {
+      if (!document?.uri) {
+        invalidate();
+        return;
+      }
+      if (document.uri.scheme !== 'file') { return; }
+      const target = normalize(document.uri.path);
+      for (const paths of this.requestedPaths) {
+        if (paths.has(target)) {
+          invalidate();
+          return;
+        }
+      }
+    };
     this.listeners = [
       vscode.workspace.onDidChangeConfiguration(event => {
         if (event.affectsConfiguration('workbench.iconTheme')) invalidate(true);
         else if (event.affectsConfiguration('files.associations')) invalidate();
       }),
       vscode.window.onDidChangeActiveColorTheme(() => invalidate()), vscode.extensions.onDidChange(() => invalidate(true)),
-      vscode.workspace.onDidOpenTextDocument(() => invalidate()), vscode.workspace.onDidCloseTextDocument(() => invalidate()),
+      vscode.workspace.onDidOpenTextDocument(invalidateDocument), vscode.workspace.onDidCloseTextDocument(invalidateDocument),
       vscode.workspace.onDidChangeWorkspaceFolders(() => invalidate()),
     ];
   }
 
   dispose(): void {
     this.disposed = true; this.generation++; clearTimeout(this.timer);
-    this.listeners.forEach(listener => listener.dispose()); this.change.dispose(); this.assets.clear(); this.theme = undefined;
+    this.listeners.forEach(listener => listener.dispose()); this.change.dispose(); this.assets.clear(); this.requestedPaths.clear(); this.theme = undefined;
   }
 
   bind(webview: vscode.Webview): { receive(message: unknown): boolean; dispose(): void } {
     let disposed = false, epoch = 0;
-    const pending = new Set<string>(), sentFonts = new Set<string>();
+    const pending = new Set<string>(), sentFonts = new Set<string>(), paths = new Set<string>();
+    this.requestedPaths.add(paths);
     const changed = this.change.event(resetFonts => {
       if (resetFonts) sentFonts.clear();
       void webview.postMessage({ type: 'workflow-host', fileIconsChanged: { version: 1 } });
@@ -105,7 +121,7 @@ export class ProjectFileIcons implements vscode.Disposable {
     return {
       receive: (value: unknown): boolean => {
         const message = value as { type?: string; version?: number; requestId?: string; files?: FileResource[] } | undefined;
-        if (!disposed && message?.type === 'workflow-frame-ready') { epoch++; pending.clear(); sentFonts.clear(); return true; }
+        if (!disposed && message?.type === 'workflow-frame-ready') { epoch++; pending.clear(); sentFonts.clear(); paths.clear(); return true; }
         if (disposed || this.disposed || message?.type !== 'workflow-file-icons' || message.version !== 1
           || typeof message.requestId !== 'string' || !message.requestId || message.requestId.length > 128
           || !Array.isArray(message.files) || message.files.length > 32
@@ -114,6 +130,9 @@ export class ProjectFileIcons implements vscode.Disposable {
         const { requestId, files } = message;
         if (pending.has(requestId)) return true;
         pending.add(requestId);
+        for (const file of files) {
+          if (file.kind === 'file') { paths.add(normalize(vscode.Uri.file(file.path).path)); }
+        }
         const generation = this.generation, themeRevision = this.themeRevision, currentEpoch = epoch;
         void (async () => {
           const theme = await (this.theme ??= this.loadTheme().catch(() => undefined));
@@ -142,7 +161,7 @@ export class ProjectFileIcons implements vscode.Disposable {
         }).finally(() => { if (currentEpoch === epoch) pending.delete(requestId); });
         return true;
       },
-      dispose: () => { disposed = true; changed.dispose(); pending.clear(); sentFonts.clear(); },
+      dispose: () => { disposed = true; changed.dispose(); pending.clear(); sentFonts.clear(); paths.clear(); this.requestedPaths.delete(paths); },
     };
   }
 

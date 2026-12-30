@@ -7,7 +7,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { t } from './localization';
 
-import type { GitBranch, GitRepository, GitStart } from './bot-git-types';
+import type { GitBranch, GitFolderStatus, GitRepository, GitStart } from './bot-git-types';
 
 const run = promisify(execFile);
 const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -67,18 +67,42 @@ async function submoduleChanges(parent: string, name: string, base: string, budg
   } catch { return 1; } // An uninitialized or shallow submodule still has a pointer change.
 }
 
-export async function gitRepository(directory: string, listBranches = true): Promise<GitRepository | undefined> {
-  const root = await gitRoot(directory);
-  if (!root) return;
-  const [refs, status] = await Promise.all([
-    listBranches ? gitText(root, ['for-each-ref', '--format=%(refname)%09%(objectname)%09%(symref)', 'refs/heads/', 'refs/remotes/']) : '',
-    gitNames(directory, ['status', '--porcelain=v2', '--branch', '--no-renames', '-z', '--untracked-files=all', '--', '.']),
-  ]);
+async function gitStatus(directory: string, untracked: 'normal' | 'all') {
+  const status = await gitNames(directory, ['status', '--porcelain=v2', '--branch', '--no-renames', '-z', '--untracked-files=' + untracked, '--', '.']);
   const field = (key: string) => status.find(row => row.startsWith('# branch.' + key + ' '))?.slice(key.length + 10);
   const name = field('head'), revision = field('oid');
   const branch = name === '(detached)' ? undefined : name;
   const head = revision && oid.test(revision) ? revision : undefined;
   const records = status.filter(row => !row.startsWith('#'));
+  return { branch, head, records, field };
+}
+
+// A picker row only needs the checked-out branch and a dirty bit. Avoid listing
+// refs, enumerating untracked directories or expanding individual submodule diffs.
+export async function gitFolderStatuses(folders: readonly { id: string; path: string }[], signal?: AbortSignal): Promise<GitFolderStatus[]> {
+  const result: GitFolderStatus[] = [];
+  let index = 0;
+  const read = async () => {
+    while (!signal?.aborted && index < folders.length) {
+      const folder = folders[index++];
+      try {
+        if (!await gitRoot(folder.path)) continue;
+        const { branch, head, records } = await gitStatus(folder.path, 'normal');
+        result.push({ id: folder.id, branch: branch || head?.slice(0, 9) || t('No commits'), dirty: records.length > 0 });
+      } catch { /* Unavailable folders stay selectable without a Git label. */ }
+    }
+  };
+  await Promise.all([read(), read()]);
+  return result;
+}
+
+export async function gitRepository(directory: string, listBranches = true): Promise<GitRepository | undefined> {
+  const root = await gitRoot(directory);
+  if (!root) return;
+  const [refs, { branch, head, records, field }] = await Promise.all([
+    listBranches ? gitText(root, ['for-each-ref', '--format=%(refname)%09%(objectname)%09%(symref)', 'refs/heads/', 'refs/remotes/']) : '',
+    gitStatus(directory, 'all'),
+  ]);
   const budget = { repositories: 12 };
   let changed = 0;
   for (const record of records) {

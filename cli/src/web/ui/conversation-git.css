@@ -10,13 +10,23 @@
 .git-picker, .git-options button { border: 0; border-radius: 8px; background: transparent; color: inherit; text-align: start; }
 .git-picker { height: 28px; gap: 6px; padding: 0 9px; font-size: 13px; color: var(--focus); }
 .git-picker .codicon { flex: none; font-size: 14px; }
+.folder-git {
+  display: inline-flex; align-items: center; flex: none; gap: 4px; max-width: 45%;
+  margin-inline-start: auto; color: var(--muted); font-size: 12px;
+}
+.folder-git bdi { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.folder-git .codicon { flex: none; font-size: 13px; }
+.folder-git[data-dirty=true]::after {
+  content: ''; width: 6px; height: 6px; flex: none; margin-inline-start: 2px;
+  border-radius: 50%; background: var(--vscode-focusBorder, #3182e7);
+}
 .git-picker-name, .git-settings strong, .git-branches button span:not(.codicon), .git-basename, .git-directory {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .git-picker:hover, .git-picker[aria-expanded=true], .git-options button:hover:not(:disabled),
 .git-branches [data-active=true], .git-file:hover, .git-view:hover { background: var(--hover); }
-[data-dirty=true] > .codicon-git-branch { position: relative; }
-[data-dirty=true] > .codicon-git-branch::after {
+:is(.git-picker, .git-branches button)[data-dirty=true] > .codicon-git-branch { position: relative; }
+:is(.git-picker, .git-branches button)[data-dirty=true] > .codicon-git-branch::after {
   content: ''; width: 6px; height: 6px; position: absolute; top: -1px; right: -1px;
   background: var(--vscode-focusBorder, #3182e7); border-radius: 50%; box-shadow: 0 0 0 1px var(--surface);
 }
