@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { FolderGitBadges } from '../web/ui/conversation-folder-git';
 import { ConversationGitTool } from '../web/ui/conversation-git-tool';
 import { ConversationGit } from '../web/ui/conversation-git';
 import { ConversationGitReview, renderGitFile } from '../web/ui/conversation-git-review';
@@ -41,6 +42,42 @@ afterEach(() => {
   for (const key of ['showPopover', 'hidePopover', 'scrollIntoView']) Reflect.deleteProperty(HTMLElement.prototype, key);
   for (const key of ['showModal', 'close']) Reflect.deleteProperty(HTMLDialogElement.prototype, key);
   vi.restoreAllMocks(); vi.useRealTimers(); document.body.replaceChildren();
+});
+
+it('limits folder reads to visible rows, reuses results while filtering and ignores stale replies', () => {
+  const list = document.createElement('div');
+  document.body.append(list);
+  const post = vi.fn(), badges = new FolderGitBadges(list, post);
+  const options = Array.from({ length: 30 }, (_, i) => ({ id: String(i) }));
+  const show = (scope: string, rows = options) => {
+    list.innerHTML = rows.map(row => '<button><span class="folder-selection-name">' + row.id + '</span></button>').join('');
+    badges.show(scope, rows);
+    vi.advanceTimersByTime(100);
+  };
+  show('a');
+  const stale = post.mock.calls[0][0];
+  expect(stale.ids).toHaveLength(8);
+  show('b', options.slice(0, 3));
+  const request = post.mock.calls[1][0];
+  const row = list.children[0];
+  const reply = (requestId: string) => badges.receive({ type: 'bot-git-folders-result', requestId, statuses: [
+    { id: '0', branch: 'branch/<img>', dirty: true }, { id: '2', branch: 'main', dirty: false },
+  ] });
+  reply(stale.requestId);
+  expect(list.querySelector('.folder-git')).toBeNull();
+  reply(request.requestId);
+  expect(list.children[0]).toBe(row);
+  expect(list.querySelectorAll('.folder-git')).toHaveLength(2);
+  expect(row.querySelector('img')).toBeNull();
+  expect(row.querySelector('[data-dirty=true] bdi')?.textContent).toBe('branch/<img>');
+  expect(list.children[2].querySelector('[data-dirty=false] bdi')?.textContent).toBe('main');
+  show('b', options.slice(1, 3));
+  expect(list.querySelectorAll('.folder-git')).toHaveLength(1);
+  vi.advanceTimersByTime(60000);
+  expect(post).toHaveBeenCalledTimes(2);
+  show('b', options.slice(3, 5));
+  badges.close(); reply(post.mock.calls[2][0].requestId);
+  expect(list.querySelector('.folder-git')).toBeNull();
 });
 
 it('ignores stale repository replies, scopes choices and defers linked worktrees until submission', () => {
@@ -108,6 +145,8 @@ it('reuses branch choices while the popup stays open and only refreshes on relev
   expect(document.querySelector('.git-settings [role=status]')!.textContent).toBe('');
   reply({ ...structuredClone(repository), changed: 3 });
   expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ changed: 3 }));
+  expect(git.button.dataset.dirty).toBe('true');
+  expect(git.button.textContent).toBe('dev');
   expect(list.querySelector('button')).toBe(row);
   expect(list.scrollTop).toBe(45);
   git.refresh();

@@ -6,6 +6,7 @@ import type { AccountState } from '../workflow-auth-client';
 import type { ConversationAccess } from '../conversation-ownership';
 import { ParameterActions } from './parameter-actions';
 import { ConversationGit } from './conversation-git';
+import { FolderGitBadges } from './conversation-folder-git';
 import { ConversationGitReview } from './conversation-git-review';
 import { ConversationGitTool } from './conversation-git-tool';
 import { ConversationComposer } from './conversation-composer';
@@ -140,7 +141,7 @@ function initialize(): void {
   let onEntryNavigation:(()=>void)|undefined;
   addEventListener('entry-navigation',()=>onEntryNavigation?.());
 
-  interface State { botGit?: boolean; stateRevision?: number; conversationSyncVersion?: number; conversationUi?: KanbanConversationUi; project: Project; sessions: ConversationSession[]; activeId: string; running: boolean; localWorkingFolders?: boolean; conversationAccess?: ConversationAccess; parameterValues?: Record<string, ParamValues>; account?: AccountState; authenticationRevision?: number; parameterRevision?: number; serverInstanceId?: string; botArtifacts?: ArtifactAvailability; botMemory?: MemoryAvailability; botMemoryDirectories?: MemoryDirectoryScope; botCredentials?: boolean; botSettings?: 'ready' | 'upgrade'; botSettingsChildren?: boolean; artifactRemovalRevision?: number; botArtifactScope?: { instance: boolean; label: string } }
+  interface State { botGit?: boolean; botGitFolders?: boolean; stateRevision?: number; conversationSyncVersion?: number; conversationUi?: KanbanConversationUi; project: Project; sessions: ConversationSession[]; activeId: string; running: boolean; localWorkingFolders?: boolean; conversationAccess?: ConversationAccess; parameterValues?: Record<string, ParamValues>; account?: AccountState; authenticationRevision?: number; parameterRevision?: number; serverInstanceId?: string; botArtifacts?: ArtifactAvailability; botMemory?: MemoryAvailability; botMemoryDirectories?: MemoryDirectoryScope; botCredentials?: boolean; botSettings?: 'ready' | 'upgrade'; botSettingsChildren?: boolean; artifactRemovalRevision?: number; botArtifactScope?: { instance: boolean; label: string } }
   interface FieldView {
     field: Field; root: HTMLDivElement;
     controls: (HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement)[];
@@ -347,6 +348,7 @@ function initialize(): void {
   const persist = (): void => { vscode.setState({ drafts, params: paramValues, parameterEdits, panelOpen, lastWorkdirs, submissions: submissions.list(), projectUri: state?.project.uri ?? saved.projectUri,
     navigation: state ? (conversationView || navigationNeeded || draftUpdates.size) ? { projectUri: state.project.uri, activeId: preferredSessionId ?? state.activeId, updates: [...draftUpdates.values()] } : undefined : saved.navigation }); };
   const post = (message: Record<string, unknown>): void => { if (state) { vscode.postMessage({ projectUri: state.project.uri, sessionId: state.activeId, ...message }); } };
+  const folderGit = new FolderGitBadges(folderSelectionList, post);
   const git = new ConversationGit(request => post({ ...request }), launchpad ? status => {
     if (!status) gitTool?.reset();
     if (state) window.parent.postMessage({ type: 'workflow-bot-git', version: 1, id: state.activeId, git: status }, '*');
@@ -518,7 +520,7 @@ function initialize(): void {
       row.type = 'button'; row.className = 'folder-selection-row'; row.id = `folder-selection-option-${index}`; row.tabIndex = -1;
       row.title = option.path;
       row.setAttribute('role', 'option'); row.setAttribute('aria-selected', String(option.id === selectedWorkdir));
-      row.innerHTML = icon('folder') + '<span>' + escape(option.name) + '</span>' + (option.id === selectedWorkdir ? icon('check') : '');
+      row.innerHTML = icon('folder') + '<span class="folder-selection-name">' + escape(option.name) + '</span>' + (option.id === selectedWorkdir ? icon('check') : '');
       row.addEventListener('pointermove', () => {
         if (folderSelectionActiveIndex !== index) {
           folderSelectionActiveIndex = index;
@@ -541,6 +543,9 @@ function initialize(): void {
       folderSelectionActiveIndex = Math.min(Math.max(folderSelectionActiveIndex, 0), options.length - 1);
     }
     syncFolderSelectionActive(resetActive);
+    if (state?.botGitFolders && !folderSelectionPopover.hidden && !folderSelectionCurrent.disabled && connectionAvailable && navigationReady()) {
+      folderGit.show(JSON.stringify([state.serverInstanceId, state.project.uri, state.activeId]), options);
+    } else folderGit.close();
   }
   function selectFolderSelection(workdir: string | undefined): void {
     const returnToComposer = folderSelectionPopover.contains(document.activeElement);
@@ -563,6 +568,7 @@ function initialize(): void {
   }
   function closeFolderSelectionPopover(restoreFocus = true): void {
     const wasOpen = !folderSelectionPopover.hidden;
+    folderGit.close();
     folderSelectionPopover.hidden = true;
     folderSearchComposing = false;
     folderSelectionCurrent.setAttribute('aria-expanded', 'false');
@@ -2321,7 +2327,7 @@ function initialize(): void {
   let renderScheduled = false;
   window.addEventListener('message', (event) => {
     if (event.source !== null && event.source !== window.parent) return;
-    if (git.receive(event.data ?? {}) || gitTool?.receive(event.data ?? {}) || gitReviews.receive(event.data ?? {}) || conversationMentions.receive(event.data ?? {})) return;
+    if (folderGit.receive(event.data ?? {}) || git.receive(event.data ?? {}) || gitTool?.receive(event.data ?? {}) || gitReviews.receive(event.data ?? {}) || conversationMentions.receive(event.data ?? {})) return;
     if (event.data?.type === 'project-skills-result' || event.data?.type === 'error' && event.data.requestType === 'project-skills') {
       dialogs.skillsResult(event.data.requestId, event.data.value, event.data.type === 'error' ? event.data.message : undefined); return;
     }
