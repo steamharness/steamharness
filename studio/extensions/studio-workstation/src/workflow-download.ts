@@ -8,9 +8,12 @@ export function bindProjectDownload(defaultUri?: vscode.Uri) {
     receive(message: Record<string, unknown> | undefined): boolean {
       if (disposed || message?.type !== 'workflow-download' || message.version !== 1
         || typeof message.requestId !== 'string' || !message.requestId || message.requestId.length > 128
-        || typeof message.name !== 'string' || !message.name || message.name === '.' || message.name === '..'
-        || /[<>:"/\\|?*\u0000-\u001f]/.test(message.name) || typeof message.content !== 'string') return false;
-      const { requestId, name, content } = message;
+        || typeof message.name !== 'string' || typeof message.content !== 'string') return false;
+      const { requestId, content } = message;
+      // A running assistant may still use a CLI that derives the suggested filename from a durable reply ID.
+      const legacyRun = /^run-(session:\d+:[a-zA-Z0-9._:-]+)\.json$/u.exec(message.name);
+      const name = legacyRun ? `run-${legacyRun[1].replaceAll(':', '-').slice(0, 200)}.json` : message.name;
+      if (!name || name === '.' || name === '..' || /[<>:"/\\|?*\u0000-\u001f]/.test(name)) return false;
       if (pending.has(requestId)) return true;
       pending.add(requestId);
       // Keep each export while presenting only one native save dialog at a time.

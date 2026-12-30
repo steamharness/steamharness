@@ -129,6 +129,63 @@ test('hidden retained Trace views skip serialization and replay the latest snaps
   view.visible = true; events.visibility(); assert.equal(posted.at(-1).status, 'closed');
 });
 
+test('a trace launched by a tool shows the selected reply from that assistant tab', t => {
+  const disposable = { dispose() {} }, module = { exports: {} }, opened = [], focused = [], fallback = [], sent = [];
+  class Emitter {
+    listeners = new Set();
+    event = listener => { this.listeners.add(listener); return { dispose: () => this.listeners.delete(listener) }; };
+    fire() { for (const listener of this.listeners) listener(); }
+    dispose() { this.listeners.clear(); }
+  }
+  const vscode = {
+    EventEmitter: Emitter, env: { language: 'en' }, Uri: { joinPath: (root, ...parts) => [root, ...parts].join('/') },
+    commands: { registerCommand: () => disposable, executeCommand: async command => fallback.push(command) },
+    window: { registerWebviewViewProvider: () => disposable },
+  };
+  runInNewContext(host.outputFiles[0].text, { module, exports: module.exports, crypto: globalThis.crypto, setTimeout, clearTimeout,
+    require: name => name === 'vscode' ? vscode : require(name) });
+  const { TraceView } = module.exports;
+  const context = { subscriptions: [], extensionUri: '/extension' };
+  const output = { appendLine() {} };
+  const globalTrace = new TraceView(context, async () => {}, output);
+  t.after(() => globalTrace.dispose());
+  const first = { id: 'assistant', entryId: 'main', uri: 'studio-assistant-tool:first', name: 'Assistant', projectType: 'bot', assistant: {} };
+  const second = { ...first, uri: 'studio-assistant-tool:second' };
+  const bind = project => globalTrace.bind(project, 1, { postMessage: message => sent.push([project.uri, message]) }, undefined, {
+    openTrace: async key => opened.push(key), revealSource: () => focused.push(project.uri),
+  });
+  const left = bind(first), right = bind(second);
+  for (const [binding, project, id] of [[left, first, 'left'], [right, second, 'right']]) {
+    binding.receive({ type: 'workflow-trace', version: 1, kind: 'status', status: 'connected' });
+    binding.receive({ type: 'workflow-trace', version: 1, kind: 'state', snapshot: {
+      project, activeId: id,
+      agents: { [id]: { ownerId: id, conversationId: 1 } },
+      sessions: [{ id, title: id, messages: [{ id: 'reply', role: 'assistant', content: id }] }],
+    } });
+  }
+  left.receive({ type: 'workflow-trace', version: 1, kind: 'open', target: { sessionId: 'left', messageId: 'reply' } });
+  right.receive({ type: 'workflow-trace', version: 1, kind: 'open', target: { sessionId: 'right', messageId: 'reply' } });
+  const states = [];
+  const trace = new TraceView(context, async () => {}, output, globalTrace, [], opened[0]);
+  t.after(() => trace.dispose());
+  let receive;
+  trace.resolve({ visible: true, webview: {
+    asWebviewUri: uri => uri, onDidReceiveMessage: callback => { receive = callback; return disposable; }, postMessage: state => states.push(state),
+  },
+    onDidChangeVisibility: () => disposable, onDidDispose: () => disposable });
+  assert.deepEqual(opened, ['studio-assistant-tool:first#entry=main', 'studio-assistant-tool:second#entry=main']);
+  assert.equal(states.at(-1).selection.sessionId, 'left');
+  assert.equal(states.at(-1).snapshot.sessions[0].messages[0].content, 'left');
+  assert.ok(!fallback.includes('studio.internalOpenLaunchpadTrace'));
+  assert.ok(!fallback.includes('studio.trace.focus'));
+  const { generation } = states.at(-1);
+  receive({ type: 'agent-action', generation, projectUri: opened[0],
+    action: { type: 'open-session', sessionId: 'left', ownerId: 'left', conversationId: 1, targetSessionId: 'left' } });
+  assert.equal(sent[0]?.[0], first.uri);
+  assert.deepEqual(focused, [first.uri]);
+  left.dispose(); right.dispose();
+});
+
 test('task tabs skip hidden timeline projection and show the newest trace when selected', t => {
   const dom = new JSDOM('<div id="trace-app"></div>', { runScripts: 'outside-only', pretendToBeVisual: true });
   t.after(() => dom.window.close());

@@ -55,6 +55,21 @@ async function fixture(access?: { readOnly: boolean; reason?: 'opened' | 'runnin
   return { project, sessions, state, emit, request, dialog, navigations, sent };
 }
 
+it('lets the reply be exported again after a failed request', async () => {
+  const f = await fixture({ readOnly: false });
+  const button = document.querySelector<HTMLButtonElement>('.export-message')!;
+  button.click();
+  expect(button.disabled).toBe(true);
+  expect(f.sent().at(-1)).toMatchObject({ type: 'export-message', sessionId: 'source', messageId: 'answer' });
+  f.emit({ type: 'error', requestType: 'export-message', sessionId: 'fork', messageId: 'answer', message: 'Different conversation' });
+  expect(button.disabled).toBe(true);
+  f.emit({ type: 'error', requestType: 'export-message', sessionId: 'source', messageId: 'answer', message: 'Export unavailable' });
+  expect(button.disabled).toBe(false);
+  button.click();
+  f.emit({ type: 'exported', sessionId: 'source', messageId: 'answer' });
+  expect(button.disabled).toBe(false);
+});
+
 it('keeps launchpad navigation external, follows another writer and flushes through the original conversation page', async () => {
   const parent = { postMessage: vi.fn() };
   vi.stubGlobal('parent', parent);

@@ -417,8 +417,12 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       signal?.throwIfAborted();
       if (closed || !projectAvailable(project)) { await close(); throw new Error('Workflow workspace has closed.'); }
       panel.webview.options = { enableScripts: true, localResourceRoots: [], ...(preview ? {} : { portMapping: [{ webviewPort: Number(localAddress.port), extensionHostPort: Number(localAddress.port) }] }) };
-      const bindTrace = () => trace.bind(project, session.ready.traceProtocolVersion, panel.webview,
-        session.readModelRequest ? target => session.readModelRequest!(project.entryId, target) : undefined);
+      const assistantTool = sidebar?.viewType === 'studio.tool.assistant' ? sidebar : undefined;
+      // The same folder can have several assistant tabs with different active conversations.
+      const traceProject = assistantTool ? { ...project, uri: `studio-assistant-tool:${globalThis.crypto.randomUUID()}` } : project;
+      const bindTrace = () => trace.bind(traceProject, session.ready.traceProtocolVersion, panel.webview,
+        session.readModelRequest ? target => session.readModelRequest!(project.entryId, target) : undefined,
+        assistantTool && { openTrace: key => toolInstances.openTrace(key), revealSource: () => assistantTool.show(false) });
       let traceBinding = bindTrace();
       const clipboardBinding = bindProjectClipboard(panel.webview);
       const workingDirectory = vscode.Uri.file(project.folderBot?.directory ?? project.assistant?.workdir ?? project.folderPath);

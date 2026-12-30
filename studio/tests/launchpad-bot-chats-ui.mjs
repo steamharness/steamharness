@@ -62,7 +62,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     }
     if (id==='studio.createToolInstance') {
       window.createdTools.push({kind:owner,...targets});
-      groupsService.getGroups()[targets.viewColumn-1].open({viewType:'studio.tool.'+owner});
+      const viewType='studio.tool.'+owner;
+      const input={viewType,webview:{providedViewType:viewType}};
+      const group=targets.viewColumn ? groupsService.getGroups()[targets.viewColumn-1] : getEditorOpenTarget(input,undefined);
+      group.open(input);
       return;
     }
     if(id==='studio.internalResolveFolderBotUsage')return window.botSourceTarget;
@@ -406,6 +409,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     const owner='assistant-tools';
     const files={kind:'folder',uri:'file:///files',path:'/files',name:'files',artwork:{}};
     window.createdTools=[];
+    window.openAssistantTrace=()=>commands.executeCommand('studio.createToolInstance','trace',{projectUri:'studio-assistant-tool:proof#entry=main'});
     CommandsRegistry.registerCommand('studio.createToolInstance',()=>{});
     for(const group of groups) group.sessions=[];
     const save=(name,value)=>storage.store('studio.launchpad.'+name+':'+JSON.stringify(owner),value,StorageScope.PROFILE,StorageTarget.MACHINE);
@@ -970,9 +974,14 @@ try {
         assert.equal(request.workbench,true);
         assert.equal(request.folderPath,directory);
         assert.ok(request.viewColumn>1);
+        await page.evaluate(()=>openAssistantTrace());
+        await tools.locator('.lp-tools-tab.active[data-tool=trace]').waitFor();
+        assert.deepEqual(await page.evaluate(()=>createdTools.at(-1)),{kind:'trace',projectUri:'studio-assistant-tool:proof#entry=main'});
+        await tools.locator('.lp-tools-tab[data-tool=assistant] .lp-tools-tab-select').click();
+        await tools.locator('.lp-tools-tab.active[data-tool=assistant]').waitFor();
         await tools.locator('.lp-tools-close').click();
       }
-      assert.equal(await page.evaluate(()=>createdTools.length),4);
+      assert.equal(await page.evaluate(()=>createdTools.length),8);
       assert.deepEqual(errors,[]);
       console.log('Workbench assistant opens from folders, sources, folder Bots and the built-in assistant');
       await page.evaluate(()=>stopChat());await page.close();continue;

@@ -1604,6 +1604,14 @@ function initialize(): void {
     return view;
   }
 
+  function finishMessageExport(messageId: string): void {
+    const button = messages.get(messageId)?.root.querySelector<HTMLButtonElement>('.export-message');
+    if (button) {
+      button.disabled = false;
+      button.innerHTML = icon('export');
+    }
+  }
+
   function updateMessageMetadata(view: MessageView): void {
     const message = view.message;
     const accessNotice = message.status === 'failed' && document.body.dataset.accountHost === 'true'
@@ -2707,8 +2715,13 @@ function initialize(): void {
       renderDraftAttachments(); updateControls(); textarea.focus();
     } else if (message.type === 'usage' && message.sessionId === state?.activeId) { dialogs.usageResult(message.requestId, message.usage); }
     else if (message.type === 'exported' && message.sessionId === state?.activeId) {
-      const button = messages.get(message.messageId)?.root.querySelector<HTMLButtonElement>('.export-message'); if (button) { button.disabled = false; button.innerHTML = icon('export'); }
+      finishMessageExport(message.messageId);
     } else if (message.type === 'error' && (!message.sessionId || message.sessionId === state?.activeId)) {
+      if (message.requestType === 'export-message') {
+        finishMessageExport(message.messageId);
+        if (!message.silent) showError(message.message);
+        return;
+      }
       if (message.requestType === 'bot-credential-input') {
         const prompt = messages.get(message.messageId)?.prompt;
         if (prompt && prompt.request.requestId === message.requestId) prompt.credentialFailed(message.message);

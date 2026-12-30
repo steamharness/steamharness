@@ -20,14 +20,14 @@ function fixture(t, options = {}) {
     const closed = new Emitter(), changed = new Emitter();
     const result = { viewType, title, active: true, visible: true, viewColumn: 1, webview: {},
       onDidDispose: closed.event, onDidChangeViewState: changed.event,
-      reveal() { for (const other of panels) { other.active = false; } result.active = true; changed.fire({ webviewPanel: result }); },
+      reveal(column) { result.revealedIn = column; for (const other of panels) { other.active = false; } result.active = true; changed.fire({ webviewPanel: result }); },
       dispose() { if (!result.disposed) { result.disposed = true; closed.fire(); } },
     };
     for (const other of panels) { other.active = false; }
     panels.push(result); return result;
   };
   const disposable = { dispose() {} }, context = { subscriptions: [] };
-  const vscode = { ViewColumn: { Active: 1 }, commands: {
+  const vscode = { ViewColumn: { Active: -1 }, commands: {
     registerCommand: (id, run) => { assert.equal(commands.has(id), false); commands.set(id, run); return disposable; },
     executeCommand: (id, ...args) => commands.get(id)?.(...args),
   }, window: {
@@ -36,8 +36,8 @@ function fixture(t, options = {}) {
   } };
   const module = { exports: {} };
   runInNewContext(toolCode, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : { t: value => value, projectWindowKey:p=>p.uri+'#entry='+p.entryId } });
-  const manager = new module.exports.ToolInstances(context, (kind, subscriptions, restored) => {
-    const instance = { kind, restored, updates: [], selected: undefined,
+  const manager = new module.exports.ToolInstances(context, (kind, subscriptions, restored, optionsForTool) => {
+    const instance = { kind, restored, options: optionsForTool, updates: [], selected: undefined,
       update(projects, preferred) { instance.updates.push([projects, preferred]); instance.selected ??= preferred; return options.update?.(); },
       resolve(view) { instance.view = view; }, selectProject: async () => { instance.picked = true; },
     };
@@ -94,6 +94,27 @@ test('closing a tool during asynchronous initialization never resolves or leaks 
   const f = fixture(t, { update: () => new Promise(resolve => { finish = resolve; }) });
   const opening = f.manager.open('trace'); f.panels[0].dispose(); finish(); await opening;
   assert.equal(f.instances[0].disposed, true); assert.equal(f.instances[0].view, undefined);
+});
+
+test('opening trace from the same assistant reuses its panel and other assistants get their own trace', async t => {
+  const f = fixture(t);
+  await f.manager.open('trace', { projectUri: 'file:///project#entry=main' });
+  const first = 'studio-assistant-tool:first#entry=main', second = 'studio-assistant-tool:second#entry=main';
+  await f.manager.openTrace(first);
+  await f.manager.openTrace(second);
+  await f.manager.openTrace(first);
+  assert.equal(f.panels.length, 3);
+  assert.equal(f.panels[1].active, true);
+  assert.equal(f.panels[1].revealedIn, -1);
+  assert.equal(f.instances[1].options.projectUri, first);
+  assert.equal(f.instances[2].options.projectUri, second);
+  f.panels[1].dispose();
+  await f.manager.openTrace(first);
+  assert.equal(f.panels.length, 4);
+  assert.equal(f.panels[3].active, true);
+  await f.manager.open('assistant');
+  f.instances.at(-1).view.show(false);
+  assert.equal(f.panels.at(-1).revealedIn, -1);
 });
 
 test('browser forceNew retains separate pages and future navigation follows the selected surviving view', () => {

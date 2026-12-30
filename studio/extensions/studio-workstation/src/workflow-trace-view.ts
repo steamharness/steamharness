@@ -23,15 +23,23 @@ export class TraceView {
     }, { webviewOptions: { retainContextWhenHidden: true } })]));
   }
   update(projects: Project[], preferred?: Project): void { this.store.update(projects, preferred); this.publish(); }
-  bind(project: Project, version: number | undefined, webview: vscode.Webview, readModelRequest?: (target: TraceModelRequestTarget) => Promise<unknown>) {
+  bind(project: Project, version: number | undefined, webview: vscode.Webview, readModelRequest?: (target: TraceModelRequestTarget) => Promise<unknown>,
+    tool?: { openTrace(projectKey: string): Promise<void>; revealSource(): void }) {
     const source = project.projectType === 'kanban' ? { ...project, entries: project.entries.map(entry =>
       entry.projectInfo ? { ...entry, name: resolveProjectName(entry.name, entry.projectInfo, vscode.env.language) } : entry) } : project;
-    const binding = this.store.bind(source, version, message => void webview.postMessage(message), readModelRequest);
+    const binding = this.store.bind(source, version, message => void webview.postMessage(message), readModelRequest, tool?.revealSource);
     this.publish();
     return {
       receive: (message: Record<string, any>) => {
         if (!binding.receive(message)) { this.schedule(); return; }
         this.publish();
+        if (tool) {
+          void tool.openTrace(projectWindowKey(project)).catch(error => {
+            this.output.appendLine(`Workflow trace: ${String(error)}`);
+            void vscode.window.showErrorMessage(String(error));
+          });
+          return;
+        }
         void Promise.resolve(vscode.commands.executeCommand<boolean>('studio.internalOpenLaunchpadTrace', projectWindowKey(project)))
           .then(handled => { if (!handled) { return vscode.commands.executeCommand('studio.trace.focus'); } return undefined; },
             () => vscode.commands.executeCommand('studio.trace.focus'));
@@ -101,6 +109,7 @@ export class TraceView {
           if (this.store.action(message.action)) {
             this.publish();
             if (message.action.type !== 'agent') {
+              if (message.projectUri && this.store.revealSource(message.projectUri)) return;
               const project = this.store.availableProjects().find(project => projectWindowKey(project) === message.projectUri);
               if (project?.assistant) { await vscode.commands.executeCommand('studio.developerAssistant.focus'); }
               else if (project) { await this.openProject(project); }

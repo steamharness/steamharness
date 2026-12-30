@@ -1729,7 +1729,14 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       case 'trace': case 'logs': case 'export-message': {
         const answer = current.messages.find(entry => entry.id === message.messageId);
         if (!answer) { throw new Error('Message no longer exists.'); }
-        if (message.type === 'export-message') { replies.push({ type: 'download', name: `run-${answer.id}.json`, content: exportData({ ...withoutModelRequest(answer), events: conversationHistory ? await conversationHistory.events(current, answer) : answer.events }) }, { type: 'exported', sessionId: current.id, messageId: answer.id }); }
+        if (message.type === 'export-message') {
+          // Durable replies can have display IDs such as session:1:<requestId>.
+          const filenameId = answer.id?.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 200) || 'reply';
+          replies.push(
+            { type: 'download', name: `run-${filenameId}.json`, content: exportData({ ...withoutModelRequest(answer), events: conversationHistory ? await conversationHistory.events(current, answer) : answer.events }) },
+            { type: 'exported', sessionId: current.id, messageId: answer.id },
+          );
+        }
         else { replies.push({ type: 'preview', title: message.type === 'logs' ? t("Run logs") : t("Trace"), content: message.type === 'logs' ? answer.report?.logs ?? '' : { report: answer.report, events: conversationHistory ? await conversationHistory.events(current, answer) : answer.events, items: answer.items } }); }
         break;
       }
