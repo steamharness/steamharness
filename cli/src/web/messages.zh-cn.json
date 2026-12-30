@@ -1507,5 +1507,19 @@
   "Max": "最大值",
   "Supported by selected models only.": "仅部分模型支持。",
   "Persistent": "持续推理",
-  "GPT-6.3 Astra · OpenAI Responses · 24 h": "GPT-6.3 Astra · OpenAI Responses · 24 小时"
+  "GPT-6.3 Astra · OpenAI Responses · 24 h": "GPT-6.3 Astra · OpenAI Responses · 24 小时",
+  "Session settings changed while starting the agent. Retry sending the message.": "启动智能体期间会话设置已更新，请重试发送消息。",
+  "The session closed before the request started. Retry after reconnecting.": "请求开始前会话已关闭，请重新连接后重试。",
+  "The agent session disconnected before confirming the request. Retry sending the message.": "智能体会话在确认请求前意外断开，请重试发送消息。",
+  "The request was interrupted before the model responded. Click Retry to send the message again.": "模型尚未开始响应，请求就被中断了。点击重试可重新发送这条消息。",
+  "Session settings updated while sending": "发送期间会话设置已更新",
+  "Retry sending the message to use the latest model and session settings.": "请点击重试，以使用最新的模型和会话设置重新发送。",
+  "Session closed before sending": "发送前会话已关闭",
+  "Reconnect or reload this view, then retry sending the message.": "请重新连接或刷新当前视图，再重试发送这条消息。",
+  "Request interrupted before completion": "请求在完成前被中断",
+  "The session was reset or stopped before the model responded. Click Retry to send the message again.": "模型尚未开始响应，会话就被重置或停止了。点击重试可重新发送这条消息。",
+  "Agent process disconnected": "智能体运行进程已中断",
+  "The local agent process exited before confirming the request. Retry sending the message, or check Studio logs if this keeps happening.": "本地智能体进程在确认请求前已退出。请点击重试；若反复出现，请查看 Studio 日志。",
+  "Agent session did not respond in time": "智能体会话未及时响应",
+  "Retry to check or resend the message. If this keeps happening, reload the conversation or restart Studio.": "请点击重试以检查或重发消息；若持续出现，请刷新会话或重启 Studio。"
 }

@@ -1674,7 +1674,10 @@ function initialize(): void {
     if (view.git) gitReviews.update(view.git, message.id, state?.botGit && !embeddedConversation && !hostHistory()
       && messageSettled(message) && message.status !== 'interrupted' ? message.gitReview : undefined);
     const stopped = message.status === 'aborted' && message.error === t('Stopped');
-    const error = stopped || message.status === 'running' || message.status === 'sending' ? undefined : message.error;
+    const error = stopped || message.status === 'running' || message.status === 'sending' ? undefined
+      : message.status === 'failed' && (message.error === t('Stopped') || message.error === 'Stopped')
+        ? t('The request was interrupted before the model responded. Click Retry to send the message again.')
+        : message.error;
     renderRequestError(view.error, error);
     const configureModel = !!view.configureModel && !!error && configurationPanel.needsAgentModels() && currentParameters().fields.some(field => field.name === 'model');
     view.feedback.hidden = !error;

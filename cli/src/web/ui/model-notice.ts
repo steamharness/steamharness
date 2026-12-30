@@ -56,6 +56,21 @@ export function modelNotice(raw: string): ModelNotice | undefined {
   if (status === 403 && has('STUDIO_PROJECT_ACCESS_DENIED')) return { ...notice(t('Project access denied'), t('Review model access in project permissions before retrying.')), projectAccess:'denied' };
   if (has('STUDIO_PROJECT_ACCESS_STORAGE')) return notice(t('Cannot read project permissions'), t('Check that Studio can access its data folder.'));
   if (text === 'This run configuration is not available to this account.') return notice(t('Run configuration unavailable'), t('Check account permissions or select an accessible configuration.'));
+  if (/^(?:Session settings changed while starting the agent\. Retry sending the message\.|启动智能体期间会话设置已更新，请重试发送消息。)$/.test(text)) {
+    return notice(t('Session settings updated while sending'), t('Retry sending the message to use the latest model and session settings.'));
+  }
+  if (/^(?:The session closed before the request started\. Retry after reconnecting\.|请求开始前会话已关闭，请重新连接后重试。)$/.test(text)) {
+    return notice(t('Session closed before sending'), t('Reconnect or reload this view, then retry sending the message.'));
+  }
+  if (/^(?:The request was interrupted before the model responded\. Click Retry to send the message again\.|模型尚未开始响应，请求就被中断了。点击重试可重新发送这条消息。)$/.test(text)) {
+    return notice(t('Request interrupted before completion'), t('The session was reset or stopped before the model responded. Click Retry to send the message again.'));
+  }
+  if (/^(?:The agent owner disconnected\.|The agent session disconnected before confirming the request\. Retry sending the message\.|智能体会话在确认请求前意外断开，请重试发送消息。|The workflow ended without an active agent session\.|Workflow runtime exited \([^)]+\)\.)$/.test(text)) {
+    return notice(t('Agent process disconnected'), t('The local agent process exited before confirming the request. Retry sending the message, or check Studio logs if this keeps happening.'));
+  }
+  if (/^(?:The agent session is not ready\.|Agent command confirmation could not be recovered\. Retry to check the same request\.|未能恢复智能体命令确认，请重试以检查同一请求。)$/.test(text)) {
+    return notice(t('Agent session did not respond in time'), t('Retry to check or resend the message. If this keeps happening, reload the conversation or restart Studio.'));
+  }
   if (/^(?:This system AI model is unavailable\.|This account has no available server AI credentials\.|当前账户没有可用的服务器 AI 凭据|当前账户没有可供智能体使用的系统 AI 配置)/.test(text)) {
     return notice(t('System AI model unavailable'), t('Check your account and plan, then refresh the model list.'));
   }

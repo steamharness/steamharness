@@ -289,4 +289,34 @@ it('formats saved Conversation failures, retry errors and request alerts without
   emit({ type: 'error', requestType: 'attach', message: gatewayError });
   expect(alert.hidden).toBe(false);
   expect(answer.error).toBe(failure);
+
+  // A failed message carrying a bare Stopped error renders a friendly notice,
+  // while an aborted message with Stopped hides the redundant error block.
+  emit({ type: 'state', project, sessions: [{ id: 'session', title: 'Error', messages: [{ ...answer, status: 'failed', error: 'Stopped' }] }], activeId: 'session', running: false });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(error.hidden).toBe(false);
+  expect(error.querySelector('.request-error-summary')!.textContent).toBe('Request interrupted before completion');
+  expect(error.querySelector('.request-error-hint')!.textContent).toContain('Retry');
+
+  emit({ type: 'state', project, sessions: [{ id: 'session', title: 'Error', messages: [{ ...answer, status: 'aborted', error: 'Stopped' }] }], activeId: 'session', running: false });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(error.hidden).toBe(true);
+});
+
+it.each([
+  ['Session settings changed while starting the agent. Retry sending the message.', '发送期间会话设置已更新', '重试'],
+  ['The session closed before the request started. Retry after reconnecting.', '发送前会话已关闭', '刷新'],
+  ['The agent owner disconnected.', '运行进程已中断', '重试'],
+  ['The agent session disconnected before confirming the request. Retry sending the message.', '运行进程已中断', '日志'],
+  ['The workflow ended without an active agent session.', '运行进程已中断', '重试'],
+  ['Workflow runtime exited (SIGTERM).', '运行进程已中断', '重试'],
+  ['The agent session is not ready.', '未及时响应', '重试'],
+  ['Agent command confirmation could not be recovered. Retry to check the same request.', '未及时响应', '刷新'],
+])('formats session and runtime error "%s" with a friendly localized summary and hint', (raw, summary, hint) => {
+  initI18n({ preference: 'zh-CN' });
+  const root = document.createElement('div');
+  renderRequestError(root, raw);
+  expect(root.querySelector('.request-error-summary')?.textContent).toContain(summary);
+  expect(root.querySelector('.request-error-hint')?.textContent).toContain(hint);
+  expect(root.querySelector('details')?.open).toBe(false);
 });

@@ -2502,3 +2502,81 @@ it('immediately interrupts a booting durable worker when Stop arrives before age
   expect(owner.activeRunId).toBeUndefined();
   expect(owner.messages[1].status).toBe('aborted');
 });
+
+it('keeps a reattached worker alive when switching to a system model with display pricing metadata', async () => {
+  const settings: import('steamharness').UserSettings = {
+    agent: {
+      permissionPolicy: 'auto',
+      models: [
+        { id: 'system_sol', name: 'GPT-6.2 Sol', model: 'gpt-6.2-sol', source: 'system', credentialId: 'model:gpt-6.2-sol' },
+        { id: 'custom_terra', name: 'GPT-6.1 Terra', model: 'gpt-6.1-terra', source: 'third-party', apiKind: 'openai-responses', baseUrl: 'https://example.invalid/v1', apiKey: 'sk-test-key' },
+      ],
+      modelAttributes: {
+        system_sol: { contextWindow: 272_000, contextWindowOptions: [272_000, 1_000_000], cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 } },
+        custom_terra: { contextWindow: 272_000, contextWindowOptions: [272_000] },
+      },
+      unavailableSystemModels: [{ model: 'gpt-6.3-astra', name: 'GPT-6.3 Astra' }],
+    },
+  };
+  const f = fixture(undefined, () => settings);
+  await f.controller.send({ text: 'First', params: { model: 'custom_terra' }, attachments: [] });
+  await vi.waitFor(() => expect(f.runs).toHaveLength(1));
+  const initial = f.snapshot();
+  f.emit(initial);
+  const owner = f.controller.current;
+
+  const sending = f.controller.send({ text: 'Switch to Sol', params: { model: 'system_sol' }, attachments: [] }, owner, true, 'switch-sol');
+  await vi.waitFor(() => expect(f.runs).toHaveLength(2));
+  const cancelsBeforeInitialSnapshot = vi.mocked(f.runtime.cancel).mock.calls.length;
+  // Reattached worker emits an idle snapshot before processing initialCommands.
+  f.emit({ ...initial, ownerId: 'sol-owner', revision: 1 });
+  await Promise.resolve();
+  expect(vi.mocked(f.runtime.cancel)).toHaveBeenCalledTimes(cancelsBeforeInitialSnapshot);
+
+  f.emit({
+    ...initial,
+    ownerId: 'sol-owner',
+    revision: 2,
+    receipts: [{ requestId: 'switch-sol', conversationId: 1, status: 'accepted', submissionId: 4 }],
+    turns: [...initial.turns, {
+      requestId: 'switch-sol', conversationId: 1, prompt: 'Switch to Sol', mode: 'followUp', status: 'done', epoch: 0, entryId: 3, answerId: 4,
+      items: [{ id: 'sol-reply', title: 'Output', content: 'Hello from Sol', contentType: 'markdown', collapsed: false }],
+    }],
+  });
+  await sending;
+  expect(owner.messages.at(-1)).toMatchObject({ status: 'success', content: 'Hello from Sol', model: 'system_sol' });
+  await f.finish();
+});
+
+it('defers background configuration reloads while a reattached worker is still confirming a pending submit command', async () => {
+  let revision = 0;
+  const f = fixture(() => revision);
+  await f.start();
+  const owner = f.controller.current, initial = f.snapshot();
+
+  const sending = f.controller.send({ text: 'Wait for confirmation', params: { model: 'two' }, attachments: [] }, owner, true, 'pending-submit');
+  await vi.waitFor(() => expect(f.runs).toHaveLength(2));
+  const cancelsBeforeReload = vi.mocked(f.runtime.cancel).mock.calls.length;
+
+  // Initial idle snapshot arrives while submit is still awaiting its receipt.
+  f.emit({ ...initial, ownerId: 'reattached', revision: 1 });
+  revision = 1;
+  f.controller.configurationChanged();
+  await Promise.resolve();
+  expect(vi.mocked(f.runtime.cancel)).toHaveBeenCalledTimes(cancelsBeforeReload);
+
+  f.emit({
+    ...initial,
+    ownerId: 'reattached',
+    revision: 2,
+    receipts: [{ requestId: 'pending-submit', conversationId: 1, status: 'accepted', submissionId: 4 }],
+    turns: [...initial.turns, {
+      requestId: 'pending-submit', conversationId: 1, prompt: 'Wait for confirmation', mode: 'followUp', status: 'done', epoch: 0, entryId: 3, answerId: 4,
+      items: [{ id: 'confirmed-reply', title: 'Output', content: 'Confirmed', contentType: 'markdown', collapsed: false }],
+    }],
+  });
+  await sending;
+  // Once the command is confirmed and the turn completes, the deferred reload retires the idle worker.
+  await vi.waitFor(() => expect(vi.mocked(f.runtime.cancel)).toHaveBeenCalledTimes(cancelsBeforeReload + 1));
+  await f.controller.idle();
+});

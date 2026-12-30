@@ -39,7 +39,7 @@ interface ControllerOptions {
   log(message: string): void;
 }
 type CredentialPolicy = UserSettings['agent']['permissionPolicy'];
-interface RunTask { sessionId: string; credentialInput?: true; credentialPolicy?: CredentialPolicy; credentialRequests?: Set<string>; cancelled: boolean; stopping?: boolean; cancelConfirmed?: boolean; parking?: true; agentReady?: true; admittedInputs?: WeakSet<ConversationQueuedInput>; finished: Promise<void> }
+interface RunTask { sessionId: string; credentialInput?: true; credentialPolicy?: CredentialPolicy; credentialRequests?: Set<string>; cancelled: boolean; stopping?: boolean; retiring?: boolean; cancelConfirmed?: boolean; parking?: true; agentReady?: true; admittedInputs?: WeakSet<ConversationQueuedInput>; finished: Promise<void> }
 interface PendingSave { promise: Promise<void>; resolve(): void; reject(error: unknown): void }
 const isLiveInput = (request?: InputRequest): boolean => !!(request?.credential || request?.credentialUse) || request?.metadata?.type === 'tool-approval' && request.metadata.live === true;
 type ForkIsolation = { replacements: { from: string; to: string }[]; files: Attachment[]; empty?: true };
@@ -285,7 +285,9 @@ export class ConversationController {
     const attributes = settings.agent.modelAttributes;
     let nextAttributes = attributes;
     if (attributes && models?.some(model => model.source === 'system' && attributes[model.id]?.cost !== undefined)) {
-      const stripped: Record<string, Readonly<import('steamharness').AgentModelAttributes>> = {};
+      // Match parseCustomModelAttributes() null-prototype maps so isDeepStrictEqual
+      // does not treat hydrated parseUserSettings() output as changed.
+      const stripped: Record<string, Readonly<import('steamharness').AgentModelAttributes>> = Object.create(null);
       for (const [id, entry] of Object.entries(attributes)) {
         const system = models.some(model => model.id === id && model.source === 'system');
         if (system && entry.cost !== undefined) {
@@ -666,15 +668,24 @@ export class ConversationController {
     if (!Array.isArray(raw) || !raw.every((arg) => typeof arg === 'string')) { throw new Error(t("Run arguments must be an array of strings.")); }
     return raw;
   }
+  private cancelledRunError(task: RunTask): Error {
+    if (task.retiring && !task.stopping && !this.disposed) {
+      return Object.assign(new Error(t('Session settings changed while starting the agent. Retry sending the message.')), { code: 'AGENT_SESSION_RELOADED' });
+    }
+    if (this.disposed && !task.stopping) {
+      return Object.assign(new Error(t('The session closed before the request started. Retry after reconnecting.')), { code: 'AGENT_SESSION_CLOSED' });
+    }
+    return Object.assign(new Error(t('Stopped')), { code: 'AGENT_COMMAND_CANCELLED' });
+  }
   private async execute(entry: ConversationSession, answer: ConversationMessage, request: Run, task: RunTask, historical = false): Promise<void> {
     const pending = answer.pendingInput;
     let restart = false;
     try {
       await this.persist();
-      if (task.cancelled || this.disposed) { throw new Error(t("Stopped")); }
+      if (task.cancelled || this.disposed) { throw this.cancelledRunError(task); }
       if (this.options.git && !historical && !request.entryCall && answer.id) {
         await this.options.git.begin(entry, answer.id);
-        if (task.cancelled || this.disposed) throw new Error(t('Stopped'));
+        if (task.cancelled || this.disposed) throw this.cancelledRunError(task);
       }
       const llmBot = this.project.conversation?.engine === 'llm';
       let modelExecutionId: string | undefined;
@@ -788,7 +799,7 @@ export class ConversationController {
         this.changed();
       }) : this.runtime.run(request, onEvent));
       if (task.parking) return;
-      if (task.cancelled || this.disposed) { throw new Error(t("Stopped")); }
+      if (task.cancelled || this.disposed) { throw this.cancelledRunError(task); }
       for (const resolved of report.resolvedUserInputs ?? []) this.resolveUserInput(entry, answer, resolved);
       if (report.status === 'waiting_for_input' && report.pendingUserInput) {
         const target = this.bindUserInput(entry, answer, report.pendingUserInput);
@@ -907,7 +918,7 @@ export class ConversationController {
       if (entry.activeRunId === answer.runId) { delete entry.activeRunId; }
       if (!restart && task.stopping && entry.agent) this.settleStoppedAgent(entry);
       else if (!restart && entry.agent?.tasks.some(task => !task.kind.startsWith('pi.'))) this.pauseInterruptedAgent(entry);
-      if (!restart) this.rejectAgentWaiters(entry.id, Object.assign(new Error('The agent owner disconnected.'), { code: 'STEAMHARNESS_WORKER_INTERRUPTED' }));
+      if (!restart) this.rejectAgentWaiters(entry.id, Object.assign(new Error(t('The agent session disconnected before confirming the request. Retry sending the message.')), { code: 'STEAMHARNESS_WORKER_INTERRUPTED' }));
       this.changed();
       try { await this.persist(); }
       finally { if (this.tasks.get(answer.runId!) === task) this.tasks.delete(answer.runId!); this.changed(); }
@@ -1249,8 +1260,8 @@ export class ConversationController {
         entry.messages.splice(entry.messages.indexOf(answer), 0, message);
       }
     }
-    if (!restore) this.configurationChanged();
     for (const receipt of snapshot.receipts) this.acknowledgeAgent(owner, receipt);
+    if (!restore) this.configurationChanged();
     // Progress is already durable in the Agent store. Checkpoint the Web
     // projection at most once a second; inputs and control boundaries persist
     // immediately through their explicit persist() calls.
@@ -1365,6 +1376,8 @@ export class ConversationController {
     if (existing) return existing;
     if (this.disposed || !owner.agent || !owner.agentParameters || !force && !this.settingsChanged(owner) && owner.agentParameters.configurationRevision === this.options.configurationRevision?.()
       || agentWorkActive(owner)
+      || !force && ([...this.agentWaiters.values()].some(waiter => waiter.ownerId === owner.id)
+        || !!owner.activeRunId && this.sessions.some(entry => (entry.agentOwnerId ?? entry.id) === owner.id && !!entry.agentCommands?.length))
       || this.sessions.some(entry => (entry.agentOwnerId ?? entry.id) === owner.id && (this.admitted(entry) || entry.messages.some(message => message.pendingInput)))) return Promise.resolve();
     // Defer cancellation until the snapshot's receipts have been acknowledged.
     const reload = Promise.resolve().then(async () => {
@@ -1446,6 +1459,7 @@ export class ConversationController {
     const task = this.tasks.get(runId);
     if (!task) return;
     task.cancelled = true;
+    task.retiring = true;
     this.abortCredentialPrompts(runId);
     this.runtime.cancel(runId);
     await task.finished;
