@@ -820,6 +820,37 @@ it('resolves a native Bot click from the saved reply only and rejects project me
   expect((await native(trace)).status).toBe(400);
 });
 
+it('opens only supported user settings from the mounted native Bot document', async () => {
+  const f = await fixture(), board = await f.state('board');
+  const sessionId = randomUUID(), clientId = randomUUID(), viewId = 'bot-settings';
+  const bridge = (operation: string, input: object) => f.call('board', { type: 'kanban-bridge', clientId, nonce: board.kanban.preview.nonce,
+    call: { requestId: randomUUID(), operation, input: { viewId, ...input } } });
+  expect((await bridge('conversations.openView', { entryId: 'agent', conversationId: sessionId })).ok).toBe(true);
+  const send = (message: object) => bridge('conversations.viewMessage', { message });
+  const mounted = await send({ type: 'view-mount', mountId: 1, mode: 'conversation', ui: {} });
+  const url = new URL(mounted.value.at(-1).url, f.app.url);
+  const html = await (await fetch(url, { headers: { 'sec-fetch-dest': 'iframe' } })).text();
+  const proof = /proof:"([a-f0-9-]+)"/.exec(html)![1];
+  const request = { type: 'open-user-setting', key: 'agent.model' };
+  const native = (message: object, options = {}) => f.post('board', {
+    type: 'kanban-native', clientId, viewId, proof, requestId: randomUUID(), message, ...options,
+  });
+  expect((await send(request)).ok).toBe(false);
+  expect((await native(request, { proof: randomUUID() })).status).toBe(400);
+  expect((await native(request, { clientId: randomUUID() })).status).toBe(400);
+  expect((await native({ ...request, key: 'unrelated.setting' })).status).toBe(400);
+  for (const key of ['agent.model', 'agent.permissionPolicy']) {
+    const reply = await native({ ...request, key, value: 'ignored' });
+    expect(reply.status).toBe(200);
+    const result = (await reply.json()).messages[0];
+    expect(result.type).toBe('kanban-native-result');
+    expect(result.messages).toEqual([{ type: request.type, key }]);
+    expect((await native({ ...request, key, sessionId: randomUUID() })).status).toBe(400);
+  }
+  await send({ type: 'view-unmount', mountId: 1 });
+  expect((await native(request)).status).toBe(400);
+});
+
 it('discovers local entries and embeds one existing controller without exposing other sessions or project configuration', async () => {
   const f = await fixture();
   const privateKey = 'native-model-secret-for-test';

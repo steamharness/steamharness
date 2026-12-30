@@ -2407,6 +2407,11 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           },
           request: async (input: Message, native = false): Promise<Message[]> => {
             check();
+            if (native && input.type === 'open-user-setting') {
+              if (!layout || (input.sessionId !== undefined && input.sessionId !== id)
+                || (input.key !== 'agent.model' && input.key !== 'agent.permissionPolicy')) throw new Error(t('This resource no longer exists.'));
+              return [{ type: 'open-user-setting', key: input.key }];
+            }
             if (native && (input.type === 'open-entry-card' || input.type === 'preview-entry-card')) {
               if (!layout || input.sessionId !== id || typeof input.messageId !== 'string' || !input.messageId) {
                 throw new Error(t('This resource no longer exists.'));

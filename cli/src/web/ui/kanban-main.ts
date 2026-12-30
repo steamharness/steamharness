@@ -427,7 +427,7 @@ window.addEventListener('message', event => {
     connectRunView(event.ports[0], message, boardPorts.forNative(event.source as Window)); return;
   }
   if (message?.type === 'steamharness:bot-native' && event.source && event.source !== frame.contentWindow && event.source !== window.parent
-    && typeof message.proof === 'string' && typeof message.viewId === 'string' && ['resume', 'tool-policy', 'open-entry-card', 'preview-entry-card', 'trace'].includes(message.message?.type)) {
+    && typeof message.proof === 'string' && typeof message.viewId === 'string' && ['resume', 'tool-policy', 'open-entry-card', 'preview-entry-card', 'trace', 'open-user-setting'].includes(message.message?.type)) {
     const source = event.source as Window, generation = methodSession;
     const trace = message.message.type === 'trace' ? ++traceRequest : undefined;
     const reply = (value: Message) => {
@@ -438,6 +438,13 @@ window.addEventListener('message', event => {
     void boardPorts.forNative(source)({ type: 'kanban-native', viewId: message.viewId, proof: message.proof, message: input })
       .then(result => {
         if (generation !== methodSession || source.closed) return;
+        if (message.message.type === 'open-user-setting') {
+          const setting = result.messages.find((item: Message) => item.type === 'open-user-setting');
+          if (setting?.key === 'agent.model' || setting?.key === 'agent.permissionPolicy') {
+            return host.postMessage({ type: 'open-user-setting', key: setting.key });
+          }
+          return;
+        }
         if (trace !== undefined) {
           if (trace !== traceRequest) return;
           if (hosted) return openTrace(result, input, trace);

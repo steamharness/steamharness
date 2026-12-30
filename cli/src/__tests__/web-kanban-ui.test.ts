@@ -329,6 +329,42 @@ it.each(['entries.workflow', 'conversations.viewMessage'])('keeps the Workflow r
   expect(posted).toHaveBeenCalledWith(expect.objectContaining({ type: 'steamharness:kanban-bridge-response', requestId: 'slow-receipt', ok: true, value: 'durable receipt' }), '*');
 });
 
+it.each([true, false])('routes verified Bot settings shortcuts (Studio settings available: %s)', async hosted => {
+  const parent = { postMessage: vi.fn() } as unknown as Window;
+  vi.spyOn(window, 'parent', 'get').mockReturnValue(parent);
+  const { sendState, fetcher } = await fixture('zh-CN');
+  sendState(1);
+  const board = document.querySelector<HTMLIFrameElement>('#kanban-preview')!.contentWindow!;
+  const bot = { parent: board, closed: false, postMessage: vi.fn() } as unknown as Window;
+  const dispatch = (source: Window, data: object) => window.dispatchEvent(new MessageEvent('message', { source, data }));
+  if (hosted) dispatch(parent, { type: 'workflow-host', userSettingsVersion: 1 });
+  const requests: unknown[] = [];
+  fetcher.mockImplementation(async (_url, options) => {
+    const input = JSON.parse(options?.body ?? '{}');
+    if (input.type !== 'kanban-native') return { ok: true, status: 200, json: async () => ({ messages: [] }) };
+    requests.push(input);
+    return { ok: true, status: 200, json: async () => ({ messages: [
+      { type: 'kanban-native-result', requestId: input.requestId, messages: [{ type: 'open-user-setting', key: input.message.key }] },
+    ] }) };
+  });
+  const native = { type: 'steamharness:bot-native', viewId: 'bot', proof: 'proof', message: { type: 'open-user-setting', key: 'agent.model' } };
+  dispatch(board, native);
+  expect(requests).toHaveLength(0);
+  dispatch(bot, native);
+  await vi.waitFor(() => {
+    expect(requests).toEqual([expect.objectContaining({ type: 'kanban-native', viewId: 'bot', proof: 'proof', message: native.message })]);
+    const error = document.getElementById('error')!;
+    if (hosted) {
+      expect(parent.postMessage).toHaveBeenCalledWith({ type: 'workflow-user-settings', version: 1, key: 'agent.model' }, '*');
+      expect(error.hidden).toBe(true);
+    } else {
+      expect(parent.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-user-settings' }), '*');
+      expect(error.hidden).toBe(false);
+      expect(error.textContent).toBe('在 Studio 中打开此项目以修改用户设置。');
+    }
+  });
+});
+
 it('preserves a transport interruption code when a pending native view request is cancelled', async () => {
   const { sendState, fetcher, sources } = await fixture('en');
   sendState(1);
