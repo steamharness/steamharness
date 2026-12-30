@@ -73,6 +73,8 @@ export interface AgentModelAttributes {
   input?: readonly AgentInputModality[];
   cost?: AgentModelCost;
   contextWindow?: number;
+  /** Selectable context window sizes (in tokens) supported by this model. */
+  contextWindowOptions?: readonly number[];
   maxTokens?: number;
   /** null disables a level. Persistent uses "persistent" (hosted clock) or "codex" (client deadline). */
   thinkingLevelMap?: Readonly<Partial<Record<typeof MODEL_THINKING_LEVELS[number], string | null>>>;
@@ -107,6 +109,7 @@ const MODEL_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   "input",
   "cost",
   "contextWindow",
+  "contextWindowOptions",
   "maxTokens",
   "thinkingLevelMap",
 ]);
@@ -117,6 +120,84 @@ const THINKING_LEVELS: ReadonlySet<string> = new Set(MODEL_THINKING_LEVELS);
 const MAX_NAME_LENGTH = 200;
 const MAX_THINKING_TARGET_LENGTH = 64;
 const MAX_CONTEXT_WINDOW = 100_000_000;
+export const MAX_CONTEXT_WINDOW_OPTIONS = 16;
+
+export function parseContextWindowOptions(value: unknown): number[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_CONTEXT_WINDOW_OPTIONS) {
+    throw invalid(`模型属性 contextWindowOptions 必须是包含 1 到 ${MAX_CONTEXT_WINDOW_OPTIONS} 个正整数的数组。`);
+  }
+  const parsed: number[] = [];
+  for (const entry of value) {
+    parsed.push(readPositiveInteger(entry, "contextWindowOptions"));
+  }
+  return [...new Set(parsed)].sort((left, right) => left - right);
+}
+
+export function resolveModelContextWindowOptions(
+  attributes?: Pick<AgentModelAttributes, "contextWindow" | "contextWindowOptions">,
+): { defaultWindow?: number; options: number[] } {
+  const defaultCandidate = typeof attributes?.contextWindow === "number" && Number.isSafeInteger(attributes.contextWindow)
+    && attributes.contextWindow > 0 && attributes.contextWindow <= MAX_CONTEXT_WINDOW
+    ? attributes.contextWindow : undefined;
+  const rawOptions = Array.isArray(attributes?.contextWindowOptions)
+    ? [...new Set(attributes.contextWindowOptions.filter((entry): entry is number =>
+      typeof entry === "number" && Number.isSafeInteger(entry) && entry > 0 && entry <= MAX_CONTEXT_WINDOW))]
+      .sort((left, right) => left - right)
+    : [];
+  if (rawOptions.length > 0) {
+    const defaultWindow = defaultCandidate !== undefined && rawOptions.includes(defaultCandidate)
+      ? defaultCandidate
+      : rawOptions[0];
+    return { ...(defaultWindow !== undefined ? { defaultWindow } : {}), options: rawOptions };
+  }
+  return { ...(defaultCandidate !== undefined ? { defaultWindow: defaultCandidate } : {}), options: [] };
+}
+
+export function formatContextWindowTokens(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return String(tokens);
+  if (tokens >= 1_000_000) {
+    if (tokens % 1_000_000 === 0) return `${tokens / 1_000_000}M`;
+    if (tokens % 1_048_576 === 0) return `${tokens / 1_048_576}M`;
+    return `${Number((tokens / 1_000_000).toFixed(2))}M`;
+  }
+  if (tokens >= 1_000) {
+    if (tokens % 1_000 === 0) return `${tokens / 1_000}K`;
+    if (tokens % 1_024 === 0) return `${tokens / 1_024}K`;
+    return `${Number((tokens / 1_000).toFixed(1))}K`;
+  }
+  return String(Math.round(tokens));
+}
+
+/** Parses human-friendly token sizes like "272K", "1M", "272000", or "1,000,000". */
+export function parseContextWindowSizeInput(raw: string): number | undefined {
+  const normalized = raw.trim().replace(/[,_\s]+/g, "");
+  if (!normalized) return undefined;
+  const match = /^(\d+(?:\.\d+)?)([km])?$/i.exec(normalized);
+  if (!match) return undefined;
+  const numeric = Number(match[1]);
+  if (!Number.isFinite(numeric) || numeric <= 0) return undefined;
+  const unit = match[2]?.toLowerCase();
+  const multiplier = unit === "m" ? 1_000_000 : unit === "k" ? 1_000 : 1;
+  const tokens = Math.round(numeric * multiplier);
+  if (!Number.isSafeInteger(tokens) || tokens <= 0 || tokens > MAX_CONTEXT_WINDOW) return undefined;
+  if (Math.abs(numeric * multiplier - tokens) > 1e-6) return undefined;
+  return tokens;
+}
+
+/** Parses a list such as "272K, 1M". Returns undefined when blank, null when invalid. */
+export function parseContextWindowOptionsInput(raw: string): number[] | undefined | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const parts = trimmed.split(/[\s,，;；/]+/u).filter(Boolean);
+  if (parts.length === 0 || parts.length > MAX_CONTEXT_WINDOW_OPTIONS) return null;
+  const values: number[] = [];
+  for (const part of parts) {
+    const parsed = parseContextWindowSizeInput(part);
+    if (parsed === undefined) return null;
+    values.push(parsed);
+  }
+  return [...new Set(values)].sort((left, right) => left - right);
+}
 
 /**
  * Reads model attributes from a caller-supplied JSON string or object.
@@ -149,6 +230,9 @@ export function parseModelAttributes(value: unknown): AgentModelAttributes {
   }
   if ("contextWindow" in record) {
     attributes.contextWindow = readPositiveInteger(record.contextWindow, "contextWindow");
+  }
+  if ("contextWindowOptions" in record) {
+    attributes.contextWindowOptions = parseContextWindowOptions(record.contextWindowOptions);
   }
   if ("maxTokens" in record) {
     attributes.maxTokens = readPositiveInteger(record.maxTokens, "maxTokens");

@@ -854,6 +854,56 @@ it.each(['persistent', 'codex'])('shows Persistent during a run on a %s endpoint
   expect(mode()).toBeNull();
 });
 
+it('persists model context window selection, emits --context-window, and clears stale choices on model switch', async () => {
+  const f = await fixture({ dynamic: false });
+  const descriptor: Project = { ...f.project, fields: f.project.fields.map(field => field.name === 'model'
+    ? { ...field, userSetting: { key: 'agent.model', mode: 'default' } } : field) };
+  descriptor.fields.push({ name: 'effort', flag: '--effort', type: 'string', control: 'select', panel: 'quick', defaultValue: 'high',
+    options: [{ value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }] });
+  descriptor.paramLayout!.actions.push({ kind: 'quick', id: 'effort', label: 'Effort', params: ['effort'], summary: ['effort'] });
+
+  const models = [
+    { id: 'astra', model: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', source: 'system' as const, credentialId: 'plan' },
+    { id: 'sol', model: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', source: 'system' as const, credentialId: 'plan' },
+    { id: 'other', model: 'deepseek-v4', name: 'DeepSeek V4', source: 'system' as const, credentialId: 'plan' },
+  ];
+  const project = projectWithUserSettings(descriptor, {
+    agent: {
+      permissionPolicy: 'auto',
+      models,
+      modelAttributes: {
+        astra: { contextWindow: 272_000, contextWindowOptions: [272_000, 1_000_000] },
+        sol: { contextWindow: 272_000, contextWindowOptions: [272_000, 1_000_000] },
+        other: { contextWindow: 128_000 },
+      },
+    },
+  });
+
+  f.receive({ project, parameterRevision: 2 });
+  expect(f.action('effort').textContent).toContain('High · 272K');
+  expect(projectParamArgs(project.fields, { model: '', effort: 'high' })).not.toContain('--context-window');
+
+  // Switch context window to 1M inside the config panel.
+  f.action('effort').click();
+  document.querySelector<HTMLButtonElement>('#parameter-popover [data-focus-key="context:1000000"]')!.click();
+  expect(f.action('effort').textContent).toContain('High · 1M');
+  expect(host.setState.mock.calls.at(-1)![0].params['file:///parameters:first:'].contextWindow).toBe('1000000');
+  expect(projectParamArgs(project.fields, { model: '', effort: 'high', contextWindow: '1000000' }))
+    .toEqual(expect.arrayContaining(['--effort', 'high', '--context-window', '1000000']));
+
+  // Sending transmits the selected contextWindow to the server.
+  f.type('Use 1M context');
+  document.querySelector<HTMLButtonElement>('#send')!.click();
+  const sent = host.postMessage.mock.calls.map(([message]) => message).find(message => message.type === 'send');
+  expect(sent.params.contextWindow).toBe('1000000');
+
+  // Switching to a model that does not support 1M clears the stale contextWindow override.
+  f.action('ai').click();
+  document.querySelector<HTMLButtonElement>('#parameter-popover [data-focus-key="option:other"]')!.click();
+  expect(f.action('effort').textContent).toBe('High');
+  expect(host.setState.mock.calls.at(-1)![0].params['file:///parameters:first:'].contextWindow).toBe('');
+});
+
 it('opens Studio permissions from Auto approve without changing the current policy', async () => {
   const f = await fixture({ dynamic: false });
   f.project.fields.push({ name: 'permissionPolicy', flag: '--permission-policy', type: 'string', control: 'select', panel: 'quick',

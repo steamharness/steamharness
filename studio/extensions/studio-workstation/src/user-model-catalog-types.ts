@@ -7,6 +7,7 @@ export interface UserModelDetails {
   capabilities?: Partial<Record<UserModelCapability, boolean>>;
   persistent?: PersistentTarget | null;
   contextWindow?: number;
+  contextWindowOptions?: number[];
   maxTokens?: number;
 }
 

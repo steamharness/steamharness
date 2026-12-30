@@ -32,7 +32,7 @@ const script = bundled.outputFiles[0].text + `
     onOpenUserSetting(key) { openedSettings.push(key); },
     fieldRoot() { throw new Error('Only Quick parameters are expected.'); },
     onChange(name, value) { state.values[name] = value; controls.update(); },
-    onReset(names) { for (const name of names) { state.values[name] = parameters.fields.find(field => field.name === name).defaultValue ?? ''; } controls.update(); }
+    onReset(names) { for (const name of names) { const field = parameters.fields.find(field => field.name === name); state.values[name] = field ? (field.defaultValue ?? '') : ''; } controls.update(); }
   });
   controls.render(parameters);
   window.quick = { controls, state, parameters, openedSettings };
@@ -188,9 +188,9 @@ try {
   proof.push('Collapsed icons still select values, preserve tooltips, and restore text at desktop width.');
   await page.locator('[data-action-id=effort]').click();
   assert.equal(await page.locator('.quick-model-group').count(), 0);
-  assert.deepEqual(await page.locator('#parameter-popover [role=option]').evaluateAll(rows => rows.map(row => row.innerText.split('\n')[0])),
+  assert.deepEqual(await page.locator('#parameter-popover [data-param=effort] [role=option]').evaluateAll(rows => rows.map(row => row.innerText.split('\n')[0])),
     ['Minimal', 'Low', 'Medium', 'High', 'Extra high', 'Max']);
-  assert.equal(await page.locator('#parameter-popover [aria-selected=true]').innerText(), 'High');
+  assert.equal(await page.locator('#parameter-popover [data-param=effort] [aria-selected=true]').innerText(), 'High');
   await page.locator('#parameter-popover').screenshot({ path: path.join(proofDir, 'effort.png') });
   await page.evaluate(() => {
     const { state, controls } = window.quick;
@@ -203,7 +203,6 @@ try {
   await persistent.click();
   assert.equal(await page.locator('[data-action-id=effort]').innerText(), 'Persistent');
   assert.equal(await page.evaluate(() => window.quick.state.values.effort), 'persistent');
-  await page.locator('[data-action-id=effort]').click();
   await page.locator('#parameter-popover').screenshot({ path: path.join(proofDir, 'persistent.png') });
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 375, height: 700 });
@@ -214,12 +213,44 @@ try {
   }));
   await page.screenshot({ path: path.join(proofDir, 'effort-compact.png') });
   await page.getByRole('option', { name: 'Low', exact: true }).click();
+  await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 1280, height: 700 });
   await page.waitForFunction(() => document.querySelector('[data-action-id=model]').dataset.iconOnly === 'false');
   assert.equal(await page.evaluate(() => window.quick.state.values.model), 'short');
   assert.equal(await page.evaluate(() => window.quick.state.values.effort), 'low');
   assert.match(await page.locator('[data-action-id=model]').innerText(), /Short/);
-  proof.push('Model and effort open independent direct menus; changing effort preserves the selected model.');
+
+  // Verify compact model list + clicking selected row -> Effort & Context Size config view.
+  await page.evaluate(() => {
+    const { state, controls, parameters } = window.quick;
+    const modelField = parameters.fields.find(field => field.name === 'model');
+    modelField.userModelContextWindows = {
+      short: { defaultWindow: 272_000, options: [272_000, 1_000_000] },
+      long: { defaultWindow: 272_000, options: [272_000, 1_000_000] },
+    };
+    state.states.model.resolvedOptions = [
+      { value: 'long', label: 'GPT-6.2 Sol', description: 'gpt-6.2-sol' },
+      { value: 'short', label: 'GPT-6.3 Astra', description: 'gpt-6.3-astra' },
+    ];
+    state.values.effort = 'medium';
+    state.values.contextWindow = '';
+    controls.render(parameters);
+  });
+  assert.equal(await page.locator('[data-action-id=effort]').innerText(), 'Medium · 272K');
+  await page.locator('[data-action-id=model]').click();
+  assert.equal(await page.locator('.quick-model-meta-text').innerText(), 'Medium · 272K');
+  await page.screenshot({ path: path.join(proofDir, 'model-compact-en.png') });
+  await page.locator('[role=option][aria-selected=true]').click();
+  assert.equal(await page.locator('.quick-model-config-title').innerText(), 'GPT-6.3 Astra');
+  assert.equal(await page.locator('[data-param=contextWindow] [role=option]').count(), 2);
+  await page.screenshot({ path: path.join(proofDir, 'model-config-en.png') });
+  await page.locator('[data-focus-key="context:1000000"]').click();
+  assert.equal(await page.evaluate(() => window.quick.state.values.contextWindow), '1000000');
+  assert.equal(await page.locator('[data-action-id=effort]').innerText(), 'Medium · 1M');
+  await page.locator('[data-focus-key=back]').click();
+  assert.equal(await page.locator('.quick-model-meta-text').innerText(), 'Medium · 1M');
+  await page.keyboard.press('Escape');
+  proof.push('Compact model pill pairs effort & context size; clicking selected row or right pill switches to effort/context config and back.');
   for (const language of ['en', 'zh-CN']) {
     for (const theme of ['light', 'dark']) {
       for (const width of [1280, 640, 360, 280]) {
@@ -310,7 +341,25 @@ try {
         await addModel.click();
         assert.equal(await page.evaluate(() => window.quick.openedSettings.at(-1)), 'agent.model');
         assert.equal(await page.locator('#parameter-popover').isHidden(), true);
-        proof.push(`${language}/${theme}/${width}px: grouped model list scrolls with a fixed add-model action; effort remains separate.`);
+        if (language === 'zh-CN' && width === 1280) {
+          await page.evaluate(() => {
+            const { state, controls, parameters } = window.quick;
+            const field = parameters.fields.find(field => field.name === 'model');
+            field.userModelContextWindows = {
+              saved: { defaultWindow: 272_000, options: [272_000, 1_000_000] },
+            };
+            state.states.model.resolvedOptions[0] = { value: 'saved', label: 'GPT-6.3 Astra', description: 'gpt-6.3-astra' };
+            state.values.effort = 'medium';
+            state.values.contextWindow = '';
+            controls.render(parameters);
+          });
+          await model.click();
+          await page.screenshot({ path: path.join(proofDir, `model-compact-${language}-${theme}.png`) });
+          await page.locator('[role=option][aria-selected=true]').click();
+          await page.screenshot({ path: path.join(proofDir, `model-config-${language}-${theme}.png`) });
+          await page.keyboard.press('Escape');
+        }
+        proof.push(`${language}/${theme}/${width}px: grouped model list scrolls with a fixed add-model action; effort and context open in the model config panel.`);
 
       }
     }

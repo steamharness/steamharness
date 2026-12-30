@@ -227,33 +227,112 @@ describe('Quick parameter triggers', () => {
 });
 
 describe('Quick parameter menus', () => {
-  it('groups account and custom models in one menu while effort remains an independent selection', () => {
+  it('groups account and custom models in one menu while pairing effort and context in the model config panel', () => {
     const f = fixture();
     const model = f.parameters.fields[0];
     model.userSetting = { key: 'agent.model', mode: 'default' }; model.userSettingValue = 'short';
     model.userModelSources = { long: 'third-party', short: 'system' };
+    model.userModelContextWindows = {
+      short: { defaultWindow: 272_000, options: [272_000, 1_000_000] },
+      long: { defaultWindow: 200_000, options: [200_000] },
+    };
     f.parameters.fields.push({ name: 'effort', type: 'string', label: 'Effort', control: 'select', defaultValue: 'medium', options: [
       { value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' },
     ] });
     f.parameters.paramLayout!.actions.push({ kind: 'quick', id: 'effort', label: 'Effort', params: ['effort'], summary: ['effort'] });
     f.state.values.model = ''; f.actions.render(f.parameters); f.flush();
-    f.container.children[0].dispatchEvent(new Event('click'));
+
+    const [modelBtn, configBtn, permissionBtn] = f.container.children;
+    expect(modelBtn.dataset.actionId).toBe('models');
+    expect(modelBtn.dataset.hasConfig).toBe('true');
+    expect(configBtn.dataset.actionId).toBe('effort');
+    expect(configBtn.children.find(child => child.className === 'param-action-summary')?.textContent).toBe('Medium · 272K');
+    expect(permissionBtn.dataset.actionId).toBe('access');
+
+    modelBtn.dispatchEvent(new Event('click'));
     expect(f.popup.querySelectorAll('.quick-model-group').map(group => group.textContent)).toEqual(['Built-in models', 'Custom models']);
     expect(f.popup.querySelectorAll('[role=option]').map(option => option.dataset.focusKey)).toEqual(['option:short', 'option:long']);
-    expect(f.popup.querySelector('[role=option][aria-selected=true]')?.dataset.focusKey).toBe('option:short');
+    const selectedRow = f.popup.querySelector('[role=option][aria-selected=true]')!;
+    expect(selectedRow.dataset.focusKey).toBe('option:short');
+    expect(selectedRow.querySelector('.quick-model-meta-text')?.textContent).toBe('Medium · 272K');
     expect(f.popup.children).toHaveLength(1); expect(f.popup.style.width).toBe('320px');
     expect(f.popup.querySelectorAll('.quick-param-row, .quick-detail-heading')).toHaveLength(0);
     expect(f.popup.querySelector('[data-focus-key=manage-models]')?.textContent).toBe('Add model');
+
+    // Clicking the currently selected model enters its effort & context configuration view.
+    selectedRow.dispatchEvent(new Event('click'));
+    expect(f.popup.hidden).toBe(false);
+    expect(f.popup.querySelector('.quick-model-config-title')?.textContent).toBe('Short');
+    expect(f.popup.querySelector('[data-param=effort]')!.querySelectorAll('[role=option]').map(option => option.dataset.focusKey)).toEqual(['option:low', 'option:medium']);
+    expect(f.popup.querySelector('[data-param=contextWindow]')!.querySelectorAll('[role=option]').map(option => option.dataset.focusKey))
+      .toEqual(['context:272000', 'context:1000000']);
+
+    // Selecting 1M context and Low effort updates values while keeping the config panel open.
+    f.popup.querySelector('[data-focus-key=context:1000000]')!.dispatchEvent(new Event('click'));
+    expect(f.onChange).toHaveBeenLastCalledWith('contextWindow', '1000000');
+    expect(configBtn.children.find(child => child.className === 'param-action-summary')?.textContent).toBe('Medium · 1M');
+    f.popup.querySelector('[data-focus-key=option:low]')!.dispatchEvent(new Event('click'));
+    expect(f.state.values.effort).toBe('low');
+    expect(configBtn.children.find(child => child.className === 'param-action-summary')?.textContent).toBe('Low · 1M');
+    expect(f.popup.hidden).toBe(false);
+
+    // Selecting default context (272K) resets contextWindow override back to empty string.
+    f.popup.querySelector('[data-focus-key=context:272000]')!.dispatchEvent(new Event('click'));
+    expect(f.onChange).toHaveBeenLastCalledWith('contextWindow', '');
+    expect(configBtn.children.find(child => child.className === 'param-action-summary')?.textContent).toBe('Low · 272K');
+
+    // Navigating back returns to the compact model list, where choosing another model selects it.
+    f.popup.querySelector('[data-focus-key=back]')!.dispatchEvent(new Event('click'));
+    expect(f.popup.querySelectorAll('.quick-model-group')).toHaveLength(2);
     f.popup.querySelector('[data-focus-key=option:long]')!.dispatchEvent(new Event('click'));
     expect(f.onChange).toHaveBeenLastCalledWith('model', 'long');
-    f.container.children[2].dispatchEvent(new Event('click'));
+    expect(f.popup.hidden).toBe(true);
+    // Model 'long' has only a single 200K window, so the pill shows effort only.
+    expect(configBtn.children.find(child => child.className === 'param-action-summary')?.textContent).toBe('Low');
+
+    // Clicking the right half of the pill opens the config view directly.
+    configBtn.dispatchEvent(new Event('click'));
     expect(f.popup.querySelectorAll('.quick-model-group')).toHaveLength(0);
-    expect(f.popup.querySelectorAll('[role=option]').map(option => option.dataset.focusKey)).toEqual(['option:low', 'option:medium']);
-    f.popup.querySelector('[data-focus-key=option:low]')!.dispatchEvent(new Event('click'));
-    expect(f.state.values.model).toBe('long'); expect(f.state.values.effort).toBe('low');
-    f.container.children[0].dispatchEvent(new Event('click'));
+    expect(f.popup.querySelector('[data-param=effort]')!.querySelectorAll('[role=option]').map(option => option.dataset.focusKey)).toEqual(['option:low', 'option:medium']);
+    expect(f.popup.querySelector('[data-param=contextWindow]')).toBeNull();
+    f.popup.querySelector('[data-focus-key=option:medium]')!.dispatchEvent(new Event('click'));
+    expect(f.state.values.model).toBe('long'); expect(f.state.values.effort).toBe('medium');
+
+    f.popup.querySelector('[data-focus-key=back]')!.dispatchEvent(new Event('click'));
     f.popup.querySelector('[data-focus-key=manage-models]')!.dispatchEvent(new Event('click'));
     expect(f.onOpenUserSetting).toHaveBeenCalledWith('agent.model');
+  });
+
+  it('exposes a context-only config segment when a model has multiple context windows without an effort field', () => {
+    const f = fixture();
+    const model = f.parameters.fields[0];
+    model.userSetting = { key: 'agent.model', mode: 'default' }; model.userSettingValue = 'short';
+    model.userModelContextWindows = {
+      short: { defaultWindow: 272_000, options: [272_000, 1_000_000] },
+      long: { defaultWindow: 200_000, options: [200_000] },
+    };
+    f.state.values.model = '';
+    f.actions.render(f.parameters); f.flush();
+
+    const [modelBtn, configBtn] = f.container.children;
+    expect(configBtn.dataset.actionId).toBe('contextWindow');
+    expect(configBtn.hidden).toBe(false);
+    expect(configBtn.children.find(child => child.className === 'param-action-summary')?.textContent).toBe('272K');
+
+    configBtn.dispatchEvent(new Event('click'));
+    expect(f.popup.querySelector('[data-param=effort]')).toBeNull();
+    expect(f.popup.querySelector('[data-param=contextWindow]')!.querySelectorAll('[role=option]')).toHaveLength(2);
+    f.popup.querySelector('[data-focus-key=context:1000000]')!.dispatchEvent(new Event('click'));
+    expect(f.state.values.contextWindow).toBe('1000000');
+    expect(configBtn.children.find(child => child.className === 'param-action-summary')?.textContent).toBe('1M');
+
+    f.popup.querySelector('.quick-reset')!.dispatchEvent(new Event('click'));
+    expect(f.onReset).toHaveBeenCalledWith(['contextWindow']);
+
+    // Switching to a model with only one context window hides the context-only config segment.
+    f.state.values.model = 'long'; f.actions.update();
+    expect(configBtn.hidden).toBe(true);
+    expect(modelBtn.dataset.hasConfig).toBe('false');
   });
 
   it('renders project model brands in the trigger and list without a host settings binding', () => {

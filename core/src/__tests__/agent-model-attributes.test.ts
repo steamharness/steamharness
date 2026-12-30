@@ -20,7 +20,8 @@ test("model attributes round-trip through the string and object forms", () => {
     webSearch: true,
     input: ["text", "image"],
     cost: { input: 0.3, output: 1.2, cacheRead: 0.03, cacheWrite: 0 },
-    contextWindow: 1_048_576,
+    contextWindow: 272_000,
+    contextWindowOptions: [272_000, 1_000_000],
     maxTokens: 32_768,
     thinkingLevelMap: { off: "none", low: "low", high: "high", max: "max" },
   };

@@ -34,7 +34,7 @@ import { KanbanController } from './kanban-controller';
 import { createProjectActions } from './workflow-actions';
 import { migrateProjectHistory, type WorkspaceContract } from './workflow-workspace';
 import { createWebRuntime, cliRoot, WEB_HOST_ENV, type WebConnection } from './runtime';
-import { redactProjectData, projectWithUserSettings, validateProjectValues, validateConversationCommandStates, mergeProjectParamStates, projectParameters, projectParamArgs, messageSettled, archivedConversation, type Runtime, type Project, type ConversationSession, type ConversationDraftUpdate, type Attachment, type ParamValues, type ParamState, type ConversationWorkspaceOption } from './workflow-types';
+import { redactProjectData, projectWithUserSettings, modelContextWindowState, validateProjectValues, validateConversationCommandStates, mergeProjectParamStates, projectParameters, projectParamArgs, messageSettled, archivedConversation, type Runtime, type Project, type ConversationSession, type ConversationDraftUpdate, type Attachment, type ParamValues, type ParamState, type ConversationWorkspaceOption } from './workflow-types';
 import { readLocalEntryResource } from './local-resource-reader';
 import { parseKanbanBridgeCall } from '@steamharness/kanban-project';
 import { previewAppearance, previewRun, previewBot, type EntryPreview } from './entry-preview';
@@ -774,7 +774,9 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   const controller = conversationController!;
   const botParams = (params: ParamValues) => {
     const fields = projectParameters(project).fields;
-    return Object.fromEntries(Object.entries(params).filter(([key]) => fields.some(field => field.name === key
+    return Object.fromEntries(Object.entries(params).filter(([key]) =>
+      (key === 'contextWindow' && !fields.some(field => field.name === 'contextWindow') && fields.some(field => field.name === 'model'))
+      || fields.some(field => field.name === key
       && field.fixedValue === undefined && field.userSetting?.mode !== 'fixed'
       && field.name !== 'permissionPolicy' && field.userSetting?.key !== 'agent.permissionPolicy'
       && field.control !== 'password' && !['file','image','audio','video'].includes(field.type))));
@@ -1513,6 +1515,10 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           const supplied = message.params ?? {};
           if (!supplied || typeof supplied !== 'object' || Array.isArray(supplied) || Object.values(supplied).some(value => typeof value !== 'string' && !(Array.isArray(value) && value.every(entry => typeof entry === 'string')))) { throw new Error('Invalid parameters.'); }
           const values: ParamValues = Object.fromEntries(parameters.fields.filter(field => supplied[field.name] !== undefined).map(field => [field.name, supplied[field.name]]));
+          if (!parameters.fields.some(field => field.name === 'contextWindow') && typeof supplied.contextWindow === 'string') {
+            const context = modelContextWindowState(parameters.fields, { ...values, contextWindow: supplied.contextWindow });
+            if (context.explicitWindow !== undefined) values.contextWindow = String(context.explicitWindow);
+          }
           const stateKey = `${current.id}:${entrypointId ?? ''}`;
           const epoch = (parameterEpochs.get(stateKey) ?? 0) + 1;
           parameterEpochs.set(stateKey, epoch);
@@ -1565,6 +1571,11 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         const params = message.params as ParamValues;
         if (!params || typeof params !== 'object' || Array.isArray(params) || Object.values(params).some(value => typeof value !== 'string' && !(Array.isArray(value) && value.every(entry => typeof entry === 'string')))) { throw new Error('Invalid parameters.'); }
         const parameters = projectParameters(project, entrypointId);
+        if (!parameters.fields.some(field => field.name === 'contextWindow') && params.contextWindow !== undefined) {
+          const context = modelContextWindowState(parameters.fields, params);
+          if (context.explicitWindow !== undefined) params.contextWindow = String(context.explicitWindow);
+          else delete params.contextWindow;
+        }
         const stateKey = `${current.id}:${entrypointId ?? ''}`;
         parameterEpochs.set(stateKey, (parameterEpochs.get(stateKey) ?? 0) + 1);
         const revision = authRevision;

@@ -7,13 +7,14 @@ export function toAgentModelAttributes(details: ServerLLMModelDetails | undefine
   // gateway that did not advertise a Persistent transport.
   const astra = model && isAstra63(model);
   if (!details) return astra ? { thinkingLevelMap: { persistent: null } } : undefined;
-  const { reasoning, input, contextWindow, maxTokens, cost, thinkingLevelMap } = details;
+  const { reasoning, input, contextWindow, contextWindowOptions, maxTokens, cost, thinkingLevelMap } = details;
   const modalities = input?.filter(value => value === "text" || value === "image");
   return {
     webSearch: details.capabilities.webSearch,
     ...(reasoning === undefined ? {} : { reasoning }),
     ...(modalities?.length ? { input: modalities } : {}),
     ...(contextWindow === undefined ? {} : { contextWindow }),
+    ...(contextWindowOptions?.length ? { contextWindowOptions: [...contextWindowOptions] } : {}),
     ...(maxTokens === undefined ? {} : { maxTokens }),
     ...(cost === undefined ? {} : { cost: { ...cost } }),
     ...(thinkingLevelMap || astra ? { thinkingLevelMap: { ...(astra && { persistent: null }), ...thinkingLevelMap } } : {}),

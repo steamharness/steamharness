@@ -846,7 +846,7 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
 .output-ring-fullness { font-size: 14px; font-weight: 500; }
 .run-options select { max-width: 220px; font-size: 11px; }
 .composer-main-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 14px; max-height: 24vh; overflow: auto; padding: 16px 18px 8px; }
-.parameter-actions { display: flex; flex: 1; align-items: center; min-width: 0; gap: 4px; overflow-x: auto; scrollbar-width: thin; }
+.parameter-actions { --param-action-gap: 4px; display: flex; flex: 1; align-items: center; min-width: 0; gap: var(--param-action-gap); overflow-x: auto; scrollbar-width: thin; }
 .param-action { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; max-width: 240px; height: 32px; padding: 0 7px; border: none; border-radius: var(--control-radius); background: transparent; color: var(--muted); font-size: 12px; }
 .param-action:hover:not(:disabled) { color: var(--focus); background: var(--hover); }
 .param-action[aria-expanded=true]:not(:disabled) { color: var(--focus); background: var(--selection); }
@@ -858,6 +858,26 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
 .param-action[data-icon-only=true] .param-action-label, .param-action[data-icon-only=true] .param-action-summary { display: none; }
 .param-action .codicon { flex-shrink: 0; font-size: 13px; }
 .param-action small { font-size: 10px; }
+.param-model-trigger, .param-model-config {
+  height: 28px; padding: 0 8px; gap: 5px;
+  background: color-mix(in srgb, var(--hover) 72%, transparent);
+}
+.param-model-trigger[data-has-config=true] {
+  border-start-end-radius: 0; border-end-end-radius: 0;
+  margin-inline-end: calc(-1 * var(--param-action-gap));
+}
+.param-model-trigger .param-action-summary { font-weight: 500; }
+.param-model-config {
+  border-start-start-radius: 0; border-end-start-radius: 0;
+  border-inline-start: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+}
+.param-model-config .param-action-summary { color: var(--muted); }
+.param-model-config:is(:hover, [aria-expanded=true]):not(:disabled) .param-action-summary { color: var(--focus); }
+.param-model-config[data-icon-only=false] .param-model-config-icon { display: none; }
+.param-model-trigger[data-icon-only=true], .param-model-config[data-icon-only=true] { width: 28px; padding: 0; gap: 0; justify-content: center; }
+@media (max-width: 520px) {
+  .parameter-actions { --param-action-gap: 0px; }
+}
 .send-button { width: 32px; height: 32px; padding: 0; display: flex; align-items: center; justify-content: center; border: none; border-radius: 50%; background: var(--primary); color: var(--on-primary); flex: 0 0 32px; }
 .send-button:hover:not(:disabled) { background: var(--primary-hover); }
 .send-button:disabled { background: var(--muted, #888); }

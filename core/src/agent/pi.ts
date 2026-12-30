@@ -418,7 +418,7 @@ function createCustomModel(
     reasoning: attributes?.reasoning ?? true,
     input: modalities.length ? modalities : ["text"],
     cost: attributes?.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: options.contextWindow ?? attributes?.contextWindow ?? resolveAgentModelContextWindow(modelId),
+    contextWindow: options.contextWindow ?? attributes?.contextWindow ?? attributes?.contextWindowOptions?.[0] ?? resolveAgentModelContextWindow(modelId),
     maxTokens: options.maxTokens ?? attributes?.maxTokens ?? (astra ? 128_000 : DEFAULT_AGENT_MAX_TOKENS),
     ...(Object.keys(thinkingLevelMap).length > 0 && { thinkingLevelMap }),
   };

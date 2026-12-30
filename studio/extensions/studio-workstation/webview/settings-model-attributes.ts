@@ -1,4 +1,4 @@
-import { AGENT_INPUT_MODALITIES, MODEL_THINKING_LEVELS, parseModelAttributes, type AgentModelAttributes, type AgentModelCost } from '../../../../shared/project-configuration/model-attributes';
+import { AGENT_INPUT_MODALITIES, formatContextWindowTokens, MODEL_THINKING_LEVELS, parseContextWindowOptionsInput, parseModelAttributes, type AgentModelAttributes, type AgentModelCost } from '../../../../shared/project-configuration/model-attributes';
 import { t } from './localization';
 
 const capabilityLabels = {
@@ -15,6 +15,7 @@ export class ModelAttributesEditor {
   private readonly fields = document.createElement('div');
   private readonly flags = new Map<keyof typeof capabilityLabels, HTMLSelectElement>();
   private readonly limits = new Map<keyof typeof numberLabels, HTMLInputElement>();
+  private readonly contextWindowOptions: HTMLInputElement;
   private readonly costs = new Map<keyof AgentModelCost, HTMLInputElement>();
   private readonly thinking = new Map<typeof MODEL_THINKING_LEVELS[number], { mode: HTMLSelectElement; value: HTMLInputElement }>();
   private readonly modalities: HTMLSelectElement;
@@ -37,6 +38,10 @@ export class ModelAttributesEditor {
     for (const key of Object.keys(numberLabels) as (keyof typeof numberLabels)[]) {
       this.limits.set(key, this.number(key, t(numberLabels[key]), '1'));
     }
+    this.contextWindowOptions = document.createElement('input');
+    this.contextWindowOptions.type = 'text';
+    this.contextWindowOptions.placeholder = t('e.g. 272K, 1M');
+    this.append('contextWindowOptions', t('Selectable context windows'), this.contextWindowOptions);
     this.heading(t('Costs per million tokens'));
     for (const key of Object.keys(costLabels) as (keyof AgentModelCost)[]) {
       this.costs.set(key, this.number(`cost-${key}`, t(costLabels[key]), '0', 'any'));
@@ -105,6 +110,8 @@ export class ModelAttributesEditor {
     for (const [key, control] of this.flags) control.value = String(attributes?.[key] ?? '');
     this.modalities.value = AGENT_INPUT_MODALITIES.filter(value => attributes?.input?.includes(value)).join(',');
     for (const [key, input] of this.limits) input.value = String(attributes?.[key] ?? '');
+    this.contextWindowOptions.value = attributes?.contextWindowOptions?.length
+      ? attributes.contextWindowOptions.map(formatContextWindowTokens).join(', ') : '';
     for (const [key, input] of this.costs) input.value = String(attributes?.cost?.[key] ?? '');
     const persistent = attributes?.thinkingLevelMap?.persistent;
     this.persistent.value = persistent === null ? 'unsupported' : persistent ?? '';
@@ -121,6 +128,9 @@ export class ModelAttributesEditor {
     for (const [key, select] of this.flags) if (select.value) attributes[key] = select.value === 'true';
     if (this.modalities.value) attributes.input = this.modalities.value.split(',');
     for (const [key, input] of this.limits) if (input.value) attributes[key] = input.valueAsNumber;
+    const windowOptions = parseContextWindowOptionsInput(this.contextWindowOptions.value);
+    if (windowOptions === null) throw new TypeError('Invalid contextWindowOptions.');
+    if (windowOptions !== undefined) attributes.contextWindowOptions = windowOptions;
     if ([...this.costs.values()].some(input => input.value)) {
       attributes.cost = Object.fromEntries([...this.costs].map(([key, input]) => [key, input.valueAsNumber]));
     }

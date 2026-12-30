@@ -1,5 +1,16 @@
 import { describe, it, expect } from "vitest";
-import { MODEL_THINKING_LEVELS, offersPersistentReasoning, parseModelAttributes, persistentRejection, supportsPersistentReasoning } from "../index";
+import {
+  formatContextWindowTokens,
+  MODEL_THINKING_LEVELS,
+  offersPersistentReasoning,
+  parseContextWindowOptions,
+  parseContextWindowOptionsInput,
+  parseContextWindowSizeInput,
+  parseModelAttributes,
+  persistentRejection,
+  resolveModelContextWindowOptions,
+  supportsPersistentReasoning,
+} from "../index";
 
 describe("persistent reasoning", () => {
   const responses = "openai-responses";
@@ -53,5 +64,65 @@ describe("persistent reasoning", () => {
       expect(supportsPersistentReasoning(api, astra, alias)).toBe(false);
       expect(supportsPersistentReasoning(api, astra, compatibility)).toBe(false);
     }
+  });
+});
+
+describe("context window options", () => {
+  it("parses, deduplicates and sorts contextWindowOptions", () => {
+    expect(parseContextWindowOptions([1_000_000, 272_000, 272_000])).toEqual([272_000, 1_000_000]);
+    expect(parseModelAttributes({ contextWindow: 272_000, contextWindowOptions: [1_000_000, 272_000] })).toEqual({
+      contextWindow: 272_000,
+      contextWindowOptions: [272_000, 1_000_000],
+    });
+    for (const invalid of [[], "272000", [0], [-1], [1.5], [100_000_001], Array.from({ length: 17 }, (_, i) => (i + 1) * 1000)]) {
+      expect(() => parseModelAttributes({ contextWindowOptions: invalid })).toThrow(/contextWindowOptions/);
+    }
+  });
+
+  it("resolves default window and selectable options consistently", () => {
+    expect(resolveModelContextWindowOptions({ contextWindow: 272_000, contextWindowOptions: [1_000_000, 272_000] })).toEqual({
+      defaultWindow: 272_000,
+      options: [272_000, 1_000_000],
+    });
+    expect(resolveModelContextWindowOptions({ contextWindow: 1_000_000, contextWindowOptions: [272_000, 1_000_000] })).toEqual({
+      defaultWindow: 1_000_000,
+      options: [272_000, 1_000_000],
+    });
+    expect(resolveModelContextWindowOptions({ contextWindowOptions: [272_000, 1_000_000] })).toEqual({
+      defaultWindow: 272_000,
+      options: [272_000, 1_000_000],
+    });
+    expect(resolveModelContextWindowOptions({ contextWindow: 128_000, contextWindowOptions: [272_000, 1_000_000] })).toEqual({
+      defaultWindow: 272_000,
+      options: [272_000, 1_000_000],
+    });
+    expect(resolveModelContextWindowOptions({ contextWindow: 200_000 })).toEqual({
+      defaultWindow: 200_000,
+      options: [],
+    });
+    expect(resolveModelContextWindowOptions()).toEqual({ options: [] });
+  });
+
+  it("formats and parses human-readable context window labels", () => {
+    expect(formatContextWindowTokens(272_000)).toBe("272K");
+    expect(formatContextWindowTokens(1_000_000)).toBe("1M");
+    expect(formatContextWindowTokens(1_048_576)).toBe("1M");
+    expect(formatContextWindowTokens(131_072)).toBe("128K");
+    expect(formatContextWindowTokens(1_500_000)).toBe("1.5M");
+    expect(formatContextWindowTokens(512)).toBe("512");
+
+    expect(parseContextWindowSizeInput("272K")).toBe(272_000);
+    expect(parseContextWindowSizeInput("272k")).toBe(272_000);
+    expect(parseContextWindowSizeInput("1M")).toBe(1_000_000);
+    expect(parseContextWindowSizeInput("1.5m")).toBe(1_500_000);
+    expect(parseContextWindowSizeInput("272,000")).toBe(272_000);
+    expect(parseContextWindowSizeInput("0")).toBeUndefined();
+    expect(parseContextWindowSizeInput("-272K")).toBeUndefined();
+    expect(parseContextWindowSizeInput("abc")).toBeUndefined();
+
+    expect(parseContextWindowOptionsInput("")).toBeUndefined();
+    expect(parseContextWindowOptionsInput("272K, 1M")).toEqual([272_000, 1_000_000]);
+    expect(parseContextWindowOptionsInput("1000000 / 272k")).toEqual([272_000, 1_000_000]);
+    expect(parseContextWindowOptionsInput("272K, invalid")).toBeNull();
   });
 });

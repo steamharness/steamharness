@@ -61,6 +61,7 @@ import {
   projectParamValue,
   projectParamOptions,
   projectParamEffectiveValue,
+  modelContextWindowState,
   mergeProjectParamStates,
   messageSettled,
   sessionRunning,
@@ -715,12 +716,20 @@ function initialize(): void {
     onConfigureModel: () => currentParameters().fields.some(field => field.userSetting?.key === 'agent.model') ? vscode.postMessage({ type: 'open-user-setting', key: 'agent.model' }) : configurationPanel.openAgentModels(),
     onOpenUserSetting: key => vscode.postMessage({ type: 'open-user-setting', key }),
     onReset: (names) => {
+      const declared: string[] = [];
       for (const name of names) {
-        const field = fields.get(name)!.field;
         markParameterEdited(name);
+        if (name === 'contextWindow' && !fields.has(name)) {
+          values()[name] = '';
+          continue;
+        }
+        const field = fields.get(name)?.field;
+        if (!field) continue;
+        declared.push(name);
         values()[name] = projectParamValue(field);
       }
-      persist(); updateFields(); requestParams({ kind: 'param', paramName: names[0] });
+      persist(); updateFields();
+      if (declared.length) requestParams({ kind: 'param', paramName: declared[0] });
     },
   });
   const conversationComposer = new ConversationComposer(textarea, document.querySelector('#slash-menu')!, document.querySelector('#composer-footer')!, {
@@ -947,6 +956,9 @@ function initialize(): void {
       fields.set(field.name, createField(field));
       if (project.projectType !== 'bot' && (field.panel === undefined || field.panel === 'main')) { container.append(fields.get(field.name)!.root); }
     }
+    if (!fields.has('contextWindow') && !Object.hasOwn(editedParams(), 'contextWindow') && state!.parameterValues?.[entrypoint.value] !== undefined) {
+      values().contextWindow = typeof serverValues.contextWindow === 'string' ? serverValues.contextWindow : '';
+    }
     const cached = parameterCache.get(formKey);
     if (cached?.signature === parameterSignature()) { paramStates = structuredClone(cached.states); parametersReady = true; }
     parameterActions.render(parameters);
@@ -970,7 +982,8 @@ function initialize(): void {
   function setFieldValue(name: string, value: ParamValue): void {
     markParameterEdited(name);
     values()[name] = value;
-    persist(); updateFields(); requestParams({ kind: 'param', paramName: name });
+    persist(); updateFields();
+    if (fields.has(name)) requestParams({ kind: 'param', paramName: name });
   }
 
   function updateFields(): void {
@@ -983,6 +996,10 @@ function initialize(): void {
       const effort = paramStates.effort;
       paramStates.effort = { ...effort, options: { ...effort?.options, persistent: { ...effort?.options?.persistent, visible } } };
       if (!visible && values().effort === 'persistent') values().effort = 'high';
+    }
+    if (!fields.has('contextWindow') && typeof values().contextWindow === 'string' && values().contextWindow !== '') {
+      const context = modelContextWindowState(currentParameters().fields, values());
+      if (context.explicitWindow === undefined) values().contextWindow = '';
     }
     for (const [name, view] of fields) {
       const patch = paramStates[name];
@@ -1985,6 +2002,11 @@ function initialize(): void {
       const previousValues = previous?.parameterValues?.[entrypoint.value] ?? {};
       const nextValues = next.parameterValues?.[entrypoint.value] ?? {};
       for (const name of new Set([...Object.keys(previousValues), ...Object.keys(nextValues)])) {
+        if (name === 'contextWindow' && !fields.has(name) && !Object.hasOwn(editedParams(), name)) {
+          const nextValue = typeof nextValues[name] === 'string' ? nextValues[name] : '';
+          if (values()[name] !== nextValue) values()[name] = nextValue;
+          continue;
+        }
         if (!fields.has(name) || Object.hasOwn(editedParams(), name)) { continue; }
         const value = projectParamValue(fields.get(name)!.field, nextValues[name]);
         if (JSON.stringify(values()[name]) === JSON.stringify(value)) { continue; }

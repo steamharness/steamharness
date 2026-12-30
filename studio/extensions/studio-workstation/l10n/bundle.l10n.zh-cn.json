@@ -1308,6 +1308,8 @@
   "Model reasoning": "推理",
   "Tool calling": "工具调用",
   "Context window": "上下文窗口",
+  "Selectable context windows": "可选上下文窗口",
+  "e.g. 272K, 1M": "例如 272K, 1M",
   "Max output": "最大输出",
   "Not provided": "未提供",
   "No built-in models available.": "暂无可用的内置模型。",

@@ -46,7 +46,7 @@ export class PiAiLLMProvider implements LLMProvider {
       input: attributes?.input ? [...attributes.input] : ["text", "image"],
       reasoning: attributes?.reasoning ?? false,
       thinkingLevelMap: attributes?.thinkingLevelMap,
-      contextWindow: attributes?.contextWindow ?? 128_000, maxTokens: attributes?.maxTokens ?? 4_096,
+      contextWindow: attributes?.contextWindow ?? attributes?.contextWindowOptions?.[0] ?? 128_000, maxTokens: attributes?.maxTokens ?? 4_096,
       cost: attributes?.cost ?? ZERO_COST,
     };
     this.models.setProvider(createProvider({
@@ -98,7 +98,7 @@ export class PiAiLLMProvider implements LLMProvider {
       ...(astra && {
         thinkingLevelMap: { ...ASTRA_63_THINKING_LEVELS, ...this.model.thinkingLevelMap },
         maxTokens: this.options.modelAttributes?.maxTokens ?? 128_000,
-        contextWindow: this.options.modelAttributes?.contextWindow ?? 272_000,
+        contextWindow: this.options.modelAttributes?.contextWindow ?? this.options.modelAttributes?.contextWindowOptions?.[0] ?? 272_000,
       }),
     };
     if (effort === "persistent" && !supportsPersistentModel(model)) throw unsupportedPersistent();

@@ -166,9 +166,16 @@ export class UserModels implements vscode.Disposable {
       })));
       if (controller.signal.aborted || this.disposed || this.catalogAbort !== controller) throw new Error(t('Model catalogue changed. Refresh and try again.'));
       const next = models.filter((model): model is NonNullable<typeof model> => !!model);
-      // The Persistent transport affects running Bots even when ids stay the same.
+      // Persistent transport and selectable context windows affect running Bots even when ids stay the same.
       modelsChanged = JSON.stringify(this.systemModels) !== JSON.stringify(next) ||
-        next.some(model => this.modelDetails[model.id]?.persistent !== details[model.id]?.persistent);
+        next.some(model => {
+          const prev = this.modelDetails[model.id];
+          const curr = details[model.id];
+          const hasWindowOptions = (prev?.contextWindowOptions?.length ?? 0) > 0 || (curr?.contextWindowOptions?.length ?? 0) > 0;
+          return prev?.persistent !== curr?.persistent
+            || JSON.stringify(prev?.contextWindowOptions) !== JSON.stringify(curr?.contextWindowOptions)
+            || hasWindowOptions && prev?.contextWindow !== curr?.contextWindow;
+        });
       this.systemModels = next;
       this.providerNames = providers;
       this.modelDetails = details;
@@ -240,10 +247,17 @@ export class UserModels implements vscode.Disposable {
   attributes(): Record<string, AgentModelAttributes> | undefined {
     const attributes: Record<string, AgentModelAttributes> = structuredClone(this.stored.modelAttributes ?? {});
     for (const model of this.systemModels) {
-      const persistent = this.modelDetails[model.id]?.persistent;
-      if (persistent === undefined) continue;
+      const detail = this.modelDetails[model.id];
+      if (!detail) continue;
+      const entry: AgentModelAttributes = {};
+      if (detail.persistent !== undefined) entry.thinkingLevelMap = { persistent: detail.persistent };
+      if (detail.contextWindowOptions?.length) {
+        entry.contextWindowOptions = [...detail.contextWindowOptions];
+        if (detail.contextWindow !== undefined) entry.contextWindow = detail.contextWindow;
+      }
+      if (!Object.keys(entry).length) continue;
       const saved = this.stored.models.find(entry => entry.source === 'system' && entry.credentialId === model.credentialId && entry.model === model.model);
-      attributes[saved?.id ?? model.id] = { thinkingLevelMap: { persistent } };
+      attributes[saved?.id ?? model.id] = entry;
     }
     return Object.keys(attributes).length ? attributes : undefined;
   }

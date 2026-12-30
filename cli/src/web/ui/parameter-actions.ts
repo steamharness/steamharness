@@ -1,11 +1,22 @@
 import { modelIconClass } from '@steamharness/model-icons';
-import { t } from '../localization';
-import { projectParamEffectiveValue, projectParamOptions } from '../workflow-types';
+import { formatContextWindowTokens } from '@steamharness/project-configuration';
+import { locale, t } from '../localization';
+import { modelContextWindowState, projectParamEffectiveValue, projectParamOptions } from '../workflow-types';
 import type { Field, ParamLayout, Parameters, ParamState, ParamValues, ParamValue } from '../workflow-types';
 
 type Action = ParamLayout['actions'][number];
 type GroupAction = Extract<Action, { kind: 'quick' | 'auxiliary' }>;
-interface ActionView { action: Action; button: HTMLButtonElement; label: HTMLSpanElement; summary?: HTMLSpanElement; count?: HTMLElement }
+interface ActionView {
+  action: Action;
+  button: HTMLButtonElement;
+  label: HTMLSpanElement;
+  summary?: HTMLSpanElement;
+  count?: HTMLElement;
+  compactModel?: boolean;
+  configAction?: GroupAction;
+  configButton?: HTMLButtonElement;
+  configSummary?: HTMLSpanElement;
+}
 interface ParameterActionOptions {
   current(): { values: ParamValues; states: Record<string, ParamState>; disabled: boolean; loading: boolean; modelConfigurationRequired?: boolean };
   fieldRoot(name: string): HTMLElement;
@@ -56,7 +67,9 @@ export class ParameterActions {
   private readonly views: ActionView[] = [];
   private readonly popup: HTMLDivElement;
   private active?: ActionView & { action: GroupAction };
+  private activeTrigger?: HTMLButtonElement;
   private activeParam?: string;
+  private modelView: 'list' | 'config' = 'list';
   private quickSignature?: string;
   private layoutFrame?: number;
 
@@ -68,14 +81,44 @@ export class ParameterActions {
     this.popup.hidden = true;
     document.body.append(this.popup);
     document.addEventListener('pointerdown', (event) => {
-      if (this.active && !this.popup.contains(event.target as Node) && !this.active.button.contains(event.target as Node)) { this.close(); }
+      const target = event.target as Node;
+      if (this.active && !this.popup.contains(target) && !this.ownsTriggerNode(this.active, target)) { this.close(); }
     });
     document.addEventListener('focusin', (event) => {
-      if (this.active && !this.popup.contains(event.target as Node) && !this.active.button.contains(event.target as Node)) { this.close(); }
+      const target = event.target as Node;
+      if (this.active && !this.popup.contains(target) && !this.ownsTriggerNode(this.active, target)) { this.close(); }
     });
     this.popup.addEventListener('keydown', (event) => {
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) { return; }
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); this.close(true); return; }
+      if (this.active?.compactModel) {
+        const focused = document.activeElement as HTMLElement | null;
+        if (this.modelView === 'list' && event.key === 'ArrowRight' && focused?.dataset.configurable === 'true') {
+          event.preventDefault();
+          this.switchModelView('config');
+          return;
+        }
+        if (this.modelView === 'config') {
+          if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            const group = focused?.closest?.('[role=listbox]');
+            if (group) {
+              const segments = Array.from(group.querySelectorAll<HTMLButtonElement>('[role=option]:not(:disabled)'))
+                .filter(button => button.getClientRects().length > 0);
+              const index = segments.indexOf(focused as HTMLButtonElement);
+              if (segments.length > 1 && index >= 0) {
+                event.preventDefault();
+                segments[(index + (event.key === 'ArrowRight' ? 1 : -1) + segments.length) % segments.length].focus();
+                return;
+              }
+            }
+            if (event.key === 'ArrowLeft' && focused?.dataset.focusKey === 'back') {
+              event.preventDefault();
+              this.switchModelView('list');
+              return;
+            }
+          }
+        }
+      }
       if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) || this.active?.action.kind !== 'quick') { return; }
       const buttons = Array.from(this.popup.querySelectorAll<HTMLButtonElement>('[role=menuitem]:not(:disabled), [role=option]:not(:disabled)'))
         .filter((button) => button.getClientRects().length > 0);
@@ -95,21 +138,46 @@ export class ParameterActions {
     document.fonts?.addEventListener('loadingdone', () => this.scheduleLayout());
   }
 
+  private ownsTriggerNode(view: ActionView, node: Node): boolean {
+    return view.button.contains(node) || !!view.configButton?.contains(node);
+  }
+
+  private isCompactModelAction(action: Action): action is GroupAction {
+    if (action.kind !== 'quick') return false;
+    const declared = action.params.map(name => this.field(name)).filter((field): field is Field => !!field);
+    const modelField = declared.find(field => field.userSetting?.key === 'agent.model' || isProjectModel(field, action));
+    if (!modelField) return false;
+    return declared.every(field => field === modelField || field.name === 'provider');
+  }
+
+  private isStandaloneEffortAction(action: Action): action is GroupAction {
+    if (action.kind !== 'quick' || action.params.length !== 1) return false;
+    const field = this.field(action.params[0]);
+    return !!field && field.name === 'effort';
+  }
+
   render(parameters: Parameters): void {
     this.close();
     this.parameters = parameters;
     this.views.length = 0;
     this.container.replaceChildren();
-    for (const action of parameters.paramLayout?.actions ?? []) {
+    const actions = parameters.paramLayout?.actions ?? [];
+    const modelAction = actions.find((action): action is GroupAction => this.isCompactModelAction(action));
+    const effortAction = modelAction ? actions.find((action): action is GroupAction => action !== modelAction && this.isStandaloneEffortAction(action)) : undefined;
+
+    for (const action of actions) {
       if (action.kind === 'slash') { continue; }
+      if (effortAction && action === effortAction) { continue; }
+      const compactModel = action === modelAction;
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = 'param-action';
+      button.className = compactModel ? 'param-action param-model-trigger' : 'param-action';
       button.dataset.paramAction = action.kind;
       button.dataset.actionId = action.kind === 'mode' ? action.name : action.id;
+      if (compactModel) { button.dataset.segment = 'model'; }
       const label = document.createElement('span');
       label.className = 'param-action-label';
-      const view: ActionView = { action, button, label };
+      const view: ActionView = { action, button, label, ...(compactModel ? { compactModel: true, configAction: effortAction } : {}) };
       if (action.kind === 'quick') { button.append(icon(action.icon ?? 'settings')); }
       if (action.kind === 'auxiliary') {
         button.append(icon('settings'));
@@ -143,10 +211,35 @@ export class ParameterActions {
           const choices = this.visibleOptions(field).filter((option) => !this.options.current().states[field.name]?.options?.[option.value]?.disabled);
           const index = Math.max(0, choices.findIndex((option) => option.value === this.options.current().values[field.name]));
           if (choices.length > 1) { this.options.onChange(field.name, choices[(index + 1) % choices.length].value); }
-        } else if (this.active === view) { this.close(true); }
-        else { this.open(view as ActionView & { action: GroupAction }); }
+        } else if (this.active === view && (!compactModel || this.modelView === 'list')) { this.close(true); }
+        else { this.open(view as ActionView & { action: GroupAction }, undefined, 'list'); }
       });
       this.container.append(button);
+
+      const modelField = compactModel ? this.field('model') : undefined;
+      if (compactModel && (effortAction || modelField?.userModelContextWindows)) {
+        const configButton = document.createElement('button');
+        configButton.type = 'button';
+        configButton.className = 'param-action param-model-config';
+        configButton.dataset.paramAction = 'quick';
+        configButton.dataset.actionId = effortAction?.id ?? 'contextWindow';
+        configButton.dataset.segment = 'config';
+        const configIcon = icon(effortAction?.icon ?? 'sliders');
+        configIcon.className += ' param-model-config-icon';
+        const configSummary = document.createElement('span');
+        configSummary.className = 'param-action-summary';
+        configButton.append(configIcon, configSummary);
+        configButton.setAttribute('aria-haspopup', 'menu');
+        configButton.setAttribute('aria-controls', this.popup.id);
+        configButton.setAttribute('aria-expanded', 'false');
+        configButton.addEventListener('click', () => {
+          if (this.active === view && this.modelView === 'config') { this.close(true); }
+          else { this.open(view as ActionView & { action: GroupAction }, undefined, 'config'); }
+        });
+        view.configButton = configButton;
+        view.configSummary = configSummary;
+        this.container.append(configButton);
+      }
       this.views.push(view);
     }
     this.update();
@@ -164,6 +257,26 @@ export class ParameterActions {
   private needsUserModelSetup(fields: readonly Field[]): boolean {
     return !!this.options.onOpenUserSetting && fields.some(field => field.userSetting?.key === 'agent.model'
       && (!this.options.current().loading || field.userSettingValue === '') && this.visibleOptions(field).length === 0);
+  }
+
+  private compactModelConfigInfo(view: ActionView) {
+    const { values, states } = this.options.current();
+    const effortField = view.configAction ? this.groupFields(view.configAction)[0] : undefined;
+    const effortVisible = !!effortField && this.visibleOptions(effortField).length > 0;
+    const effortLabel = effortVisible ? parameterSelectionLabel(effortField, values[effortField.name], states[effortField.name]) : undefined;
+    const context = modelContextWindowState(this.parameters.fields, values);
+    const hasContextOptions = context.options.length > 1;
+    const contextLabel = hasContextOptions && context.effectiveWindow !== undefined ? formatContextWindowTokens(context.effectiveWindow) : undefined;
+    const parts = [effortLabel, contextLabel].filter((part): part is string => !!part);
+    return {
+      effortField: effortVisible ? effortField : undefined,
+      effortLabel,
+      context,
+      hasContextOptions,
+      contextLabel,
+      summary: parts.join(' \u00b7 '),
+      hasConfig: effortVisible || hasContextOptions,
+    };
   }
 
   update(): void {
@@ -214,16 +327,45 @@ export class ParameterActions {
         view.button.setAttribute('aria-haspopup', configureModel ? 'dialog' : action.kind === 'quick' ? 'menu' : 'dialog');
         view.button.setAttribute('aria-controls', configureModel ? 'project-information-dialog' : this.popup.id);
         view.button.setAttribute('aria-busy', String(loading && !configureModel && !shortcut));
+
+        if (view.compactModel) {
+          const info = this.compactModelConfigInfo(view);
+          const showConfig = !view.button.hidden && !configureModel && info.hasConfig;
+          view.button.dataset.hasConfig = String(showConfig && !!view.configButton);
+          if (view.configButton && view.configSummary) {
+            view.configButton.hidden = !showConfig;
+            const effortDisabled = !info.effortField || states[info.effortField.name]?.disabled === true;
+            view.configButton.disabled = disabled || loading || (!info.hasContextOptions && effortDisabled);
+            view.configSummary.textContent = info.summary;
+            view.configButton.setAttribute('aria-busy', String(loading));
+            const configLabel = info.effortField && info.hasContextOptions
+              ? t('Effort & context')
+              : info.effortField ? (info.effortField.label || t('Effort')) : t('Context size');
+            view.configButton.title = view.configButton.ariaLabel = [configLabel, info.summary].filter(Boolean).join(': ');
+          }
+        }
       }
       const fixed = action.kind === 'quick' && this.groupFields(action).length === 1 && settingsShortcut(this.groupFields(action)[0]);
       const configureUserModel = action.kind === 'quick' && this.needsUserModelSetup(this.groupFields(action));
       if (fixed || configureUserModel) { view.button.removeAttribute('aria-haspopup'); view.button.removeAttribute('aria-controls'); view.button.removeAttribute('aria-expanded'); }
-      view.button.title = view.button.ariaLabel = [view.label.textContent, view.summary?.textContent,
+      const compactSuffix = view.compactModel && !configureUserModel && view.button.dataset.configureModel !== 'true'
+        ? this.compactModelConfigInfo(view).summary : '';
+      const displaySummary = [view.summary?.textContent, compactSuffix].filter(Boolean).join(' \u00b7 ');
+      view.button.title = view.button.ariaLabel = [view.label.textContent, displaySummary,
         configureUserModel ? t('No available models. Open Settings to add a model.') : fixed ? t('Change in user settings') : undefined].filter(Boolean).join(': ');
     }
     this.scheduleLayout();
     if (this.active) {
       const managesModels = this.active.action.kind === 'quick' && this.groupFields(this.active.action).some(field => field.userSetting?.key === 'agent.model');
+      if (this.active.compactModel && this.modelView === 'config' && (!this.compactModelConfigInfo(this.active).hasConfig || disabled)) {
+        if (managesModels && !this.active.button.hidden && this.active.button.dataset.configureModel !== 'true') {
+          this.modelView = 'list';
+          this.syncExpanded(this.active);
+        } else {
+          this.close();
+          return;
+        }
+      }
       if (disabled && !managesModels || this.active.button.hidden || this.active.button.dataset.configureModel === 'true') { this.close(); }
       else if (this.active.action.kind === 'quick') { this.renderQuick(); }
       else {
@@ -249,38 +391,80 @@ export class ParameterActions {
   private fitActions(): void {
     const available = this.container.clientWidth;
     if (!available) { return; }
-    const visible = this.views.filter(view => !view.button.hidden);
+    const controls: { button: HTMLButtonElement; collapsible: boolean; mergedRight?: boolean }[] = [];
+    for (const view of this.views) {
+      if (!view.button.hidden) {
+        controls.push({ button: view.button, collapsible: view.action.kind === 'quick' });
+      }
+      if (view.configButton && !view.configButton.hidden) {
+        controls.push({ button: view.configButton, collapsible: true, mergedRight: !view.button.hidden });
+      }
+    }
     const gap = Number.parseFloat(getComputedStyle(this.container).columnGap) || 0;
-    for (const view of visible) { view.button.dataset.iconOnly = 'false'; }
-    let width = Math.max(0, visible.length - 1) * gap + visible.reduce((sum, view) => sum + view.button.getBoundingClientRect().width, 0);
+    for (const item of controls) { item.button.dataset.iconOnly = 'false'; }
+    const totalGaps = controls.reduce((sum, item, index) => sum + (index === 0 || item.mergedRight ? 0 : gap), 0);
+    let width = totalGaps + controls.reduce((sum, item) => sum + item.button.getBoundingClientRect().width, 0);
     // Measure the current labels so collapsing follows actual available space and declaration order.
-    for (const view of [...visible].reverse()) {
+    for (const item of [...controls].reverse()) {
       if (width <= available + 0.5) { break; }
-      if (view.action.kind !== 'quick') { continue; }
-      const expanded = view.button.getBoundingClientRect().width;
-      view.button.dataset.iconOnly = 'true';
-      width -= expanded - view.button.getBoundingClientRect().width;
+      if (!item.collapsible) { continue; }
+      const expanded = item.button.getBoundingClientRect().width;
+      item.button.dataset.iconOnly = 'true';
+      width -= expanded - item.button.getBoundingClientRect().width;
     }
   }
 
   openForField(name: string): boolean {
+    if (name === 'effort' || name === 'contextWindow') {
+      const compact = this.views.find(view => view.compactModel && (view.configAction?.params.includes(name) || name === 'contextWindow'));
+      if (compact && this.compactModelConfigInfo(compact).hasConfig) {
+        this.open(compact as ActionView & { action: GroupAction }, undefined, 'config');
+        return true;
+      }
+    }
     const view = this.views.find((view) => (view.action.kind === 'quick' || view.action.kind === 'auxiliary') && view.action.params.includes(name));
     if (!view || view.action.kind === 'mode' || view.action.kind === 'slash') { return false; }
     if (this.field(name) && settingsShortcut(this.field(name)!)) { this.options.onOpenUserSetting?.(this.field(name)!.userSetting!.key); return true; }
     if (this.field(name) && this.needsUserModelSetup([this.field(name)!])) { this.close(); this.options.onOpenUserSetting?.('agent.model'); return true; }
     if (name === 'model' && this.field(name)?.userSetting?.key !== 'agent.model' && this.options.current().modelConfigurationRequired && this.options.onConfigureModel) { view.button.focus(); return true; }
-    this.open(view as ActionView & { action: GroupAction }, name);
+    this.open(view as ActionView & { action: GroupAction }, name, 'list');
     return true;
   }
 
-  private open(view: ActionView & { action: GroupAction }, name?: string): void {
+  private syncExpanded(view: ActionView): void {
+    if (view.compactModel && view.configButton) {
+      view.button.setAttribute('aria-expanded', String(this.modelView === 'list'));
+      view.configButton.setAttribute('aria-expanded', String(this.modelView === 'config'));
+      this.activeTrigger = this.modelView === 'config' && !view.configButton.hidden ? view.configButton : view.button;
+    } else {
+      view.button.setAttribute('aria-expanded', 'true');
+      this.activeTrigger = view.button;
+    }
+  }
+
+  private switchModelView(next: 'list' | 'config'): void {
+    if (!this.active?.compactModel || this.modelView === next) return;
+    this.modelView = next;
+    this.quickSignature = undefined;
+    this.syncExpanded(this.active);
+    this.renderQuick();
+    this.position();
+    const target = this.popup.querySelector<HTMLButtonElement>('[role=option][aria-selected=true]:not(:disabled)')
+      ?? this.popup.querySelector<HTMLButtonElement>('[role=option]:not(:disabled), [role=menuitem]:not(:disabled), button:not(:disabled)');
+    target?.focus();
+  }
+
+  private open(view: ActionView & { action: GroupAction }, name?: string, modelView: 'list' | 'config' = 'list'): void {
     this.close();
     this.active = view;
+    this.modelView = view.compactModel ? modelView : 'list';
     this.activeParam = view.action.kind === 'quick' ? name ?? this.groupFields(view.action).find(field => field.userSetting?.key === 'agent.model')?.name : undefined;
-    view.button.setAttribute('aria-expanded', 'true');
+    this.syncExpanded(view);
     this.popup.hidden = false;
     this.popup.dataset.kind = view.action.kind;
-    this.popup.ariaLabel = view.action.label;
+    this.popup.ariaLabel = view.compactModel && this.modelView === 'config'
+      ? (view.configButton?.ariaLabel || view.action.label)
+      : view.action.label;
     this.popup.setAttribute('role', view.action.kind === 'quick' ? 'menu' : 'dialog');
     if (view.action.kind === 'quick') { this.renderQuick(); }
     else {
@@ -308,17 +492,25 @@ export class ParameterActions {
   }
 
   close(restoreFocus = false): void {
-    const button = this.active?.button;
-    button?.setAttribute('aria-expanded', 'false');
+    const active = this.active;
+    const trigger = this.activeTrigger ?? active?.button;
+    active?.button.setAttribute('aria-expanded', 'false');
+    active?.configButton?.setAttribute('aria-expanded', 'false');
     this.active = undefined;
+    this.activeTrigger = undefined;
     this.activeParam = undefined;
+    this.modelView = 'list';
     this.quickSignature = undefined;
     this.popup.hidden = true;
-    if (restoreFocus) { button?.focus(); }
+    if (restoreFocus) { trigger?.focus(); }
   }
 
   private renderQuick(): void {
     if (!this.active) { return; }
+    if (this.active.compactModel) {
+      this.renderCompactModelQuick(this.active);
+      return;
+    }
     const action = this.active.action;
     const fields = this.groupFields(action);
     const single = fields.length === 1;
@@ -449,6 +641,367 @@ export class ParameterActions {
     }
   }
 
+  private renderCompactModelQuick(view: ActionView & { action: GroupAction }): void {
+    const fields = this.groupFields(view.action);
+    const field = fields.find(item => item.userSetting?.key === 'agent.model' || isProjectModel(item, view.action)) ?? fields[0];
+    if (!field) { this.close(); return; }
+    const { values, states, disabled, loading } = this.options.current();
+    const info = this.compactModelConfigInfo(view);
+    const effortState = info.effortField ? states[info.effortField.name] : undefined;
+    const modelState = states[field.name];
+    const selectedModel = projectParamEffectiveValue(field, values[field.name]);
+    const visibleModels = this.visibleOptions(field);
+    const effortOptions = info.effortField ? this.visibleOptions(info.effortField) : [];
+
+    const signature = JSON.stringify([
+      this.modelView,
+      disabled,
+      loading,
+      selectedModel,
+      !!modelState?.disabled,
+      visibleModels.map(option => [option.value, option.label, option.description,
+        field.userModelSources?.[option.value], !!modelState?.options?.[option.value]?.disabled]),
+      info.effortField?.name,
+      info.effortField ? projectParamEffectiveValue(info.effortField, values[info.effortField.name]) : undefined,
+      !!effortState?.disabled,
+      effortOptions.map(option => [option.value, option.label, option.description, !!effortState?.options?.[option.value]?.disabled]),
+      info.context.defaultWindow,
+      info.context.effectiveWindow,
+      info.context.options,
+    ]);
+    if (signature === this.quickSignature) return;
+    this.quickSignature = signature;
+
+    const focused = this.popup.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focusKey : undefined;
+    const previousScroll = this.popup.querySelector<HTMLElement>('.quick-options-list')?.scrollTop ?? 0;
+
+    if (this.modelView === 'config' && info.hasConfig) {
+      this.renderCompactModelConfig(view, field, info, focused);
+      return;
+    }
+
+    const panel = document.createElement('div');
+    panel.className = 'quick-panel quick-menu quick-direct quick-model-panel';
+    const list = document.createElement('div');
+    list.className = 'quick-options-list';
+    list.setAttribute('role', 'listbox');
+    list.ariaLabel = field.label || field.name;
+
+    if (field.userSetting?.key === 'agent.model' && visibleModels.length === 0) {
+      const hint = document.createElement('div');
+      hint.className = 'quick-option-row';
+      hint.setAttribute('role', 'status');
+      hint.textContent = loading ? t('Loading...') : t('No available models. Open Settings to add a model.');
+      list.append(hint);
+    }
+
+    const groupedModels = field.userSetting?.key === 'agent.model' && !!field.userModelSources;
+    const choices = groupedModels
+      ? [...visibleModels.filter(option => field.userModelSources![option.value] === 'system'), ...visibleModels.filter(option => field.userModelSources![option.value] !== 'system')]
+      : visibleModels;
+    let previousGroup: 'system' | 'third-party' | undefined;
+    for (const option of choices) {
+      const source = field.userModelSources?.[option.value] ?? 'third-party';
+      if (groupedModels && source !== previousGroup) {
+        const heading = document.createElement('div');
+        heading.className = 'quick-model-group';
+        heading.textContent = source === 'system' ? t('Built-in models') : t('Custom models');
+        heading.setAttribute('role', 'presentation');
+        list.append(heading);
+        previousGroup = source;
+      }
+      const selected = selectedModel === option.value;
+      const configurable = selected && info.hasConfig && !disabled && !loading;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'quick-option-row quick-model-row';
+      button.setAttribute('role', 'option');
+      button.setAttribute('aria-selected', String(selected));
+      button.dataset.focusKey = `option:${option.value}`;
+      button.dataset.configurable = String(configurable);
+      button.disabled = disabled || loading || field.userSetting?.mode === 'fixed'
+        || modelState?.disabled === true || modelState?.options?.[option.value]?.disabled === true;
+      if (option.description && option.description !== (option.label || option.value)) {
+        button.title = `${option.label || option.value} (${option.description})`;
+      }
+      const check = document.createElement('span');
+      check.className = 'quick-option-check quick-model-check';
+      if (selected) { check.append(icon('check')); }
+      const leading = modelIcon(option.description || option.label || option.value, groupedModels && source === 'third-party' ? 'plug' : 'sparkle');
+      const copy = document.createElement('span');
+      copy.className = 'quick-option-copy';
+      const label = document.createElement('span');
+      label.className = 'quick-model-name';
+      label.textContent = option.label || option.value;
+      copy.append(label);
+      button.append(leading, copy);
+      const showMeta = selected && info.hasConfig && !!info.summary;
+      if (showMeta) {
+        const meta = document.createElement('span');
+        meta.className = 'quick-model-meta';
+        const metaText = document.createElement('span');
+        metaText.className = 'quick-model-meta-text';
+        metaText.textContent = info.summary;
+        meta.append(metaText, icon('chevron-right'));
+        button.append(meta);
+      } else {
+        button.append(check);
+      }
+      button.addEventListener('click', () => {
+        if (selected && info.hasConfig) {
+          this.switchModelView('config');
+          return;
+        }
+        this.close(true);
+        this.options.onChange(field.name, option.value);
+      });
+      list.append(button);
+    }
+    panel.append(list);
+
+    const footer = document.createElement('div');
+    footer.className = 'quick-model-footer';
+    if (field.userSetting?.key === 'agent.model') {
+      const manage = document.createElement('button');
+      manage.type = 'button';
+      manage.className = 'quick-reset quick-model-footer-primary';
+      manage.setAttribute('role', 'menuitem');
+      manage.dataset.focusKey = 'manage-models';
+      manage.textContent = t('Add model');
+      manage.append(icon('add'));
+      manage.addEventListener('click', () => { this.close(true); this.options.onOpenUserSetting?.('agent.model'); });
+      footer.append(manage);
+      if (field.userSetting.mode !== 'fixed') {
+        const reset = document.createElement('button');
+        reset.type = 'button';
+        reset.className = 'quick-reset quick-reset-icon';
+        reset.setAttribute('role', 'menuitem');
+        reset.dataset.focusKey = 'reset';
+        reset.disabled = disabled || loading;
+        reset.title = reset.ariaLabel = t('Reset to user settings');
+        reset.append(icon('discard'));
+        reset.addEventListener('click', () => {
+          this.options.onReset([field.name, ...(info.hasContextOptions ? ['contextWindow'] : [])]);
+        });
+        footer.append(reset);
+      }
+    } else {
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'quick-reset';
+      reset.setAttribute('role', 'menuitem');
+      reset.dataset.focusKey = 'reset';
+      reset.disabled = disabled || loading;
+      reset.textContent = t('Reset options');
+      reset.append(icon('discard'));
+      reset.addEventListener('click', () => {
+        this.options.onReset([field.name, ...(info.hasContextOptions ? ['contextWindow'] : [])]);
+      });
+      footer.append(reset);
+    }
+    panel.append(footer);
+
+    this.popup.replaceChildren(panel);
+    const mountedList = this.popup.querySelector<HTMLElement>('.quick-options-list');
+    if (mountedList) { mountedList.scrollTop = previousScroll; }
+    this.restoreQuickFocus(focused);
+  }
+
+  private renderCompactModelConfig(
+    view: ActionView & { action: GroupAction },
+    modelField: Field,
+    info: ReturnType<ParameterActions['compactModelConfigInfo']>,
+    focused?: string,
+  ): void {
+    const { values, states, disabled, loading } = this.options.current();
+    const panel = document.createElement('div');
+    panel.className = 'quick-panel quick-model-config-panel';
+
+    const header = document.createElement('div');
+    header.className = 'quick-model-config-header';
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'quick-detail-heading quick-model-config-back';
+    back.dataset.focusKey = 'back';
+    back.title = back.ariaLabel = t('Back to {0}', modelField.label || view.action.label);
+    const selectedLabel = parameterSelectionLabel(modelField, values[modelField.name], states[modelField.name]);
+    const title = document.createElement('span');
+    title.className = 'quick-model-config-title';
+    title.textContent = selectedLabel;
+    back.append(icon('arrow-left'), title);
+    back.addEventListener('click', () => this.switchModelView('list'));
+
+    const reset = document.createElement('button');
+    reset.type = 'button';
+    reset.className = 'quick-reset quick-reset-icon';
+    reset.setAttribute('role', 'menuitem');
+    reset.dataset.focusKey = 'reset';
+    reset.disabled = disabled || loading || (!info.hasContextOptions && (!info.effortField || info.effortField.userSetting?.mode === 'fixed'));
+    reset.title = reset.ariaLabel = t('Reset options');
+    reset.append(icon('discard'));
+    reset.addEventListener('click', () => {
+      const names = [
+        ...(info.effortField && info.effortField.userSetting?.mode !== 'fixed' ? [info.effortField.name] : []),
+        ...(info.hasContextOptions ? ['contextWindow'] : []),
+      ];
+      if (names.length) this.options.onReset(names);
+    });
+    header.append(back, reset);
+    panel.append(header);
+
+    const body = document.createElement('div');
+    body.className = 'quick-model-config-body';
+
+    if (info.effortField) {
+      const effortField = info.effortField;
+      const effortSection = document.createElement('div');
+      effortSection.className = 'quick-config-section';
+      const effortHeading = document.createElement('div');
+      effortHeading.className = 'quick-config-label';
+      effortHeading.textContent = t('Effort level');
+      effortSection.append(effortHeading);
+
+      const effortGroup = document.createElement('div');
+      effortGroup.className = 'quick-effort-group';
+      effortGroup.setAttribute('role', 'listbox');
+      effortGroup.ariaLabel = t('Effort level');
+      effortGroup.dataset.param = effortField.name;
+
+      const selectedEffort = projectParamEffectiveValue(effortField, values[effortField.name]);
+      const effortOptions = this.visibleOptions(effortField);
+      const regularOptions = effortOptions.filter(option => option.value !== 'persistent');
+      const persistentOption = effortOptions.find(option => option.value === 'persistent');
+      let selectedDescription: string | undefined;
+
+      if (regularOptions.length > 0) {
+        const segmented = document.createElement('div');
+        segmented.className = 'quick-segmented';
+        for (const option of regularOptions) {
+          const selected = selectedEffort === option.value;
+          if (selected && option.description) selectedDescription = option.description;
+          const segment = document.createElement('button');
+          segment.type = 'button';
+          segment.className = 'quick-segment';
+          segment.setAttribute('role', 'option');
+          segment.setAttribute('aria-selected', String(selected));
+          segment.dataset.focusKey = `option:${option.value}`;
+          segment.disabled = disabled || loading || effortField.userSetting?.mode === 'fixed'
+            || states[effortField.name]?.disabled === true
+            || states[effortField.name]?.options?.[option.value]?.disabled === true;
+          segment.textContent = option.label || option.value;
+          segment.title = option.description ? `${option.label || option.value} — ${option.description}` : (option.label || option.value);
+          segment.addEventListener('click', () => {
+            this.options.onChange(effortField.name, option.value);
+          });
+          segmented.append(segment);
+        }
+        effortGroup.append(segmented);
+      }
+
+      if (persistentOption) {
+        const selected = selectedEffort === persistentOption.value;
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'quick-segment quick-segment-row';
+        row.setAttribute('role', 'option');
+        row.setAttribute('aria-selected', String(selected));
+        row.dataset.focusKey = `option:${persistentOption.value}`;
+        row.disabled = disabled || loading || effortField.userSetting?.mode === 'fixed'
+          || states[effortField.name]?.disabled === true
+          || states[effortField.name]?.options?.[persistentOption.value]?.disabled === true;
+        const label = document.createElement('span');
+        label.className = 'quick-segment-row-label';
+        label.textContent = persistentOption.label || persistentOption.value;
+        row.append(label);
+        if (persistentOption.description) {
+          const detail = document.createElement('span');
+          detail.className = 'quick-segment-row-desc';
+          detail.textContent = persistentOption.description;
+          row.append(detail);
+        }
+        row.addEventListener('click', () => {
+          this.options.onChange(effortField.name, persistentOption.value);
+        });
+        effortGroup.append(row);
+      }
+
+      effortSection.append(effortGroup);
+      if (selectedDescription) {
+        const hint = document.createElement('div');
+        hint.className = 'quick-config-hint';
+        hint.textContent = selectedDescription;
+        effortSection.append(hint);
+      }
+      body.append(effortSection);
+    }
+
+    if (info.hasContextOptions) {
+      const contextSection = document.createElement('div');
+      contextSection.className = 'quick-config-section';
+      const contextHeading = document.createElement('div');
+      contextHeading.className = 'quick-config-label';
+      contextHeading.textContent = t('Context size');
+      contextSection.append(contextHeading);
+
+      const contextGroup = document.createElement('div');
+      contextGroup.className = 'quick-segmented quick-segmented-equal';
+      contextGroup.setAttribute('role', 'listbox');
+      contextGroup.ariaLabel = t('Context size');
+      contextGroup.dataset.param = 'contextWindow';
+
+      for (const tokens of info.context.options) {
+        const formatted = formatContextWindowTokens(tokens);
+        const isDefault = tokens === info.context.defaultWindow;
+        const selected = tokens === info.context.effectiveWindow;
+        const segment = document.createElement('button');
+        segment.type = 'button';
+        segment.className = 'quick-segment';
+        segment.setAttribute('role', 'option');
+        segment.setAttribute('aria-selected', String(selected));
+        segment.dataset.focusKey = `context:${tokens}`;
+        segment.dataset.default = String(isDefault);
+        segment.disabled = disabled || loading;
+        const valueLabel = document.createElement('span');
+        valueLabel.textContent = formatted;
+        segment.append(valueLabel);
+        if (isDefault && info.context.options.length <= 3) {
+          const badge = document.createElement('span');
+          badge.className = 'quick-segment-default';
+          badge.textContent = t('Default');
+          segment.append(badge);
+        }
+        const tokenDetail = t('{0} tokens', tokens.toLocaleString(locale()));
+        segment.title = isDefault ? `${t('{0} (default)', formatted)} · ${tokenDetail}` : `${formatted} · ${tokenDetail}`;
+        segment.addEventListener('click', () => {
+          this.options.onChange('contextWindow', isDefault ? '' : String(tokens));
+        });
+        contextGroup.append(segment);
+      }
+      contextSection.append(contextGroup);
+      if (info.context.effectiveWindow !== undefined) {
+        const hint = document.createElement('div');
+        hint.className = 'quick-config-hint';
+        const tokensText = t('{0} tokens', info.context.effectiveWindow.toLocaleString(locale()));
+        hint.textContent = info.context.effectiveWindow === info.context.defaultWindow
+          ? `${tokensText} \u00b7 ${t('Default')}`
+          : tokensText;
+        contextSection.append(hint);
+      }
+      body.append(contextSection);
+    }
+
+    panel.append(body);
+    this.popup.replaceChildren(panel);
+    this.restoreQuickFocus(focused);
+  }
+
+  private restoreQuickFocus(focused?: string): void {
+    if (!focused) return;
+    const target = Array.from(this.popup.querySelectorAll<HTMLElement>('[data-focus-key]:not(:disabled)')).find((element) => element.dataset.focusKey === focused);
+    (target ?? this.popup.querySelector<HTMLElement>('[role=option][aria-selected=true]:not(:disabled)')
+      ?? this.popup.querySelector<HTMLElement>('[role=option]:not(:disabled), [role=menuitem]:not(:disabled)'))?.focus();
+  }
+
   private position(): void {
     if (!this.active) { return; }
     const anchor = this.active.button.getBoundingClientRect();
@@ -457,14 +1010,15 @@ export class ParameterActions {
     const rightEdge = Math.min(window.innerWidth - 12, boundary.right - 8);
     const available = Math.max(0, rightEdge - leftEdge);
     const quick = this.active.action.kind === 'quick';
-    const modelMenu = quick && this.groupFields(this.active.action).length === 1
-      && this.groupFields(this.active.action)[0].userSetting?.key === 'agent.model';
+    const compactModel = !!this.active.compactModel;
+    const modelMenu = compactModel || (quick && this.groupFields(this.active.action).length === 1
+      && this.groupFields(this.active.action)[0].userSetting?.key === 'agent.model');
     const width = Math.min(modelMenu ? 320 : quick ? 292 : 336, available);
-    let left = Math.min(Math.max(leftEdge, quick ? anchor.right - width : anchor.left), rightEdge - width);
+    let left = Math.min(Math.max(leftEdge, compactModel ? anchor.left : quick ? anchor.right - width : anchor.left), rightEdge - width);
     let total = width;
     let compact = false;
     this.popup.dataset.detailSide = '';
-    if (quick && this.activeParam && this.groupFields(this.active.action).length > 1) {
+    if (quick && !compactModel && this.activeParam && this.groupFields(this.active.action).length > 1) {
       const detailWidth = Math.min(320, available);
       const placeLeft = left - leftEdge >= detailWidth + 8;
       const placeRight = rightEdge - (left + width) >= detailWidth + 8;
@@ -481,6 +1035,6 @@ export class ParameterActions {
     this.popup.style.bottom = down ? '' : `${window.innerHeight - anchor.top + 8}px`;
     this.popup.style.alignItems = quick && down ? 'start' : '';
     this.popup.style.width = `${total}px`;
-    this.popup.style.maxHeight = `${Math.max(40, Math.min(modelMenu ? 520 : 380, Math.max(above, below)))}px`;
+    this.popup.style.maxHeight = `${Math.max(40, Math.min(modelMenu ? 500 : 380, Math.max(above, below)))}px`;
   }
 }

@@ -1,4 +1,4 @@
-import { isAstra63, isPersistentTarget } from '../../../../../shared/project-configuration/model-attributes.ts';
+import { isAstra63, isPersistentTarget, parseContextWindowOptions } from '../../../../../shared/project-configuration/model-attributes.ts';
 
 // Older servers have the execution catalogue but no separate display route.
 // Project only UI fields in the host, before caching or crossing any boundary.
@@ -9,13 +9,22 @@ const flag = (value: unknown) => typeof value === 'boolean' ? value : undefined;
 
 const amount = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 
+function contextWindowOptions(value: unknown): number[] | undefined {
+  if (value === undefined) return undefined;
+  try { return parseContextWindowOptions(value); }
+  catch { return undefined; }
+}
+
 function details(detail: Row, providerType?: string) {
   const capabilities = row(detail.capabilities) ? detail.capabilities : {};
   const target = row(detail.thinkingLevelMap) ? detail.thinkingLevelMap.persistent : undefined;
   const persistent = providerType === 'openai-responses' && detail.reasoning !== false && isPersistentTarget(target)
     ? target : target !== undefined || isAstra63(text(detail.id)) ? null : undefined;
+  const windowOptions = contextWindowOptions(detail.contextWindowOptions);
   return { id: text(detail.id), name: text(detail.name), persistent,
-    contextWindow: amount(detail.contextWindow), maxTokens: amount(detail.maxTokens),
+    contextWindow: amount(detail.contextWindow),
+    ...(windowOptions ? { contextWindowOptions: windowOptions } : {}),
+    maxTokens: amount(detail.maxTokens),
     capabilities: { vision: flag(capabilities.vision), webSearch: flag(capabilities.webSearch),
       reasoning: flag(capabilities.reasoning), toolCalling: flag(capabilities.toolCalling) } };
 }

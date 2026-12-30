@@ -1308,6 +1308,8 @@
   "Model reasoning": "Model reasoning",
   "Tool calling": "Tool calling",
   "Context window": "Context window",
+  "Selectable context windows": "Selectable context windows",
+  "e.g. 272K, 1M": "e.g. 272K, 1M",
   "Max output": "Max output",
   "Not provided": "Not provided",
   "No built-in models available.": "No built-in models available.",

@@ -1,7 +1,7 @@
 import { t } from './localization';
-import { isEffortSelector, projectParamValue, projectParamEffectiveValue, validateProjectValues as validateForm } from '@steamharness/kanban-project';
-export { projectFormValue, projectParamArgs, projectParamEffectiveValue, projectParamValue } from '@steamharness/kanban-project';
-import { offersPersistentReasoning } from '@steamharness/project-configuration';
+import { isEffortSelector, projectParamArgs as baseProjectParamArgs, projectParamValue, projectParamEffectiveValue, validateProjectValues as validateForm } from '@steamharness/kanban-project';
+export { projectFormValue, projectParamEffectiveValue, projectParamValue } from '@steamharness/kanban-project';
+import { offersPersistentReasoning, resolveModelContextWindowOptions } from '@steamharness/project-configuration';
 import type { KanbanArtifactConfig, KanbanBridgeCall } from '@steamharness/kanban-project';
 import type { ProjectDependencies } from '@steamharness/project-manifest';
 import type { ProjectInfoContract } from '@steamharness/project-info';
@@ -30,6 +30,7 @@ export interface Field {
   /** Public display metadata only. Model credentials never enter parameter fields. */
   userModelSources?: Record<string, 'system' | 'third-party'>;
   userPersistentModels?: string[];
+  userModelContextWindows?: Record<string, { defaultWindow?: number; options: number[] }>;
   multiple?: boolean;
   resolveOnInput?: boolean;
   options?: { value: string; label?: string; description?: string; command?: string }[];
@@ -463,22 +464,70 @@ export function projectWithUserSettings(project: Project, settings: import('stea
   const sources = Object.fromEntries(models.map(model => [model.id, model.source]));
   const persistentModels = models.filter(model =>
     offersPersistentReasoning(model, settings.agent.modelAttributes?.[model.id])).map(model => model.id);
+  const modelContextWindows: Record<string, { defaultWindow?: number; options: number[] }> = {};
+  for (const model of models) {
+    const resolved = resolveModelContextWindowOptions(settings.agent.modelAttributes?.[model.id]);
+    if (resolved.options.length > 0 || resolved.defaultWindow !== undefined) {
+      modelContextWindows[model.id] = resolved;
+    }
+  }
   // The composer can open during a run, when background parameter resolution is paused.
   const modelOptions = models.map(model => ({ value: model.id, label: model.name, description: model.model }));
   const fields = (parameters: Parameters) => parameters.fields.map(field => {
     if (!field.userSetting) return field;
     if (field.userSetting.key === 'agent.model' && settings.agent.models === undefined) {
       // Standalone CLI Web has no settings editor. The resolver supplies project models.
-      const { userSetting: _binding, userSettingValue: _value, userModelSources: _sources, userPersistentModels: _persistent, ...fallback } = field;
+      const { userSetting: _binding, userSettingValue: _value, userModelSources: _sources, userPersistentModels: _persistent, userModelContextWindows: _contextWindows, ...fallback } = field;
       return fallback;
     }
     return field.userSetting.key === 'agent.model'
       ? { ...field, options: modelOptions, userModelSources: sources, userSettingValue: models[0]?.id ?? '',
         ...(parameters.fields.some(f => isEffortSelector(f) && f.options?.some(o => o.value === 'persistent'))
-          && { userPersistentModels: persistentModels }) }
+          && { userPersistentModels: persistentModels }),
+        ...(Object.keys(modelContextWindows).length ? { userModelContextWindows: modelContextWindows } : {}) }
       : { ...field, userSettingValue: settings.agent.permissionPolicy };
   });
   return { ...project, fields: fields(project), entrypoints: project.entrypoints.map(entry => ({ ...entry, fields: fields(entry) })) };
+}
+
+export interface ModelContextWindowState {
+  modelField?: Field;
+  defaultWindow?: number;
+  options: number[];
+  effectiveWindow?: number;
+  explicitWindow?: number;
+}
+
+export function modelContextWindowState(fields: readonly Field[], values: ParamValues): ModelContextWindowState {
+  const modelField = fields.find(field => field.name === 'model' && field.userModelContextWindows);
+  if (!modelField?.userModelContextWindows) return { options: [] };
+  const selected = projectParamEffectiveValue(modelField, values.model);
+  const entry = typeof selected === 'string' ? modelField.userModelContextWindows[selected] : undefined;
+  if (!entry) return { modelField, options: [] };
+  const options = entry.options;
+  const defaultWindow = entry.defaultWindow ?? options[0];
+  const raw = typeof values.contextWindow === 'string' ? values.contextWindow.trim() : '';
+  const parsed = /^\d+$/.test(raw) ? Number(raw) : undefined;
+  const explicitWindow = parsed !== undefined && options.includes(parsed) ? parsed : undefined;
+  const effectiveWindow = explicitWindow ?? defaultWindow;
+  return {
+    modelField,
+    ...(defaultWindow !== undefined ? { defaultWindow } : {}),
+    options,
+    ...(effectiveWindow !== undefined ? { effectiveWindow } : {}),
+    ...(explicitWindow !== undefined ? { explicitWindow } : {}),
+  };
+}
+
+export function projectParamArgs(fields: Field[], values: ParamValues, states: Record<string, ParamState> = {}): string[] {
+  const args = baseProjectParamArgs(fields, values, states);
+  if (!fields.some(field => field.name === 'contextWindow' || field.flag === '--context-window')) {
+    const context = modelContextWindowState(fields, values);
+    if (context.explicitWindow !== undefined) {
+      args.push('--context-window', String(context.explicitWindow));
+    }
+  }
+  return args;
 }
 
 

@@ -1,4 +1,5 @@
 import { locale, t } from './localization';
+import { formatContextWindowTokens } from '../../../../shared/project-configuration/model-attributes';
 import { SettingsDropdown } from './settings-dropdown';
 import { ModelAttributesEditor } from './settings-model-attributes';
 import { modelIcon } from './model-icons';
@@ -415,7 +416,11 @@ export class SettingsModels {
       meta.append(node('code', model.id));
       const badges = modelCapabilities(model.details);
       if (badges.childElementCount) meta.append(badges);
-      if (model.details?.contextWindow) meta.append(node('span', t('Context window') + ' ' + numbers.format(model.details.contextWindow)));
+      if (model.details?.contextWindowOptions && model.details.contextWindowOptions.length > 1) {
+        meta.append(node('span', t('Context window') + ' ' + model.details.contextWindowOptions.map(formatContextWindowTokens).join(' / ')));
+      } else if (model.details?.contextWindow) {
+        meta.append(node('span', t('Context window') + ' ' + numbers.format(model.details.contextWindow)));
+      }
       if (model.details?.maxTokens) meta.append(node('span', t('Max output') + ' ' + numbers.format(model.details.maxTokens)));
       if (model.price && !showFactors) meta.append(node('span', t('Price multiplier: {0}×', model.price.multiplier)));
       if (available && plans) meta.append(plans);
@@ -546,7 +551,7 @@ export class SettingsModels {
         const custom = entry.source === 'third-party' ? this.state.customModelAttributes?.[entry.id] : undefined;
         const details = entry.source === 'system' ? this.state.modelDetails?.[entry.id] : custom && {
           capabilities: { vision: custom.vision ?? custom.input?.includes('image'), reasoning: custom.reasoning, webSearch: custom.webSearch, toolCalling: custom.toolCalling },
-          contextWindow: custom.contextWindow, maxTokens: custom.maxTokens,
+          contextWindow: custom.contextWindow, contextWindowOptions: custom.contextWindowOptions ? [...custom.contextWindowOptions] : undefined, maxTokens: custom.maxTokens,
         };
         const capabilities = node('td');
         const badges = modelCapabilities(details);
@@ -581,7 +586,12 @@ export class SettingsModels {
         }
         controls.append(actions); row.append(name, capabilities, source);
         for (const [index, limit] of [details?.contextWindow, details?.maxTokens].entries()) {
-          const value = limit === undefined ? node('td', t('Not provided'), 'muted') : node('td', numbers.format(limit), 'settings-model-token-limit');
+          const contextLabel = index === 0 && details?.contextWindowOptions && details.contextWindowOptions.length > 1
+            ? details.contextWindowOptions.map(formatContextWindowTokens).join(' / ')
+            : undefined;
+          const value = contextLabel !== undefined
+            ? node('td', contextLabel, 'settings-model-token-limit')
+            : limit === undefined ? node('td', t('Not provided'), 'muted') : node('td', numbers.format(limit), 'settings-model-token-limit');
           value.dataset.label = index === 0 ? t('Context window') : t('Max output');
           row.append(value);
         }

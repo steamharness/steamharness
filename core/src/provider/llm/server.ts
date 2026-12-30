@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { MODEL_THINKING_LEVELS as THINKING_LEVELS, validThinkingLevelTarget } from "@steamharness/project-configuration";
+import { MODEL_THINKING_LEVELS as THINKING_LEVELS, parseContextWindowOptions, validThinkingLevelTarget } from "@steamharness/project-configuration";
 import { currentPlatformConnections, type PlatformConnection } from "../../platform-connections";
 import { HarnessError } from "../../workflow/errors";
 import { toAgentModelAttributes } from "./model-attributes";
@@ -46,6 +46,7 @@ export interface ServerLLMCredential {
     system?: string;
     defaults?: LLMCallSettings;
     webSearch?: boolean;
+    contextWindow?: number;
   }): LLMProvider;
   startOpenAIProxyBridge(options?: {
     signal?: AbortSignal;
@@ -100,6 +101,7 @@ export interface ServerLLMModelDetails {
   /** Modalities the model accepts; `image` is what makes a run send pictures. */
   readonly input?: readonly string[];
   readonly contextWindow?: number;
+  readonly contextWindowOptions?: readonly number[];
   readonly maxTokens?: number;
   readonly cost?: ServerLLMModelCost;
   /** pi thinking level → the value sent upstream, `null` when unsupported. */
@@ -234,6 +236,7 @@ class ServerLLMCredentialManager {
         system?: string;
         defaults?: LLMCallSettings;
         webSearch?: boolean;
+        contextWindow?: number;
       }) => {
         const model = options.model.trim();
         if (!models.includes(model)) {
@@ -262,6 +265,9 @@ class ServerLLMCredentialManager {
           });
         }
         const protocol = selectProtocol(options.protocol);
+        const attributes = toAgentModelAttributes(modelDetailsById.get(model), model);
+        const modelAttributes = options.contextWindow === undefined ? attributes
+          : { ...attributes, contextWindow: options.contextWindow };
         return createLLMProvider({
           type: protocol,
           apiKey: "steamharness-server-proxy",
@@ -270,7 +276,7 @@ class ServerLLMCredentialManager {
           system: options.system,
           defaults: options.defaults,
           webSearch: options.webSearch,
-          modelAttributes: toAgentModelAttributes(modelDetailsById.get(model), model),
+          modelAttributes,
           fetch: this.createCredentialFetch(record.id, protocol,
             joinServerUrl(this.connection.serverUrl, `${record.proxyPath.replace(/\/+$/, "")}/${modelEndpoint(protocol)}`)),
         });
@@ -669,6 +675,7 @@ function validateModelDetails(
     const modelReasoning = typeof detail.reasoning === "boolean" ? detail.reasoning : undefined;
     const input = readOptionalModalities(detail.input);
     const contextWindow = readOptionalPositiveInteger(detail.contextWindow);
+    const contextWindowOptions = readOptionalContextWindowOptions(detail.contextWindowOptions);
     const maxTokens = readOptionalPositiveInteger(detail.maxTokens);
     const cost = readOptionalModelCost(detail.cost);
     const thinkingLevelMap = readOptionalThinkingLevelMap(detail.thinkingLevelMap);
@@ -684,6 +691,7 @@ function validateModelDetails(
       ...(modelReasoning === undefined ? {} : { reasoning: modelReasoning }),
       ...(input === undefined ? {} : { input }),
       ...(contextWindow === undefined ? {} : { contextWindow }),
+      ...(contextWindowOptions === undefined ? {} : { contextWindowOptions }),
       ...(maxTokens === undefined ? {} : { maxTokens }),
       ...(cost === undefined ? {} : { cost }),
       ...(thinkingLevelMap === undefined ? {} : { thinkingLevelMap }),
@@ -716,6 +724,15 @@ function readOptionalModalities(value: unknown): string[] | undefined {
 
 function readOptionalPositiveInteger(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+function readOptionalContextWindowOptions(value: unknown): number[] | undefined {
+  if (value === undefined) return undefined;
+  try {
+    return parseContextWindowOptions(value);
+  } catch {
+    return undefined;
+  }
 }
 
 function readOptionalModelCost(value: unknown): ServerLLMModelCost | undefined {

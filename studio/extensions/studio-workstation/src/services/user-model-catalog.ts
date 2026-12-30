@@ -1,4 +1,4 @@
-import { isPersistentTarget, parseModelAttributes } from "../../../../../shared/project-configuration/model-attributes.ts";
+import { isPersistentTarget, parseContextWindowOptions, parseModelAttributes } from "../../../../../shared/project-configuration/model-attributes.ts";
 import type { UserModelPlanOffer } from '../user-model-plan-types.ts';
 import type { ListedModel, UserModelCapability, UserModelCatalogModel, UserModelCatalogProvider, UserModelDetails } from "../user-model-catalog-types.ts";
 import type { InternalAccount } from "./vscode-types.ts";
@@ -180,6 +180,10 @@ function readModel(id: string, record?: Record<string, unknown>): UserModelCatal
   for (const key of ["contextWindow", "maxTokens"] as const) {
     const tokens = record?.[key];
     if (typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0) details[key] = tokens;
+  }
+  if (record?.contextWindowOptions !== undefined) {
+    try { details.contextWindowOptions = parseContextWindowOptions(record.contextWindowOptions); }
+    catch { /* Ignore invalid optional display metadata. */ }
   }
   return { id, name, ...(Object.keys(details).length ? { details } : {}) };
 }
