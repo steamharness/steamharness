@@ -27,9 +27,11 @@ CLI Web accepts host user model snapshots and updates. Bind a model parameter wi
 
 If the daily, weekly, or monthly quota is exhausted, wait for it to reset or select a model with a separate quota. “Model requests limited” alone does not confirm an exhausted quota. If the problem persists, check the request limits and remaining quota.
 
-If the model request queue is busy, wait for another request to finish. If you see “Model service connection timed out”, send “continue” in the same conversation. If the timeout persists, check the connection between Studio and SteamHarness Server.
+If the model request queue is busy, wait for another request to finish. If the connection drops while loading the model list, the Bot retries for up to two minutes. You don’t need to resend the task. If you still see “Model service connection timed out”, check the connection between Studio and SteamHarness Server, then send “continue” in the same conversation.
 
-Bots starting together in the same project can share a model list request. When the server checks your session and permissions on each model call, Studio can refresh a still-valid list in the background. Signing out or revoking project access invalidates the grant.
+Bots starting together in the same project can share a model list request. When the server checks your session and permissions on each model call, Studio can refresh a still-valid list in the background.
+
+During a temporary outage, Studio keeps your verified session until it expires and retries verification in the background. Sessions restored from disk require server verification before use. Signing out or revoking project access invalidates the grant.
 
 When automatic retries stop, check the last failure and the suggested next step. If you see “Model reply interrupted”, send “continue” in the same conversation. If the Bot was writing files or publishing content, check the results first to avoid repeating the operation.
 

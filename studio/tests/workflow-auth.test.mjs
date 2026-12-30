@@ -318,11 +318,42 @@ test('unchanged verification does not write secrets or disconnect an account on 
   await f.account.verify(); await f.account.restore();
   assert.equal(f.writes.length, writes);
   f.unavailable = true; await f.account.verify();
-  assert.equal(f.account.getState().status, 'error');
+  assert.equal(f.account.getState().status, 'authenticated');
   assert.deepEqual(f.account.getConnection(), connection);
   f.token = 'revoked-token'; f.unavailable = false; await f.account.verify();
   assert.equal(f.account.getConnection(), undefined);
   assert.equal(f.account.getState().status, 'expired');
+});
+
+test('verification reconnects without focus, never trusting a cold login before verification',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.UTC(2026,0,1)});
+  const f=fixture();
+  await f.account.login(serverUrl,f.authorize);
+  const cold=new Account(serverUrl,f.secrets,()=>{},url=>new ServerClient(url,f.fetcher));
+  t.after(()=>cold.dispose());
+  f.unavailable=true;
+  await cold.restore();
+  const count=f.requests.length;
+  assert.equal(cold.getConnection(),undefined);
+  t.mock.timers.tick(1000); await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(f.requests.length,count+1); assert.equal(cold.getConnection(),undefined);
+  f.unavailable=false;
+  t.mock.timers.tick(2000); await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(cold.getConnection(),{serverUrl,accessToken:token});
+  assert.equal(cold.getState().status,'authenticated');
+});
+
+test('logout and disposal cancel pending verification retries',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.UTC(2026,0,1)});
+  for (const stop of ['logout','dispose']) {
+    const f=fixture(); await f.account.login(serverUrl,f.authorize);
+    f.unavailable=true; await f.account.refresh();
+    const count=f.requests.length;
+    if(stop==='logout') await f.account.logout(false); else f.account.dispose();
+    f.unavailable=false;
+    t.mock.timers.tick(120000); await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(f.requests.length,count);
+  }
 });
 
 test('background profile refresh updates and clears avatars without changing the connection or flashing account state', async () => {

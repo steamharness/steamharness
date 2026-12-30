@@ -191,6 +191,38 @@ test('new workers share an active catalog while a single refresh is slow, with h
   assert.doesNotMatch(JSON.stringify(first),/secret-|revalidateOnUse/);
 });
 
+test('a failed refresh in the final minute keeps an active grant only until expiration',async t=>{
+  const f=fixture(t);
+  let reads=0, posts=0, now=Date.now();
+  const expiry=now+45000;
+  t.mock.method(Date,'now',()=>now);
+  const relay=await projectAccess({...f,target,trustedBuiltin:true,current:async()=>true,fetcher:async (_url,init)=>{
+    if(init.method==='POST'){
+      posts++;
+      if(posts===1) throw new TypeError('fetch failed');
+      return new Response('done');
+    }
+    if(++reads>1) return new Response(null,{status:503});
+    return Response.json({errCode:0,data:{credentials:[{
+      id:'model',providerType:'openai-responses',models:['one'],proxyPath:'/api/ai/proxy/v1',
+      revalidateOnUse:true,expiresAt:new Date(expiry).toISOString(),credentialToken:'private',
+    }]}});
+  }});
+  const [,ai]=relay.auth(undefined,connection);
+  const read=()=>request(ai.serverUrl+'/api/ai/catalog',ai.accessToken);
+  const [item]=(await (await read()).json()).data.credentials;
+  const post=()=>request(ai.serverUrl+item.proxyPath+'/responses',item.credentialToken,'one');
+  assert.equal((await post()).status,502);
+  assert.equal(posts,1);
+  now+=31000;
+  assert.equal((await read()).status,200);
+  assert.equal((await post()).status,200);
+  assert.equal(reads,2);
+  now=expiry;
+  assert.equal((await post()).status,503);
+  assert.equal(posts,2);
+});
+
 test('a fast refresh during project validation publishes the newer model scope',async t=>{
   const f=fixture(t);
   let now=Date.now(), reads=0;

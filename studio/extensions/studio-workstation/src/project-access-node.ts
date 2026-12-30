@@ -124,7 +124,7 @@ interface ServerModelGrant {
 }
 
 function reusableCatalog(records: ServerModelGrant[]) {
-  return records.length > 0 && records.every(r => r.revalidateOnUse === true && Date.parse(r.expiresAt) > Date.now() + 60_000);
+  return records.length > 0 && records.every(r => r.revalidateOnUse === true && Date.parse(r.expiresAt) > Date.now());
 }
 
 async function readBody(req: IncomingMessage) {
@@ -197,9 +197,9 @@ export async function projectAccess(options: AccessOptions) {
   }
   function refreshCatalog(connection: Connection) {
     if (reading) return reading;
-    // A worker may abandon its first 15 s attempt. Let the next reader join
-    // the original lookup, still within Core's 30 s total budget.
-    const deadline = AbortSignal.timeout(28_000);
+    // A worker may abandon its 15 s attempt. Keep a slow upstream read alive
+    // across attempts, with room for another read in Core's two-minute budget.
+    const deadline = AbortSignal.timeout(55_000);
     const abort = AbortSignal.any([requests.signal, signal, deadline]);
     const pending = fetchCatalog(connection, abort).then(records => {
       if (abort.aborted || reading !== pending) return forbidden();
@@ -346,6 +346,7 @@ export async function projectAccess(options: AccessOptions) {
           : (await catalog(connection,requestSignal)).find(item=>item.id===record.id);
         if (!live || !allowedProtocols(live).includes(protocol) || !live.models.includes(model) ||
           !await current() || requestSignal.aborted || connection!==ai || !stillGranted() ||
+          (live.revalidateOnUse === true && !(Date.parse(live.expiresAt) > Date.now())) ||
           !/^\/api\/[a-z0-9/-]+\/v1$/.test(live.proxyPath)) return forbidden();
         targetUrl=endpoint(connection.serverUrl,live.proxyPath+suffix);
         key=live.credentialToken;
