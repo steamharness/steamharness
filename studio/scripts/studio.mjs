@@ -6,6 +6,7 @@ import { stop as stopEsbuild } from 'esbuild';
 import { ROOT, assertRuntime, assertUpstream, builtinProjectDirectory, exists, git, prepareDistribution, readJSON, resolveMonorepoRoot, run } from './distribution.mjs';
 import { verifyWorkbenchPayload } from './workbench-payload.mjs';
 import { buildExtension } from './build-extension.mjs';
+import { linkedAssistantCliNeedsBuild } from './assistant-template.mjs';
 import { builtinProjectCompiler } from './builtin-project-release.mjs';
 import { electronEnvironment, electronVersion, ensureElectronTypes } from './downloads.mjs';
 import { devElectronIsSigned } from './electron-cache.mjs';
@@ -23,6 +24,12 @@ const productHome = path.join(os.homedir(), '.steamharness');
 
 async function prepare(options) {
   await assertRuntime();
+  if (['dev', 'web', 'workflow', 'workflow:web'].includes(command)) {
+    const root = await resolveMonorepoRoot();
+    if (await linkedAssistantCliNeedsBuild(root, await builtinProjectDirectory('developer-assistant'))) {
+      await run(corepack, ['pnpm', '-C', 'cli', 'build'], root);
+    }
+  }
   await buildExtension();
   const result = await prepareDistribution(ROOT, options);
   const registered = options?.linkBuiltinExtension === false ? result.extensionSource : path.join(result.upstream.directory, 'extensions/studio-workstation');

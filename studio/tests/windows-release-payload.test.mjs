@@ -85,8 +85,12 @@ test('Windows packaging requires the complete command inventory in addition to e
   await write(extension, 'dist/extension.js', names.join(' ') + ' workflow-bot-git workflow-git-action studio-bot-git studio.launchpadGitReview workflow-git-reply');
   await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: bot-git-repository/);
   await write(extension, 'dist/bot-chat-ui.js', 'bot-git-repository bot-git-review bot-git-workspace workflow-bot-git workflow-git-action git-tool-ready');
+  await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: bot-git-folders/);
+  await write(extension, 'dist/bot-chat-ui.js', 'bot-git-repository bot-git-folders bot-git-review bot-git-workspace workflow-bot-git workflow-git-action git-tool-ready');
   await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: .git-picker/);
   await write(extension, 'dist/bot-chat-ui.css', '.git-picker .git-review .git-patch');
+  await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: .folder-git/);
+  await write(extension, 'dist/bot-chat-ui.css', '.git-picker .git-review .git-patch .folder-git');
   await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: git-ready/);
   await write(extension, 'dist/git-review-ui.js', 'git-ready git-display git-action');
   await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: .git-docked/);
@@ -183,6 +187,8 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
   const kanban = ['workflow-kanban', 'studio.kanban.stop'];
   assert.deepEqual(capabilities.kanbanLaunch.surfaces, ['workbench', 'editor']);
   const complete = [center, library, welcome, assistant, ...folders, ...kanban, 'lp-chat-git workflow-bot-git git-preview studio.launchpadGitReview lp-git-tool lp-native-scm sf-git sf-decoration git.openChange'].join(' ');
+  assert.deepEqual(capabilities.conversationGit.folderPicker, ['branch', 'dirtyDot']);
+  assert.equal(capabilities.conversationGit.savedFolderSourceControl, true);
   assert.deepEqual(capabilities.folderGit, {
     surfaces: ['steam', 'workbench'], nativeSourceControl: true, titlebar: true,
     decorations: ['list', 'icons', 'directories'], openChanges: true,

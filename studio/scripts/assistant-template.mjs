@@ -1,5 +1,21 @@
-import { cp, mkdir, readdir, rm, copyFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, rm, copyFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
+
+// The development assistant serves its conversation from the linked CLI.
+// A new Studio renderer can otherwise talk to yesterday's build of the same version.
+export async function linkedAssistantCliNeedsBuild(monorepo, assistant) {
+  const linked = await realpath(path.join(assistant, 'node_modules/@steamharness/cli')).catch(() => undefined);
+  if (!linked || linked !== await realpath(path.join(monorepo, 'cli'))) return false;
+  const modified = async file => (await stat(path.join(linked, file))).mtimeMs;
+  const built = Math.min(...await Promise.all(['dist/index.js', 'dist/web/workflow-ui.js', 'dist/web/workflow-ui.css']
+    .map(file => modified(file).catch(() => 0))));
+  if (!built || await modified('src/web.ts') > built) return true;
+  const entries = await readdir(path.join(linked, 'src/web'), { withFileTypes: true, recursive: true });
+  for (const entry of entries) {
+    if (entry.isFile() && (await stat(path.join(entry.parentPath, entry.name))).mtimeMs > built) return true;
+  }
+  return false;
+}
 
 /** Both Studio runtime bundles need the complete registered assistant project. */
 export async function copyAssistantTemplate(source, destination, { includeSkills = true } = {}) {

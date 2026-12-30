@@ -82,9 +82,14 @@ try {
       }
       const project = { id: 'app', uri: projectUri, name: 'Atlas', folderPath: '/app', projectType: 'bot', fields: [], entrypoints: [],
         entries: [{ entryId: 'main', name: 'Atlas', type: 'bot', root: '.', entry: 'index.ts' }], entryId: 'main', defaultEntry: 'main',
-        conversation: { inputQueue: { enabled: true }, folderSelection: { enabled: true, options: [{ id: '/app', path: '/app', name: 'Atlas' }], lastWorkdir: '/app' } } };
+        conversation: { inputQueue: { enabled: true }, folderSelection: { enabled: true, options: [
+          { id: '/app', path: '/app', name: 'Atlas' },
+          { id: '/notes', path: '/notes', name: 'Notes' },
+          { id: '/docs', path: '/docs', name: 'Documents' },
+          { id: '/ui', path: '/ui', name: 'A project with a long display name' },
+        ], lastWorkdir: '/app' } } };
       const session = { id, title: zh ? '更新搜索结果' : 'Update search results', messages: [], draft: { text: '', attachments: [] } };
-      const state = { type: 'state', project, sessions: [session], activeId: id, serverInstanceId: 'server', running: false, botGit: true };
+      const state = { type: 'state', project, sessions: [session], activeId: id, serverInstanceId: 'server', running: false, botGit: true, botGitFolders: true };
       const repository = { id: 'a'.repeat(64), branch: 'dev', head: 'abc', dirty: true, changed: dock && !zh ? 219 : 2, ahead: 1, behind: 0, upstream: 'origin/dev',
         branches: ['dev', 'main', 'feature/search', 'origin/main'].map(name => ({ name, ref: (name.startsWith('origin/') ? 'refs/remotes/' : 'refs/heads/') + name, commit: 'abc' })) };
       const review = { files: [
@@ -105,8 +110,16 @@ try {
           const { type, requestId } = message;
           if (type === 'ready') emit(state);
           if (type === 'navigate') emit({ type: 'navigated', requestId, activeId: id, projectUri });
+          if (type === 'bot-git-folders') {
+            emit({ type: type + '-result', requestId, statuses: [
+              { id: '/app', branch:'dev', dirty:true }, { id: '/docs', branch:'main', dirty:false },
+              { id: '/ui', branch:'feature/a-long-local-branch-for-preview', dirty:true },
+            ] });
+          }
           if (type === 'bot-git-repository') {
-            const reply = () => emit({ type: type + '-result', requestId, repository });
+            const result = message.workdir === '/notes' ? undefined
+              : message.workdir === '/docs' ? { ...repository, branch: 'main', dirty: false, changed: 0 } : repository;
+            const reply = () => emit({ type: type + '-result', requestId, repository: result });
             if (window.deferGit) window.replyGit = reply;
             else reply();
           }
@@ -132,6 +145,45 @@ try {
     await page.goto('http://localhost/' + (dock ? 'bench' : studio ? 'studio' : 'chat'));
     const view = studio ? (dock ? page.frameLocator('#bot') : page).frameLocator('#workflow-frame') : page;
     const git = view.locator('.git-picker'), popup = view.locator('#git-options');
+    await git.waitFor();
+    assert.equal(await git.getAttribute('data-dirty'),'true');
+    assert.equal(await git.textContent(),'dev');
+    const rows = view.locator('.folder-selection-row');
+    await view.locator('#folder-selection-current').click();
+    await rows.nth(0).locator('.folder-git[data-dirty=true]').waitFor();
+    assert.equal(await rows.nth(0).locator('.folder-git bdi').textContent(),'dev');
+    assert.equal(await rows.nth(1).locator('.folder-git').count(),0);
+    assert.equal(await rows.nth(2).locator('.folder-git[data-dirty=false] bdi').textContent(),'main');
+    const status = i => rows.nth(i).locator('.folder-git').evaluate(badge => {
+      const dot = getComputedStyle(badge,'::after');
+      return [badge.textContent,dot.content,dot.width,badge.title];
+    });
+    assert.deepEqual((await status(0)).slice(0,3),['dev','""','6px']);
+    assert.equal((await status(0))[3].includes(zh?'包含本地修改':'With local changes'),true);
+    assert.deepEqual((await status(2)).slice(0,2),['main','none']);
+    const menu=view.locator('#folder-selection-popover');
+    assert.ok(await menu.evaluate(e=>e.getBoundingClientRect().right<=e.ownerDocument.defaultView.innerWidth && e.scrollWidth<=e.clientWidth+1));
+    assert.ok(await rows.nth(3).evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+    await page.screenshot({path:path.join(proof,'folders-'+width+'.png')});
+    const search=view.locator('#folder-selection-search');
+    await search.fill('Notes');
+    assert.equal(await rows.count(),1);
+    await search.fill('');
+    assert.equal(await rows.nth(0).locator('.folder-git bdi').textContent(),'dev');
+    await search.press('Escape');
+    assert.equal(await view.locator('#app').evaluate(e=>e.ownerDocument.defaultView.messages.filter(m=>m.type==='bot-git-folders').length),1);
+    const chooseFolder = async name => {
+      await view.locator('#folder-selection-current').click();
+      await rows.filter({hasText:name}).click();
+    };
+    await chooseFolder('Notes');
+    await git.waitFor({ state:'hidden' });
+    await chooseFolder('Documents');
+    await view.locator('.git-picker[data-dirty=false]').waitFor();
+    assert.equal(await git.textContent(),'main');
+    await chooseFolder('Atlas');
+    await view.locator('.git-picker[data-dirty=true]').waitFor();
+    assert.equal(await git.textContent(),'dev');
     await git.click();
     await popup.locator('[role=switch]').click();
     assert.equal(await popup.locator('[role=switch]').getAttribute('aria-checked'), 'true');
