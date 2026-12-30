@@ -1,4 +1,5 @@
 import { Bot, Brain, CalendarRange, Code, Coins, Cpu, Gem, Rocket, Sparkles, Zap, createElement, type IconNode } from 'lucide';
+import { longContextTokenRates, type AgentModelTokenRates } from '../../../../shared/project-configuration/model-attributes';
 import type { ListedModel } from '../src/user-model-catalog-types';
 import type { UserModelPlanOffer } from '../src/user-model-plan-types';
 import { locale, t } from './localization';
@@ -19,15 +20,33 @@ function metric(list: HTMLElement, label: string, value: string, muted = false):
   list.append(pair);
 }
 
-export function modelPriceLine(model: ListedModel): HTMLElement {
+function rateList(price: AgentModelTokenRates): HTMLElement {
   const list = item('dl', undefined, 'settings-model-rates');
-  const price = model.price;
-  if (!price) return item('p', t('Pricing unavailable'), 'settings-model-no-prices muted');
   metric(list, t('Input'), dollars.format(price.input));
   metric(list, t('Output'), dollars.format(price.output));
   metric(list, t('Cache read'), dollars.format(price.cacheRead));
   metric(list, t('Cache write'), dollars.format(price.cacheWrite));
   return list;
+}
+
+export function modelPriceLine(model: ListedModel): HTMLElement {
+  return model.price ? rateList(model.price) : item('p', t('Pricing unavailable'), 'settings-model-no-prices muted');
+}
+
+export function modelLongContextPrices(model: ListedModel): HTMLElement | undefined {
+  const price = model.price;
+  if (!price?.longContext) return;
+  const longRates = longContextTokenRates(price);
+  if (!longRates) return;
+  const threshold = price.longContext.threshold.toLocaleString(locale());
+  const tiers = item('div', undefined, 'settings-model-price-tiers');
+  tiers.append(
+    item('p', t('Standard · ≤ {0} input tokens including cache', threshold)),
+    rateList(price),
+    item('p', t('Long context · > {0} input tokens including cache', threshold)),
+    rateList(longRates),
+  );
+  return tiers;
 }
 
 const planIcons: Record<string, IconNode> = {

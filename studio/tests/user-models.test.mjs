@@ -225,11 +225,17 @@ test('the system catalogue never infers hosted clock support from a model name o
     assert.equal(result.entries[0].models[0].details.persistent, expected);
     assert.doesNotMatch(JSON.stringify(result), /private|thinkingLevelMap/);
   }
+  const cost = {
+    input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125,
+    longContext: { threshold: 272_000, inputMultiplier: 2, outputMultiplier: 1.5 },
+  };
+  const details = { id, name: 'GPT-6.3 Astra', reasoning: true, cost };
   const pricedProvider = createUserModelCatalogProvider({ getAiConnection: () => ({ serverUrl: 'https://example.test', accessToken: 'private' }) },
     'en', async () => Response.json({ errCode: 0, data: { credentials: [{ id: 'plan', name: 'Plan', providerType: 'openai-responses', models: [id],
-      modelDetails: [{ id, name: 'GPT-6.3 Astra', reasoning: true, cost: { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125 } }] }] } }));
+      modelDetails: [details] }], configuredModels: [{ id, details, pricing: { multiplier: 0.5 } }] } }));
   const priced = await pricedProvider.load(signal());
-  assert.deepEqual(priced.entries[0].models[0].details.cost, { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125 });
+  assert.deepEqual(priced.entries[0].models[0].details.cost, cost);
+  assert.deepEqual(priced.configuredModels[0].price, { ...cost, multiplier: 0.5 });
 });
 
 test('admin Persistent hints follow the account catalogue without entering editable model attributes', async t => {

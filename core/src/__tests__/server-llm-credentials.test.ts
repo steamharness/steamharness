@@ -803,6 +803,8 @@ test("model attributes ride along, and a broken one is dropped rather than fatal
   process.env.STEAMHARNESS_AI_SERVER_URL = "https://steamharness.example.test";
   process.env.STEAMHARNESS_AI_API_KEY = "account-token";
 
+  const cost = { input: 0.3, output: 1.2, cacheRead: 0.06, cacheWrite: 0 };
+  const longContext = { threshold: 272_000, inputMultiplier: 2, outputMultiplier: 1.5 };
   const modelDetails = [
     {
       id: "MiniMax-M3",
@@ -812,7 +814,7 @@ test("model attributes ride along, and a broken one is dropped rather than fatal
       input: ["text", "image"],
       contextWindow: 1_048_576,
       maxTokens: 512_000,
-      cost: { input: 0.3, output: 1.2, cacheRead: 0.06, cacheWrite: 0 },
+      cost: { ...cost, longContext },
       thinkingLevelMap: { off: "none", high: "high", max: "max", persistent: null },
     },
     {
@@ -825,7 +827,7 @@ test("model attributes ride along, and a broken one is dropped rather than fatal
       input: ["text", "audio"],
       contextWindow: -1,
       maxTokens: 1.5,
-      cost: { input: "free" },
+      cost: { ...cost, longContext: { ...longContext, threshold: -1 } },
       thinkingLevelMap: { ultra: "max", persistent: "high", high: "persistent" },
     },
   ];
@@ -855,7 +857,7 @@ test("model attributes ride along, and a broken one is dropped rather than fatal
         input: ["text", "image"],
         contextWindow: 1_048_576,
         maxTokens: 512_000,
-        cost: { input: 0.3, output: 1.2, cacheRead: 0.06, cacheWrite: 0 },
+        cost: { ...cost, longContext },
         thinkingLevelMap: { off: "none", high: "high", max: "max", persistent: null },
       },
       {
@@ -866,6 +868,7 @@ test("model attributes ride along, and a broken one is dropped rather than fatal
         name: "Broken",
         capabilities: { vision: false, webSearch: false, reasoning: false, toolCalling: false },
         input: ["text"],
+        cost,
       },
     ]);
   } finally {

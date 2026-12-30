@@ -237,7 +237,8 @@ try {
     };
     modelField.userModelCosts = {
       gemini: { input: 1.25, output: 10, cacheRead: 0.3125, cacheWrite: 1.5625 },
-      short: { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125 },
+      short: { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125,
+        longContext: { threshold: 272_000, inputMultiplier: 2, outputMultiplier: 1.5 } },
       long: { input: 1.75, output: 14, cacheRead: 0.175, cacheWrite: 2.1875 },
     };
     state.states.model.resolvedOptions = [
@@ -269,7 +270,8 @@ try {
   await page.locator('[data-focus-key="config:short"]').click();
   assert.equal(await page.locator('.quick-model-config-title').innerText(), 'GPT-6.3 Astra');
   assert.equal(await page.locator('[data-param=contextWindow] [role=option]').count(), 2);
-  assert.deepEqual(await page.locator('.quick-pricing-row dd').allInnerTexts(), ['$2.5', '$15', '$0.25', '$3.125']);
+  assert.deepEqual(await page.locator('.quick-pricing-table thead th').allInnerTexts(), ['≤ 272,000', '> 272,000']);
+  assert.deepEqual(await page.locator('.quick-pricing-table tbody td').allInnerTexts(), ['$2.5', '$5', '$15', '$22.5', '$0.25', '$0.5', '$3.125', '$6.25']);
   await page.screenshot({ path: path.join(proofDir, 'model-config-en.png') });
   await page.locator('[data-focus-key="pricing-toggle"]').click();
   assert.equal(await page.locator('.quick-pricing-body').isHidden(), true);
@@ -278,6 +280,7 @@ try {
   await page.locator('[data-focus-key="context:1000000"]').click();
   assert.equal(await page.evaluate(() => window.quick.state.values.contextWindow), '1000000');
   assert.equal(await page.locator('[data-action-id=effort]').innerText(), 'Medium · 1M');
+  assert.deepEqual(await page.locator('.quick-pricing-table thead th').allInnerTexts(), ['≤ 272,000', '> 272,000']);
   await page.locator('[data-focus-key=back]').click();
   assert.equal(await page.locator('[data-focus-key="config:short"] .quick-model-meta-text').innerText(), 'Medium · 1M');
   // Opening config for a single-window model (1M) still displays the Context size section read-only.
@@ -396,7 +399,8 @@ try {
               'system-0': { defaultWindow: 1_000_000, options: [] },
             };
             field.userModelCosts = {
-              saved: { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125 },
+              saved: { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125,
+                longContext: { threshold: 272_000, inputMultiplier: 2, outputMultiplier: 1.5 } },
               'system-0': { input: 1.25, output: 10, cacheRead: 0.3125, cacheWrite: 1.5625 },
             };
             state.states.model.resolvedOptions[0] = { value: 'saved', label: 'GPT-6.3 Astra', description: 'gpt-6.3-astra' };
@@ -412,6 +416,7 @@ try {
           await page.locator('[data-focus-key="config:saved"]').click();
           assert.deepEqual(await page.locator('#parameter-popover [data-param=effort] [role=option]').allInnerTexts(),
             ['最低', '低', '中等', '高', '极高', '最大值']);
+          assert.equal(await page.locator('.quick-pricing-table caption').innerText(), '单次请求的输入 Token 数，含缓存读写');
           await page.screenshot({ path: path.join(proofDir, `model-config-${language}-${theme}.png`) });
           await page.keyboard.press('Escape');
           await page.evaluate(() => {

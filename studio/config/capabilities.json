@@ -79,7 +79,7 @@
     "welcomePack": ["launchpadHome", "firstBot", "account", "models", "notifications"],
     "usageHover": ["launchpadAccount", "projectAvatar", "balance", "monthlyLimits", "creditPacks"],
     "account": ["balance", "recharge", "plans", "recentOrders", "payments", "usage"],
-    "models": ["configuredModels", "effectiveTokenPrices", "billingSource", "planOffers", "browsePlans", "balance", "balanceFallback", "planPriority", "accountDefaultModel", "recharge"],
+    "models": ["configuredModels", "effectiveTokenPrices", "longContextPricing", "billingSource", "planOffers", "browsePlans", "balance", "balanceFallback", "planPriority", "accountDefaultModel", "recharge"],
     "displayOnlyCatalog": true
   },
   "builtins": [

@@ -26,7 +26,7 @@ export interface ListedModel extends UserModelCatalogModel {
   source?: string;
   balance?: boolean;
   plansUrl?: string;
-  price?: { input: number; output: number; cacheRead: number; cacheWrite: number; multiplier: number };
+  price?: AgentModelCost & { multiplier: number };
 }
 
 export interface UserModelCatalog {

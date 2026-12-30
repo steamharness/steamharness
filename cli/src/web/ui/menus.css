@@ -278,6 +278,14 @@
   margin: 0; color: var(--vscode-editor-foreground); font-weight: 600;
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
+.quick-pricing-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.quick-pricing-table caption {
+  text-align: start; padding-block-end: 4px; font-size: 11px; color: var(--muted);
+}
+.quick-pricing-table :is(th, td) { padding: 2px 0; text-align: end; overflow-wrap: anywhere; }
+.quick-pricing-table :is(th, td) + :is(th, td) { padding-inline-start: 8px; }
+.quick-pricing-table th[scope=row] { text-align: start; color: var(--muted); font-weight: 400; }
+.quick-pricing-table tbody td { font-weight: 600; }
 
 @media (pointer: coarse) {
   .session-menu, .quick-panel, .mention-menu, .slash-menu { --menu-row: 44px; }

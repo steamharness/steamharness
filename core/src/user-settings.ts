@@ -1,7 +1,7 @@
 import { getProjectConfiguration } from "./configuration";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { AGENT_PERMISSION_POLICIES, type AgentPermissionPolicy } from "./agent/types";
-import { AGENT_MODELS_CONFIGURATION_KEY, isPersistentTarget, parseAgentModels, parseContextWindowOptions, parseCustomModelAttributes, type AgentModelAttributes, type ConfiguredAgentModel } from "@steamharness/project-configuration";
+import { AGENT_MODELS_CONFIGURATION_KEY, isPersistentTarget, parseAgentModels, parseContextWindowOptions, parseCustomModelAttributes, readModelCost, type AgentModelAttributes, type ConfiguredAgentModel } from "@steamharness/project-configuration";
 
 /** A user model reference or third-party connection accepted by the execution host. */
 export type UserAgentModel = ConfiguredAgentModel;
@@ -64,16 +64,13 @@ export function parseUserSettings(value: unknown): UserSettings {
       try { display.contextWindowOptions = parseContextWindowOptions(source.contextWindowOptions); }
       catch { /* Ignore invalid display metadata. */ }
     }
-    if (source.cost && typeof source.cost === "object" && !Array.isArray(source.cost)) {
-      const { input, output, cacheRead, cacheWrite } = source.cost;
-      if ([input, output, cacheRead, cacheWrite].every(value => typeof value === "number" && Number.isFinite(value) && value >= 0)) {
-        display.cost = { input, output, cacheRead, cacheWrite };
-      }
-    }
+    const cost = readModelCost(source.cost);
+    if (cost) display.cost = cost;
     if (Object.keys(display).length) attributes[model.id] = display;
   }
   for (const entry of Object.values(attributes)) {
     Object.freeze(entry.input);
+    Object.freeze(entry.cost?.longContext);
     Object.freeze(entry.cost);
     Object.freeze(entry.contextWindowOptions);
     Object.freeze(entry.thinkingLevelMap);

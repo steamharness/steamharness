@@ -1,4 +1,4 @@
-import { isPersistentTarget, parseContextWindowOptions, parseModelAttributes } from "../../../../../shared/project-configuration/model-attributes.ts";
+import { isPersistentTarget, parseContextWindowOptions, parseModelAttributes, readModelCost } from "../../../../../shared/project-configuration/model-attributes.ts";
 import type { UserModelPlanOffer } from '../user-model-plan-types.ts';
 import type { ListedModel, UserModelCapability, UserModelCatalogModel, UserModelCatalogProvider, UserModelDetails } from "../user-model-catalog-types.ts";
 import type { InternalAccount } from "./vscode-types.ts";
@@ -185,12 +185,7 @@ function readModel(id: string, record?: Record<string, unknown>): UserModelCatal
     try { details.contextWindowOptions = parseContextWindowOptions(record.contextWindowOptions); }
     catch { /* Ignore invalid optional display metadata. */ }
   }
-  const rawCost = asRecord(record?.cost);
-  if (rawCost) {
-    const { input, output, cacheRead, cacheWrite } = rawCost;
-    if ([input, output, cacheRead, cacheWrite].every(value => typeof value === "number" && Number.isFinite(value) && value >= 0)) {
-      details.cost = { input: input as number, output: output as number, cacheRead: cacheRead as number, cacheWrite: cacheWrite as number };
-    }
-  }
+  const cost = readModelCost(record?.cost);
+  if (cost) details.cost = cost;
   return { id, name, ...(Object.keys(details).length ? { details } : {}) };
 }

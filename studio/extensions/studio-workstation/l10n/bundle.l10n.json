@@ -1320,6 +1320,8 @@
   "Find plans for {0}": "Find plans for {0}",
   "Cache read": "Cache read",
   "Cache write": "Cache write",
+  "Standard · ≤ {0} input tokens including cache": "Standard · ≤ {0} input tokens including cache",
+  "Long context · > {0} input tokens including cache": "Long context · > {0} input tokens including cache",
   "Pricing unavailable": "Pricing unavailable",
   "1 day": "1 day",
   "{0} days": "{0} days",

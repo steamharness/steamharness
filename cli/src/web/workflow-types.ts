@@ -1,7 +1,7 @@
 import { t } from './localization';
 import { isEffortSelector, projectParamArgs as baseProjectParamArgs, projectParamValue, projectParamEffectiveValue, validateProjectValues as validateForm } from '@steamharness/kanban-project';
 export { projectFormValue, projectParamEffectiveValue, projectParamValue } from '@steamharness/kanban-project';
-import { offersPersistentReasoning, resolveModelContextWindowOptions } from '@steamharness/project-configuration';
+import { offersPersistentReasoning, readModelCost, resolveModelContextWindowOptions, type AgentModelCost } from '@steamharness/project-configuration';
 import type { KanbanArtifactConfig, KanbanBridgeCall } from '@steamharness/kanban-project';
 import type { ProjectDependencies } from '@steamharness/project-manifest';
 import type { ProjectInfoContract } from '@steamharness/project-info';
@@ -31,7 +31,7 @@ export interface Field {
   userModelSources?: Record<string, 'system' | 'third-party'>;
   userPersistentModels?: string[];
   userModelContextWindows?: Record<string, { defaultWindow?: number; options: number[] }>;
-  userModelCosts?: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }>;
+  userModelCosts?: Record<string, AgentModelCost>;
   userUnavailableModels?: { model: string; name: string; temporarilyUnavailable?: true }[];
   multiple?: boolean;
   resolveOnInput?: boolean;
@@ -467,17 +467,15 @@ export function projectWithUserSettings(project: Project, settings: import('stea
   const persistentModels = models.filter(model =>
     offersPersistentReasoning(model, settings.agent.modelAttributes?.[model.id])).map(model => model.id);
   const modelContextWindows: Record<string, { defaultWindow?: number; options: number[] }> = {};
-  const modelCosts: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }> = {};
+  const modelCosts: Record<string, AgentModelCost> = {};
   for (const model of models) {
     const attributes = settings.agent.modelAttributes?.[model.id];
     const resolved = resolveModelContextWindowOptions(attributes);
     if (resolved.options.length > 0 || resolved.defaultWindow !== undefined) {
       modelContextWindows[model.id] = resolved;
     }
-    const cost = attributes?.cost;
-    if (cost && [cost.input, cost.output, cost.cacheRead, cost.cacheWrite].every(value => typeof value === 'number' && Number.isFinite(value) && value >= 0)) {
-      modelCosts[model.id] = { input: cost.input, output: cost.output, cacheRead: cost.cacheRead, cacheWrite: cost.cacheWrite };
-    }
+    const cost = readModelCost(attributes?.cost);
+    if (cost) modelCosts[model.id] = cost;
   }
   const executableSystemModels = new Set(models.filter(model => model.source === 'system').map(model => model.model));
   const unavailableModels = (settings.agent.unavailableSystemModels ?? [])

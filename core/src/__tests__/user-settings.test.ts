@@ -35,6 +35,8 @@ test("host settings are validated, copied and isolated across asynchronous execu
   assert.throws(() => withUserSettings({ agent: { permissionPolicy: "read-only" } }, () => { throw new Error("host failure"); }), /host failure/);
   assert.equal(getUserSettings().agent.permissionPolicy, "auto");
 
+  const cost = { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125 };
+  const longContext = { threshold: 272_000, inputMultiplier: 2, outputMultiplier: 1.5 };
   const parsed = parseUserSettings({
     agent: {
       permissionPolicy: "auto",
@@ -46,7 +48,7 @@ test("host settings are validated, copied and isolated across asynchronous execu
         "sys-1": {
           contextWindow: 272_000,
           contextWindowOptions: [272_000, 1_000_000],
-          cost: { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125 },
+          cost: { ...cost, longContext },
         },
         "sys-2": {
           cost: { input: -1, output: 2, cacheRead: 0, cacheWrite: 0 },
@@ -61,8 +63,12 @@ test("host settings are validated, copied and isolated across asynchronous execu
       ],
     },
   });
-  assert.deepEqual(parsed.agent.modelAttributes?.["sys-1"]?.cost, { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125 });
-  assert.ok(Object.isFrozen(parsed.agent.modelAttributes?.["sys-1"]?.cost));
+  const displayCost = parsed.agent.modelAttributes?.["sys-1"]?.cost;
+  assert.deepEqual(displayCost, { ...cost, longContext });
+  assert.ok(Object.isFrozen(displayCost));
+  assert.ok(Object.isFrozen(displayCost?.longContext));
+  longContext.threshold = 1;
+  assert.equal(displayCost?.longContext?.threshold, 272_000);
   assert.equal(parsed.agent.modelAttributes?.["sys-2"], undefined);
   assert.deepEqual(parsed.agent.unavailableSystemModels, [
     { model: "gpt-6.3-astra", name: "GPT-6.3 Astra" },

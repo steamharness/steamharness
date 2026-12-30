@@ -1,5 +1,5 @@
 import { modelIconClass } from '@steamharness/model-icons';
-import { formatContextWindowTokens } from '@steamharness/project-configuration';
+import { formatContextWindowTokens, longContextTokenRates, type AgentModelCost, type AgentModelTokenRates } from '@steamharness/project-configuration';
 import { locale, t } from '../localization';
 import { modelContextWindowState, projectParamEffectiveValue, projectParamOptions } from '../workflow-types';
 import type { Field, ParamLayout, Parameters, ParamState, ParamValues, ParamValue } from '../workflow-types';
@@ -28,6 +28,53 @@ interface ParameterActionOptions {
 }
 
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumSignificantDigits: 15 });
+
+function pricingRows(cost: AgentModelCost): HTMLElement {
+  const rows: [keyof AgentModelTokenRates, string][] = [
+    ['input', t('Input')], ['output', t('Output')], ['cacheRead', t('Cache read')], ['cacheWrite', t('Cache write')],
+  ];
+  const longRates = longContextTokenRates(cost);
+  if (cost.longContext && longRates) {
+    const threshold = cost.longContext.threshold.toLocaleString(locale());
+    const table = document.createElement('table');
+    table.className = 'quick-pricing-table';
+    const header = table.createTHead().insertRow();
+    header.append(document.createElement('td'));
+    for (const label of [`≤ ${threshold}`, `> ${threshold}`]) {
+      const term = document.createElement('th');
+      term.scope = 'col';
+      term.textContent = label;
+      header.append(term);
+    }
+    const body = table.createTBody();
+    for (const [key, label] of rows) {
+      const row = body.insertRow();
+      const term = document.createElement('th');
+      term.scope = 'row';
+      term.textContent = label;
+      row.append(term);
+      row.insertCell().textContent = dollars.format(cost[key]);
+      row.insertCell().textContent = dollars.format(longRates[key]);
+    }
+    table.createCaption().textContent = t('Input tokens per request, including cache reads and writes');
+    return table;
+  }
+
+  const list = document.createElement('dl');
+  list.className = 'quick-pricing-list';
+  for (const [key, label] of rows) {
+    const row = document.createElement('div');
+    row.className = 'quick-pricing-row';
+    row.dataset.pricingRow = key;
+    const term = document.createElement('dt');
+    term.textContent = label;
+    const value = document.createElement('dd');
+    value.textContent = dollars.format(cost[key]);
+    row.append(term, value);
+    list.append(row);
+  }
+  return list;
+}
 
 const icon = (name: string): HTMLSpanElement => {
   const element = document.createElement('span');
@@ -1335,28 +1382,7 @@ export class ParameterActions {
       const unit = document.createElement('div');
       unit.className = 'quick-pricing-unit';
       unit.textContent = t('Per 1M tokens');
-      details.append(unit);
-
-      const list = document.createElement('dl');
-      list.className = 'quick-pricing-list';
-      const rows: ReadonlyArray<readonly [string, string, number]> = [
-        ['input', t('Input'), cost.input],
-        ['output', t('Output'), cost.output],
-        ['cacheRead', t('Cache read'), cost.cacheRead],
-        ['cacheWrite', t('Cache write'), cost.cacheWrite],
-      ];
-      for (const [key, labelText, amount] of rows) {
-        const row = document.createElement('div');
-        row.className = 'quick-pricing-row';
-        row.dataset.pricingRow = key;
-        const term = document.createElement('dt');
-        term.textContent = labelText;
-        const value = document.createElement('dd');
-        value.textContent = dollars.format(amount);
-        row.append(term, value);
-        list.append(row);
-      }
-      details.append(list);
+      details.append(unit, pricingRows(cost));
       card.append(details);
       body.append(card);
     }

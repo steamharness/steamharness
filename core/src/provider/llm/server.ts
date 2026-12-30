@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { MODEL_THINKING_LEVELS as THINKING_LEVELS, parseContextWindowOptions, validThinkingLevelTarget } from "@steamharness/project-configuration";
+import { MODEL_THINKING_LEVELS as THINKING_LEVELS, parseContextWindowOptions, readModelCost, validThinkingLevelTarget, type LongContextPricing } from "@steamharness/project-configuration";
 import { currentPlatformConnections, type PlatformConnection } from "../../platform-connections";
 import { HarnessError } from "../../workflow/errors";
 import { toAgentModelAttributes } from "./model-attributes";
@@ -75,6 +75,7 @@ export interface ServerLLMModelCost {
   readonly output: number;
   readonly cacheRead: number;
   readonly cacheWrite: number;
+  readonly longContext?: LongContextPricing;
 }
 
 /**
@@ -677,7 +678,7 @@ function validateModelDetails(
     const contextWindow = readOptionalPositiveInteger(detail.contextWindow);
     const contextWindowOptions = readOptionalContextWindowOptions(detail.contextWindowOptions);
     const maxTokens = readOptionalPositiveInteger(detail.maxTokens);
-    const cost = readOptionalModelCost(detail.cost);
+    const cost = readModelCost(detail.cost);
     const thinkingLevelMap = readOptionalThinkingLevelMap(detail.thinkingLevelMap);
     byId.set(detail.id, {
       id: detail.id,
@@ -733,20 +734,6 @@ function readOptionalContextWindowOptions(value: unknown): number[] | undefined 
   } catch {
     return undefined;
   }
-}
-
-function readOptionalModelCost(value: unknown): ServerLLMModelCost | undefined {
-  if (!isRecord(value)) return undefined;
-  const fields = [value.input, value.output, value.cacheRead, value.cacheWrite];
-  if (!fields.every((field) => typeof field === "number" && Number.isFinite(field) && field >= 0)) {
-    return undefined;
-  }
-  return {
-    input: value.input as number,
-    output: value.output as number,
-    cacheRead: value.cacheRead as number,
-    cacheWrite: value.cacheWrite as number,
-  };
 }
 
 function readOptionalThinkingLevelMap(value: unknown): Record<string, string | null> | undefined {

@@ -281,7 +281,7 @@ export class UserModels implements vscode.Disposable {
       if (detail.contextWindowOptions?.length) {
         entry.contextWindowOptions = [...detail.contextWindowOptions];
       }
-      if (detail.cost) entry.cost = { ...detail.cost };
+      if (detail.cost) entry.cost = structuredClone(detail.cost);
       if (!Object.keys(entry).length) continue;
       const saved = this.stored.models.find(entry => entry.source === 'system' && entry.credentialId === model.credentialId && entry.model === model.model);
       attributes[saved?.id ?? model.id] = entry;

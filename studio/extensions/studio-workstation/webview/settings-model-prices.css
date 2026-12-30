@@ -112,6 +112,9 @@
 .settings-priced-meta { margin: 0 18px; padding-block: 12px 15px; border-block-start: 1px dashed var(--vscode-panel-border); gap: 8px 14px; font-size: 12px; }
 .settings-priced-meta code { min-width: 0; white-space: normal; padding: 0; font-size: 12px; background: transparent; }
 .settings-priced-meta a { margin-inline-start: auto; }
+.settings-model-price-tiers { display: grid; gap: 5px; margin: 0 18px; padding-block-end: 15px; }
+.settings-model-price-tiers > p { margin: 5px 0 0; color: var(--vscode-descriptionForeground); font-size: 12px; }
+.settings-model-price-tiers .settings-model-rates { grid-column: auto; border: 0; padding: 0; }
 .settings-custom-empty { display: flex; align-items: baseline; gap: 4px 14px; flex-wrap: wrap; padding: 4px 0; }
 .settings-custom-empty .codicon { color: var(--vscode-descriptionForeground); }
 .settings-custom-empty p { font-size: 12px; }

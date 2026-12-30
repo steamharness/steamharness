@@ -3,7 +3,7 @@ import { formatContextWindowTokens } from '../../../../shared/project-configurat
 import { SettingsDropdown } from './settings-dropdown';
 import { ModelAttributesEditor } from './settings-model-attributes';
 import { modelIcon } from './model-icons';
-import { modelPriceLine, renderPlanOffer } from './settings-model-prices';
+import { modelLongContextPrices, modelPriceLine, renderPlanOffer } from './settings-model-prices';
 import { SettingsModelBilling } from './settings-model-billing';
 import type { ListedModel, UserModelCapability, UserModelDetails } from '../src/user-model-catalog-types';
 import type { AgentModelAttributes, UserModelEntry, UserModelsState } from '../src/user-model-types';
@@ -425,6 +425,8 @@ export class SettingsModels {
       if (model.price && !showFactors) meta.append(node('span', t('Price multiplier: {0}×', model.price.multiplier)));
       if (available && plans) meta.append(plans);
       details.append(summary, meta);
+      const longContextPrices = modelLongContextPrices(model);
+      if (longContextPrices) details.append(longContextPrices);
       details.dataset.model = model.id;
       details.open = this.expandedModels.has(model.id);
       card.append(line, details);

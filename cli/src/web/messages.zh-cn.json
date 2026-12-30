@@ -1483,6 +1483,7 @@
   "No matching working folders": "没有匹配的工作目录",
   "Pricing details": "定价详细信息",
   "Per 1M tokens": "每百万 Token 价格",
+  "Input tokens per request, including cache reads and writes": "单次请求的输入 Token 数，含缓存读写",
   "Cache read": "缓存读取",
   "Cache write": "缓存写入",
   "Permission": "权限",

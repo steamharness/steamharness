@@ -1320,6 +1320,8 @@
   "Find plans for {0}": "查看适用于 {0} 的套餐",
   "Cache read": "缓存读取",
   "Cache write": "缓存写入",
+  "Standard · ≤ {0} input tokens including cache": "常规档 · 输入 ≤ {0} Token（含缓存）",
+  "Long context · > {0} input tokens including cache": "长上下文档 · 输入 > {0} Token（含缓存）",
   "Pricing unavailable": "单价暂不可用",
   "1 day": "1 天",
   "{0} days": "{0} 天",

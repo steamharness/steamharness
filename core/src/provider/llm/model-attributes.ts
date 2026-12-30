@@ -16,7 +16,7 @@ export function toAgentModelAttributes(details: ServerLLMModelDetails | undefine
     ...(contextWindow === undefined ? {} : { contextWindow }),
     ...(contextWindowOptions?.length ? { contextWindowOptions: [...contextWindowOptions] } : {}),
     ...(maxTokens === undefined ? {} : { maxTokens }),
-    ...(cost === undefined ? {} : { cost: { ...cost } }),
+    ...(cost === undefined ? {} : { cost: { ...cost, ...(cost.longContext && { longContext: { ...cost.longContext } }) } }),
     ...(thinkingLevelMap || astra ? { thinkingLevelMap: { ...(astra && { persistent: null }), ...thinkingLevelMap } } : {}),
   };
 }

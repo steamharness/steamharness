@@ -985,6 +985,8 @@ const provider = credential.createProvider({ model: credential.models[0] });
 
 每个凭据对象公开 `id`、`name`、`platform`、`providerType`、`models`、逐模型 `modelDetails`、`createProvider`、`startLLMProxyBridge` 和兼容方法 `startOpenAIProxyBridge`。`modelDetails` 包含模型显示名称以及 `vision`、`webSearch`、`reasoning`、`toolCalling`；未知模型的能力均为 `false`。短期代理 token 保存在 Core 闭包中，workflow 不应读取、持久化或输出它。只有 `credential.modelDetails` 为当前模型声明 `capabilities.webSearch: true` 时，才调用 `credential.createProvider({ model, webSearch: true })`，不要按模型 ID 推断。
 
+模型目录的 `modelDetails[].cost` 可提供每百万 Token 的参考单价。有长上下文档时，`cost.longContext` 提供 `threshold`、`inputMultiplier` 和 `outputMultiplier`。预览价格时，输入与缓存读写共用输入倍率。请求的输入和缓存 Token 之和严格超过阈值时，整次请求按长上下文费率计价。实际扣费由服务端结算。
+
 AI 地址和凭证必须成对提供。自主集成 SDK 时可传 `connection: { serverUrl, accessToken }`，或通过 `withPlatformConnections({ ai }, run)` 限定作用域。`STEAMHARNESS_AI_SERVER_URL` 与 `STEAMHARNESS_AI_API_KEY` 可用于独立 SDK 集成；CLI 默认不会继承或读取平台凭证。项目 Server 凭证不能作为 AI 回退。短时凭据临近到期时由 Provider 合并并发刷新。
 
 只接受 HTTP base URL 的 agent SDK 可以通过 `credential.startLLMProxyBridge({ signal })` 创建临时 loopback 桥。返回的 `baseUrl` 和 `apiKey` 只用于当前本地桥，`apiKey` 不是上游或 Server 凭据；OpenAI Responses 固定使用 `/responses`，Anthropic 固定使用 `/messages`，请求体上限为 50 MiB。兼容方法 `startOpenAIProxyBridge()` 仅允许 OpenAI Responses。调用方必须在 `finally` 中执行 `close()`。

@@ -53,6 +53,8 @@ Sign in and open **Settings → Models**. You can see which built-in models the 
 
 Here, Example Flash is the Studio default and uses the monthly plan. Example Pro has no available credit. Expand a row to see the model ID, capabilities, and context window.
 
+For a model with long-context pricing, expand its row or open **Pricing details** in the Bot model configuration to see both rates. With a threshold of 272,000 tokens, standard rates apply up to and including 272,000 input tokens, counting cache reads and writes. Above that threshold, all tokens in the request use the long-context rates. With a 1M context window selected, each request still uses the tier determined by its actual input usage.
+
 If **Buy plan** is missing, check the payment notice on the plan page. Simulated purchases and top-ups are available only in isolated test environments. You can still spend existing credit, reorder plans and change which models may use your balance.
 
 1. Select **Find plans** for a model. If it already has credit, expand the row first. The Store shows only plans that cover it. Compare daily, weekly, and monthly limits for a monthly plan, or total credit and validity for a credit pack.

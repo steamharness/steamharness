@@ -1,4 +1,4 @@
-import { AGENT_INPUT_MODALITIES, formatContextWindowTokens, MODEL_THINKING_LEVELS, parseContextWindowOptionsInput, parseModelAttributes, type AgentModelAttributes, type AgentModelCost } from '../../../../shared/project-configuration/model-attributes';
+import { AGENT_INPUT_MODALITIES, formatContextWindowTokens, MODEL_THINKING_LEVELS, parseContextWindowOptionsInput, parseModelAttributes, type AgentModelAttributes } from '../../../../shared/project-configuration/model-attributes';
 import { t } from './localization';
 
 const capabilityLabels = {
@@ -16,7 +16,7 @@ export class ModelAttributesEditor {
   private readonly flags = new Map<keyof typeof capabilityLabels, HTMLSelectElement>();
   private readonly limits = new Map<keyof typeof numberLabels, HTMLInputElement>();
   private readonly contextWindowOptions: HTMLInputElement;
-  private readonly costs = new Map<keyof AgentModelCost, HTMLInputElement>();
+  private readonly costs = new Map<keyof typeof costLabels, HTMLInputElement>();
   private readonly thinking = new Map<typeof MODEL_THINKING_LEVELS[number], { mode: HTMLSelectElement; value: HTMLInputElement }>();
   private readonly modalities: HTMLSelectElement;
   private readonly persistent: HTMLSelectElement;
@@ -43,7 +43,7 @@ export class ModelAttributesEditor {
     this.contextWindowOptions.placeholder = t('e.g. 272K, 1M');
     this.append('contextWindowOptions', t('Selectable context windows'), this.contextWindowOptions);
     this.heading(t('Costs per million tokens'));
-    for (const key of Object.keys(costLabels) as (keyof AgentModelCost)[]) {
+    for (const key of Object.keys(costLabels) as (keyof typeof costLabels)[]) {
       this.costs.set(key, this.number(`cost-${key}`, t(costLabels[key]), '0', 'any'));
     }
     this.persistent = this.select('thinking-persistent', t('Persistent reasoning (24 h)'), [

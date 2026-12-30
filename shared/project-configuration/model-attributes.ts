@@ -56,11 +56,54 @@ export function persistentRejection(status: number, detail: unknown): "PERSISTEN
     /^(?:invalid|unsupported) value:\s*['"`]?disabled['"`]?(?:[.,\s]|$)/i.test(error.message.trim())) return "PERSISTENT_REASONING_UNSUPPORTED";
 }
 
-export interface AgentModelCost {
+export interface AgentModelTokenRates {
   input: number;
   output: number;
   cacheRead: number;
   cacheWrite: number;
+}
+
+/** Multipliers on the full request when input plus cache tokens exceed the threshold. */
+export interface LongContextPricing {
+  threshold: number;
+  inputMultiplier: number;
+  outputMultiplier: number;
+}
+
+export interface AgentModelCost extends AgentModelTokenRates {
+  longContext?: LongContextPricing;
+}
+
+export function readLongContextPricing(value: unknown): LongContextPricing | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  const { threshold, inputMultiplier, outputMultiplier } = value as Record<string, unknown>;
+  const validMultiplier = (n: unknown): n is number =>
+    typeof n === "number" && n >= 1 && n <= 100 && Number(n.toFixed(4)) === n;
+  if (typeof threshold !== "number" || !Number.isSafeInteger(threshold) || threshold < 1 || threshold > MAX_CONTEXT_WINDOW ||
+    !validMultiplier(inputMultiplier) || !validMultiplier(outputMultiplier) ||
+    (inputMultiplier === 1 && outputMultiplier === 1)) return;
+  return { threshold, inputMultiplier, outputMultiplier };
+}
+
+/** Copy public pricing metadata across the catalogue and host boundaries. */
+export function readModelCost(value: unknown): AgentModelCost | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  const { input, output, cacheRead, cacheWrite, longContext: tier } = value as Record<string, unknown>;
+  const validRate = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
+  if (!validRate(input) || !validRate(output) || !validRate(cacheRead) || !validRate(cacheWrite)) return;
+  const longContext = readLongContextPricing(tier);
+  return { input, output, cacheRead, cacheWrite, ...(longContext && { longContext }) };
+}
+
+export function longContextTokenRates(cost: AgentModelCost): AgentModelTokenRates | undefined {
+  if (!cost.longContext) return;
+  const { inputMultiplier, outputMultiplier } = cost.longContext;
+  return {
+    input: cost.input * inputMultiplier,
+    output: cost.output * outputMultiplier,
+    cacheRead: cost.cacheRead * inputMultiplier,
+    cacheWrite: cost.cacheWrite * inputMultiplier,
+  };
 }
 
 /** Optional overrides for the capabilities, limits and costs of a model. */
@@ -294,7 +337,7 @@ function readInputModalities(value: unknown): AgentInputModality[] {
 
 function readCost(value: unknown): AgentModelCost {
   const record = readObject(value);
-  const fields: ReadonlyArray<readonly [keyof AgentModelCost, unknown]> = [
+  const fields: ReadonlyArray<readonly [keyof AgentModelTokenRates, unknown]> = [
     ["input", record.input],
     ["output", record.output],
     ["cacheRead", record.cacheRead],
