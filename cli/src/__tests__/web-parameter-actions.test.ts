@@ -298,8 +298,15 @@ describe('Quick parameter menus', () => {
     expect(f.onChange).toHaveBeenLastCalledWith('model', 'long');
     expect(f.popup.hidden).toBe(false);
     expect(f.popup.querySelector('.quick-model-config-title')?.textContent).toBe('A long selected model');
-    expect(f.popup.querySelector('[data-param=contextWindow]')).toBeNull();
-    // Model 'long' has only a single 200K window, so the config view omits the switcher while the pill still displays 200K alongside effort.
+    const singleContext = f.popup.querySelector('[data-param=contextWindow]')!;
+    expect(singleContext).not.toBeNull();
+    expect(singleContext.dataset.readonly).toBe('true');
+    expect(singleContext.querySelectorAll('[role=option]')).toHaveLength(0);
+    expect(singleContext.querySelector('.quick-segment-readonly')?.textContent).toBe('200K');
+    const onChangeCallsBefore = f.onChange.mock.calls.length;
+    singleContext.querySelector('.quick-segment-readonly')!.dispatchEvent(new Event('click'));
+    expect(f.onChange).toHaveBeenCalledTimes(onChangeCallsBefore);
+    // Model 'long' has only a single 200K window, so the config view displays 200K read-only while the pill displays 200K alongside effort.
     expect(configBtn.children.find(child => child.className === 'param-action-summary')?.textContent).toBe('Low · 200K');
 
     // Selecting another model from the main row selects it directly and closes.
@@ -314,9 +321,18 @@ describe('Quick parameter menus', () => {
     configBtn.dispatchEvent(new Event('click'));
     expect(f.popup.querySelectorAll('.quick-model-group')).toHaveLength(0);
     expect(f.popup.querySelector('[data-param=effort]')!.querySelectorAll('[role=option]').map(option => option.dataset.focusKey)).toEqual(['option:low', 'option:medium']);
-    expect(f.popup.querySelector('[data-param=contextWindow]')).toBeNull();
+    expect(f.popup.querySelector('[data-param=contextWindow]')?.dataset.readonly).toBe('true');
+    expect(f.popup.querySelector('[data-param=contextWindow]')!.querySelector('.quick-segment-readonly')?.textContent).toBe('200K');
+    expect(f.popup.querySelectorAll('.quick-config-hint').some(hint => hint.textContent?.includes('200,000 tokens'))).toBe(true);
     f.popup.querySelector('[data-focus-key=option:medium]')!.dispatchEvent(new Event('click'));
     expect(f.state.values.model).toBe('long'); expect(f.state.values.effort).toBe('medium');
+
+    // When a model has no known context window at all, the Context size section is omitted.
+    delete model.userModelContextWindows!.long;
+    f.actions.update();
+    expect(f.popup.querySelector('[data-param=contextWindow]')).toBeNull();
+    model.userModelContextWindows!.long = { defaultWindow: 200_000, options: [200_000] };
+    f.actions.update();
 
     f.popup.querySelector('[data-focus-key=back]')!.dispatchEvent(new Event('click'));
     f.popup.querySelector('[data-focus-key=manage-models]')!.dispatchEvent(new Event('click'));

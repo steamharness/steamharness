@@ -1230,7 +1230,7 @@ export class ParameterActions {
       body.append(effortSection);
     }
 
-    if (info.hasContextOptions) {
+    if (info.hasContextOptions || info.context.effectiveWindow !== undefined) {
       const contextSection = document.createElement('div');
       contextSection.className = 'quick-config-section';
       const contextHeading = document.createElement('div');
@@ -1238,48 +1238,70 @@ export class ParameterActions {
       contextHeading.textContent = t('Context size');
       contextSection.append(contextHeading);
 
-      const contextGroup = document.createElement('div');
-      contextGroup.className = 'quick-segmented quick-segmented-equal';
-      contextGroup.setAttribute('role', 'listbox');
-      contextGroup.ariaLabel = t('Context size');
-      contextGroup.dataset.param = 'contextWindow';
+      if (info.hasContextOptions) {
+        const contextGroup = document.createElement('div');
+        contextGroup.className = 'quick-segmented quick-segmented-equal';
+        contextGroup.setAttribute('role', 'listbox');
+        contextGroup.ariaLabel = t('Context size');
+        contextGroup.dataset.param = 'contextWindow';
 
-      for (const tokens of info.context.options) {
-        const formatted = formatContextWindowTokens(tokens);
-        const isDefault = tokens === info.context.defaultWindow;
-        const selected = tokens === info.context.effectiveWindow;
-        const segment = document.createElement('button');
-        segment.type = 'button';
-        segment.className = 'quick-segment';
-        segment.setAttribute('role', 'option');
-        segment.setAttribute('aria-selected', String(selected));
-        segment.dataset.focusKey = `context:${tokens}`;
-        segment.dataset.default = String(isDefault);
-        segment.disabled = disabled || loading;
-        const valueLabel = document.createElement('span');
-        valueLabel.textContent = formatted;
-        segment.append(valueLabel);
-        if (isDefault && info.context.options.length <= 3) {
-          const badge = document.createElement('span');
-          badge.className = 'quick-segment-default';
-          badge.textContent = t('Default');
-          segment.append(badge);
+        for (const tokens of info.context.options) {
+          const formatted = formatContextWindowTokens(tokens);
+          const isDefault = tokens === info.context.defaultWindow;
+          const selected = tokens === info.context.effectiveWindow;
+          const segment = document.createElement('button');
+          segment.type = 'button';
+          segment.className = 'quick-segment';
+          segment.setAttribute('role', 'option');
+          segment.setAttribute('aria-selected', String(selected));
+          segment.dataset.focusKey = `context:${tokens}`;
+          segment.dataset.default = String(isDefault);
+          segment.disabled = disabled || loading;
+          const valueLabel = document.createElement('span');
+          valueLabel.textContent = formatted;
+          segment.append(valueLabel);
+          if (isDefault && info.context.options.length <= 3) {
+            const badge = document.createElement('span');
+            badge.className = 'quick-segment-default';
+            badge.textContent = t('Default');
+            segment.append(badge);
+          }
+          const tokenDetail = t('{0} tokens', tokens.toLocaleString(locale()));
+          segment.title = isDefault ? `${t('{0} (default)', formatted)} · ${tokenDetail}` : `${formatted} · ${tokenDetail}`;
+          segment.addEventListener('click', () => {
+            this.options.onChange('contextWindow', isDefault ? '' : String(tokens));
+          });
+          contextGroup.append(segment);
         }
+        contextSection.append(contextGroup);
+        if (info.context.effectiveWindow !== undefined) {
+          const hint = document.createElement('div');
+          hint.className = 'quick-config-hint';
+          const tokensText = t('{0} tokens', info.context.effectiveWindow.toLocaleString(locale()));
+          hint.textContent = info.context.effectiveWindow === info.context.defaultWindow
+            ? `${tokensText} \u00b7 ${t('Default')}`
+            : tokensText;
+          contextSection.append(hint);
+        }
+      } else if (info.context.effectiveWindow !== undefined) {
+        const tokens = info.context.effectiveWindow;
+        const formatted = formatContextWindowTokens(tokens);
         const tokenDetail = t('{0} tokens', tokens.toLocaleString(locale()));
-        segment.title = isDefault ? `${t('{0} (default)', formatted)} · ${tokenDetail}` : `${formatted} · ${tokenDetail}`;
-        segment.addEventListener('click', () => {
-          this.options.onChange('contextWindow', isDefault ? '' : String(tokens));
-        });
+        const contextGroup = document.createElement('div');
+        contextGroup.className = 'quick-segmented quick-segmented-equal quick-segmented-readonly';
+        contextGroup.dataset.param = 'contextWindow';
+        contextGroup.dataset.readonly = 'true';
+        const segment = document.createElement('div');
+        segment.className = 'quick-segment quick-segment-readonly';
+        segment.setAttribute('aria-disabled', 'true');
+        segment.title = `${formatted} · ${tokenDetail}`;
+        segment.textContent = formatted;
         contextGroup.append(segment);
-      }
-      contextSection.append(contextGroup);
-      if (info.context.effectiveWindow !== undefined) {
+        contextSection.append(contextGroup);
+
         const hint = document.createElement('div');
         hint.className = 'quick-config-hint';
-        const tokensText = t('{0} tokens', info.context.effectiveWindow.toLocaleString(locale()));
-        hint.textContent = info.context.effectiveWindow === info.context.defaultWindow
-          ? `${tokensText} \u00b7 ${t('Default')}`
-          : tokensText;
+        hint.textContent = tokenDetail;
         contextSection.append(hint);
       }
       body.append(contextSection);

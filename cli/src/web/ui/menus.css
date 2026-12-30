@@ -232,7 +232,11 @@
 .quick-segment-row[aria-selected=true] .quick-segment-row-label { color: var(--focus); }
 .quick-segmented-equal { flex-wrap: nowrap; }
 .quick-segmented-equal .quick-segment { flex: 1 1 0; min-width: 0; }
-.quick-segment:is(:hover, :focus-visible):not(:disabled) {
+.quick-segmented-readonly { background: color-mix(in srgb, var(--hover) 24%, transparent); }
+.quick-segment-readonly {
+  color: var(--vscode-editor-foreground); font-weight: 600; cursor: default; user-select: none;
+}
+.quick-segment:is(:hover, :focus-visible):not(:disabled):not(.quick-segment-readonly) {
   background: var(--hover); color: var(--focus);
 }
 .quick-segment[aria-selected=true] {

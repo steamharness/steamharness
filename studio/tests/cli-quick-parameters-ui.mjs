@@ -280,6 +280,17 @@ try {
   assert.equal(await page.locator('[data-action-id=effort]').innerText(), 'Medium · 1M');
   await page.locator('[data-focus-key=back]').click();
   assert.equal(await page.locator('[data-focus-key="config:short"] .quick-model-meta-text').innerText(), 'Medium · 1M');
+  // Opening config for a single-window model (1M) still displays the Context size section read-only.
+  await page.locator('[data-focus-key="option:gemini"]').hover();
+  await page.locator('[data-focus-key="config:gemini"]').click();
+  assert.equal(await page.locator('.quick-model-config-title').innerText(), 'Gemini 4 Hydrogen');
+  assert.equal(await page.locator('[data-param=contextWindow][data-readonly=true]').isVisible(), true);
+  assert.equal(await page.locator('[data-param=contextWindow] [role=option]').count(), 0);
+  assert.equal(await page.locator('[data-param=contextWindow] .quick-segment-readonly').innerText(), '1M');
+  const contextBefore = await page.evaluate(() => window.quick.state.values.contextWindow);
+  await page.locator('[data-param=contextWindow] .quick-segment-readonly').click();
+  assert.equal(await page.evaluate(() => window.quick.state.values.contextWindow), contextBefore);
+  await page.screenshot({ path: path.join(proofDir, 'model-config-single-context-en.png') });
   await page.keyboard.press('Escape');
   proof.push('Compact model pill pairs effort & context size; hovering unselected rows previews their effort & context, clicking model name selects directly, and clicking the right pill enters effort/context config.');
   for (const language of ['en', 'zh-CN']) {
