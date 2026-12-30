@@ -10,6 +10,7 @@ import type { AgentSessionOptions, AgentSessionSnapshot } from "../agent/session
 import type { AgentContextUsage, AgentStreamEvent } from "../agent/types";
 import { compactAgentMessages, DEFAULT_AGENT_COMPACTION_SETTINGS, estimateAgentTokens,
   serializeAgentMessages, shouldCompactAgent } from "../agent/compaction";
+import { testAgentStorage } from "./runtime-test-storage";
 
 function fixture(options: { session?: boolean | AgentSessionOptions; window?: number; enabled?: boolean; contextWindow?: number;
   contextUsage?: () => AgentContextUsage | undefined } = {}) {
@@ -277,6 +278,74 @@ test("the configured window overrides catalogue metadata for automatic compactio
   await instance.prompt("Continue");
   assert.equal(instance.state.errorMessage, undefined);
   assert.equal(summaries.length, 1);
+});
+
+for (const scenario of ["existing model", "rebound endpoint", "short visible history", "restored history"] as const) {
+  test(`300K in a 1M context compacts before a request at 272K (${scenario})`, async t => {
+    const { models, summaries } = fixture({ window: 272_000 });
+    const requests: { window: number; summaries: number; context: ai.Context }[] = [];
+    models.streamSimple = (model, context) => {
+      const first = requests.length === 0;
+      requests.push({ window: model.contextWindow, summaries: summaries.length, context });
+      const message = ai.fauxAssistantMessage(first ? "Earlier reply" : "Continued");
+      if (first) message.usage = { ...message.usage, input: 280_000, cacheRead: 10_000, output: 10_000, totalTokens: 300_000 };
+      const stream = ai.createAssistantMessageEventStream();
+      stream.push({ type: "done", reason: "stop", message });
+      stream.end();
+      return stream;
+    };
+    const options = {
+      models, provider: "faux", model: "compact",
+      ...(scenario === "restored history" && { storage: testAgentStorage("context-window-reduction") }),
+    };
+    let runtime = await createAgentRuntime(options);
+    t.after(() => runtime.close());
+    const connection = scenario === "rebound endpoint" ? {
+      provider: "custom", model: "compact", baseUrl: "http://127.0.0.1:1/v1",
+      apiKind: "openai-completions" as const, modelAttributes: { contextWindow: 272_000, maxTokens: 1_000 },
+    } : {};
+    const prompt = scenario === "short visible history" ? "Remember the earlier task" : "earlier task ".repeat(12_000);
+    for await (const _event of runtime.run({ ...connection, prompt, contextWindow: 1_000_000, errCode: 0, errMessage: "" })) {}
+    assert.deepEqual(runtime.getContextUsage(), { used: 300_000, total: 1_000_000, source: "provider" });
+    assert.equal(requests[0]?.window, 1_000_000);
+    assert.equal(summaries.length, 0);
+    if (scenario === "restored history") {
+      await runtime.close();
+      runtime = await createAgentRuntime(options);
+    }
+
+    const events: AgentStreamEvent[] = [];
+    // Selecting the model's default 272K window clears the explicit override.
+    for await (const event of runtime.run({ ...connection, prompt: "Continue the task", errCode: 0, errMessage: "" })) events.push(event);
+    assert.deepEqual(events.find(event => event.type === "context_usage"), {
+      type: "context_usage", usage: { used: 300_000, total: 272_000, source: "provider" },
+    });
+    assert.deepEqual(events.filter(event => event.type === "compaction").map(event => event.phase), ["start", "end"]);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1]?.window, 272_000);
+    assert.equal(requests[1]?.summaries, 1);
+    assert.match(JSON.stringify(requests[1]?.context.messages), /Earlier work is complete/);
+    assert.match(JSON.stringify(requests[1]?.context.messages), /Continue the task/);
+  });
+}
+
+test("legacy 300K history uses a larger advertised tier when no previous window was saved", async t => {
+  const { models, faux, summaries } = fixture({ window: 272_000 });
+  const runtime = await createAgentRuntime({
+    models, provider: "faux", model: "compact",
+    modelAttributes: { contextWindow: 272_000, contextWindowOptions: [272_000, 1_000_000] },
+  });
+  t.after(() => runtime.close());
+  const reply = ai.fauxAssistantMessage("Earlier reply", { timestamp: 2 });
+  reply.usage = { ...reply.usage, input: 300_000, totalTokens: 300_000 };
+  runtime.restoreTranscript?.([{ role: "user", content: "Earlier task", timestamp: 1 }, reply]);
+  faux.setResponses([request => {
+    assert.equal(summaries.length, 1);
+    assert.match(JSON.stringify(request.messages), /Earlier work is complete/);
+    return ai.fauxAssistantMessage("Continued");
+  }]);
+  for await (const _event of runtime.run({ prompt: "Continue the task", errCode: 0, errMessage: "" })) {}
+  assert.equal(faux.state.callCount, 1);
 });
 
 test("CJK occupancy triggers compaction even when Pi's latin estimate is below 90%", async t => {

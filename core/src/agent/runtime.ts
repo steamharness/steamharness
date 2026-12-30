@@ -330,6 +330,7 @@ class ProjectAgentRuntime implements AgentRuntime {
       this.catalogsChanged = false;
     }
     agent.state.contextWindow = parsed.contextWindow;
+    agent.state.contextWindowOptions = parsed.modelAttributes?.contextWindowOptions;
     await agent.open();
     this.contextWindow = parsed.contextWindow;
     const initialUsage = this.getContextUsage();
@@ -384,6 +385,8 @@ class ProjectAgentRuntime implements AgentRuntime {
       // Only a different endpoint needs a different SDK runtime. A policy
       // change must not rebuild it: the injected runtime of a test, or a
       // caller's own provider collection, would be thrown away.
+      // Keep the model's default window here. Agent state applies the input's
+      // override and can clear it on the next run.
       this.pi = await createPiRuntime({
         provider: next.provider,
         model: next.model,
@@ -391,10 +394,6 @@ class ProjectAgentRuntime implements AgentRuntime {
         apiKey: next.apiKey,
         apiKind: next.apiKind,
         webSearch: next.webSearch,
-        // A per-run window wins over the attributes, which are the model's own
-        // value from the catalogue. Both are absent for a model pi's catalogue
-        // can answer, and the catalogue keeps that model's record either way.
-        contextWindow: parsed.contextWindow,
         maxTokens: parsed.modelAttributes?.maxTokens,
         modelAttributes: parsed.modelAttributes,
         // The collection outlives the endpoint: it is where the caller, or a
@@ -451,10 +450,10 @@ class ProjectAgentRuntime implements AgentRuntime {
         retryDelayMs: this.options.retryDelayMs,
         compaction: this.compactionSettings(),
         // Keep the request guard sensitive to new input even when the ring holds an exact count.
-        contextUsage: () => {
+        contextUsage: (messages) => {
           const measurement = this.contextMeasurement;
           if (!measurement) return undefined;
-          const delta = estimateAgentContextTokens(this.contextMessages()) - measurement.baseline;
+          const delta = estimateAgentContextTokens(messages) - measurement.baseline;
           return { used: Math.max(0, measurement.usage.used + delta), total: measurement.usage.total };
         },
         isToolEnabled: this.options.isToolEnabled,

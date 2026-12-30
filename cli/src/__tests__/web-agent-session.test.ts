@@ -2503,6 +2503,41 @@ it('immediately interrupts a booting durable worker when Stop arrives before age
   expect(owner.messages[1].status).toBe('aborted');
 });
 
+it('queues the smaller context window until the current durable turn finishes', async () => {
+  const f = fixture();
+  f.controller.project.fields[0].userModelContextWindows = {
+    one: { defaultWindow: 272_000, options: [272_000, 1_000_000] },
+  };
+  await f.controller.send({ text: 'First', params: { model: 'one', contextWindow: '1000000' }, attachments: [] });
+  await vi.waitFor(() => expect(f.runs).toHaveLength(1));
+  const initial = f.snapshot();
+  f.emit({ ...initial, foreground: true, turns: initial.turns.map(turn => ({ ...turn, status: 'placed' })) });
+  const owner = f.controller.current;
+  expect(vi.mocked(f.runtime.run).mock.calls[0][0].args).toContain('--context-window');
+
+  await f.controller.send({ text: 'Use the default window', params: { model: 'one', contextWindow: '' }, attachments: [] }, owner, true, 'smaller-window');
+  expect(owner.queuedInputs).toEqual([expect.objectContaining({ id: 'smaller-window', hostQueued: true })]);
+  expect(f.runtime.cancel).not.toHaveBeenCalled();
+  expect(f.runtime.agentControl).not.toHaveBeenCalled();
+
+  f.emit({ ...initial, revision: 2 });
+  await vi.waitFor(() => expect(f.runs).toHaveLength(2));
+  const request = vi.mocked(f.runtime.run).mock.calls[1][0];
+  expect(request).toMatchObject({ resumeAgent: true, conversationId: owner.id });
+  expect(request.args).not.toContain('--context-window');
+  expect(owner.messages[1]).toMatchObject({ content: 'First answer', status: 'success' });
+
+  f.emit({
+    ...initial, ownerId: 'smaller-window-owner', revision: 1,
+    receipts: [{ requestId: 'smaller-window', conversationId: 1, status: 'accepted', submissionId: 4 }],
+    turns: [...initial.turns, {
+      requestId: 'smaller-window', conversationId: 1, prompt: 'Use the default window', mode: 'followUp',
+      status: 'done', epoch: 0, entryId: 3, answerId: 4, items: [],
+    }],
+  });
+  await f.finish();
+});
+
 it('keeps a reattached worker alive when switching to a system model with display pricing metadata', async () => {
   const settings: import('steamharness').UserSettings = {
     agent: {

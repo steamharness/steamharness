@@ -83,6 +83,8 @@ Hover over the ring next to the composer or press Tab to focus it. **Context win
 
 By default, the Bot checks context before every model call, including calls after a tool finishes. With a 1,000,000-token window, it summarizes older history once the current context reaches 900,000 tokens and there is enough history to compact. Passing 1,000,000 tokens in cumulative usage alone does not trigger compaction.
 
+If you change the window during a reply, the new size applies to the next message sent with that setting. For example, if you switch from 1M to 272K while the context holds 300,000 tokens, the Bot compacts older history before asking the model to answer the next message.
+
 **Context auto-compacted** stays visible in the reply even when intermediate steps are collapsed. Expand the row to see the trigger and the summary. If compaction fails or stops, the Bot keeps the original context.
 
 **Conversation total** appears beside the latest reply. It includes recorded usage from the conversation and its owned subagents, including failures, retries, and usage before a stop, and continues updating during background work. Hiding or reopening a child conversation does not change the total. Independent forks have separate totals. Turning off token usage display in the project hides the reply totals and subagent usage.

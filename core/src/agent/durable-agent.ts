@@ -24,7 +24,7 @@ import type { AgentAskResume, AgentContextUsage, AgentWebSearch } from "./types"
 import type { AgentSearchMessage, AgentSearchStreamOptions } from "./web-search";
 import { isPersistent, supportsPersistentModel, unsupportedPersistent, type PersistentTurn } from "./persistent-reasoning";
 import { AGENT_SEARCH_RESUME_PROMPT } from "./web-search";
-import { AgentCompactionResponseError, DEFAULT_AGENT_COMPACTION_SETTINGS, estimateAgentContextTokens, readAgentContextUsage,
+import { AgentCompactionResponseError, DEFAULT_AGENT_COMPACTION_SETTINGS, estimateAgentContext, estimateAgentContextTokens, readAgentContextUsage,
   findCompactionSplitIndex, shouldCompactAgent, summarizeAgentMessages, type AgentCompactionSettings } from "./compaction";
 import { createAgentStreamResumePrompt } from "./plan";
 import type { AgentStorageFactory } from "./storage";
@@ -63,6 +63,10 @@ const RunDoc = defineDocFamily({
     retries: {} as JsonObject, continuations: {} as JsonObject, pendingRetries: {} as JsonObject, failure: "", end: 0,
     configurationFailure: null as { message: string; code: string } | null }),
 });
+
+function attachContextWindow(message: AssistantMessage, window: number): AssistantMessage {
+  return Number.isFinite(window) && window > 0 ? { ...message, projectContextWindow: window } as AssistantMessage : message;
+}
 export interface DurableAgentState {
   systemPrompt: string;
   planMode?: boolean;
@@ -72,6 +76,7 @@ export interface DurableAgentState {
   messages: AgentMessage[];
   contextMessages?: readonly AgentMessage[];
   contextWindow?: number;
+  contextWindowOptions?: readonly number[];
   streamingMessage?: AssistantMessage;
   errorMessage?: string;
 }
@@ -94,7 +99,7 @@ export interface DurableAgentOptions {
   storage?: AgentStorageFactory;
   retryDelayMs?: number;
   compaction?: AgentCompactionSettings;
-  contextUsage?: () => AgentContextUsage | undefined;
+  contextUsage?: (messages: readonly AgentMessage[]) => AgentContextUsage | undefined;
   isToolEnabled?: (name: string) => boolean;
 }
 
@@ -890,6 +895,7 @@ export class DurableAgent {
     const requestId = this.session ? await this.session.requestIdFor(root.id) : this.activeRequest;
     const key = `compaction:${api.taskId}`;
     let taskId = await root.commit(async tx => (await tx.doc(RunDoc, root.id, requestId, null)).continuations[key], requestContext);
+    let keepRecentTokens: number | undefined;
     // A recovered generation still has its pre-compaction cutoff. Rejoin its
     // committed summary even if the new context is already below the threshold.
     if (typeof taskId !== "number") {
@@ -898,22 +904,39 @@ export class DurableAgent {
       const checkpoint = generation?.state.checkpoint;
       if (checkpoint && typeof checkpoint === "object" && "compacted" in checkpoint) return false;
       const view = await root.context(requestContext);
-      if (findCompactionSplitIndex(view.messages.filter(message => message.role !== "system") as AgentMessage[], settings.keepRecentTokens) <= 0) return false;
-      if (root.id === this.root!.id) await this.refresh();
+      const messages = durableContextMessages(view);
       const model = (await root.agent(requestContext)).model;
-      const measurement = root.id === this.root!.id ? this.options.contextUsage?.() : undefined;
+      const isRoot = root.id === this.root!.id;
+      const measurement = isRoot ? this.options.contextUsage?.(messages) : undefined;
+      const estimate = estimateAgentContext(messages);
       const usage = readAgentContextUsage({
-        used: measurement?.used ?? estimateAgentContextTokens(durableContextMessages(view)),
+        used: measurement?.used ?? estimate.used,
         contextWindow: model && api.models.getModel(model.provider, model.modelId)?.contextWindow,
       });
-      if (!shouldCompactAgent(usage, settings)) return false;
+      if (!usage || !shouldCompactAgent(usage, settings)) return false;
+      const history = messages.filter(message => message.role !== "system");
+      if (findCompactionSplitIndex(history, settings.keepRecentTokens) <= 0) {
+        const previous = estimate.reported?.window ?? measurement?.total;
+        const reportedTokens = estimate.reported?.tokens ?? 0;
+        // Older history has no recorded window. A measured count above the
+        // current limit can still identify history from a larger model tier.
+        const narrowed = previous !== undefined ? previous > usage.total
+          : isRoot && reportedTokens > usage.total && this.state.contextWindowOptions?.some(window => window >= reportedTokens);
+        if (!narrowed || usage.used < usage.total || findCompactionSplitIndex(history, 0) <= 0) return false;
+        // Preserve the newest safe turn when the usual recent budget would
+        // keep the entire transcript despite the smaller window.
+        keepRecentTokens = 0;
+      }
+      if (isRoot) await this.refresh();
     }
     // The child identity is committed with its status. Recovery joins it instead
     // of starting another summary; a no-op cannot create an unbounded loop.
     taskId = typeof taskId === "number" ? taskId : await root.commit(async tx => {
       const run = await tx.doc(RunDoc, root.id, requestId, null);
       if (typeof run.continuations[key] === "number") return run.continuations[key] as number;
-      const id = await tx.createTask(CompactionTask, { reason: "threshold" as const },
+      const id = await tx.createTask(CompactionTask, {
+        reason: "threshold", ...(keepRecentTokens === undefined ? {} : { keepRecentTokens }),
+      },
         { conversationId: root.id, ownership: { kind: "task", taskId: api.taskId } });
       const live = await tx.doc(LiveDoc, root.id);
       (live.compactions ??= []).push({ taskId: id, reason: "threshold", blocking: true, attempt: 1 });
@@ -1066,6 +1089,7 @@ export class DurableAgent {
         }
         // Persist the response span with the transcript, before usage/storage
         // work and tool execution. Task lifetimes also include the tool round.
+        message = attachContextWindow(message, args[0].contextWindow);
         message = { ...message, ...observed.hint, projectTiming: { startedAt, endedAt: Date.now() } } as AssistantMessage;
         const abortedWithoutUsage = args[2]?.signal?.aborted && message.stopReason === "aborted"
           && !message.usage.totalTokens && !message.usage.input && !message.usage.output
@@ -1097,7 +1121,10 @@ export class DurableAgent {
   private async fetchDeferred(...args: Parameters<Models["fetchDeferred"]>): ReturnType<Models["fetchDeferred"]> {
     if (this.fatalFailure !== undefined) throw this.fatalFailure;
     // Poll failures must reach the same persisted policy as returned errors.
-    try { return normalizeAssistantError(await this.models.fetchDeferred(...args), args[2]?.signal); }
+    try {
+      const message = normalizeAssistantError(await this.models.fetchDeferred(...args), args[2]?.signal);
+      return attachContextWindow(message, args[0].contextWindow);
+    }
     catch (cause) { return createAssistantErrorMessage(args[0], cause, args[2]?.signal); }
   }
 

@@ -1,7 +1,29 @@
+diff --git a/dist/harness/compaction.d.ts b/dist/harness/compaction.d.ts
+index c863663657177e722e8cee4f7973c42522211730..84eba477c332edd657859021a12ff9345e375446 100644
+--- a/dist/harness/compaction.d.ts
++++ b/dist/harness/compaction.d.ts
+@@ -4,6 +4,8 @@ import type { CompactionHooks, CompactionReason, CompactionResult, ContextView,
+ export type CompactionInput = {
+     reason: CompactionReason;
+     instructions?: string;
++    /** The requesting generation can narrow the recent context kept verbatim. */
++    keepRecentTokens?: number;
+ };
+ /** The pinned summarization request. */
+ export type SummaryRequest = {
 diff --git a/dist/harness/compaction.js b/dist/harness/compaction.js
-index c3fb798f4f3fcf13465484b104d40e68cd245b36..eaa4adf124a9d5aee43afaf7dc0a197b2472ea13 100644
+index c3fb798f4f3fcf13465484b104d40e68cd245b36..3a0e4858bff07d05a7d9c68c340c2098f0bedf30 100644
 --- a/dist/harness/compaction.js
 +++ b/dist/harness/compaction.js
+@@ -66,7 +66,7 @@ export const CompactionTask = defineTask({
+                 return failNoModel(runtime, ref, context);
+             const policy = settings.compaction;
+             const view = await runtime.context(conversationId, context);
+-            const cut = selectCut(view, policy.keepRecentTokens);
++            const cut = selectCut(view, task.input.keepRecentTokens ?? policy.keepRecentTokens);
+             if (cut === undefined)
+                 return complete(runtime, context);
+             const firstKept = view.entries[cut].id;
 @@ -131,7 +131,7 @@ export const CompactionTask = defineTask({
              const summary = summaryText(message);
              const policy = runtime.settings.retry;
@@ -12,7 +34,7 @@ index c3fb798f4f3fcf13465484b104d40e68cd245b36..eaa4adf124a9d5aee43afaf7dc0a197b
                  attempt <= policy.maxRetries;
              const until = retry ? runtime.now() + retryDelayMs(policy, attempt) : 0;
 diff --git a/dist/harness/generation.js b/dist/harness/generation.js
-index 136bed43fe2c45f1739109e34af5590d5036a3f7..e6c392eb7c5f10df8657e8f5f3cc547fef4deaad 100644
+index 136bed43fe2c45f1739109e34af5590d5036a3f7..c79d0e6b4f833c9816a1c8cecbd9404935f90288 100644
 --- a/dist/harness/generation.js
 +++ b/dist/harness/generation.js
 @@ -222,7 +222,8 @@ function createToolTask(tx, runtime, assistant, callId) {
@@ -71,7 +93,7 @@ index 136bed43fe2c45f1739109e34af5590d5036a3f7..e6c392eb7c5f10df8657e8f5f3cc547f
          attempt <= policy.maxRetries;
      const until = retry ? runtime.now() + retryDelayMs(policy, attempt) : 0;
 diff --git a/dist/harness/types.d.ts b/dist/harness/types.d.ts
-index ea3adc9e21bcc4b101da614ce9913e3858777f0d..fdec0b9d56525522b1c616707a90245a1c6d4d70 100644
+index ea3adc9e21bcc4b101da614ce9913e3858777f0d..8c3d21748c12d443ad138bcb66c56a7867e7fdf1 100644
 --- a/dist/harness/types.d.ts
 +++ b/dist/harness/types.d.ts
 @@ -437,6 +437,8 @@ export type ConversationStreamOptions = {

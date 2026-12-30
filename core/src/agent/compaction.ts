@@ -82,8 +82,15 @@ export function estimateAgentTokens(value: string): number {
 
 /** The next request must also fit any input and tool results the model has not seen yet. */
 export function estimateAgentContextTokens(messages: readonly AgentMessage[]): number {
-  const last = latestContextCount(messages, false);
-  return last ? last.tokens + estimateContextMessages(messages.slice(last.index + 1)) : estimateContextMessages(messages);
+  return estimateAgentContext(messages).used;
+}
+
+export function estimateAgentContext(messages: readonly AgentMessage[]) {
+  const reported = latestContextCount(messages, false);
+  const used = reported
+    ? reported.tokens + estimateContextMessages(messages.slice(reported.index + 1))
+    : estimateContextMessages(messages);
+  return { used, reported };
 }
 
 type ContextOccupancy = { used: number; source: "provider" | "estimate" };
@@ -106,7 +113,10 @@ function latestContextCount(messages: readonly AgentMessage[], includeStreaming:
       if (!includeStreaming || !(usage.input + usage.cacheRead + usage.cacheWrite > 0 || usage.totalTokens > usage.output)) continue;
     }
     const tokens = readTokenCount(calculateContextTokens(usage));
-    if (tokens > 0) return { index, tokens };
+    if (tokens > 0) {
+      const window = readTokenCount((message as AssistantMessage & { projectContextWindow?: number }).projectContextWindow) || undefined;
+      return { index, tokens, window };
+    }
   }
   return undefined;
 }
