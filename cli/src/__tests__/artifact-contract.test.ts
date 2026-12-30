@@ -1,5 +1,7 @@
-import { tarCommand } from "../tar-command";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import * as projectArchive from "@steamharness/project-manifest/archive-node";
+import { createStoreArchiveReader } from "@steamharness/project-manifest/store-archive";
+import * as projectUpload from "@steamharness/project-upload/node";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -10,7 +12,11 @@ import { materializeAggregateDownload, packProject } from "../workspace";
 
 const folders: string[] = [];
 beforeEach(() => { vi.stubEnv("STEAMHARNESS_WORKSPACE_PACKS_DIR", ""); initI18n({ preference: "en" }); });
-afterEach(async () => { vi.unstubAllEnvs(); for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true }); });
+afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true });
+});
 const projectId = "00000000-0000-4000-8000-000000000001";
 const declaration = { id: projectId, name: "Artifacts", version: "1.0.0", defaultEntry: "main",
   entries: [{ entryId: "main", root: ".", type: "workflow", name: "Main", entry: "index.ts" }] };
@@ -23,17 +29,27 @@ async function directory() {
   const root = await mkdtemp(path.join(os.tmpdir(), "project-artifact-contract-")); folders.push(root); return root;
 }
 
-it.skipIf(process.platform !== "darwin")("packs extended-attribute files without AppleDouble entries", async () => {
+const readStoreArchive = createStoreArchiveReader(projectArchive);
+
+it.each(["workspace", "project"] as const)("packs a %s archive the Store reader accepts", async layout => {
   const project = await directory();
   for (const file of sourceFiles()) await writeFile(path.join(project, file.path), file.content);
-  const execute = promisify(execFile);
-  await execute("xattr", ["-w", "com.steamharness.artifact-test", "generated", path.join(project, "index.ts")]);
-  const archive = await packProject("artifacts", undefined, project);
+  if (process.platform === "darwin") {
+    const { copyProjectUploadFiles } = projectUpload;
+    vi.spyOn(projectUpload, "copyProjectUploadFiles").mockImplementationOnce(async (source, staging) => {
+      const plan = await copyProjectUploadFiles(source, staging);
+      // Copying can drop synthetic attributes. Mark the staged file that tar will read.
+      await promisify(execFile)("/usr/bin/xattr", ["-w", "com.steamharness.artifact-test", "generated", path.join(staging, "index.ts")]);
+      return plan;
+    });
+  }
+  const archive = await packProject("artifacts", undefined, project, "auto", layout);
   expect(archive.startsWith(path.join(project, 'dist/steamharness/release') + path.sep)).toBe(true);
   expect(await readdir(path.join(project, 'dist'))).toEqual(['steamharness']);
-  const { stdout } = await execute(tarCommand, ["-tzf", archive]);
-  expect(stdout).toContain("/index.ts");
-  expect(stdout.split("\n").some(filename => filename.split("/").some(part => part.startsWith("._")))).toBe(false);
+  const files = readStoreArchive(await readFile(archive)).filter(entry => entry.type === "file");
+  const prefix = layout === "project" ? "" : "workspace/workflow/artifacts/";
+  expect(files.map(entry => entry.path).sort()).toEqual(sourceFiles().map(file => prefix + file.path).sort());
+  expect(files.find(entry => entry.path === prefix + "index.ts")?.data.toString("utf8")).toBe("export {};\n");
 });
 
 it("rejects downloads missing a declared source entry without installing a partial project", async () => {

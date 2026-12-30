@@ -539,7 +539,9 @@ async function packProject(
     await mkdir(path.dirname(archivePath), { recursive: true });
     const distribution = await resolveProjectDistribution(projectDir, mode, { progress: message => process.stderr.write(message + "\n") });
     await stageProjectSource({ projectDir: distribution.directory, projectName, stagingRoot: sourceRoot });
-    const result = await runCommand(tarCommand, ["-czf", archivePath, "-C", stagingDir, "."], {
+    // macOS can attach extended attributes to staged files. Store rejects those tar headers.
+    const tarOptions = process.platform === "darwin" ? ["--no-xattrs"] : [];
+    const result = await runCommand(tarCommand, ["-czf", archivePath, ...tarOptions, "-C", stagingDir, "."], {
       cwd: repoRoot,
       env: { ...withoutPlatformEnvironment(process.env), COPYFILE_DISABLE: "1" },
     });

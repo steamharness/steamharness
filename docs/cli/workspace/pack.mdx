@@ -27,5 +27,6 @@ pnpm exec steamharness workspace pack <project-id> --path . --output dist/steamh
 | Kanban 构建产物 | 包含已登记入口所需产物 |
 | 凭据、宿主运行数据、Git、`node_modules` | 排除 |
 | 缓存、报告、临时文件和归档输出目录 | 排除 |
+| macOS 文件和目录的扩展属性 | 排除 |
 
 默认输出 `.tgz`，存放在项目根的 `dist/steamharness/release/`。打包结束只清理本次临时目录，其他入口的产物保留。路径规则见[运行与文件存储](/concepts/data-storage)。
