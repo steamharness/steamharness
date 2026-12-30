@@ -1,0 +1,151 @@
+diff --git a/src/vs/platform/lifecycle/electron-main/lifecycleMainService.ts b/src/vs/platform/lifecycle/electron-main/lifecycleMainService.ts
+index 01511868e7fabee08057bcbfce6e5549767af779..ac067ddac11d9d26fa6659e46d7dac9f109a753b 100644
+--- a/src/vs/platform/lifecycle/electron-main/lifecycleMainService.ts
++++ b/src/vs/platform/lifecycle/electron-main/lifecycleMainService.ts
+@@ -444,7 +444,7 @@ export class LifecycleMainService extends Disposable implements ILifecycleMainSe
+ 
+ 			if (window.isStudioLaunchpad && !this.quitRequested) {
+ 				e.preventDefault();
+-				win.hide();
++				window.hideStudioLaunchpad();
+ 				return;
+ 			}
+ 
+diff --git a/src/vs/platform/window/electron-main/window.ts b/src/vs/platform/window/electron-main/window.ts
+index 91d7d7d44d975bea6674ed1fdddf5b39543dac9f..2c855a0c7023e532e2d275b9c5a7e8337cbbf75c 100644
+--- a/src/vs/platform/window/electron-main/window.ts
++++ b/src/vs/platform/window/electron-main/window.ts
+@@ -71,6 +71,7 @@ export interface ICodeWindow extends IBaseWindow {
+ 
+ 	readonly isStudioLaunchpad?: boolean;
+ 	showStudioLaunchpad(): void;
++	hideStudioLaunchpad(): void;
+ 	readonly isExtensionDevelopmentHost: boolean;
+ 	readonly isExtensionTestHost: boolean;
+ 
+diff --git a/src/vs/platform/windows/electron-main/windowImpl.ts b/src/vs/platform/windows/electron-main/windowImpl.ts
+index bc6155d0a83123cdf7290b6f550545ae6277e166..971bbab8a415cfe364829517ad68a6555fd216e3 100644
+--- a/src/vs/platform/windows/electron-main/windowImpl.ts
++++ b/src/vs/platform/windows/electron-main/windowImpl.ts
+@@ -162,6 +162,8 @@ export function setStudioDockUnreadCount(count: number): void {
+ 	DockBadgeManager.INSTANCE.setStudioCount(count);
+ }
+ 
++const nativeFullScreenTransitionTimeout = 10000;
++
+ export abstract class BaseWindow extends Disposable implements IBaseWindow {
+ 
+ 	private applicationBadgeWindowId: number | undefined;
+@@ -610,6 +612,10 @@ export abstract class BaseWindow extends Disposable implements IBaseWindow {
+ 	private transientIsNativeFullScreen: boolean | undefined = undefined;
+ 	private joinNativeFullScreenTransition: DeferredPromise<boolean> | undefined = undefined;
+ 
++	protected get isChangingNativeFullScreen(): boolean {
++		return this.joinNativeFullScreenTransition !== undefined;
++	}
++
+ 	toggleFullScreen(): void {
+ 		if (isHiddenWindowMode(this.environmentMainService)) {
+ 			return; // entering fullscreen would reveal the window (and switch Spaces on macOS)
+@@ -687,7 +693,7 @@ export abstract class BaseWindow extends Disposable implements IBaseWindow {
+ 			(async () => {
+ 				const transitioned = await Promise.race([
+ 					joinNativeFullScreenTransition.p,
+-					timeout(10000).then(() => false)
++					timeout(nativeFullScreenTransitionTimeout).then(() => false)
+ 				]);
+ 
+ 				if (this.joinNativeFullScreenTransition !== joinNativeFullScreenTransition) {
+@@ -801,6 +807,7 @@ export class CodeWindow extends BaseWindow implements ICodeWindow {
+ 		revealRequested: boolean;
+ 		prompting: boolean;
+ 		readonly timeout: RunOnceScheduler;
++		readonly hideAfterFullScreen: RunOnceScheduler;
+ 		applyInitialState?: () => void;
+ 	};
+ 
+@@ -909,6 +916,12 @@ export class CodeWindow extends BaseWindow implements ICodeWindow {
+ 				this.studioLaunchpadStartup = {
+ 					stage: 'loading', revealRequested: false, prompting: false,
+ 					timeout: this._register(new RunOnceScheduler(() => this.failStudioLaunchpadStartup(), 30000)),
++					hideAfterFullScreen: this._register(new RunOnceScheduler(() => {
++						const win = this.win;
++						if (win && !win.isDestroyed() && !this.lifecycleMainService.quitRequested && !win.isFullScreen()) {
++							win.hide();
++						}
++					}, nativeFullScreenTransitionTimeout)),
+ 					applyInitialState: config.studioLaunchpad?.background ? undefined : () => this.applyState(this.windowState, hasMultipleDisplays),
+ 				};
+ 			}
+@@ -1001,6 +1014,7 @@ export class CodeWindow extends BaseWindow implements ICodeWindow {
+ 		if (!startup || !this._win || this._win.isDestroyed() || this.lifecycleMainService.quitRequested) {
+ 			return;
+ 		}
++		startup.hideAfterFullScreen.cancel();
+ 		startup.revealRequested = true;
+ 		if (startup.prompting) {
+ 			return;
+@@ -1030,6 +1044,26 @@ export class CodeWindow extends BaseWindow implements ICodeWindow {
+ 		this.focus({ mode: FocusMode.Force });
+ 	}
+ 
++	hideStudioLaunchpad(): void {
++		const startup = this.studioLaunchpadStartup;
++		const win = this.win;
++		if (!startup || !win || win.isDestroyed() || this.lifecycleMainService.quitRequested || startup.hideAfterFullScreen.isScheduled()) {
++			return;
++		}
++		startup.revealRequested = false;
++
++		// Hiding a native fullscreen window leaves a black Space or an empty Split View tile.
++		// Wait for leave-full-screen. The timeout only hides if macOS has already left fullscreen.
++		if (isMacintosh && !win.isSimpleFullScreen() && (this.isChangingNativeFullScreen || win.isFullScreen())) {
++			startup.hideAfterFullScreen.schedule();
++			if (!this.isChangingNativeFullScreen) {
++				win.setFullScreen(false);
++			}
++			return;
++		}
++		win.hide();
++	}
++
+ 	private onStudioLaunchpadPainted(): void {
+ 		const startup = this.studioLaunchpadStartup;
+ 		if (!startup) {
+@@ -1077,7 +1111,7 @@ export class CodeWindow extends BaseWindow implements ICodeWindow {
+ 				}
+ 				this.showStudioLaunchpad();
+ 			} else {
+-				win.hide();
++				this.hideStudioLaunchpad();
+ 			}
+ 		}).catch(error => {
+ 			startup.prompting = false;
+@@ -1155,10 +1189,15 @@ export class CodeWindow extends BaseWindow implements ICodeWindow {
+ 		// Window Fullscreen
+ 		this._register(this.onDidEnterFullScreen(() => {
+ 			this.sendWhenReady('vscode:enterFullScreen', CancellationToken.None);
++			// A close during entry must wait until macOS can start the reverse transition.
++			if (this.studioLaunchpadStartup?.hideAfterFullScreen.isScheduled() && !this.lifecycleMainService.quitRequested) {
++				this._win.setFullScreen(false);
++			}
+ 		}));
+ 
+ 		this._register(this.onDidLeaveFullScreen(() => {
+ 			this.sendWhenReady('vscode:leaveFullScreen', CancellationToken.None);
++			this.studioLaunchpadStartup?.hideAfterFullScreen.flush();
+ 		}));
+ 
+ 		// Handle configuration changes
+diff --git a/src/vs/platform/windows/test/electron-main/windowsFinder.test.ts b/src/vs/platform/windows/test/electron-main/windowsFinder.test.ts
+index 84ba47c9ad25ce9d0206ab9bc852e14bc138849b..5c5fd4a7442b41f747f714e39fa75b1c0becd9f1 100644
+--- a/src/vs/platform/windows/test/electron-main/windowsFinder.test.ts
++++ b/src/vs/platform/windows/test/electron-main/windowsFinder.test.ts
+@@ -60,6 +60,7 @@ suite('WindowsFinder', () => {
+ 			ready(): Promise<ICodeWindow> { throw new Error('Method not implemented.'); }
+ 			setReady(): void { throw new Error('Method not implemented.'); }
+ 			showStudioLaunchpad(): void { throw new Error('Method not implemented.'); }
++			hideStudioLaunchpad(): void { throw new Error('Method not implemented.'); }
+ 			addTabbedWindow(window: ICodeWindow): void { throw new Error('Method not implemented.'); }
+ 			load(config: INativeWindowConfiguration, options: { isReload?: boolean }): void { throw new Error('Method not implemented.'); }
+ 			reload(cli?: NativeParsedArgs): void { throw new Error('Method not implemented.'); }

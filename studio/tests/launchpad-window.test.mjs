@@ -32,7 +32,8 @@ const loadKernel = platform => {
     id => id === 'electron' ? electron : require(id), Object.create(process, { platform: { value: platform } }));
   return { electron, ...module.exports };
 };
-const { electron, CodeWindow, WindowMode, URI, Event, WindowsMainService, LaunchMainService, LifecycleMainService, chatTitlebarDragRegions, createStudioTray } = loadKernel(process.platform);
+const hostKernel = loadKernel(process.platform);
+const { electron, WindowMode, URI, Event, WindowsMainService, LaunchMainService, LifecycleMainService, chatTitlebarDragRegions, createStudioTray } = hostKernel;
 
 test('the Windows dev protocol passes the app path unquoted to Electron', t => {
   const { electron, ElectronURLListener, Event } = loadKernel('win32');
@@ -67,12 +68,13 @@ function mockWindow(isStudioLaunchpad) {
   const calls = [];
   return { id: isStudioLaunchpad ? 1 : 2, isStudioLaunchpad, calls,
     win: Object.assign(win, { isDestroyed: () => false, isMinimized: () => false, show: () => calls.push('show'), hide: () => calls.push('hide') }),
-    showStudioLaunchpad: () => calls.push('show', 'focus'), sendWhenReady: (_channel, _token, action) => calls.push(action.id),
+    showStudioLaunchpad: () => calls.push('show', 'focus'), hideStudioLaunchpad: () => win.hide(),
+    sendWhenReady: (_channel, _token, action) => calls.push(action.id),
     onWillLoad: () => ({ dispose() {} }), close: () => calls.push('close') };
 }
 
-function createWindow(t, studioLaunchpad, mode = WindowMode.Normal) {
-  const calls = [], prompts = [], lifecycle = { quitRequested: false };
+function createWindow(t, studioLaunchpad, mode = WindowMode.Normal, { electron, CodeWindow, Event, URI, LifecycleMainService } = hostKernel) {
+  const calls = [], prompts = [];
   const area = { x: 0, y: 0, width: 1920, height: 1080 };
   Object.assign(electron, {
     ipcMain: new EventEmitter(), screen: { getAllDisplays: () => [{ workArea: area, bounds: area }] },
@@ -101,6 +103,7 @@ function createWindow(t, studioLaunchpad, mode = WindowMode.Normal) {
     },
   });
   const log = { trace() {}, error() {}, warn() {} };
+  const lifecycle = new LifecycleMainService(log, { getItem() {}, close() {} }, { args: {} });
   const configuration = { getValue: () => undefined, inspect: () => ({}), onDidChangeConfiguration: Event.None };
   const dialogs = { showMessageBox: (options, owner) => {
     const response = Promise.withResolvers(); prompts.push({ options, owner, respond: response.resolve }); return response.promise;
@@ -112,7 +115,7 @@ function createWindow(t, studioLaunchpad, mode = WindowMode.Normal) {
     { createIPCObjectUrl: () => ({ resource: URI.parse('vscode:config'), dispose() {}, update() {} }) },
     {}, {}, { getItem: () => undefined }, { invokeFunction: () => ({ show: mode === WindowMode.Normal, tabbingIdentifier: 'Studio' }) });
   const win = window.win;
-  t.after(() => { if (!win.isDestroyed()) win.destroy(); });
+  t.after(() => { if (!win.isDestroyed()) win.destroy(); lifecycle.dispose(); });
   window.load({ userEnv: {}, isStudioLaunchpad: !!studioLaunchpad });
   const paint = (sender = win.webContents) => electron.ipcMain.emit('vscode:studioLaunchpadPainted', { sender });
   return { window, win, paint, lifecycle, calls, prompts };
@@ -452,6 +455,102 @@ test('close hides only the console without closing the conversation; explicit qu
   assert.deepEqual(conversation.calls, []);
   lifecycle._quitRequested = true; close(consoleWindow); await setImmediate();
   assert.deepEqual(consoleWindow.calls, ['hide', 'close']);
+});
+
+function fullscreenLaunchpad(t, platform = 'darwin') {
+  const { win, window, paint, lifecycle } = createWindow(t, { background: false }, WindowMode.Normal, loadKernel(platform));
+  paint();
+  window.showStudioLaunchpad();
+  const actions = [];
+  win.fullscreen = true;
+  win.isFullScreen = () => win.fullscreen;
+  win.setFullScreen = value => actions.push(['fullscreen', value]);
+  win.hide = () => { actions.push('hide'); win.visible = false; };
+  lifecycle.registerWindow(window);
+  const close = () => {
+    let prevented = false;
+    win.emit('close', { preventDefault() { prevented = true; } });
+    assert.ok(prevented);
+  };
+  const leave = () => { win.fullscreen = false; win.emit('leave-full-screen'); };
+  return { win, window, lifecycle, actions, close, leave };
+}
+
+test('closing the macOS Launchpad releases its fullscreen or Split View space before hiding', t => {
+  const f = fullscreenLaunchpad(t);
+  f.close();
+  f.close();
+  assert.deepEqual(f.actions, [['fullscreen', false]]);
+  assert.ok(f.win.isVisible());
+  f.leave();
+  assert.deepEqual(f.actions, [['fullscreen', false], 'hide']);
+  assert.equal(f.win.isVisible(), false);
+  f.window.showStudioLaunchpad();
+  assert.ok(f.win.isVisible());
+  f.close();
+  assert.equal(f.win.isVisible(), false, 'windowed close still hides immediately');
+});
+
+test('a new Launchpad reveal cancels a pending hide during macOS fullscreen exit', t => {
+  const f = fullscreenLaunchpad(t);
+  f.close();
+  f.window.showStudioLaunchpad();
+  f.leave();
+  assert.deepEqual(f.actions, [['fullscreen', false]]);
+  assert.ok(f.win.isVisible());
+});
+
+test('closing during a macOS fullscreen transition waits for the native exit event', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const entering of [true, false]) {
+    const f = fullscreenLaunchpad(t);
+    f.win.fullscreen = !entering;
+    f.window.toggleFullScreen();
+    f.win.fullscreen = false; // macOS can report windowed throughout the animation.
+    f.close();
+    assert.deepEqual(f.actions, [['fullscreen', entering]]);
+    if (entering) {
+      f.win.fullscreen = true;
+      f.win.emit('enter-full-screen');
+      assert.deepEqual(f.actions, [['fullscreen', true], ['fullscreen', false]]);
+    }
+    f.leave();
+    assert.equal(f.actions.at(-1), 'hide');
+  }
+});
+
+test('a missing macOS exit event can never hide a still-fullscreen Launchpad or block a retry', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = fullscreenLaunchpad(t);
+  f.close();
+  t.mock.timers.tick(10000);
+  assert.ok(f.win.isVisible());
+  f.close();
+  f.win.fullscreen = false;
+  t.mock.timers.tick(10000);
+  assert.deepEqual(f.actions, [['fullscreen', false], ['fullscreen', false], 'hide']);
+});
+
+test('quitting or destroying the Launchpad cancels a pending fullscreen hide', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const quitting of [true, false]) {
+    const f = fullscreenLaunchpad(t);
+    f.close();
+    if (quitting) f.lifecycle._quitRequested = true;
+    else f.win.destroy();
+    f.leave();
+    t.mock.timers.tick(10000);
+    assert.deepEqual(f.actions, [['fullscreen', false]]);
+  }
+});
+
+test('simple macOS fullscreen and non-macOS windows still hide immediately', t => {
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    const f = fullscreenLaunchpad(t, platform);
+    if (platform === 'darwin') f.win.isSimpleFullScreen = () => true;
+    f.close();
+    assert.deepEqual(f.actions, ['hide']);
+  }
 });
 
 test('the branded tray icon preserves launchpad and quit actions', async () => {
