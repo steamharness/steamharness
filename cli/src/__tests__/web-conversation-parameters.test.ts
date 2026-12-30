@@ -872,7 +872,7 @@ it('persists model context window selection, emits --context-window, and clears 
       permissionPolicy: 'auto',
       models,
       modelAttributes: {
-        astra: { contextWindow: 272_000, contextWindowOptions: [272_000, 1_000_000] },
+        astra: { contextWindow: 272_000, contextWindowOptions: [272_000, 1_000_000], cost: { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125 } },
         sol: { contextWindow: 272_000, contextWindowOptions: [272_000, 1_000_000] },
         other: { contextWindow: 128_000 },
       },
@@ -883,8 +883,10 @@ it('persists model context window selection, emits --context-window, and clears 
   expect(f.action('effort').textContent).toContain('High · 272K');
   expect(projectParamArgs(project.fields, { model: '', effort: 'high' })).not.toContain('--context-window');
 
-  // Switch context window to 1M inside the config panel.
+  // Switch context window to 1M inside the config panel and verify pricing details are shown.
   f.action('effort').click();
+  expect(Array.from(document.querySelectorAll('#parameter-popover .quick-pricing-row dd')).map(el => el.textContent))
+    .toEqual(['$2.5', '$15', '$0.25', '$3.125']);
   document.querySelector<HTMLButtonElement>('#parameter-popover [data-focus-key="context:1000000"]')!.click();
   expect(f.action('effort').textContent).toContain('High · 1M');
   expect(host.setState.mock.calls.at(-1)![0].params['file:///parameters:first:'].contextWindow).toBe('1000000');

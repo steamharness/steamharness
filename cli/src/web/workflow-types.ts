@@ -31,6 +31,7 @@ export interface Field {
   userModelSources?: Record<string, 'system' | 'third-party'>;
   userPersistentModels?: string[];
   userModelContextWindows?: Record<string, { defaultWindow?: number; options: number[] }>;
+  userModelCosts?: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }>;
   userUnavailableModels?: { model: string; name: string; temporarilyUnavailable?: true }[];
   multiple?: boolean;
   resolveOnInput?: boolean;
@@ -466,10 +467,16 @@ export function projectWithUserSettings(project: Project, settings: import('stea
   const persistentModels = models.filter(model =>
     offersPersistentReasoning(model, settings.agent.modelAttributes?.[model.id])).map(model => model.id);
   const modelContextWindows: Record<string, { defaultWindow?: number; options: number[] }> = {};
+  const modelCosts: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }> = {};
   for (const model of models) {
-    const resolved = resolveModelContextWindowOptions(settings.agent.modelAttributes?.[model.id]);
+    const attributes = settings.agent.modelAttributes?.[model.id];
+    const resolved = resolveModelContextWindowOptions(attributes);
     if (resolved.options.length > 0 || resolved.defaultWindow !== undefined) {
       modelContextWindows[model.id] = resolved;
+    }
+    const cost = attributes?.cost;
+    if (cost && [cost.input, cost.output, cost.cacheRead, cost.cacheWrite].every(value => typeof value === 'number' && Number.isFinite(value) && value >= 0)) {
+      modelCosts[model.id] = { input: cost.input, output: cost.output, cacheRead: cost.cacheRead, cacheWrite: cost.cacheWrite };
     }
   }
   const executableSystemModels = new Set(models.filter(model => model.source === 'system').map(model => model.model));
@@ -482,7 +489,7 @@ export function projectWithUserSettings(project: Project, settings: import('stea
     if (!field.userSetting) return field;
     if (field.userSetting.key === 'agent.model' && settings.agent.models === undefined) {
       // Standalone CLI Web has no settings editor. The resolver supplies project models.
-      const { userSetting: _binding, userSettingValue: _value, userModelSources: _sources, userPersistentModels: _persistent, userModelContextWindows: _contextWindows, userUnavailableModels: _unavailable, ...fallback } = field;
+      const { userSetting: _binding, userSettingValue: _value, userModelSources: _sources, userPersistentModels: _persistent, userModelContextWindows: _contextWindows, userModelCosts: _costs, userUnavailableModels: _unavailable, ...fallback } = field;
       return fallback;
     }
     return field.userSetting.key === 'agent.model'
@@ -490,6 +497,7 @@ export function projectWithUserSettings(project: Project, settings: import('stea
         ...(parameters.fields.some(f => isEffortSelector(f) && f.options?.some(o => o.value === 'persistent'))
           && { userPersistentModels: persistentModels }),
         ...(Object.keys(modelContextWindows).length ? { userModelContextWindows: modelContextWindows } : {}),
+        ...(Object.keys(modelCosts).length ? { userModelCosts: modelCosts } : {}),
         ...(unavailableModels.length ? { userUnavailableModels: unavailableModels } : {}) }
       : { ...field, userSettingValue: settings.agent.permissionPolicy };
   });

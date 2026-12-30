@@ -1480,5 +1480,9 @@
   "More working folders": "更多工作目录",
   "Import Project": "导入项目",
   "Don't work in a project": "不在项目中工作",
-  "No matching working folders": "没有匹配的工作目录"
+  "No matching working folders": "没有匹配的工作目录",
+  "Pricing details": "定价详细信息",
+  "Per 1M tokens": "每百万 Token 价格",
+  "Cache read": "缓存读取",
+  "Cache write": "缓存写入"
 }

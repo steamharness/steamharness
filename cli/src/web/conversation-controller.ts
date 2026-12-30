@@ -281,9 +281,25 @@ export class ConversationController {
   }
   private currentUserSettings(): UserSettings { return parseUserSettings(this.options.userSettings?.() ?? getUserSettings()); }
   private runtimeUserSettings(settings: UserSettings): UserSettings {
-    if (!settings.agent.unavailableSystemModels) return settings;
-    const { unavailableSystemModels: _displayOnly, ...agent } = settings.agent;
-    return { ...settings, agent };
+    const models = settings.agent.models;
+    const attributes = settings.agent.modelAttributes;
+    let nextAttributes = attributes;
+    if (attributes && models?.some(model => model.source === 'system' && attributes[model.id]?.cost !== undefined)) {
+      const stripped: Record<string, Readonly<import('steamharness').AgentModelAttributes>> = {};
+      for (const [id, entry] of Object.entries(attributes)) {
+        const system = models.some(model => model.id === id && model.source === 'system');
+        if (system && entry.cost !== undefined) {
+          const { cost: _displayCost, ...rest } = entry;
+          if (Object.keys(rest).length) stripped[id] = rest;
+        } else {
+          stripped[id] = entry;
+        }
+      }
+      nextAttributes = Object.keys(stripped).length ? stripped : undefined;
+    }
+    if (!settings.agent.unavailableSystemModels && nextAttributes === attributes) return settings;
+    const { unavailableSystemModels: _displayOnly, modelAttributes: _prevAttributes, ...agent } = settings.agent;
+    return { ...settings, agent: { ...agent, ...(nextAttributes ? { modelAttributes: nextAttributes } : {}) } };
   }
   private settingsChanged(owner: ConversationSession, profile = this.options.folderBotProfile?.()): boolean {
     if (!owner.agentParameters) return false;

@@ -38,7 +38,20 @@ test("host settings are validated, copied and isolated across asynchronous execu
   const parsed = parseUserSettings({
     agent: {
       permissionPolicy: "auto",
-      models: [{ id: "sys-1", name: "GPT-6.2 Sol", source: "system", credentialId: "plan", model: "gpt-6.2-sol" }],
+      models: [
+        { id: "sys-1", name: "GPT-6.2 Sol", source: "system", credentialId: "plan", model: "gpt-6.2-sol" },
+        { id: "sys-2", name: "Bad Cost", source: "system", credentialId: "plan", model: "bad-cost" },
+      ],
+      modelAttributes: {
+        "sys-1": {
+          contextWindow: 272_000,
+          contextWindowOptions: [272_000, 1_000_000],
+          cost: { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125 },
+        },
+        "sys-2": {
+          cost: { input: -1, output: 2, cacheRead: 0, cacheWrite: 0 },
+        },
+      },
       unavailableSystemModels: [
         { model: "gpt-6.2-sol", name: "Duplicate active" },
         { model: "gpt-6.3-astra", name: "GPT-6.3 Astra", price: 999 } as never,
@@ -48,6 +61,9 @@ test("host settings are validated, copied and isolated across asynchronous execu
       ],
     },
   });
+  assert.deepEqual(parsed.agent.modelAttributes?.["sys-1"]?.cost, { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125 });
+  assert.ok(Object.isFrozen(parsed.agent.modelAttributes?.["sys-1"]?.cost));
+  assert.equal(parsed.agent.modelAttributes?.["sys-2"], undefined);
   assert.deepEqual(parsed.agent.unavailableSystemModels, [
     { model: "gpt-6.3-astra", name: "GPT-6.3 Astra" },
     { model: "claude-sonnet-5", name: "Claude Sonnet 5", temporarilyUnavailable: true },

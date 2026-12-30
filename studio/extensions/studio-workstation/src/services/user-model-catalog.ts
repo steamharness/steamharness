@@ -185,5 +185,12 @@ function readModel(id: string, record?: Record<string, unknown>): UserModelCatal
     try { details.contextWindowOptions = parseContextWindowOptions(record.contextWindowOptions); }
     catch { /* Ignore invalid optional display metadata. */ }
   }
+  const rawCost = asRecord(record?.cost);
+  if (rawCost) {
+    const { input, output, cacheRead, cacheWrite } = rawCost;
+    if ([input, output, cacheRead, cacheWrite].every(value => typeof value === "number" && Number.isFinite(value) && value >= 0)) {
+      details.cost = { input: input as number, output: output as number, cacheRead: cacheRead as number, cacheWrite: cacheWrite as number };
+    }
+  }
   return { id, name, ...(Object.keys(details).length ? { details } : {}) };
 }

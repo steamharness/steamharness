@@ -27,6 +27,8 @@ interface ParameterActionOptions {
   onOpenUserSetting?(key: string): void;
 }
 
+const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumSignificantDigits: 15 });
+
 const icon = (name: string): HTMLSpanElement => {
   const element = document.createElement('span');
   element.className = `codicon codicon-${name}`;
@@ -70,6 +72,7 @@ export class ParameterActions {
   private activeTrigger?: HTMLButtonElement;
   private activeParam?: string;
   private modelView: 'list' | 'config' = 'list';
+  private pricingExpanded = true;
   private quickSignature?: string;
   private layoutFrame?: number;
 
@@ -769,6 +772,8 @@ export class ParameterActions {
       info.context.defaultWindow,
       info.context.effectiveWindow,
       info.context.options,
+      typeof selectedModel === 'string' ? field.userModelCosts?.[selectedModel] : undefined,
+      this.pricingExpanded,
     ]);
     if (signature === this.quickSignature) return;
     this.quickSignature = signature;
@@ -1128,6 +1133,60 @@ export class ParameterActions {
         contextSection.append(hint);
       }
       body.append(contextSection);
+    }
+
+    const selectedModel = projectParamEffectiveValue(modelField, values[modelField.name]);
+    const cost = typeof selectedModel === 'string' ? modelField.userModelCosts?.[selectedModel] : undefined;
+    if (cost) {
+      const card = document.createElement('div');
+      card.className = 'quick-pricing-card';
+
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'quick-pricing-toggle';
+      toggle.dataset.focusKey = 'pricing-toggle';
+      toggle.setAttribute('aria-expanded', String(this.pricingExpanded));
+      const heading = document.createElement('span');
+      heading.textContent = t('Pricing details');
+      toggle.append(icon(this.pricingExpanded ? 'chevron-down' : 'chevron-right'), heading);
+      toggle.addEventListener('click', () => {
+        this.pricingExpanded = !this.pricingExpanded;
+        this.quickSignature = undefined;
+        this.renderQuick();
+        this.position();
+      });
+      card.append(toggle);
+
+      const details = document.createElement('div');
+      details.className = 'quick-pricing-body';
+      details.hidden = !this.pricingExpanded;
+      const unit = document.createElement('div');
+      unit.className = 'quick-pricing-unit';
+      unit.textContent = t('Per 1M tokens');
+      details.append(unit);
+
+      const list = document.createElement('dl');
+      list.className = 'quick-pricing-list';
+      const rows: ReadonlyArray<readonly [string, string, number]> = [
+        ['input', t('Input'), cost.input],
+        ['output', t('Output'), cost.output],
+        ['cacheRead', t('Cache read'), cost.cacheRead],
+        ['cacheWrite', t('Cache write'), cost.cacheWrite],
+      ];
+      for (const [key, labelText, amount] of rows) {
+        const row = document.createElement('div');
+        row.className = 'quick-pricing-row';
+        row.dataset.pricingRow = key;
+        const term = document.createElement('dt');
+        term.textContent = labelText;
+        const value = document.createElement('dd');
+        value.textContent = dollars.format(amount);
+        row.append(term, value);
+        list.append(row);
+      }
+      details.append(list);
+      card.append(details);
+      body.append(card);
     }
 
     panel.append(body);

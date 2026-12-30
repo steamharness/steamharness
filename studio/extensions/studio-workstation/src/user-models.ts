@@ -169,8 +169,8 @@ export class UserModels implements vscode.Disposable {
       const next = models.filter((model): model is NonNullable<typeof model> => !!model);
       const nextConfigured = catalog.unavailable ? undefined : structuredClone(configuredModels);
       const nextUnavailable = JSON.stringify(this.computeUnavailableSystemModels(next, nextConfigured));
-      // Persistent transport, context windows, and listed built-in models
-      // affect open Bots even when executable model ids stay the same.
+      // Persistent transport, context windows, display prices, and listed built-in
+      // models affect open Bots even when executable model ids stay the same.
       modelsChanged = JSON.stringify(this.systemModels) !== JSON.stringify(next) ||
         prevUnavailable !== nextUnavailable ||
         next.some(model => {
@@ -178,7 +178,8 @@ export class UserModels implements vscode.Disposable {
           const curr = details[model.id];
           return prev?.persistent !== curr?.persistent
             || prev?.contextWindow !== curr?.contextWindow
-            || JSON.stringify(prev?.contextWindowOptions) !== JSON.stringify(curr?.contextWindowOptions);
+            || JSON.stringify(prev?.contextWindowOptions) !== JSON.stringify(curr?.contextWindowOptions)
+            || JSON.stringify(prev?.cost) !== JSON.stringify(curr?.cost);
         });
       this.systemModels = next;
       this.providerNames = providers;
@@ -280,6 +281,7 @@ export class UserModels implements vscode.Disposable {
       if (detail.contextWindowOptions?.length) {
         entry.contextWindowOptions = [...detail.contextWindowOptions];
       }
+      if (detail.cost) entry.cost = { ...detail.cost };
       if (!Object.keys(entry).length) continue;
       const saved = this.stored.models.find(entry => entry.source === 'system' && entry.credentialId === model.credentialId && entry.model === model.model);
       attributes[saved?.id ?? model.id] = entry;

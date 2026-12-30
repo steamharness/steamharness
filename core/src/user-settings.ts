@@ -64,6 +64,12 @@ export function parseUserSettings(value: unknown): UserSettings {
       try { display.contextWindowOptions = parseContextWindowOptions(source.contextWindowOptions); }
       catch { /* Ignore invalid display metadata. */ }
     }
+    if (source.cost && typeof source.cost === "object" && !Array.isArray(source.cost)) {
+      const { input, output, cacheRead, cacheWrite } = source.cost;
+      if ([input, output, cacheRead, cacheWrite].every(value => typeof value === "number" && Number.isFinite(value) && value >= 0)) {
+        display.cost = { input, output, cacheRead, cacheWrite };
+      }
+    }
     if (Object.keys(display).length) attributes[model.id] = display;
   }
   for (const entry of Object.values(attributes)) {

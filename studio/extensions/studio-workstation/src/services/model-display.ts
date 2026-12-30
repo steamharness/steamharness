@@ -15,16 +15,26 @@ function contextWindowOptions(value: unknown): number[] | undefined {
   catch { return undefined; }
 }
 
+function modelCost(value: unknown) {
+  if (!row(value)) return undefined;
+  const input = amount(value.input), output = amount(value.output);
+  const cacheRead = amount(value.cacheRead), cacheWrite = amount(value.cacheWrite);
+  return input !== undefined && output !== undefined && cacheRead !== undefined && cacheWrite !== undefined
+    ? { input, output, cacheRead, cacheWrite } : undefined;
+}
+
 function details(detail: Row, providerType?: string) {
   const capabilities = row(detail.capabilities) ? detail.capabilities : {};
   const target = row(detail.thinkingLevelMap) ? detail.thinkingLevelMap.persistent : undefined;
   const persistent = providerType === 'openai-responses' && detail.reasoning !== false && isPersistentTarget(target)
     ? target : target !== undefined || isAstra63(text(detail.id)) ? null : undefined;
   const windowOptions = contextWindowOptions(detail.contextWindowOptions);
+  const cost = modelCost(detail.cost);
   return { id: text(detail.id), name: text(detail.name), persistent,
     contextWindow: amount(detail.contextWindow),
     ...(windowOptions ? { contextWindowOptions: windowOptions } : {}),
     maxTokens: amount(detail.maxTokens),
+    ...(cost ? { cost } : {}),
     capabilities: { vision: flag(capabilities.vision), webSearch: flag(capabilities.webSearch),
       reasoning: flag(capabilities.reasoning), toolCalling: flag(capabilities.toolCalling) } };
 }

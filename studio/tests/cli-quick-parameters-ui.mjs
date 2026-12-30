@@ -230,6 +230,11 @@ try {
       short: { defaultWindow: 272_000, options: [272_000, 1_000_000] },
       long: { defaultWindow: 272_000, options: [272_000, 1_000_000] },
     };
+    modelField.userModelCosts = {
+      gemini: { input: 1.25, output: 10, cacheRead: 0.3125, cacheWrite: 1.5625 },
+      short: { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125 },
+      long: { input: 1.75, output: 14, cacheRead: 0.175, cacheWrite: 2.1875 },
+    };
     state.states.model.resolvedOptions = [
       { value: 'gemini', label: 'Gemini 4 Hydrogen', description: 'gemini-4-hydrogen' },
       { value: 'long', label: 'GPT-6.2 Sol', description: 'gpt-6.2-sol' },
@@ -259,7 +264,12 @@ try {
   await page.locator('[data-focus-key="config:short"]').click();
   assert.equal(await page.locator('.quick-model-config-title').innerText(), 'GPT-6.3 Astra');
   assert.equal(await page.locator('[data-param=contextWindow] [role=option]').count(), 2);
+  assert.deepEqual(await page.locator('.quick-pricing-row dd').allInnerTexts(), ['$2.5', '$15', '$0.25', '$3.125']);
   await page.screenshot({ path: path.join(proofDir, 'model-config-en.png') });
+  await page.locator('[data-focus-key="pricing-toggle"]').click();
+  assert.equal(await page.locator('.quick-pricing-body').isHidden(), true);
+  await page.locator('[data-focus-key="pricing-toggle"]').click();
+  assert.equal(await page.locator('.quick-pricing-body').isVisible(), true);
   await page.locator('[data-focus-key="context:1000000"]').click();
   assert.equal(await page.evaluate(() => window.quick.state.values.contextWindow), '1000000');
   assert.equal(await page.locator('[data-action-id=effort]').innerText(), 'Medium · 1M');
@@ -364,6 +374,10 @@ try {
             field.userModelContextWindows = {
               saved: { defaultWindow: 272_000, options: [272_000, 1_000_000] },
               'system-0': { defaultWindow: 1_000_000, options: [] },
+            };
+            field.userModelCosts = {
+              saved: { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125 },
+              'system-0': { input: 1.25, output: 10, cacheRead: 0.3125, cacheWrite: 1.5625 },
             };
             state.states.model.resolvedOptions[0] = { value: 'saved', label: 'GPT-6.3 Astra', description: 'gpt-6.3-astra' };
             state.states.model.resolvedOptions[1] = { value: 'system-0', label: 'Gemini 4 Hydrogen', description: 'gemini-4-hydrogen' };

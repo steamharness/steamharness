@@ -377,6 +377,54 @@ describe('Quick parameter menus', () => {
     expect(f.popup.querySelector('[data-focus-key=config:long]')!.querySelector('.quick-model-meta-text')?.textContent).toBe('High · 1M');
   });
 
+  it('displays collapsible model pricing details inside the expanded model config panel', () => {
+    const f = fixture();
+    const model = f.parameters.fields[0];
+    model.userSetting = { key: 'agent.model', mode: 'default' }; model.userSettingValue = 'short';
+    model.userModelSources = { short: 'system', long: 'third-party' };
+    model.userModelContextWindows = { short: { defaultWindow: 272_000, options: [272_000, 1_000_000] } };
+    model.userModelCosts = {
+      short: { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125 },
+    };
+    f.parameters.fields.push({ name: 'effort', type: 'string', label: 'Effort', control: 'select', defaultValue: 'medium', options: [
+      { value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' },
+    ] });
+    f.parameters.paramLayout!.actions.push({ kind: 'quick', id: 'effort', label: 'Effort', params: ['effort'], summary: ['effort'] });
+    f.state.values.model = ''; f.actions.render(f.parameters); f.flush();
+
+    // Open config panel directly via right pill.
+    f.container.children[1].dispatchEvent(new Event('click'));
+    const card = f.popup.querySelector('.quick-pricing-card')!;
+    expect(card).not.toBeNull();
+    expect(card.querySelector('[data-focus-key=pricing-toggle]')?.getAttribute('aria-expanded')).toBe('true');
+    expect(card.querySelector('.quick-pricing-body')?.hidden).toBe(false);
+    expect(card.querySelector('.quick-pricing-unit')?.textContent).toBe('Per 1M tokens');
+    expect(card.querySelectorAll('.quick-pricing-row').map(row => [
+      row.dataset.pricingRow,
+      row.querySelector('dt')?.textContent,
+      row.querySelector('dd')?.textContent,
+    ])).toEqual([
+      ['input', 'Input', '$2.5'],
+      ['output', 'Output', '$15'],
+      ['cacheRead', 'Cache read', '$0.25'],
+      ['cacheWrite', 'Cache write', '$3.125'],
+    ]);
+
+    // Toggling collapses and preserves state across effort selection.
+    card.querySelector('[data-focus-key=pricing-toggle]')!.dispatchEvent(new Event('click'));
+    expect(f.popup.querySelector('[data-focus-key=pricing-toggle]')?.getAttribute('aria-expanded')).toBe('false');
+    expect(f.popup.querySelector('.quick-pricing-body')?.hidden).toBe(true);
+    f.popup.querySelector('[data-focus-key=option:low]')!.dispatchEvent(new Event('click'));
+    expect(f.popup.querySelector('.quick-pricing-body')?.hidden).toBe(true);
+
+    // Re-expand and switch to a model without pricing metadata: card is omitted.
+    f.popup.querySelector('[data-focus-key=pricing-toggle]')!.dispatchEvent(new Event('click'));
+    expect(f.popup.querySelector('.quick-pricing-body')?.hidden).toBe(false);
+    f.popup.querySelector('[data-focus-key=back]')!.dispatchEvent(new Event('click'));
+    f.popup.querySelector('[data-focus-key=config:long]')!.dispatchEvent(new Event('click'));
+    expect(f.popup.querySelector('.quick-pricing-card')).toBeNull();
+  });
+
   it('shows built-in models in the composer dropdown even when the user has no plan or quota', () => {
     const f = fixture();
     const model = f.parameters.fields[0];

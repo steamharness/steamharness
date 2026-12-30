@@ -225,6 +225,11 @@ test('the system catalogue never infers hosted clock support from a model name o
     assert.equal(result.entries[0].models[0].details.persistent, expected);
     assert.doesNotMatch(JSON.stringify(result), /private|thinkingLevelMap/);
   }
+  const pricedProvider = createUserModelCatalogProvider({ getAiConnection: () => ({ serverUrl: 'https://example.test', accessToken: 'private' }) },
+    'en', async () => Response.json({ errCode: 0, data: { credentials: [{ id: 'plan', name: 'Plan', providerType: 'openai-responses', models: [id],
+      modelDetails: [{ id, name: 'GPT-6.3 Astra', reasoning: true, cost: { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125 } }] }] } }));
+  const priced = await pricedProvider.load(signal());
+  assert.deepEqual(priced.entries[0].models[0].details.cost, { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125 });
 });
 
 test('admin Persistent hints follow the account catalogue without entering editable model attributes', async t => {
@@ -255,7 +260,8 @@ test('open Bots receive Persistent capability changes even when the model list s
     [{ persistent: 'codex', maxTokens: 32000 }, 'display'],
     [{ persistent: 'codex', contextWindow: 128000 }, 'models'],
     [{ persistent: 'codex', contextWindow: 272000, contextWindowOptions: [272000, 1000000] }, 'models'],
-    [{ persistent: 'codex', contextWindow: 1000000, contextWindowOptions: [272000, 1000000] }, 'models'],
+    [{ persistent: 'codex', contextWindow: 272000, contextWindowOptions: [272000, 1000000], cost: { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125 } }, 'models'],
+    [{ persistent: 'codex', contextWindow: 1000000, contextWindowOptions: [272000, 1000000], cost: { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 3.125 } }, 'models'],
     [{ persistent: null }, 'models'],
     [{ persistent: 'codex' }, 'models'],
     [{}, 'models'],
@@ -268,6 +274,8 @@ test('open Bots receive Persistent capability changes even when the model list s
     assert.equal(store.models()[0].id, id);
     assert.equal(store.attributes()?.[id]?.thinkingLevelMap?.persistent, next.persistent);
     assert.equal(store.attributes()?.[id]?.contextWindow, next.contextWindow);
+    const actualCost = store.attributes()?.[id]?.cost;
+    assert.deepEqual(actualCost ? { ...actualCost } : undefined, next.cost);
     const actualOptions = store.attributes()?.[id]?.contextWindowOptions;
     assert.deepEqual(actualOptions ? Array.from(actualOptions) : undefined, next.contextWindowOptions);
   }

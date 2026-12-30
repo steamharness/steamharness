@@ -1,5 +1,5 @@
 import type { UserModelPlans } from './user-model-plan-types.js';
-import type { AgentModelAttributes, PersistentTarget } from '../../../../shared/project-configuration/model-attributes.js';
+import type { AgentModelAttributes, AgentModelCost, PersistentTarget } from '../../../../shared/project-configuration/model-attributes.js';
 
 export type UserModelCapability = 'vision' | 'webSearch' | 'reasoning' | 'toolCalling';
 
@@ -9,6 +9,7 @@ export interface UserModelDetails {
   contextWindow?: number;
   contextWindowOptions?: number[];
   maxTokens?: number;
+  cost?: AgentModelCost;
 }
 
 export interface UserModelCatalogModel {
