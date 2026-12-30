@@ -81,6 +81,44 @@
 .quick-panel > :not(.quick-reset) + .quick-reset { margin-top: 10px; }
 .quick-panel > :not(.quick-reset) + .quick-reset::before { content: ''; position: absolute; inset: -6px 7px auto; height: 1px; background: var(--border); }
 
+/* Permission policy popover */
+.quick-permission-panel { --menu-inset: 6px; padding: 6px; }
+.quick-permission-header {
+  display: flex; flex: none; flex-direction: column; gap: 2px;
+  padding: 4px 8px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--border);
+}
+.quick-permission-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.quick-permission-scope {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 12.5px; font-weight: 600; color: var(--vscode-editor-foreground); line-height: 1.35;
+}
+.quick-permission-info { font-size: 13px; color: var(--muted); cursor: help; }
+.quick-permission-note { font-size: 11px; color: var(--muted); line-height: 1.35; }
+.quick-permission-default {
+  display: inline-flex; flex: none; align-items: center; gap: 4px;
+  min-height: 24px; padding: 2px 7px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--vscode-textLink-foreground, var(--focus));
+  font-size: 11.5px; font-weight: 500; line-height: 1.3; white-space: nowrap; cursor: pointer;
+}
+.quick-permission-default .codicon { font-size: 12px; color: inherit; }
+.quick-permission-default:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--vscode-textLink-foreground, var(--focus)) 12%, transparent);
+}
+.quick-permission-row { align-items: center; gap: 10px; padding: 7px 9px; }
+.quick-permission-icon { font-size: 16px; color: var(--muted); }
+.quick-permission-row[aria-selected=true] .quick-permission-icon { color: currentColor; }
+.quick-permission-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.quick-permission-label { font-size: 13px; font-weight: 500; line-height: 1.35; }
+.quick-permission-row[aria-selected=true] .quick-permission-label { font-weight: 600; }
+.quick-permission-badge {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 1px 6px; border-radius: 999px;
+  background: color-mix(in srgb, var(--hover) 85%, transparent);
+  color: var(--muted); font-size: 10.5px; font-weight: 500; line-height: 1.35; white-space: nowrap;
+}
+.quick-permission-badge .codicon { font-size: 11px; color: inherit; }
+.quick-permission-row .quick-option-copy small { font-size: 11.5px; line-height: 1.4; }
+
 /* Compact model picker & effort/context configuration panel */
 .quick-model-panel { --menu-inset: 4px; --menu-row: 28px; }
 .quick-model-panel .quick-model-group { padding: 5px 8px 3px; font-size: 11px; }

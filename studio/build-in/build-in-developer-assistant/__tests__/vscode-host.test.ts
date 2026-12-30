@@ -315,12 +315,13 @@ describe("VS Code assistant host", () => {
       messages: [{ type: "message", role: "user", content: [{ type: "input_text", text: "Read my project" }] }],
       settings: {},
     } : undefined;
-    for (const userPolicy of ["read-only", "workspace", "auto"] as const) for (const permissionPolicy of [undefined, "inherit", "read-only", "workspace", "auto"]) {
+    for (const userPolicy of ["read-only", "workspace", "auto"] as const) for (const permissionPolicy of [undefined, "inherit", "read-only", "workspace", "auto"] as const) {
       const context = { args: ["--message", "Read my project"],
         paramValues: permissionPolicy === undefined ? {} : { permissionPolicy }, hostInput,
       } as unknown as ExecutorContext;
       const input = await withUserSettings({ agent: { permissionPolicy: userPolicy } }, () => host.prepareInput(context));
-      expect(input.permissionPolicy).toBe(userPolicy);
+      const expected = permissionPolicy === undefined || permissionPolicy === "inherit" ? userPolicy : permissionPolicy;
+      expect(input.permissionPolicy).toBe(expected);
       if (input.permissionPolicy === "auto") {
         expect(input.systemPrompt).toContain("including absolute paths outside the workspace");
         expect(input.systemPrompt).not.toContain("Never access files outside those roots");
@@ -354,8 +355,8 @@ describe("VS Code assistant host", () => {
     }));
     const host = await loadHost({ STEAMHARNESS_DEVELOPER_ASSISTANT_WORKDIR: root, STEAMHARNESS_DEVELOPER_ASSISTANT_WORKSPACE_MANIFEST: manifestPath });
     const executor = host.module.executor as unknown as { createInput(context: ExecutorContext): Promise<AgentInput> };
-    const input = await withUserSettings({ agent: { permissionPolicy } }, () => host.prepareInput({ args: ["--message", "Use the external fixture files"],
-      paramValues: { permissionPolicy: permissionPolicy === "auto" ? "workspace" : "auto" },
+    const input = await withUserSettings({ agent: { permissionPolicy: permissionPolicy === "auto" ? "workspace" : "auto" } }, () => host.prepareInput({ args: ["--message", "Use the external fixture files"],
+      paramValues: { permissionPolicy },
     } as unknown as ExecutorContext));
     const ai = await import("@earendil-works/pi-ai");
     const faux = ai.fauxProvider({ models: [{ id: "fixture", name: "Fixture", reasoning: false, contextWindow: 32_000, maxTokens: 1_000 }] });

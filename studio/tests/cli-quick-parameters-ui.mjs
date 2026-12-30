@@ -66,8 +66,17 @@ try {
   browser = await chromium.launch({ channel: process.env.STEAMHARNESS_UI_BROWSER ?? 'chrome', headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 700 } });
   page.on('pageerror', error => errors.push(error.message));
-  const assertPermissionMenu = async () => {
-    assert.deepEqual(await page.locator('.quick-option-copy > span').allTextContents(), ['Read only', 'Workspace', 'Auto approve']);
+  const assertPermissionMenu = async (language = 'en') => {
+    assert.deepEqual(await page.locator('.quick-permission-label').allTextContents(),
+      language === 'en' ? ['Read only', 'Workspace', 'Auto approve'] : ['只读', '工作区', '自动批准']);
+    assert.equal(await page.locator('.quick-permission-icon.codicon-lock').count(), 1);
+    assert.equal(await page.locator('.quick-permission-icon.codicon-shield').count(), 1);
+    assert.equal(await page.locator('.quick-permission-icon.codicon-zap').count(), 1);
+    assert.equal(await page.locator('.quick-permission-note').innerText(),
+      language === 'en' ? 'Only applies to this conversation.' : '本权限仅作用于此对话。');
+    assert.equal(await page.locator('[data-focus-key=manage-permission]').innerText(),
+      language === 'en' ? 'Change default' : '修改默认');
+    assert.equal(await page.locator('.quick-permission-badge').count(), 1);
     assert.equal(await page.locator('.quick-param-row, .quick-detail-heading, .quick-detail').count(), 0);
     assert.equal(await page.locator('.quick-panel').count(), 1);
     const options = await page.locator('.quick-options-list').evaluate(list => {
@@ -80,13 +89,13 @@ try {
     assert.ok(options.rows.every(row => row.top >= options.bounds.top - 1 && row.bottom <= options.bounds.bottom + 1
       && row.left >= options.bounds.left - 1 && row.right <= options.bounds.right + 1), JSON.stringify(options));
   };
-  await page.goto(`http://127.0.0.1:${server.address().port}`);
+  await page.goto(`http://127.0.0.1:${server.address().port}/?projectLocale=en`);
   await page.waitForFunction(() => window.quick && [...document.querySelectorAll('.param-action')].every(button => button.dataset.iconOnly === 'false'));
   await page.evaluate(() => document.fonts.ready);
   assert.equal(await page.locator('.param-action').count(), 3);
   assert.equal(await page.locator('[data-action-id=effort] .codicon-lightbulb').count(), 1);
   assert.equal(await page.locator('[data-action-id=model] .model-brand-minimax').count(), 1);
-  assert.equal(await page.locator('[data-action-id=permission] .codicon-shield').count(), 1);
+  assert.equal(await page.locator('[data-action-id=permission] .codicon-zap').count(), 1);
   assert.equal(await page.locator('.param-action .codicon-chevron-up').count(), 0);
   assert.equal(await page.locator('[data-action-id=permission]').innerText(), 'Auto approve');
   assert.equal(await page.evaluate(() => [...document.fonts].some(font => font.family === 'codicon' && font.status === 'loaded')), true);
@@ -95,22 +104,11 @@ try {
     return glyph.content !== 'none' && glyph.content !== 'normal' && glyph.fontFamily === 'codicon';
   })), true);
   await page.screenshot({ path: path.join(proofDir, 'desktop.png') });
+  // Assistant permissions now default to editable per-conversation mode with a top-right "Change default" shortcut.
   await page.locator('[data-action-id=permission]').click();
-  assert.equal(await page.locator('#parameter-popover').isHidden(), true);
-  assert.deepEqual(await page.evaluate(() => window.quick.openedSettings), ['agent.permissionPolicy']);
-  await page.evaluate(() => {
-    const { controls, state, parameters } = window.quick;
-    const field = parameters.fields.find(field => field.name === 'permissionPolicy');
-    field.userSettingValue = 'read-only'; controls.render(parameters);
-    if (!document.querySelector('[data-action-id=permission]').title.includes('Read only')) throw new Error('Fixed setting did not refresh');
-    field.userSetting = { key: 'agent.permissionPolicy', mode: 'default' }; field.userSettingValue = 'auto';
-    state.values.permissionPolicy = ''; controls.render(parameters);
-  });
-  proof.push('Assistant follows the user setting, shows one concrete value, opens user settings directly and refreshes after a settings change.');
-  await page.locator('[data-action-id=permission]').click();
-  await assertPermissionMenu();
+  await assertPermissionMenu('en');
   assert.equal(await page.locator('[role=option][aria-selected=true]').count(), 1);
-  assert.equal(await page.locator('[role=option][aria-selected=true] .quick-option-copy > span').innerText(), 'Auto approve');
+  assert.equal(await page.locator('[role=option][aria-selected=true] .quick-permission-label').innerText(), 'Auto approve');
   assert.equal(await page.locator('[role=option][aria-selected=true]').evaluate(option => document.activeElement === option), true);
   assert.equal(await page.locator('[role=option][aria-selected=true]').evaluate(option => {
     const check = option.querySelector('.quick-option-check .codicon-check');
@@ -120,18 +118,25 @@ try {
       && getComputedStyle(check).color === getComputedStyle(option).color
       && getComputedStyle(option).backgroundColor !== getComputedStyle(inactive).backgroundColor;
   }), true);
-  assert.ok((await page.locator('#parameter-popover').boundingBox()).width <= 292);
+  assert.ok((await page.locator('#parameter-popover').boundingBox()).width <= 320);
   await page.screenshot({ path: path.join(proofDir, 'permission-desktop.png') });
+  // Clicking "Change default" closes the popover and opens Studio permission settings.
+  await page.locator('[data-focus-key=manage-permission]').click();
+  assert.equal(await page.locator('#parameter-popover').isHidden(), true);
+  assert.deepEqual(await page.evaluate(() => window.quick.openedSettings), ['agent.permissionPolicy']);
+  await page.locator('[data-action-id=permission]').click();
   await page.getByRole('option', { name: 'Read only', exact: false }).click();
   assert.equal(await page.locator('#parameter-popover').isHidden(), true);
+  assert.equal(await page.locator('[data-action-id=permission] .codicon-lock').count(), 1);
   assert.equal(await page.locator('[data-action-id=permission]').getAttribute('title'), 'Permission: Read only');
   assert.equal(await page.locator('[data-action-id=permission]').evaluate(button => document.activeElement === button), true);
   await page.locator('[data-action-id=permission]').click();
   await page.locator('.quick-reset').click();
-  assert.equal(await page.locator('[role=option][aria-selected=true] .quick-option-copy > span').innerText(), 'Auto approve');
+  assert.equal(await page.locator('[role=option][aria-selected=true] .quick-permission-label').innerText(), 'Auto approve');
+  assert.equal(await page.locator('[data-action-id=permission] .codicon-zap').count(), 1);
   assert.equal(await page.locator('.quick-param-row, .quick-detail-heading').count(), 0);
   await page.keyboard.press('Escape');
-  proof.push('Desktop Permission opens all three choices directly, highlights the current choice, closes after selection, restores focus, and resets without a submenu.');
+  proof.push('Desktop Permission opens all three choices with icons, conversation scope notice, From settings badge, and Change default shortcut.');
   const expanded = await page.locator('#parameter-actions').evaluate(container => {
     const [ai, effort, permission] = container.children;
     return { chrome: document.querySelector('main').getBoundingClientRect().width - container.clientWidth,
@@ -288,11 +293,12 @@ try {
           root.style.setProperty('--vscode-editor-background', theme === 'dark' ? '#202124' : '#fff');
           root.style.setProperty('--vscode-editor-foreground', theme === 'dark' ? '#eee' : '#202124');
           root.style.setProperty('--vscode-toolbar-hoverBackground', theme === 'dark' ? '#383a3e' : '#eee');
-          const { state, controls } = window.quick;
-          state.values.permissionPolicy = 'workspace'; state.disabled = true; state.loading = true; controls.update();
+          const { state, controls, parameters } = window.quick;
+          parameters.fields.find(field => field.name === 'permissionPolicy').userSetting.mode = 'fixed';
+          state.values.permissionPolicy = 'workspace'; state.disabled = true; state.loading = true; controls.render(parameters);
         }, theme);
         const trigger = page.locator('[data-action-id=permission]');
-        assert.match(await trigger.getAttribute('title'), /Auto approve/);
+        assert.match(await trigger.getAttribute('title'), language === 'en' ? /Auto approve/ : /自动批准/);
         assert.ok((await trigger.getAttribute('title')).includes(language === 'en' ? 'Change in user settings' : '在用户设置中修改'));
         assert.equal(await trigger.isEnabled(), true);
         await trigger.press('Enter');
@@ -304,19 +310,22 @@ try {
           const field = parameters.fields.find(field => field.name === 'permissionPolicy');
           field.userSetting.mode = 'default'; field.userSettingValue = 'read-only'; controls.render(parameters);
         });
-        await trigger.click(); await assertPermissionMenu();
-        assert.equal(await page.locator('[role=option][aria-selected=true] .quick-option-copy > span').innerText(), 'Read only');
-        await page.getByRole('option', { name: 'Workspace', exact: false }).click();
+        await trigger.click(); await assertPermissionMenu(language);
+        assert.equal(await page.locator('[role=option][aria-selected=true] .quick-permission-label').innerText(), language === 'en' ? 'Read only' : '只读');
+        if (language === 'zh-CN' && width === 1280) {
+          await page.screenshot({ path: path.join(proofDir, `permission-${language}-${theme}.png`) });
+        }
+        await page.locator('[data-focus-key="option:workspace"]').click();
         await page.evaluate(() => {
           const { controls, parameters } = window.quick;
           parameters.fields.find(field => field.name === 'permissionPolicy').userSettingValue = 'auto'; controls.update();
         });
-        assert.match(await trigger.getAttribute('title'), /Workspace/);
+        assert.match(await trigger.getAttribute('title'), language === 'en' ? /Workspace/ : /工作区/);
         await trigger.click();
         assert.equal(await page.locator('.quick-reset').innerText(), language === 'en' ? 'Reset to user settings' : '恢复用户设置');
         await page.locator('.quick-reset').click();
         assert.equal(await page.evaluate(() => window.quick.state.values.permissionPolicy), '');
-        assert.equal(await page.locator('[role=option][aria-selected=true] .quick-option-copy > span').innerText(), 'Auto approve');
+        assert.equal(await page.locator('[role=option][aria-selected=true] .quick-permission-label').innerText(), language === 'en' ? 'Auto approve' : '自动批准');
         await page.screenshot({ path: path.join(proofDir, `binding-${language}-${theme}-${width}.png`) });
         await page.keyboard.press('Escape');
         proof.push(`${language}/${theme}/${width}px: fixed policies open settings by keyboard; editable defaults retain three choices, preserve overrides, and reset to the latest user policy.`);
@@ -387,9 +396,11 @@ try {
           });
           await model.click();
           await page.locator('[data-focus-key="option:system-0"]').hover();
-          assert.equal(await page.locator('[data-focus-key="config:system-0"] .quick-model-meta-text').innerText(), 'Medium · 1M');
+          assert.equal(await page.locator('[data-focus-key="config:system-0"] .quick-model-meta-text').innerText(), '中等 · 1M');
           await page.screenshot({ path: path.join(proofDir, `model-compact-${language}-${theme}.png`) });
           await page.locator('[data-focus-key="config:saved"]').click();
+          assert.deepEqual(await page.locator('#parameter-popover [data-param=effort] [role=option]').allInnerTexts(),
+            ['最低', '低', '中等', '高', '极高', '最大值']);
           await page.screenshot({ path: path.join(proofDir, `model-config-${language}-${theme}.png`) });
           await page.keyboard.press('Escape');
           await page.evaluate(() => {

@@ -73,7 +73,7 @@ describe("steamharness assistant workflow", () => {
     expect(source).toContain('modelSource: "user-settings"');
     expect(structure.params?.find((param) => param.name === "permissionPolicy")).toMatchObject({
       label: "Permission",
-      userSetting: { key: "agent.permissionPolicy", mode: "fixed" },
+      userSetting: { key: "agent.permissionPolicy", mode: "default" },
       options: [
         expect.objectContaining({ value: "read-only", label: "Read only" }),
         expect.objectContaining({ value: "workspace", label: "Workspace" }),

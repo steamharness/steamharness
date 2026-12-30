@@ -4,7 +4,7 @@ import { mountProjectConfigurations } from './project-configurations';
 import { t, locale } from '../localization';
 import type { AccountState } from '../workflow-auth-client';
 import type { ConversationAccess } from '../conversation-ownership';
-import { ParameterActions } from './parameter-actions';
+import { localizeParameterOptionDescription, localizeParameterOptionLabel, ParameterActions } from './parameter-actions';
 import { ConversationGit } from './conversation-git';
 import { ConversationGitReview } from './conversation-git-review';
 import { ConversationGitTool } from './conversation-git-tool';
@@ -1015,9 +1015,9 @@ function initialize(): void {
           control.replaceChildren();
           if (!control.multiple) { control.append(new Option(visibleOptions.length ? t("Select...") : t("No available options"), '')); }
           for (const option of visibleOptions) {
-            const entry = new Option(option.label || option.value, option.value);
+            const entry = new Option(localizeParameterOptionLabel(view.field, option), option.value);
             entry.disabled = patch?.options?.[option.value]?.disabled === true;
-            entry.title = option.description || '';
+            entry.title = localizeParameterOptionDescription(view.field, option) || '';
             control.append(entry);
           }
         } else if (view.field.control === 'radio' || view.field.control === 'checkboxes') {
@@ -1032,8 +1032,8 @@ function initialize(): void {
             input.value = option.value;
             input.className = 'field-control';
             input.addEventListener('change', () => changeField(name));
-            label.append(input, document.createTextNode(option.label || option.value));
-            label.title = option.description || '';
+            label.append(input, document.createTextNode(localizeParameterOptionLabel(view.field, option)));
+            label.title = localizeParameterOptionDescription(view.field, option) || '';
             choices.append(label);
             return input;
           });

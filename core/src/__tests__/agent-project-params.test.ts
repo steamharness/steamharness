@@ -54,8 +54,13 @@ test("input parsing retains business defaults and ignores disabled fields", asyn
   });
   assert.equal(input.model, "resolved"); assert.equal(input.systemPrompt, "Business prompt"); assert.equal(input.workdir, "/business");
   const bot = defineBot({ engine: "agent", agent: { paramOptions: { fields: { plan: false, effort: false } } } });
+  const fixedBot = defineBot({ engine: "agent", agent: { paramOptions: { fields: { plan: false, effort: false, permissionPolicy: { userSetting: { key: "agent.permissionPolicy", mode: "fixed" } } } } } });
   await withUserSettings({ agent: { permissionPolicy: "read-only" } }, async () => {
-    const parsed = await bot.createInput({ ...resolverContext(), args: ["--message", "Question", "--agent", "plan"], paramValues: { plan: "true", effort: "max", permissionPolicy: "auto" } });
+    const inherited = await bot.createInput({ ...resolverContext(), args: ["--message", "Question", "--agent", "plan"], paramValues: { plan: "true", effort: "max" } });
+    assert.equal(inherited.agent, undefined); assert.equal(inherited.effort, undefined); assert.equal(inherited.permissionPolicy, "read-only");
+    const overridden = await bot.createInput({ ...resolverContext(), args: ["--message", "Question"], paramValues: { permissionPolicy: "auto" } });
+    assert.equal(overridden.permissionPolicy, "auto");
+    const parsed = await fixedBot.createInput({ ...resolverContext(), args: ["--message", "Question", "--agent", "plan"], paramValues: { plan: "true", effort: "max", permissionPolicy: "auto" } });
     assert.equal(parsed.agent, undefined); assert.equal(parsed.effort, undefined); assert.equal(parsed.permissionPolicy, "read-only");
   });
 });

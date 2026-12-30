@@ -53,6 +53,88 @@ const isProjectModel = (field: Field, action: GroupAction): boolean =>
 
 const settingsShortcut = (field: Field): boolean => field.userSetting?.mode === 'fixed' && field.userSetting.key !== 'agent.model';
 
+const isPermissionPolicyField = (field: Field): boolean =>
+  field.userSetting?.key === 'agent.permissionPolicy'
+  || (field.name === 'permissionPolicy' && field.flag === '--permission-policy');
+
+const isEffortField = (field: Field): boolean =>
+  field.name === 'effort' && field.type === 'string' && field.control === 'select' && !field.multiple;
+
+const EFFORT_LABELS: Record<string, readonly [canonical: string, aliases?: readonly string[]]> = {
+  '': ['Model default', ['模型默认']],
+  off: ['Off'],
+  minimal: ['Minimal'],
+  low: ['Low'],
+  medium: ['Medium'],
+  high: ['High'],
+  xhigh: ['Extra high'],
+  max: ['Max'],
+  persistent: ['Persistent'],
+};
+
+const EFFORT_DESCRIPTIONS: Record<string, readonly [canonical: string, aliases?: readonly string[]]> = {
+  '': ['Let the model decide.', ['交给模型决定。']],
+  off: ['No extended reasoning.', ['不做推理。']],
+  max: ['Supported by selected models only.', ['仅部分模型支持。']],
+  persistent: ['GPT-6.3 Astra · OpenAI Responses · 24 h'],
+};
+
+const PERMISSION_LABELS: Record<string, readonly [canonical: string, aliases?: readonly string[]]> = {
+  'read-only': ['Read only'],
+  read: ['Read only'],
+  workspace: ['Workspace'],
+  auto: ['Auto approve'],
+};
+
+const PERMISSION_DESCRIPTIONS: Record<string, readonly [canonical: string, aliases?: readonly string[]]> = {
+  'read-only': ['Hide editing and command tools.', ['隐藏写入与命令工具。']],
+  read: ['Hide editing and command tools.', ['隐藏写入与命令工具。']],
+  workspace: [
+    'Auto-approve edits and commands in the workspace; file and search tools stay within the workspace and mounted directories, while shell commands are not restricted to these paths.',
+    ['工作区内自动批准编辑和命令；读写与检索工具只能访问工作区与挂载目录，shell 命令不受此限制。'],
+  ],
+  auto: [
+    'Approve all permissions that are not explicitly denied, including paths outside the workspace.',
+    ['批准一切未被显式拒绝的权限，包括工作区之外的路径。'],
+  ],
+};
+
+const PERMISSION_ICONS: Record<string, string> = {
+  'read-only': 'lock',
+  read: 'lock',
+  workspace: 'shield',
+  auto: 'zap',
+};
+
+function permissionPolicyIcon(value: ParamValue | undefined): string {
+  return typeof value === 'string' ? (PERMISSION_ICONS[value] ?? 'shield') : 'shield';
+}
+
+function matchKnownText(raw: string | undefined, entry?: readonly [canonical: string, aliases?: readonly string[]]): string | undefined {
+  if (!entry) return raw;
+  if (!raw) return t(entry[0]);
+  return raw === entry[0] || entry[1]?.includes(raw) ? t(entry[0]) : raw;
+}
+
+export function localizeParameterLabel(label: string | undefined, fallback: string): string {
+  const text = label || fallback;
+  if (text === 'Permission' || text === 'Effort' || text === 'Model') return t(text);
+  return text;
+}
+
+export function localizeParameterOptionLabel(field: Field, option: { value: string; label?: string }): string {
+  if (isEffortField(field)) return matchKnownText(option.label, EFFORT_LABELS[option.value]) || option.value;
+  if (isPermissionPolicyField(field)) return matchKnownText(option.label, PERMISSION_LABELS[option.value]) || option.value;
+  return option.label || option.value;
+}
+
+export function localizeParameterOptionDescription(field: Field, option: { value: string; description?: string }): string | undefined {
+  if (!option.description) return undefined;
+  if (isEffortField(field)) return matchKnownText(option.description, EFFORT_DESCRIPTIONS[option.value]);
+  if (isPermissionPolicyField(field)) return matchKnownText(option.description, PERMISSION_DESCRIPTIONS[option.value]);
+  return option.description;
+}
+
 export function parameterSelectionLabel(field: Field, value: ParamValue | undefined, state?: ParamState): string {
   value = projectParamEffectiveValue(field, value);
   const options = projectParamOptions(field, state);
@@ -61,7 +143,8 @@ export function parameterSelectionLabel(field: Field, value: ParamValue | undefi
     if (value.length > 1) { return t("{0} selected", value.length); }
     value = value[0];
   }
-  return options.find((option) => option.value === value)?.label || value || t("Not selected");
+  const matched = options.find((option) => option.value === value);
+  return matched ? localizeParameterOptionLabel(field, matched) : value || t("Not selected");
 }
 
 export class ParameterActions {
@@ -370,6 +453,7 @@ export class ParameterActions {
         view.button.disabled = !shortcut && !userModels && (disabled || !configureModel && (action.kind === 'auxiliary' ? loading : fields.every((field) =>
           states[field.name]?.disabled === true || this.visibleOptions(field).length === 0)));
         const modelField = fields.find(field => field.userSetting?.key === 'agent.model' || isProjectModel(field, action));
+        const permissionField = fields.length === 1 && isPermissionPolicyField(fields[0]) ? fields[0] : undefined;
         let savedLabel: string | undefined;
         if (action.kind === 'quick' && modelField) {
           const selected = projectParamEffectiveValue(modelField, values[modelField.name]);
@@ -383,6 +467,10 @@ export class ParameterActions {
           const fallback = userModels ? 'sparkle' : action.icon ?? 'settings';
           const leading = view.button.children[0];
           if (leading) leading.className = modelIconClass(identifier) ?? 'codicon codicon-' + fallback;
+        } else if (action.kind === 'quick' && permissionField) {
+          const selected = projectParamEffectiveValue(permissionField, values[permissionField.name]);
+          const leading = view.button.children[0];
+          if (leading) leading.className = 'codicon codicon-' + permissionPolicyIcon(selected);
         }
         const summaries = action.summary?.flatMap(name => {
           const field = fields.find(item => item.name === name);
@@ -390,7 +478,7 @@ export class ParameterActions {
           return field && projectParamEffectiveValue(field, values[field.name])?.length
             ? [parameterSelectionLabel(field, values[field.name], states[field.name])] : [];
         }) ?? [];
-        view.label.textContent = action.label;
+        view.label.textContent = localizeParameterLabel(action.label, action.id);
         view.label.hidden = action.kind === 'quick';
         if (view.summary) { view.summary.textContent = configureModel || noExecutableUserModel ? t('Configure model') : summaries.join(' \u00b7 ') || t("Not selected"); }
         if (view.count) { view.count.textContent = String(fields.length); }
@@ -411,7 +499,7 @@ export class ParameterActions {
             view.configButton.setAttribute('aria-busy', String(loading));
             const configLabel = info.effortField && info.hasContextOptions
               ? t('Effort & context')
-              : info.effortField ? (info.effortField.label || t('Effort')) : t('Context size');
+              : info.effortField ? localizeParameterLabel(info.effortField.label, t('Effort')) : t('Context size');
             view.configButton.title = view.configButton.ariaLabel = [configLabel, info.summary].filter(Boolean).join(': ');
           }
         }
@@ -610,7 +698,7 @@ export class ParameterActions {
     // Keep the live list (hover, focus and scroll) until its own inputs change.
     const signature = JSON.stringify([this.activeParam, disabled, loading, fields.map(field => {
       const state = states[field.name];
-      return [field.name, projectParamEffectiveValue(field, values[field.name]), !!state?.disabled,
+      return [field.name, projectParamEffectiveValue(field, values[field.name]), field.userSettingValue, !!state?.disabled,
         projectParamOptions(field, state).map(option => [option.value, option.label, option.description,
           field.userModelSources?.[option.value], state?.options?.[option.value]?.visible !== false, !!state?.options?.[option.value]?.disabled]),
         field.userUnavailableModels];
@@ -619,11 +707,46 @@ export class ParameterActions {
     this.quickSignature = signature;
     const focused = this.popup.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focusKey : undefined;
     const previousScroll = this.popup.querySelector<HTMLElement>('.quick-options-list')?.scrollTop ?? 0;
+    const permissionMenu = single && !!field && isPermissionPolicyField(field);
     const menu = document.createElement('div');
-    menu.className = single ? 'quick-panel quick-menu quick-direct' : 'quick-panel quick-menu';
-    const title = document.createElement('div');
-    title.className = 'parameter-popover-heading'; title.textContent = action.label;
-    menu.append(title);
+    menu.className = permissionMenu ? 'quick-panel quick-menu quick-direct quick-permission-panel'
+      : single ? 'quick-panel quick-menu quick-direct' : 'quick-panel quick-menu';
+    if (permissionMenu && field) {
+      const header = document.createElement('div');
+      header.className = 'quick-permission-header';
+      const topRow = document.createElement('div');
+      topRow.className = 'quick-permission-top';
+      const scope = document.createElement('div');
+      scope.className = 'quick-permission-scope';
+      const scopeTitle = document.createElement('span');
+      scopeTitle.textContent = t('This conversation');
+      const infoIcon = icon('info');
+      infoIcon.className += ' quick-permission-info';
+      infoIcon.title = t('Only applies to this conversation.');
+      scope.append(scopeTitle, infoIcon);
+      topRow.append(scope);
+      if (field.userSetting?.key === 'agent.permissionPolicy' && this.options.onOpenUserSetting) {
+        const changeDefault = document.createElement('button');
+        changeDefault.type = 'button';
+        changeDefault.className = 'quick-permission-default';
+        changeDefault.dataset.focusKey = 'manage-permission';
+        changeDefault.append(document.createTextNode(t('Change default')), icon('settings-gear'));
+        changeDefault.addEventListener('click', () => {
+          this.close(true);
+          this.options.onOpenUserSetting?.('agent.permissionPolicy');
+        });
+        topRow.append(changeDefault);
+      }
+      const note = document.createElement('div');
+      note.className = 'quick-permission-note';
+      note.textContent = t('Only applies to this conversation.');
+      header.append(topRow, note);
+      menu.append(header);
+    } else {
+      const title = document.createElement('div');
+      title.className = 'parameter-popover-heading'; title.textContent = localizeParameterLabel(action.label, action.id);
+      menu.append(title);
+    }
     for (const field of single ? [] : fields) {
       const row = document.createElement('button');
       row.type = 'button'; row.className = 'quick-param-row';
@@ -633,7 +756,7 @@ export class ParameterActions {
         && (disabled || loading || states[field.name]?.disabled === true || this.visibleOptions(field).length === 0);
       row.setAttribute('aria-expanded', String(this.activeParam === field.name));
       if (settingsShortcut(field)) { row.removeAttribute('aria-haspopup'); row.removeAttribute('aria-expanded'); row.title = t('Change in user settings'); }
-      const label = document.createElement('span'); label.textContent = field.label || field.name;
+      const label = document.createElement('span'); label.textContent = localizeParameterLabel(field.label, field.name);
       const value = document.createElement('span'); value.className = 'quick-param-value';
       value.textContent = parameterSelectionLabel(field, values[field.name], states[field.name]);
       row.append(label, value, icon(settingsShortcut(field) ? 'settings-gear' : 'chevron-right'));
@@ -657,8 +780,8 @@ export class ParameterActions {
       if (!single) {
         detail.className = 'quick-panel quick-detail';
         const back = document.createElement('button'); back.type = 'button'; back.className = 'quick-detail-heading';
-        back.title = back.ariaLabel = t("Back to {0}", action.label);
-        back.append(icon('arrow-left'), document.createTextNode(field.label || field.name));
+        back.title = back.ariaLabel = t("Back to {0}", localizeParameterLabel(action.label, action.id));
+        back.append(icon('arrow-left'), document.createTextNode(localizeParameterLabel(field.label, field.name)));
         back.addEventListener('click', () => {
           this.activeParam = undefined; this.renderQuick(); this.position();
           this.popup.querySelectorAll<HTMLButtonElement>('[data-param]').forEach((button) => { if (button.dataset.param === field.name) { button.focus(); } });
@@ -666,7 +789,7 @@ export class ParameterActions {
         detail.append(back);
       }
       const list = document.createElement('div'); list.className = 'quick-options-list';
-      list.setAttribute('role', 'listbox'); list.ariaLabel = field.label || field.name;
+      list.setAttribute('role', 'listbox'); list.ariaLabel = localizeParameterLabel(field.label, field.name);
       const multiple = field.multiple || field.control === 'checkboxes';
       if (multiple) { list.setAttribute('aria-multiselectable', 'true'); }
       const visible = this.visibleOptions(field);
@@ -680,16 +803,40 @@ export class ParameterActions {
       const customChoices = groupedModels ? visible.filter(option => field.userModelSources?.[option.value] !== 'system') : visible;
       const appendOptionRow = (option: NonNullable<Field['options']>[number], source: 'system' | 'third-party') => {
         const selected = multiple ? Array.isArray(values[field.name]) && values[field.name].includes(option.value) : projectParamEffectiveValue(field, values[field.name]) === option.value;
-        const button = document.createElement('button'); button.type = 'button'; button.className = 'quick-option-row';
+        const button = document.createElement('button'); button.type = 'button';
+        button.className = permissionMenu ? 'quick-option-row quick-permission-row' : 'quick-option-row';
         button.setAttribute('role', 'option'); button.setAttribute('aria-selected', String(selected));
         button.dataset.focusKey = `option:${option.value}`;
         button.disabled = disabled || loading || field.userSetting?.mode === 'fixed' || states[field.name]?.disabled === true || states[field.name]?.options?.[option.value]?.disabled === true;
         const check = document.createElement('span'); check.className = 'quick-option-check';
         if (selected) { check.append(icon('check')); }
         const copy = document.createElement('span'); copy.className = 'quick-option-copy';
-        const label = document.createElement('span'); label.textContent = option.label || option.value; copy.append(label);
-        if (option.description) { const description = document.createElement('small'); description.textContent = option.description; copy.append(description); }
-        if (groupedModels || isProjectModel(field, action)) {
+        const optionLabel = localizeParameterOptionLabel(field, option);
+        const optionDescription = localizeParameterOptionDescription(field, option);
+        if (permissionMenu) {
+          const titleRow = document.createElement('div');
+          titleRow.className = 'quick-permission-title';
+          const label = document.createElement('span');
+          label.className = 'quick-permission-label';
+          label.textContent = optionLabel;
+          titleRow.append(label);
+          if (field.userSetting?.key === 'agent.permissionPolicy' && field.userSettingValue === option.value) {
+            const badge = document.createElement('span');
+            badge.className = 'quick-permission-badge';
+            badge.title = t('Current default permission from Settings.');
+            badge.append(document.createTextNode(t('From settings')), icon('info'));
+            titleRow.append(badge);
+          }
+          copy.append(titleRow);
+        } else {
+          const label = document.createElement('span'); label.textContent = optionLabel; copy.append(label);
+        }
+        if (optionDescription) { const description = document.createElement('small'); description.textContent = optionDescription; copy.append(description); }
+        if (permissionMenu) {
+          const permIcon = icon(permissionPolicyIcon(option.value));
+          permIcon.className += ' quick-permission-icon';
+          button.append(permIcon);
+        } else if (groupedModels || isProjectModel(field, action)) {
           button.append(modelIcon(option.description || option.label || option.value, groupedModels && source === 'third-party' ? 'plug' : 'sparkle'));
         }
         button.append(copy, check);
@@ -1023,7 +1170,9 @@ export class ParameterActions {
         segmented.className = 'quick-segmented';
         for (const option of regularOptions) {
           const selected = selectedEffort === option.value;
-          if (selected && option.description) selectedDescription = option.description;
+          const optionLabel = localizeParameterOptionLabel(effortField, option);
+          const optionDesc = localizeParameterOptionDescription(effortField, option);
+          if (selected && optionDesc) selectedDescription = optionDesc;
           const segment = document.createElement('button');
           segment.type = 'button';
           segment.className = 'quick-segment';
@@ -1033,8 +1182,8 @@ export class ParameterActions {
           segment.disabled = disabled || loading || effortField.userSetting?.mode === 'fixed'
             || states[effortField.name]?.disabled === true
             || states[effortField.name]?.options?.[option.value]?.disabled === true;
-          segment.textContent = option.label || option.value;
-          segment.title = option.description ? `${option.label || option.value} — ${option.description}` : (option.label || option.value);
+          segment.textContent = optionLabel;
+          segment.title = optionDesc ? `${optionLabel} — ${optionDesc}` : optionLabel;
           segment.addEventListener('click', () => {
             this.options.onChange(effortField.name, option.value);
           });
@@ -1056,12 +1205,13 @@ export class ParameterActions {
           || states[effortField.name]?.options?.[persistentOption.value]?.disabled === true;
         const label = document.createElement('span');
         label.className = 'quick-segment-row-label';
-        label.textContent = persistentOption.label || persistentOption.value;
+        label.textContent = localizeParameterOptionLabel(effortField, persistentOption);
         row.append(label);
-        if (persistentOption.description) {
+        const persistentDesc = localizeParameterOptionDescription(effortField, persistentOption);
+        if (persistentDesc) {
           const detail = document.createElement('span');
           detail.className = 'quick-segment-row-desc';
-          detail.textContent = persistentOption.description;
+          detail.textContent = persistentDesc;
           row.append(detail);
         }
         row.addEventListener('click', () => {
@@ -1210,9 +1360,12 @@ export class ParameterActions {
     const available = Math.max(0, rightEdge - leftEdge);
     const quick = this.active.action.kind === 'quick';
     const compactModel = !!this.active.compactModel;
-    const modelMenu = compactModel || (quick && this.groupFields(this.active.action).length === 1
-      && this.groupFields(this.active.action)[0].userSetting?.key === 'agent.model');
-    const width = Math.min(modelMenu ? 320 : quick ? 292 : 336, available);
+    const activeFields = this.groupFields(this.active.action);
+    const modelMenu = compactModel || (quick && activeFields.length === 1
+      && activeFields[0].userSetting?.key === 'agent.model');
+    const permissionMenu = quick && !compactModel && activeFields.length === 1
+      && isPermissionPolicyField(activeFields[0]);
+    const width = Math.min(modelMenu || permissionMenu ? 320 : quick ? 292 : 336, available);
     let left = Math.min(Math.max(leftEdge, compactModel ? anchor.left : quick ? anchor.right - width : anchor.left), rightEdge - width);
     let total = width;
     let compact = false;
@@ -1234,6 +1387,6 @@ export class ParameterActions {
     this.popup.style.bottom = down ? '' : `${window.innerHeight - anchor.top + 8}px`;
     this.popup.style.alignItems = quick && down ? 'start' : '';
     this.popup.style.width = `${total}px`;
-    this.popup.style.maxHeight = `${Math.max(40, Math.min(modelMenu ? 500 : 380, Math.max(above, below)))}px`;
+    this.popup.style.maxHeight = `${Math.max(40, Math.min(modelMenu || permissionMenu ? 500 : 380, Math.max(above, below)))}px`;
   }
 }

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { i18n } from '@steamharness/i18n';
 import { ParameterActions } from '../web/ui/parameter-actions';
 import type { Parameters, ParamState, ParamValue, ParamValues } from '../web/workflow-types';
 import { projectWithUserSettings, type Project } from '../web/workflow-types';
@@ -673,13 +674,78 @@ describe('user setting parameter bindings', () => {
     delete field.defaultValue;
     field.userSetting = { key: 'agent.permissionPolicy', mode: 'default' }; field.userSettingValue = 'workspace';
     f.state.values.permission = ''; f.actions.update();
-    const button = f.container.children[1]; button.dispatchEvent(new Event('click'));
+    const button = f.container.children[1];
+    expect(button.children[0].className).toBe('codicon codicon-shield');
+    button.dispatchEvent(new Event('click'));
+    expect(f.popup.querySelector('.quick-permission-note')?.textContent).toBe('Only applies to this conversation.');
     expect(f.popup.querySelectorAll('[role=option]')).toHaveLength(3);
+    expect(f.popup.querySelectorAll('.quick-permission-icon').map(node => node.className)).toEqual([
+      'codicon codicon-lock quick-permission-icon',
+      'codicon codicon-shield quick-permission-icon',
+      'codicon codicon-zap quick-permission-icon',
+    ]);
     expect(f.popup.querySelector('[role=option][aria-selected=true]')?.dataset.focusKey).toBe('option:workspace');
+    expect(f.popup.querySelector('[role=option][aria-selected=true]')?.querySelector('.quick-permission-badge')?.children[0]?.textContent).toBe('From settings');
     f.popup.querySelectorAll('[role=option]')[0].dispatchEvent(new Event('click'));
+    expect(button.children[0].className).toBe('codicon codicon-lock');
     field.userSettingValue = 'auto'; f.actions.update(); expect(button.title).toBe('Permission: Read only');
     button.dispatchEvent(new Event('click')); f.popup.querySelector('.quick-reset')!.dispatchEvent(new Event('click'));
     expect(f.state.values.permission).toBe(''); expect(button.title).toBe('Permission: Auto approve');
+    expect(button.children[0].className).toBe('codicon codicon-zap');
     expect(f.onOpenUserSetting).not.toHaveBeenCalled();
+
+    // Clicking "Change default" in the top-right opens Studio permission settings.
+    f.popup.querySelector('[data-focus-key=manage-permission]')!.dispatchEvent(new Event('click'));
+    expect(f.popup.hidden).toBe(true);
+    expect(f.onOpenUserSetting).toHaveBeenCalledWith('agent.permissionPolicy');
+  });
+
+  it('localizes effort levels and permission options in zh-CN and restores English cleanly', async () => {
+    const previous = i18n.language;
+    await i18n.changeLanguage('zh-CN');
+    try {
+      const f = fixture();
+      const model = f.parameters.fields[0];
+      model.userSetting = { key: 'agent.model', mode: 'default' }; model.userSettingValue = 'short';
+      model.userModelContextWindows = { short: { defaultWindow: 272_000, options: [272_000, 1_000_000] } };
+      const permission = f.parameters.fields[1];
+      delete permission.defaultValue;
+      permission.userSetting = { key: 'agent.permissionPolicy', mode: 'default' }; permission.userSettingValue = 'auto';
+      permission.options = [
+        { value: 'read-only', label: 'Read only', description: 'Hide editing and command tools.' },
+        { value: 'workspace', label: 'Workspace', description: 'Auto-approve edits and commands in the workspace; file and search tools stay within the workspace and mounted directories, while shell commands are not restricted to these paths.' },
+        { value: 'auto', label: 'Auto approve', description: 'Approve all permissions that are not explicitly denied, including paths outside the workspace.' },
+      ];
+      f.parameters.fields.push({ name: 'effort', type: 'string', label: 'Effort', control: 'select', defaultValue: 'xhigh', options: [
+        { value: 'minimal', label: 'Minimal' },
+        { value: 'low', label: 'Low' },
+        { value: 'medium', label: 'Medium' },
+        { value: 'high', label: 'High' },
+        { value: 'xhigh', label: 'Extra high' },
+        { value: 'max', label: 'Max', description: 'Supported by selected models only.' },
+        { value: 'persistent', label: 'Persistent', description: 'GPT-6.3 Astra · OpenAI Responses · 24 h' },
+      ] });
+      f.parameters.paramLayout!.actions.push({ kind: 'quick', id: 'effort', label: 'Effort', params: ['effort'], summary: ['effort'] });
+      f.state.values.model = ''; f.state.values.permission = '';
+      f.actions.render(f.parameters); f.flush();
+
+      const [, configBtn, permissionBtn] = f.container.children;
+      expect(configBtn.children.find(child => child.className === 'param-action-summary')?.textContent).toBe('极高 · 272K');
+      expect(permissionBtn.children.find(child => child.className === 'param-action-summary')?.textContent).toBe('自动批准');
+      expect(permissionBtn.title).toBe('权限: 自动批准');
+
+      configBtn.dispatchEvent(new Event('click'));
+      expect(f.popup.querySelector('[data-param=effort]')!.querySelectorAll('[role=option]').map(option => option.textContent || option.querySelector('.quick-segment-row-label')?.textContent))
+        .toEqual(['最低', '低', '中等', '高', '极高', '最大值', '持续推理']);
+
+      permissionBtn.dispatchEvent(new Event('click'));
+      expect(f.popup.querySelector('.quick-permission-scope')?.children[0]?.textContent).toBe('当前对话');
+      expect(f.popup.querySelector('.quick-permission-note')?.textContent).toBe('本权限仅作用于此对话。');
+      expect(f.popup.querySelector('[data-focus-key=manage-permission]')?.children[0]?.textContent).toBe('修改默认');
+      expect(f.popup.querySelectorAll('.quick-permission-label').map(el => el.textContent)).toEqual(['只读', '工作区', '自动批准']);
+      expect(f.popup.querySelector('.quick-permission-badge')?.children[0]?.textContent).toBe('来自设置');
+    } finally {
+      await i18n.changeLanguage(previous);
+    }
   });
 });
