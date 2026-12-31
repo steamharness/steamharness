@@ -16,6 +16,9 @@ it.each(['en', 'zh-CN'] as const)('renders %s controls and activities without tr
   initI18n({ preference: language });
   expect(t('Trace')).toBe(language === 'en' ? 'Trace' : '\u8f68\u8ff9');
   expect(t('Commands')).toBe(language === 'en' ? 'Commands' : '\u547d\u4ee4');
+  expect(t('Write anything, @ to mention, / for commands')).toBe(
+    language === 'en' ? 'Write anything, @ to mention, / for commands' : '随心输入，@可以提及，/执行命令',
+  );
   expect(t('Search conversations')).toBe(language === 'en' ? 'Search conversations' : '\u641c\u7d22\u5bf9\u8bdd');
   for (const [english, translated] of [['Ready', '就绪'], ['Connecting', '连接中'], ['Enabled', '已启用'], ['Disabled', '未启用']]) {
     expect(t(english!)).toBe(language === 'en' ? english : translated);

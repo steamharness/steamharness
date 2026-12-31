@@ -445,9 +445,10 @@ main.file-drop-active .composer { outline: 2px solid var(--vscode-focusBorder); 
 .attachment-image > .icon-button { position: absolute; top: 0; right: 0; background: var(--vscode-editor-background); }
 #draft-attachments {
   --tile: clamp(88px, 16vh, 122px);
-  display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 8px; min-width: 0;
-  margin: 0; padding: 12px 12px 3px; overflow: scroll hidden; overscroll-behavior-x: contain;
-  scroll-padding-inline: 12px; scrollbar-width: thin; scrollbar-color: transparent transparent;
+  --image-tile: clamp(48px, 7vh, 56px);
+  display: flex; flex-wrap: nowrap; align-items: flex-end; gap: 8px; min-width: 0;
+  margin: 0; padding: 10px 14px 2px; overflow: scroll hidden; overscroll-behavior-x: contain;
+  scroll-padding-inline: 14px; scrollbar-width: thin; scrollbar-color: transparent transparent;
 }
 #draft-attachments:is(:hover, :focus-within) { scrollbar-color: var(--vscode-scrollbarSlider-background, var(--border)) transparent; }
 #draft-attachments .attachment {
@@ -455,10 +456,13 @@ main.file-drop-active .composer { outline: 2px solid var(--vscode-focusBorder); 
   max-width: 100%; padding: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
   background: var(--vscode-editor-background);
 }
+#draft-attachments .attachment.attachment-image {
+  flex: 0 0 var(--image-tile); width: var(--image-tile); height: var(--image-tile);
+}
 #draft-attachments .attachment:is(:hover, :focus-within) { border-color: var(--muted); }
 #draft-attachments .attachment:has(:focus-visible) { outline: 2px solid var(--vscode-focusBorder); outline-offset: 1px; }
 #draft-attachments .attachment-preview, #draft-attachments .path-reference-open { width: 100%; height: 100%; overflow: hidden; background: transparent; }
-#draft-attachments .attachment-preview img { object-fit: cover; object-position: center top; }
+#draft-attachments .attachment-preview img { object-fit: cover; object-position: center; }
 #draft-attachments .path-reference-open { display: grid; grid-template-columns: 16px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 28px; gap: 0 5px; padding: 0 7px; }
 #draft-attachments .path-reference-icon { grid-area: 2 / 1; }
 #draft-attachments .attachment-file-label { grid-area: 2 / 2; }
@@ -483,11 +487,13 @@ main.file-drop-active .composer { outline: 2px solid var(--vscode-focusBorder); 
   color: var(--vscode-editor-foreground); background: var(--vscode-editor-background); box-shadow: 0 1px 3px #0002;
 }
 #draft-attachments .attachment > .icon-button .codicon { font-size: 12px; }
+#draft-attachments .attachment.attachment-image > .icon-button { inset: 3px 3px auto auto; width: 18px; height: 18px; }
+#draft-attachments .attachment.attachment-image > .icon-button .codicon { font-size: 11px; }
 #draft-attachments .attachment > .icon-button:hover { background: var(--vscode-toolbar-hoverBackground); }
 @media (hover: hover) {
   #draft-attachments .attachment:not(:hover, :focus-within) > .icon-button { opacity: 0; }
 }
-#draft-attachments:not([hidden]) + .mention-input > :is(textarea, .mention-highlights), #draft-attachments:not([hidden]) + #message { padding: 9px 12px 6px; }
+#draft-attachments:not([hidden]) + .mention-input > :is(textarea, .mention-highlights), #draft-attachments:not([hidden]) + #message { padding: 8px 18px 6px; }
 .composer-area > .input-queue {
   --queue-inset: clamp(6px, 2%, 14px);
   width: min(calc(100% - 2 * var(--queue-inset)), 792px);
@@ -754,9 +760,9 @@ body:is([data-account-host=true]:not([data-remote-viewer]), .studio-embedded-bot
 .parameter-login { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; padding: 6px 0; border: none; background: transparent; color: var(--vscode-textLink-foreground); font-size: 12px; }
 .composer { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--control-border); border-radius: 18px; background: var(--vscode-input-background); overflow: visible; box-shadow: 0 2px 8px #00000008; }
 .composer-body { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: auto; }
-.composer-body > .mention-input { min-height: 50px; }
+.composer-body > .mention-input { min-height: 36px; }
 .composer-body > :not(#message):not(.mention-input) { flex-shrink: 0; }
-.composer-body > #message { min-height: 72px; flex: 0 0 auto; }
+.composer-body > #message { min-height: 36px; flex: 0 0 auto; }
 .composer:focus-within { border-color: color-mix(in srgb, var(--focus) 25%, var(--border)); }
 .composer-footer { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; min-width: 0; padding: 7px 14px 0; color: var(--muted); font-size: 12px; line-height: 1.5; user-select: text; }
 .composer-footer span { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
@@ -824,6 +830,7 @@ body:is([data-account-host=true]:not([data-remote-viewer]), .studio-embedded-bot
 @media (pointer: coarse) { .slash-command { min-height: 44px; } }
 @media (forced-colors: active) { .slash-menu::after { display: none; } }
 textarea { display: block; width: 100%; border: none; background: transparent; color: var(--vscode-input-foreground); padding: 17px 18px 6px; resize: none; min-height: 72px; max-height: 240px; line-height: 1.7; }
+#message { padding: 13px 18px 6px; min-height: 0; }
 #message:focus-visible { outline: none; }
 textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
 .composer-toolbar { flex-shrink: 0; min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px 10px; }

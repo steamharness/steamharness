@@ -123,7 +123,7 @@ function initialize(): void {
           <div class="parameter-feedback"><div id="parameter-status" class="parameter-status" role="status" hidden>${icon('loading')}<span>${t("Loading parameters...")}</span></div><div id="parameter-error" class="parameter-error" role="alert" hidden></div><button id="parameter-login" class="parameter-login" hidden>${icon('sign-in')}<span>${t("Sign in to SteamHarness")}</span></button></div>
           <div id="slash-menu" class="slash-menu" hidden></div>
           <div id="error" class="error" role="alert" hidden></div>
-          <div class="composer-with-folder-selection"><div id="folder-selection" class="folder-selection" hidden><div class="folder-selection-bar"><div class="folder-selection-chip-group"><button id="folder-selection-current" class="folder-selection-chip" type="button" aria-haspopup="dialog" aria-controls="folder-selection-popover" aria-expanded="false">${icon('folder')}<span id="folder-selection-label"></span></button><button id="folder-selection-clear" class="folder-selection-clear" type="button" title="${t("Clear working folder")}" aria-label="${t("Clear working folder")}" hidden>${icon('close')}</button></div><div id="folder-selection-popover" class="folder-selection-popover" role="dialog" aria-label="${t("Working folders")}" hidden><label class="folder-selection-search">${icon('search')}<input id="folder-selection-search" type="search" role="combobox" aria-autocomplete="list" aria-controls="folder-selection-list" aria-expanded="false" placeholder="${t("Search projects")}" aria-label="${t("Search projects")}"></label><div id="folder-selection-list" class="folder-selection-list" role="listbox" aria-label="${t("Working folders")}"></div><div id="folder-selection-empty" class="folder-selection-empty" role="status" hidden>${t("No matching working folders")}</div><div class="folder-selection-actions"><button id="folder-selection-import-project" class="folder-selection-action" type="button">${icon('folder-opened')}<span>${t('Import Project')}</span></button><button id="folder-selection-no-project" class="folder-selection-action" type="button">${icon('close')}<span>${t("Don't work in a project")}</span></button></div></div></div></div><div class="composer"><div class="composer-body"><div id="main-fields" class="composer-main-fields" hidden></div><div id="draft-attachments" class="attachments" hidden></div><textarea id="message" disabled rows="2" placeholder="${t("Send a message...")}" aria-label="${t("Message")}"></textarea></div><div class="composer-toolbar"><div class="run-options"><button id="attach" class="icon-button" title="${t("Add files or folders")}" aria-label="${t("Add files or folders")}" hidden>${icon('add')}</button><select id="entrypoint" aria-label="${t("Entrypoints")}" hidden></select><div id="parameter-actions" class="parameter-actions" role="group" aria-label="${t("Run parameters")}"></div></div><div class="composer-actions"><button id="send" disabled class="send-button" title="${t("Send")}" aria-label="${t("Send")}">${icon('arrow-up')}</button></div></div></div></div>
+          <div class="composer-with-folder-selection"><div id="folder-selection" class="folder-selection" hidden><div class="folder-selection-bar"><div class="folder-selection-chip-group"><button id="folder-selection-current" class="folder-selection-chip" type="button" aria-haspopup="dialog" aria-controls="folder-selection-popover" aria-expanded="false">${icon('folder')}<span id="folder-selection-label"></span></button><button id="folder-selection-clear" class="folder-selection-clear" type="button" title="${t("Clear working folder")}" aria-label="${t("Clear working folder")}" hidden>${icon('close')}</button></div><div id="folder-selection-popover" class="folder-selection-popover" role="dialog" aria-label="${t("Working folders")}" hidden><label class="folder-selection-search">${icon('search')}<input id="folder-selection-search" type="search" role="combobox" aria-autocomplete="list" aria-controls="folder-selection-list" aria-expanded="false" placeholder="${t("Search projects")}" aria-label="${t("Search projects")}"></label><div id="folder-selection-list" class="folder-selection-list" role="listbox" aria-label="${t("Working folders")}"></div><div id="folder-selection-empty" class="folder-selection-empty" role="status" hidden>${t("No matching working folders")}</div><div class="folder-selection-actions"><button id="folder-selection-import-project" class="folder-selection-action" type="button">${icon('folder-opened')}<span>${t('Import Project')}</span></button><button id="folder-selection-no-project" class="folder-selection-action" type="button">${icon('close')}<span>${t("Don't work in a project")}</span></button></div></div></div></div><div class="composer"><div class="composer-body"><div id="main-fields" class="composer-main-fields" hidden></div><div id="draft-attachments" class="attachments" hidden></div><textarea id="message" disabled rows="1" placeholder="${t("Send a message...")}" aria-label="${t("Message")}"></textarea></div><div class="composer-toolbar"><div class="run-options"><button id="attach" class="icon-button" title="${t("Add files or folders")}" aria-label="${t("Add files or folders")}" hidden>${icon('add')}</button><select id="entrypoint" aria-label="${t("Entrypoints")}" hidden></select><div id="parameter-actions" class="parameter-actions" role="group" aria-label="${t("Run parameters")}"></div></div><div class="composer-actions"><button id="send" disabled class="send-button" title="${t("Send")}" aria-label="${t("Send")}">${icon('arrow-up')}</button></div></div></div></div>
           <div id="composer-footer" class="composer-footer" role="status" hidden></div>
         </section>
       </footer>
@@ -808,8 +808,14 @@ function initialize(): void {
   narrow.addEventListener('change', () => showMenu(panelOpen));
 
   function sizeComposer(): void {
+    if (!textarea.value) {
+      textarea.style.height = '';
+      return;
+    }
     textarea.style.height = 'auto';
-    textarea.style.height = `${Math.min(240, Math.max(72, textarea.scrollHeight))}px`;
+    if (textarea.scrollHeight > 0) {
+      textarea.style.height = `${Math.min(240, textarea.scrollHeight)}px`;
+    }
   }
 
   function parameterSignature(): string {
@@ -1411,7 +1417,11 @@ function initialize(): void {
   });
 
   function renderDraftAttachments(): void {
-    if (state) draftStrip.update(dropScope(), state.activeId, draftFiles, draftReferences);
+    if (state) {
+      const wasHidden = draftAttachments.hidden;
+      draftStrip.update(dropScope(), state.activeId, draftFiles, draftReferences);
+      if (draftAttachments.hidden !== wasHidden) sizeComposer();
+    }
   }
 
   function showAttachmentDetails(attachment: AttachmentDetails): void {
@@ -1879,7 +1889,7 @@ function initialize(): void {
       entrypoint.replaceChildren(...next.project.entrypoints.map((entry) => new Option(entry.title || entry.id, entry.id)));
       entrypoint.value = next.project.entrypoints.some(entry => entry.id === selected) ? selected! : next.project.defaultEntrypoint || next.project.entrypoints[0]?.id || '';
       entrypoint.hidden = conversation || next.project.entrypoints.length === 0;
-      textarea.placeholder = conversation ? t("Write anything") : '["--name", "Studio"]';
+      textarea.placeholder = conversation ? t("Write anything, @ to mention, / for commands") : '["--name", "Studio"]';
       renderedProject = next.project.uri;
     }
     app.dataset.conversationPresentation = next.conversationUi?.presentation ?? 'conversation';
@@ -1888,7 +1898,7 @@ function initialize(): void {
       const signature = JSON.stringify(mentionGroups?.map(group => [group.kind, group.items.map(item => [item.value, item.label])]) ?? []);
       if (signature !== mentionSignature) { mentionSignature = signature; displayMentions = mentionLabelFormatter(mentionGroups); }
     }
-    if (conversation) textarea.placeholder = next.conversationUi?.placeholder ?? t('Write anything');
+    if (conversation) textarea.placeholder = next.conversationUi?.placeholder ?? t("Write anything, @ to mention, / for commands");
     const previousHadMessages = !!previous?.sessions.find(entry => entry.id === previous.activeId)?.messages.length;
     const wasFolderSelectionEnabled = folderSelectionEnabled;
     folderSelectionEnabled = next.project.projectType === 'bot' && next.project.conversation?.folderSelection?.enabled === true;

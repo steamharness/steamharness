@@ -623,3 +623,29 @@ it('reads every browser directory batch, preserves empty folders, and captures e
   ]);
   expect(atob(entries[2].data!)).toBe('nested content');
 });
+
+it.each([
+  ['zh-CN', '随心输入，@可以提及，/执行命令'],
+  ['en', 'Write anything, @ to mention, / for commands'],
+] as const)('keeps the empty composer at one row, expands for multiline input, and localizes the placeholder (%s)', async (language, expectedPlaceholder) => {
+  await fixture(language);
+  const composer = document.querySelector<HTMLTextAreaElement>('#message')!;
+  expect(composer.rows).toBe(1);
+  expect(composer.placeholder).toBe(expectedPlaceholder);
+  expect(composer.style.height).toBe('');
+
+  let simulatedScrollHeight = 112;
+  Object.defineProperty(composer, 'scrollHeight', { configurable: true, get: () => simulatedScrollHeight });
+  composer.value = '第一行\n第二行\n第三行';
+  composer.dispatchEvent(new Event('input', { bubbles: true }));
+  expect(composer.style.height).toBe('112px');
+
+  simulatedScrollHeight = 360;
+  composer.value = 'a\n'.repeat(20);
+  composer.dispatchEvent(new Event('input', { bubbles: true }));
+  expect(composer.style.height).toBe('240px');
+
+  composer.value = '';
+  composer.dispatchEvent(new Event('input', { bubbles: true }));
+  expect(composer.style.height).toBe('');
+});
