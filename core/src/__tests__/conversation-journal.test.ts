@@ -37,6 +37,21 @@ test("a worktree header identifies the linked checkout without copying the full 
   assert.deepEqual(saved.changed, [{ record: { ...record, revision }, journaled: true }]);
 });
 
+test("detached worktree headers keep the directory ID without inventing a branch", async t => {
+  const { other, lease, record, directory } = await fixture(t);
+  const id = "12345678-abc", source = path.join(directory, "source");
+  record.state.workdir = path.join(directory, "git-worktrees", "project", id);
+  record.state.gitWorktree = { id, source, baseRef: "refs/heads/dev", baseCommit: "a".repeat(40) };
+  const revision = await lease.writeConversation!(record, []);
+  const db = new DatabaseSync(path.join(directory, "history.sqlite"), { readOnly: true });
+  try {
+    const header = JSON.parse(String(db.prepare("SELECT record FROM history WHERE kind='conversation'").get()?.record));
+    assert.deepEqual(header.state.gitWorktree, { id, source });
+  } finally { db.close(); }
+  const saved = await other.readConversationChanges!(new Map());
+  assert.deepEqual(saved.changed, [{ record: { ...record, revision }, journaled: true }]);
+});
+
 test("a draft advances only its own row, and a poll reads no unchanged bodies or detailed events", async t => {
   const { other, lease, record, directory } = await fixture(t);
   const raw = Array.from({ length: 260 }, (_, n) => ({ n, chunk: "large delta" }));
