@@ -2194,15 +2194,19 @@ try {
       assert.ok(folder.x + folder.width <= actions.x + 0.5, 'Location controls must not overlap the right-side actions');
     };
     assert.ok(await gitTitle.isHidden());
+    await page.evaluate(() => original.git({branch:'dev', changed:0, ahead:0, behind:0}));
+    await gitTitle.waitFor();
+    assert.ok(await gitTitle.locator('.lp-git-count').isHidden());
+    assert.ok(await gitTitle.locator('.lp-git-sync').isHidden());
     await page.evaluate(() => original.git({branch:'dev', changed:2, ahead:3, behind:1}));
     await gitTitle.waitFor();
     assert.equal(await gitTitle.locator('.lp-git-branch').textContent(), 'dev');
     assert.equal(await gitTitle.locator('.lp-git-count').textContent(), '2');
-    assert.equal(await gitTitle.locator('.lp-git-sync').textContent(), '↓1 ↑3');
+    assert.equal(await gitTitle.locator('.lp-git-sync').textContent(), '1↓ 3↑');
     await checkTitleLayout();
     assert.equal(await page.locator('.lp-window-actions > .lp-open-folder-bot').count(), 1);
     assert.ok(await topFolder.locator('.lp-chat-working-folder-name').isVisible());
-    await gitTitle.click();
+    await gitTitle.locator('.studio-git-preview').click();
     assert.equal(await page.evaluate(() => window.gitPreviewRequest === original.id), true);
     if (lang === 'zh-cn' && process.env.STUDIO_GIT_SCREENSHOT) await page.screenshot({ path: process.env.STUDIO_GIT_SCREENSHOT });
     await page.evaluate(() => original.git({branch:'feature/' + 'long-branch-'.repeat(12), changed:219, ahead:12, behind:1}));
@@ -2219,7 +2223,7 @@ try {
     await page.setViewportSize(gitViewport);
     await page.evaluate(() => original.git({branch:'dev', changed:2, ahead:3, behind:1, repository:'a'.repeat(64)}));
     assert.ok(await page.evaluate(() => window.dockId === original.id));
-    await gitTitle.click();
+    await gitTitle.locator('.studio-git-preview').click();
     const dock = page.locator('.lp-git-tool:visible');
     await dock.getByText('bot-git-workspace-result').waitFor();
     assert.equal(await page.locator('.lp-tools-tab.active[data-tool=git]').count(),1);
@@ -2230,7 +2234,7 @@ try {
     assert.equal(await page.evaluate(()=>window.gitDisplay.index),2);
     await dock.locator('[data-mode=scm]').click();
     assert.equal(await dock.locator('.native-scm').textContent(),'/Documents/Selected folder');
-    await gitTitle.click();
+    await gitTitle.locator('.studio-git-preview').click();
     await dock.getByText('bot-git-workspace-result').waitFor();
     await page.evaluate(()=>{previousGitReply(); original.turn('stale',1,crypto.randomUUID());});
     assert.equal(await dock.locator('.git-test-content').textContent(),'bot-git-workspace-result');
@@ -2832,7 +2836,7 @@ try {
     assert.equal(await gitTitle.locator('.lp-git-count').textContent(),'1');
     assert.ok(await gitTitle.locator('.lp-git-sync').isHidden());
     assert.match(await gitTitle.getAttribute('aria-label'),lang==='zh-cn'?/打开源代码管理/:/Open Source Control/);
-    await gitTitle.click();
+    await gitTitle.locator('.studio-git-preview').click();
     await toolsPane.locator('.native-folder-scm').waitFor();
     assert.equal(await toolsPane.locator('.native-folder-scm').textContent(),'/docs');
     await toolsPane.locator('.lp-tools-tab[data-tool=git] .lp-tools-tab-close').click();
@@ -2889,7 +2893,7 @@ try {
     assert.equal(await topFolder.locator('.lp-chat-working-folder-name').textContent(),'docs');
     await checkTitleLayout();
     if(lang==='zh-cn' && process.env.STUDIO_CHAT_FOLDER_GIT_SCREENSHOT) await page.screenshot({path:process.env.STUDIO_CHAT_FOLDER_GIT_SCREENSHOT});
-    await gitTitle.click();
+    await gitTitle.locator('.studio-git-preview').click();
     await toolsPane.locator('.native-folder-scm').waitFor();
     assert.equal(await toolsPane.locator('.native-folder-scm').textContent(),'/docs');
     await toolsPane.locator('.lp-tools-tab[data-tool=git] .lp-tools-tab-close').click();

@@ -186,7 +186,7 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
   assert.equal(capabilities.accountAndModels.continueActiveGuestFolder, true);
   const kanban = ['workflow-kanban', 'studio.kanban.stop'];
   assert.deepEqual(capabilities.kanbanLaunch.surfaces, ['workbench', 'editor']);
-  const complete = [center, library, welcome, assistant, ...folders, ...kanban, 'lp-chat-git workflow-bot-git git-preview studio.launchpadGitReview lp-git-tool lp-native-scm sf-git sf-decoration git.openChange'].join(' ');
+  const complete = [center, library, welcome, assistant, ...folders, ...kanban, 'lp-chat-git workflow-bot-git git-preview studio.launchpadGitReview lp-git-tool lp-native-scm studio-git-repository studio-git-command sf-git sf-decoration git.openChange'].join(' ');
   assert.deepEqual(capabilities.conversationGit.folderPicker, ['branch', 'dirtyDot']);
   assert.equal(capabilities.conversationGit.savedFolderSourceControl, true);
   assert.deepEqual(capabilities.folderGit, {
@@ -202,7 +202,7 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
     await assert.rejects(verifyLaunchpadPayload(root), /missing Open in Studio/);
     await write(root, renderer, center + ' ' + library);
     await assert.rejects(verifyLaunchpadPayload(root), /missing lp-home-gift/);
-    for (const marker of ['sf-git', 'sf-decoration', 'git.openChange']) {
+    for (const marker of ['studio-git-repository', 'studio-git-command', 'sf-git', 'sf-decoration', 'git.openChange']) {
       await write(root, renderer, complete.replace(marker, ''));
       await assert.rejects(verifyLaunchpadPayload(root), new RegExp('missing ' + marker));
     }
