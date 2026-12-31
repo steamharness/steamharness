@@ -591,3 +591,169 @@ test('shared managed CLI routes projectAccess prompts, credentials, and control 
   await delay(50, undefined, { signal });
   assert.equal((await api(`/system-call?token=${credAfterClose}`)).status, 403);
 });
+
+test('shared managed CLI forwards Gemini protocol negotiation, cache bypass, and x-goog-api-key streaming through ProjectAccessProxy', { timeout: 30_000 }, async t => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'studio-process-gemini-')));
+  const service = path.join(root, 'service.cjs');
+  const project = path.join(root, 'project'), cli = path.join(project, 'node_modules', '@steamharness', 'cli');
+  const data = path.join(root, 'owner-gemini');
+  const manager = new ProjectProcessManager(data, service);
+  const signal = AbortSignal.timeout(25_000);
+  const cleanups = [];
+  t.after(async () => {
+    for (const cleanup of cleanups.reverse()) await Promise.resolve(cleanup()).catch(() => undefined);
+    await manager.stop(AbortSignal.timeout(10_000)).catch(() => undefined);
+    const wait = AbortSignal.timeout(15_000);
+    const endpoint = path.join(data, '.studio-processes', 'endpoint.json');
+    while (await stat(endpoint).then(() => true, error => error.code !== 'ENOENT')) await delay(50, undefined, { signal: wait });
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+  });
+  await Promise.all([
+    build({ entryPoints: [path.join(source, 'workflow-process-service.ts')], bundle: true, platform: 'node', format: 'cjs', outfile: service }),
+    mkdir(cli, { recursive: true }),
+  ]);
+  await writeFile(path.join(cli, 'package.json'), JSON.stringify({ name: '@steamharness/cli', version: '1.0.0', bin: './fixture.cjs' }));
+  const id = '9b22f4d4-68d0-4f7c-8290-9f5c2d96c8d2', entries = [{ entryId: 'main', type: 'bot', name: 'Bot' }];
+  await writeFile(path.join(cli, 'fixture.cjs'), `const { createServer } = require('node:http');
+    let auth;
+    const server = createServer(async (req, res) => {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      if (url.pathname === '/state') return res.end(JSON.stringify({ auth }));
+      if (url.pathname === '/catalog') {
+        const headers = { Authorization: 'Bearer ' + auth.systemAiConnection.accessToken };
+        const proto = url.searchParams.get('protocol');
+        if (proto) headers['X-SteamHarness-AI-Protocol'] = proto;
+        if (url.searchParams.get('fresh') === '1') headers['Cache-Control'] = 'no-cache';
+        const reply = await fetch(auth.systemAiConnection.serverUrl + '/api/ai/catalog', { headers });
+        res.statusCode = reply.status;
+        return res.end(await reply.text());
+      }
+      if (url.pathname === '/gemini-call') {
+        const token = url.searchParams.get('token');
+        const model = url.searchParams.get('model') || 'gemini-4-neon';
+        const reply = await fetch(auth.systemAiConnection.serverUrl + '/system/v1beta/models/' + model + ':streamGenerateContent?alt=sse', {
+          method: 'POST',
+          headers: { 'x-goog-api-key': token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'hello' }] }] }),
+        });
+        res.statusCode = reply.status;
+        return res.end(await reply.text());
+      }
+      res.statusCode = 404; res.end();
+    });
+    const lines = require('node:readline').createInterface({ input: process.stdin });
+    lines.once('line', () => server.listen(0, '127.0.0.1', () => console.log(JSON.stringify({
+      type: 'ready', protocolVersion: 1, hostProtocolVersion: 1, localStorageVersion: 2, accountProtocolVersion: 1,
+      entriesProtocolVersion: 1, userSettingsProtocolVersion: 1, systemAiConnectionProtocolVersion: 2,
+      projectAuthorizationProtocolVersion: 1, studioDetachProtocolVersion: 1,
+      url: 'http://127.0.0.1:' + server.address().port + '/entries/main/#session=' + 'a'.repeat(64),
+      project: { id: ${JSON.stringify(id)}, name: 'Gemini Bot', entries: ${JSON.stringify(entries)} },
+    }))));
+    lines.on('line', line => {
+      const msg = JSON.parse(line);
+      if (msg.type === 'auth') auth = msg;
+      if (msg.type === 'close') { server.close(); lines.close(); process.stdin.pause(); }
+    });`);
+
+  const target = { id, directory: project, name: 'Gemini Bot', source: 'local' };
+  const serverConnection = { serverUrl: 'https://server.invalid', accessToken: 'server-secret' };
+  const digest = value => createHash('sha256').update(value).digest('hex');
+  const life = new AbortController();
+  let savedGrants;
+  const grants = new ProjectGrants(
+    { onDidChange: () => ({ dispose() {} }), get: async () => savedGrants, store: async (_k, value) => { savedGrants = value; } },
+    () => 'owner-gemini', digest,
+    { showWarningMessage: async () => 'Always allow' },
+    () => {},
+  );
+  const session = await startProjectCli({
+    projectDir: project, dataDir: data, nodePath: process.execPath, theme: 'dark', surface: 'editor',
+    expectedProjectId: id, entryId: 'main', signal,
+    managed: { manager, key: 'gemini/editor', sources: [project], release: false, entries },
+  });
+  let includeCarbon = false;
+  let upstreamCatalogReads = 0;
+  let upstreamGeminiPosts = 0;
+  const relay = await projectAccess({
+    target, grants, trustedBuiltin: true, background: false, signal: life.signal,
+    current: async () => true,
+    onRotation: (_capability, connections) => { session.updateAuth(...connections); },
+    fetcher: async (url, init) => {
+      const headers = new Headers(init?.headers);
+      if (url.pathname === '/api/ai/catalog') {
+        upstreamCatalogReads++;
+        assert.equal(headers.get('x-steamharness-ai-protocol'), 'google-generative-ai');
+        const credentials = [{
+          id: 'model:gemini-4-neon', name: 'Gemini 4 Neon', models: ['gemini-4-neon'], modelDetails: [], platform: 'gemini',
+          providerType: 'google-generative-ai', protocols: ['google-generative-ai'],
+          proxyPath: '/api/auth/sub2api/llm-proxy/v1beta', credentialToken: 'upstream-gemini-key',
+          expiresAt: new Date(Date.now() + 3600_000).toISOString(), revalidateOnUse: true,
+        }];
+        if (includeCarbon) {
+          credentials.push({
+            id: 'model:gemini-4-carbon', name: 'Gemini 4 Carbon', models: ['gemini-4-carbon'], modelDetails: [], platform: 'gemini',
+            providerType: 'google-generative-ai', protocols: ['google-generative-ai'],
+            proxyPath: '/api/auth/sub2api/llm-proxy/v1beta', credentialToken: 'upstream-gemini-carbon-key',
+            expiresAt: new Date(Date.now() + 3600_000).toISOString(), revalidateOnUse: true,
+          });
+        }
+        return Response.json({ errCode: 0, data: { credentials } });
+      }
+      if (url.pathname === '/api/auth/sub2api/llm-proxy/v1beta/models/gemini-4-neon:streamGenerateContent' && url.search === '?alt=sse') {
+        upstreamGeminiPosts++;
+        assert.equal(headers.get('x-goog-api-key'), 'upstream-gemini-key');
+        return new Response('data: {"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}\n\n', {
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      }
+      return new Response('unexpected', { status: 404 });
+    },
+  });
+  cleanups.push(async () => { life.abort(); grants.dispose(); relay.close(); await session.close(); });
+  const [projectAuth, aiAuth] = relay.auth(serverConnection, serverConnection);
+  session.updateAuth(projectAuth, aiAuth);
+
+  const api = async route => {
+    const response = await fetch(new URL(route, session.ready.url), { signal });
+    return { status: response.status, text: await response.text() };
+  };
+  for (;;) {
+    signal.throwIfAborted();
+    if (JSON.parse((await api('/state')).text).auth?.systemAiConnection) break;
+    await delay(25, undefined, { signal });
+  }
+
+  // Older clients that omit X-SteamHarness-AI-Protocol do not receive native Gemini credentials.
+  const withoutHeader = await api('/catalog');
+  assert.equal(withoutHeader.status, 200);
+  assert.deepEqual(JSON.parse(withoutHeader.text).data.credentials, []);
+
+  // Native Gemini clients receive the credential with /system/v1beta and can stream via x-goog-api-key.
+  const withHeader = await api('/catalog?protocol=google-generative-ai');
+  assert.equal(withHeader.status, 200);
+  assert.doesNotMatch(withHeader.text, /upstream-gemini-key|server-secret/);
+  const creds1 = JSON.parse(withHeader.text).data.credentials;
+  assert.equal(creds1.length, 1);
+  assert.equal(creds1[0].id, 'model:gemini-4-neon');
+  assert.equal(creds1[0].proxyPath, '/system/v1beta');
+
+  // Cache-Control: no-cache bypasses the warm reusable catalog so newly enabled models show up immediately.
+  includeCarbon = true;
+  const cachedRead = await api('/catalog?protocol=google-generative-ai');
+  assert.equal(JSON.parse(cachedRead.text).data.credentials.length, 1);
+  const freshRead = await api('/catalog?protocol=google-generative-ai&fresh=1');
+  assert.equal(freshRead.status, 200);
+  assert.deepEqual(JSON.parse(freshRead.text).data.credentials.map(item => item.id), ['model:gemini-4-neon', 'model:gemini-4-carbon']);
+  assert.equal(upstreamCatalogReads, 2);
+
+  // Streaming POST with x-goog-api-key succeeds and forwards the scoped Gemini request.
+  const stream = await api(`/gemini-call?token=${creds1[0].credentialToken}&model=gemini-4-neon`);
+  assert.equal(stream.status, 200);
+  assert.match(stream.text, /"text":"hi"/);
+  assert.equal(upstreamGeminiPosts, 1);
+
+  // Rotating AI auth immediately invalidates previously minted Gemini credential tokens.
+  relay.auth(serverConnection, undefined);
+  await delay(50, undefined, { signal });
+  assert.equal((await api(`/gemini-call?token=${creds1[0].credentialToken}&model=gemini-4-neon`)).status, 403);
+});

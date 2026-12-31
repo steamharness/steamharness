@@ -234,7 +234,8 @@ class ProjectAccessProxy {
     if (url.origin !== this.origin || url.hash || url.pathname + url.search !== req.url) throw new ProxyDeniedError();
     const bearer = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/i)?.[1];
     const apiKeyHeader = typeof req.headers['x-api-key'] === 'string' && isNonce(req.headers['x-api-key']) ? req.headers['x-api-key'] : undefined;
-    const token = bearer ?? apiKeyHeader;
+    const googApiKeyHeader = typeof req.headers['x-goog-api-key'] === 'string' && isNonce(req.headers['x-goog-api-key']) ? req.headers['x-goog-api-key'] : undefined;
+    const token = bearer ?? apiKeyHeader ?? googApiKeyHeader;
     if (!token) throw new ProxyDeniedError();
 
     let socket: Socket | undefined;
@@ -287,10 +288,17 @@ class ProjectAccessProxy {
       const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await readHttpBody(req);
       requestSignal.throwIfAborted();
       const headers: Record<string, string> = {};
-      if (apiKeyHeader && !bearer) headers['x-api-key'] = upstreamToken;
-      else headers.Authorization = `Bearer ${upstreamToken}`;
+      if (bearer) headers.Authorization = `Bearer ${upstreamToken}`;
+      else if (apiKeyHeader) headers['x-api-key'] = upstreamToken;
+      else headers['x-goog-api-key'] = upstreamToken;
       if (typeof req.headers['content-type'] === 'string') headers['Content-Type'] = req.headers['content-type'];
       if (typeof req.headers['anthropic-version'] === 'string') headers['anthropic-version'] = req.headers['anthropic-version'];
+      if (captureCatalog && typeof req.headers['x-steamharness-ai-protocol'] === 'string') {
+        headers['X-SteamHarness-AI-Protocol'] = req.headers['x-steamharness-ai-protocol'];
+      }
+      if (captureCatalog && typeof req.headers['cache-control'] === 'string') {
+        headers['Cache-Control'] = req.headers['cache-control'];
+      }
       if (typeof req.headers.accept === 'string') headers.Accept = req.headers.accept;
 
       const upstream = await fetch(`${targetOrigin}${url.pathname}${url.search}`, {
