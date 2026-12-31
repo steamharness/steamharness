@@ -62,6 +62,8 @@ Configure models, prompts, skills, permissions, tools and sessions through `agen
 
 `prepareInput(input, context)` runs after Core parses text and images and returns an extended `AgentInput`. The context exposes configuration, `args`, `paramValues`, and cancellation. `onCompleted({ requestId, output }, context)` receives a read-only successful result and must return `void`. Use `requestId` as the idempotency key for any business receipt.
 
+Core reuses prepared input when a durable session reconnects. After a change to the model, effort level, or context window, Core may call `prepareInput` again with the same `requestId`. If the hook starts tasks or writes data, use that ID to prevent duplicate operations.
+
 In an interactive Plan conversation, proposals and revisions awaiting approval do not trigger `onCompleted`. After approval, `createTools` and `createSession` receive `input.agent` set to `build`. Once execution succeeds, the callback receives the original `requestId` and the Build result.
 
 ```ts

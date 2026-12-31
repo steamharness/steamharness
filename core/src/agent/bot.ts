@@ -22,7 +22,7 @@ import { assertConversationUserInput } from "../executor/conversation-input";
 import { assertConversationFolderSelection } from "../executor/folder-selection";
 import { assertConversationPresentation } from "../executor/conversation-presentation";
 import { readOpenAIConversationHostInput } from "../executor/openai";
-import { readAgentToolDefinitions } from "./permission";
+import { readAgentToolDefinitions, resolveAgentPermissionPolicySetting } from "./permission";
 import { defineProject, runStreamNode } from "../workflow/index";
 import { createOutputNode, createOutputPayload } from "../node/output/index";
 import { HarnessError } from "../workflow/errors";
@@ -50,9 +50,14 @@ async function initialBotWorkdir(context: NodeContext, base?: string, selected?:
 
 const BOT_INPUT_MODEL_KEY = "steamharness.bot.model-selection";
 const BOT_INPUT_MODE_KEY = "steamharness.bot.mode-selection";
+const BOT_INPUT_SETTINGS_KEY = "steamharness.bot.runtime-selection";
 
 function botModelSelection({ provider, model }: AgentInput): string {
   return JSON.stringify([provider, model]);
+}
+
+function botRuntimeSelection({ effort, contextWindow, permissionPolicy }: AgentInput) {
+  return { effort, contextWindow, permissionPolicy: resolveAgentPermissionPolicySetting(permissionPolicy) };
 }
 
 export interface BotInputContext extends NodeContext {
@@ -210,12 +215,26 @@ export function defineBot<Input extends AgentInput = AgentInput>(options: BotDef
   const completionKey = (requestId: string, context: NodeContext) => `steamharness.bot.completion:${JSON.stringify([context.projectId, context.entryId, context.actor?.userId, context.conversation.conversationId, requestId])}`;
   async function readPreparedInput(requestId: string, context: NodeContext, expected?: AgentInput): Promise<Input | undefined> {
     const saved = (await context.conversation.getValue()).values[`steamharness.bot.input:${requestId}`] as
-      (Input & { [BOT_INPUT_MODEL_KEY]?: string; [BOT_INPUT_MODE_KEY]?: AgentInput["agent"] }) | undefined;
+      (Input & { [BOT_INPUT_MODEL_KEY]?: string; [BOT_INPUT_MODE_KEY]?: AgentInput["agent"];
+        [BOT_INPUT_SETTINGS_KEY]?: ReturnType<typeof botRuntimeSelection> }) | undefined;
     if (!saved) return;
-    const { [BOT_INPUT_MODEL_KEY]: selection, [BOT_INPUT_MODE_KEY]: mode, ...input } = saved;
+    const { [BOT_INPUT_MODEL_KEY]: selection, [BOT_INPUT_MODE_KEY]: mode, [BOT_INPUT_SETTINGS_KEY]: settings, ...input } = saved;
     // Older records have only the mode returned by the hook.
     if (expected && ((selection ?? botModelSelection(input)) !== botModelSelection(expected)
       || (mode ?? input.agent ?? agent.mode ?? "build") !== (expected.agent ?? agent.mode ?? "build"))) return;
+    if (expected) {
+      const previous = settings ?? botRuntimeSelection(input);
+      const next = botRuntimeSelection(expected);
+      if (previous.effort !== next.effort || previous.contextWindow !== next.contextWindow) return;
+      // Tightening permissions must also restrict the remounted owner's tool
+      // list. Reuse the prepared prompt without replaying the original hook.
+      if (previous.permissionPolicy !== next.permissionPolicy) {
+        const prepared = resolveAgentPermissionPolicySetting(input.permissionPolicy);
+        if (next.permissionPolicy === "read-only" || next.permissionPolicy === "workspace" && prepared === "auto") {
+          input.permissionPolicy = next.permissionPolicy;
+        } else if (prepared !== next.permissionPolicy) return;
+      }
+    }
     return applyFolderAgentInput(applyAgentProjectFixedValues(input, params) as Input, context, lockedModel);
   }
   async function prepare(input: AgentInput, context: NodeContext, workdir: string, executor: ExecutorContext | undefined, reuse: boolean): Promise<Input> {
@@ -237,6 +256,7 @@ export function defineBot<Input extends AgentInput = AgentInput>(options: BotDef
       workdir: path.resolve(workdir, prepared.workdir?.trim() || '.') } as Input, context, lockedModel);
     if (selection !== undefined) await context.conversation.setValue(key, {
       ...result, [BOT_INPUT_MODEL_KEY]: botModelSelection(selection), [BOT_INPUT_MODE_KEY]: selection.agent ?? agent.mode ?? "build",
+      [BOT_INPUT_SETTINGS_KEY]: botRuntimeSelection(selection),
     });
     return result;
   }
