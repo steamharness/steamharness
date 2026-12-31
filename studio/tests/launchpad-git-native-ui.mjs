@@ -14,6 +14,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
   import './src/vs/workbench/browser/parts/views/media/views.css';
   import './src/vs/workbench/contrib/scm/browser/media/scm.css';
   import './src/vs/workbench/contrib/scm/browser/studioGitSCM.ts';
+  import { STEAMHARNESS_ICON_DATA_URI } from './src/vs/workbench/common/studioBranding.ts';
   import { StudioGitTitle } from './src/vs/workbench/browser/studioGitTitle.ts';
   import { IQuickInputService } from './src/vs/platform/quickinput/common/quickInput.ts';
   import { IEditorService } from './src/vs/workbench/services/editor/common/editorService.ts';
@@ -113,16 +114,34 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
     },services);
     window.native.setVisible(true);
   };
-  window.showTitle=async (match=true,draft=false)=>{
+  window.showTitle=async (match=true,draft=false,changed=0)=>{
     const repo=match?'/current':'/unregistered';
     const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(repo));
     const repository=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
     const title=window.titleBar??=store.add(new StudioGitTitle(services,(en,zh)=>window.chinese?zh:en,()=>calls.push('open review')));
     title.element.classList.add('lp-chat-git');
     document.querySelector('#location .lp-chat-working-folder').before(title.element);
-    title.update({branch:'stale',changed:0,ahead:0,behind:0},{
+    title.update({branch:'stale',changed,ahead:0,behind:0},{
       repository,folder:draft?undefined:URI.file('/current'),draftFolders:draft?[URI.file('/current')]:[],changed:()=>calls.push('chat-refresh'),
     },true);
+  };
+  window.showChrome=()=>{
+    const header=document.querySelector('header.lp-titlebar');
+    header.style.width='auto';
+    const controls=header.firstElementChild;
+    controls.className='lp-window-controls';
+    controls.innerHTML='<button class="lp-tool"><span class="codicon codicon-layout-sidebar-left"></span></button>'+
+      '<button class="lp-brand"><img><span class="lp-wordmark"><strong>SteamHarness</strong> Studio</span></button>';
+    controls.querySelector('img').src=STEAMHARNESS_ICON_DATA_URI;
+    const location=header.querySelector('.lp-location');
+    location.insertAdjacentHTML('afterbegin','<button class="lp-current-page"><span class="codicon codicon-layout"></span><span>工作台</span></button><span class="codicon codicon-chevron-right"></span>');
+    location.querySelector('.lp-current-project > span').textContent='doc-audit · steamharness 助手';
+    location.querySelector('.lp-chat-working-folder-name').textContent='doc-audit';
+    header.insertAdjacentHTML('beforeend','<div class="lp-window-actions">'+
+      '<button class="lp-open-folder-bot"><span class="codicon codicon-steamharness-bot"></span><span>用 Bot 打开文件夹</span></button>'+
+      '<button class="lp-tool lp-chat-workspace"><span class="codicon codicon-open-in-window"></span></button>'+
+      '<div class="lp-utilities"><button class="lp-tool"><span class="codicon codicon-search"></span></button>'+
+      '<button class="lp-tool"><span class="codicon codicon-bell"></span></button></div></div>');
   };
   window.statusCommands=(name,branch,counts)=>repositories.find(r=>r.id===name).provider.statusBarCommands.set(
     branch?commandList(name,branch,counts):[{id:'',title:'$(loading~spin) Switching'}],undefined);
@@ -219,7 +238,7 @@ try {
   page.on('console', msg => { if(msg.type()==='error') console.error(msg.text().slice(0,800)); });
   await page.route('http://localhost/**',route=>route.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><html><body class="monaco-workbench studio-launchpad-window"><main class="studio-launchpad" id="launch" data-page="workbench"><header class="lp-titlebar"><div></div><nav class="lp-location" id="location"><button class="lp-current-project"><span>example · SteamHarness</span><span class="codicon codicon-chevron-down"></span></button><button class="lp-chat-working-folder"><span class="codicon codicon-folder"></span><span class="lp-chat-working-folder-name">example</span></button></nav></header><div id="source"></div><div id="scm"></div></main></body></html>'}));
   await page.goto('http://localhost/');
-  await page.addStyleTag({content:settingsThemeCss('light')+'body{margin:0;font:13px sans-serif}#launch{display:block}#launch header.lp-titlebar{width:840px;height:38px}#source,#scm{pointer-events:auto}#source{width:860px;height:650px;background:var(--vscode-editor-background);--studio-window-chrome-left:0px;--vscode-gitDecoration-modifiedResourceForeground:#95640e;--vscode-gitDecoration-untrackedResourceForeground:#187544;--vscode-gitDecoration-addedResourceForeground:#187544}#scm{position:absolute;top:0;left:862px;width:440px;height:650px}'+bundle.outputFiles.find(f=>f.path.endsWith('.css')).text});
+  await page.addStyleTag({content:settingsThemeCss('light')+'body{margin:0;font:13px sans-serif}#launch{display:block}#launch header.lp-titlebar{width:840px;height:38px}#source,#scm{pointer-events:auto}#source{width:860px;height:650px;background:var(--vscode-editor-background);--studio-window-chrome-left:0px;--vscode-gitDecoration-modifiedResourceForeground:#95640e;--vscode-gitDecoration-untrackedResourceForeground:#187544;--vscode-gitDecoration-addedResourceForeground:#187544}#scm{position:absolute;top:38px;left:862px;width:440px;height:650px}'+bundle.outputFiles.find(f=>f.path.endsWith('.css')).text});
   await page.addScriptTag({type:'module',content:bundle.outputFiles.find(f=>f.path.endsWith('.js')).text});
   await page.waitForFunction(()=>typeof window.mount==='function');
   for(const [trust,match] of [[false,true],[true,false]]) {
@@ -317,6 +336,53 @@ try {
   assert.equal((await items.nth(1).textContent()).trim(),'3↓ 10↑');
   await preview('statusbar.png',bar);
   await preview('title.png',page.locator('header.lp-titlebar'));
+  // Exercise the native status entries with both outer labels and the space
+  // reserved for macOS / Windows controls. A long sync count must never
+  // escape its group into the adjacent changed-file button.
+  await page.evaluate(async()=>{
+    window.showChrome();
+    await window.showTitle(true,true,216);
+    window.statusCommands('module','feature/search','0↓ 47↑');
+  });
+  const titlebar=page.locator('header.lp-titlebar');
+  for (const [width,left,right,brand,bot] of [
+    [1480,74,0,true,true], [1230,74,0,false,true], [1044,74,0,false,false],
+    [1044,0,138,false,false], [821,0,138,false,false], [1480,74,0,true,true],
+  ]) {
+    await page.setViewportSize({width,height:700});
+    await titlebar.evaluate((header,[left,right])=>{
+      header.style.setProperty('--lp-controls-left',left+'px');
+      header.style.setProperty('--lp-controls-right',right+'px');
+    },[left,right]);
+    assert.equal(await titlebar.locator('.lp-wordmark').isVisible(),brand);
+    assert.equal(await titlebar.locator('.lp-open-folder-bot > span:last-child').isVisible(),bot);
+    assert.ok(await titlebar.locator('.lp-brand img').isVisible());
+    assert.ok(await titlebar.locator('.lp-open-folder-bot .codicon').isVisible());
+    assert.ok(await titlebar.evaluate(header=>{
+      const targets=[...header.querySelectorAll('button,a')].map(el=>el.getBoundingClientRect()).filter(rect=>rect.width);
+      const right=header.getBoundingClientRect().right;
+      return targets.every((rect,i)=>rect.right<=(targets[i+1]?.left??right)+0.5);
+    }),'The controls must not overlap at width '+width);
+    assert.equal(await items.nth(1).evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
+    assert.equal(await bar.locator('.lp-git-count').textContent(),'216');
+    if (width===1044 && left) {
+      for (const node of [titlebar.locator('.lp-current-project > span:first-child'),picker.locator('span:last-child'),items.first(),titlebar.locator('.lp-chat-working-folder-name')]) {
+        assert.ok(await node.isVisible());
+        assert.ok(await node.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Keep project, repository, branch and folder text when the outer labels collapse');
+      }
+      await preview('compact.png',titlebar);
+    }
+    if (width===1480) await preview('wide.png',titlebar);
+  }
+  await page.setViewportSize({width:650,height:700});
+  await titlebar.evaluate(header=>{
+    header.removeAttribute('style');
+    header.querySelector('.lp-window-controls').replaceChildren();
+    header.querySelector('.lp-window-actions').remove();
+    header.querySelector('.lp-current-page').remove();
+    header.querySelector('.lp-location > .codicon').remove();
+  });
+  await page.evaluate(()=>window.showTitle(true,true));
   await page.evaluate(()=>window.statusCommands('module','feature/'+'long-title-'.repeat(12),'3↓ 10↑'));
   for(const width of [620,480,336]) {
     await page.locator('header.lp-titlebar').evaluate((node,width)=>node.style.width=width+'px',width);
