@@ -15,6 +15,10 @@ Studio can inject user permission snapshots and updates into CLI Web, using a ca
 
 Quick menus bound to user models show model choices first and keep **Add model** available while loading or running work. Choices that cannot currently change remain disabled. With no available models, the control shows **Configure model** with setup guidance and opens model settings directly; adding a model restores the selection list. A model parameter named `inherit` is an ordinary model ID, not a permission inheritance marker; reset the model parameter to follow the user default.
 
+In a new conversation, select a model to use it immediately. Once the conversation has messages, selecting a different model prompts you to compact the context first because switching clears the context cache. Click **Switch** to confirm or **Close** to keep the current model. While the list stays open, clicking any available model again switches to it immediately.
+
+Switching models keeps your chat history. To compact first, dismiss the prompt and close the list. Once the current task finishes, send `/compact` if your Bot supports it. Wait for the summary before switching models.
+
 With GPT-6.3 Astra on an OpenAI Responses endpoint that supports a hosted `clock` or Codex compatibility, choose **Persistent** in **Effort** or pass `--effort persistent` on the command line. All tool calls in one task share a 24-hour deadline. After switching to an unsupported model, choose a fixed effort. See [Persistent reasoning](/en/core-api/agent/models#persistent).
 
 Model and effort use separate Quick controls in the default Agent and steamharness assistant. Model choices group built-ins above custom models, with Add model fixed at the bottom. Custom project parameter groups remain supported.

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
+import inventory from '../config/capabilities.json' with { type: 'json' };
 
 const studio = fileURLToPath(new URL('../', import.meta.url));
 const workspace = path.dirname(studio);
@@ -29,6 +30,7 @@ const script = bundled.outputFiles[0].text + `
   parameters.fields.find(field => field.name === 'model').userModelSources = { long: 'system', short: 'third-party' };
   const openedSettings = [];
   const controls = new ParameterActions(document.querySelector('#parameter-actions'), { current: () => state,
+    hasConversation: () => !!state.hasConversation,
     onOpenUserSetting(key) { openedSettings.push(key); },
     fieldRoot() { throw new Error('Only Quick parameters are expected.'); },
     onChange(name, value) { state.values[name] = value; controls.update(); },
@@ -296,6 +298,7 @@ try {
   await page.screenshot({ path: path.join(proofDir, 'model-config-single-context-en.png') });
   await page.keyboard.press('Escape');
   proof.push('Compact model pill pairs effort & context size; hovering unselected rows previews their effort & context, clicking model name selects directly, and clicking the right pill enters effort/context config.');
+  assert.deepEqual(inventory.accountAndModels.modelSwitchConfirmation, { requiresConversation: true, repeatSelection: 'switch' });
   for (const language of ['en', 'zh-CN']) {
     for (const theme of ['light', 'dark']) {
       for (const width of [1280, 640, 360, 280]) {
@@ -440,6 +443,49 @@ try {
         }
         proof.push(`${language}/${theme}/${width}px: grouped model list scrolls with a fixed add-model action; effort and context open in the model config panel.`);
 
+        await page.evaluate(() => {
+          const { state, controls, parameters } = window.quick;
+          const field = parameters.fields.find(field => field.name === 'model');
+          field.userSettingValue = 'sonnet';
+          field.userModelSources = { sonnet: 'system', neon: 'system', sol: 'system' };
+          field.userUnavailableModels = [{ model: 'claude-opus-5-6', name: 'Claude Opus 5.6' }];
+          field.userModelContextWindows = { sonnet: { defaultWindow: 1_000_000, options: [] } };
+          state.hasConversation = true;
+          state.values.model = '';
+          state.states.model = { resolvedOptions: [
+            { value: 'sonnet', label: 'Claude Sonnet 5.6', description: 'claude-sonnet-5-6' },
+            { value: 'neon', label: 'Gemini 4 Neon', description: 'gemini-4-neon' },
+            { value: 'sol', label: 'GPT-6.2 Sol', description: 'gpt-6.2-sol' },
+          ] };
+          controls.render(parameters);
+        });
+        const notice = page.locator('.model-switch-notice');
+        const neon = page.locator('[data-option-value=neon]');
+        const sol = page.locator('[data-option-value=sol]');
+        await model.click();
+        await neon.click();
+        assert.match(await notice.innerText(), language === 'en' ? /context cache/ : /上下文缓存/);
+        assert.equal(await page.locator('[data-option-value=sonnet]').getAttribute('aria-selected'), 'true');
+        const list = await page.locator('.quick-model-panel').boundingBox();
+        const box = await notice.boundingBox();
+        assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= 700);
+        assert.ok(width >= 640 ? box.x >= list.x + list.width : box.y + box.height <= list.y);
+        await page.screenshot({ path: path.join(proofDir, `model-switch-${language}-${theme}-${width}.png`) });
+        await sol.click();
+        assert.equal(await page.evaluate(() => window.quick.state.values.model), 'sol');
+        assert.equal(await notice.count(), 0);
+        await model.click();
+        await neon.click();
+        await notice.getByRole('button', { name: language === 'en' ? 'Close' : '关闭' }).click();
+        assert.equal(await page.evaluate(() => window.quick.state.values.model), 'sol');
+        assert.equal(await neon.isVisible(), true);
+        await page.keyboard.press('Escape');
+        await model.click();
+        await neon.press('Enter');
+        await notice.getByRole('button', { name: language === 'en' ? 'Switch' : '切换', exact: true }).click();
+        assert.equal(await page.evaluate(() => window.quick.state.values.model), 'neon');
+        assert.equal(await page.locator('#parameter-popover').isHidden(), true);
+        proof.push(`${language}/${theme}/${width}px: model switch requires confirmation or a second selection when the conversation has messages.`);
       }
     }
   }

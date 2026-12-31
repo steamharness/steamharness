@@ -717,6 +717,7 @@ function initialize(): void {
   document.querySelector('.composer-area')!.prepend(stopFeedback, draftFeedback);
   const parameterActions = new ParameterActions(document.querySelector('#parameter-actions')!, {
     current: () => ({ values: values(), states: paramStates, disabled: busy(), loading: parametersLoading(), modelConfigurationRequired: configurationPanel.needsAgentModels() }),
+    hasConversation: () => state?.project.projectType === 'bot' && !!currentSession()?.messages.length,
     fieldRoot: (name) => fields.get(name)!.root,
     onChange: (name, value) => setFieldValue(name, value),
     projectModel: id => configurationPanel.projectModel(id),

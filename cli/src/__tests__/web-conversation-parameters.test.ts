@@ -458,6 +458,119 @@ it('opens user model settings directly for an empty list and keeps the draft whe
   expect(f.input.value).toBe('Keep my model setup draft');
 });
 
+const modelOption = (id: string) => document.querySelector<HTMLButtonElement>(`#parameter-popover [data-focus-key="option:${id}"]`)!;
+const switchNotice = () => document.querySelector<HTMLElement>('.model-switch-notice');
+
+it('holds a model switch until confirmation, even across a streaming update, without affecting the draft', async () => {
+  const f = await fixture({ dynamic: false });
+  f.receive({ running: true });
+  f.type('Keep this draft');
+  f.action('ai').click();
+  const beta = modelOption('beta');
+  beta.click();
+  expect(switchNotice()?.textContent).toContain('Switch to Beta?');
+  expect(switchNotice()?.textContent).toContain('context cache');
+  expect(modelOption('alpha').getAttribute('aria-selected')).toBe('true');
+  expect(f.action('ai').textContent).toContain('Alpha');
+  f.receive({ sessions: structuredClone(f.sessions) });
+  expect(modelOption('beta')).toBe(beta);
+  switchNotice()!.querySelector<HTMLButtonElement>('.primary')!.click();
+  expect(switchNotice()).toBeNull();
+  expect(document.querySelector<HTMLElement>('#parameter-popover')!.hidden).toBe(true);
+  expect(f.action('ai').textContent).toContain('Beta');
+  expect(f.input.value).toBe('Keep this draft');
+  expect(host.postMessage.mock.calls.some(([message]) => message.type === 'command')).toBe(false);
+});
+
+it.each([false, true])('a second model click applies the latest choice, including after Close (%s)', async close => {
+  const f = await fixture({ dynamic: false });
+  f.sessions[0].messages = [{ id: 'answer', role: 'assistant', content: 'Finished', status: 'success' }];
+  const project: Project = { ...f.project, fields: f.project.fields.map(field => field.name === 'model' ? {
+    ...field, userSetting: { key: 'agent.model', mode: 'default' }, userSettingValue: 'alpha', defaultValue: '',
+    options: [...field.options!, { value: 'gamma', label: 'Gamma' }],
+    userModelSources: { alpha: 'system', beta: 'system', gamma: 'third-party' },
+  } : field) };
+  f.receive({ project });
+  f.action('ai').click();
+  modelOption('beta').click();
+  const confirm = switchNotice()!.querySelector<HTMLButtonElement>('.primary')!;
+  if (close) {
+    switchNotice()!.querySelector<HTMLButtonElement>('button:not(.primary)')!.click();
+    expect(switchNotice()).toBeNull();
+    expect(document.activeElement).toBe(modelOption('beta'));
+  }
+  expect(f.action('ai').textContent).toContain('Alpha');
+  modelOption('gamma').click();
+  confirm.click();
+  expect(f.action('ai').textContent).toContain('Gamma');
+  expect(switchNotice()).toBeNull();
+  f.action('ai').click();
+  modelOption('alpha').click();
+  expect(switchNotice()).not.toBeNull();
+  expect(f.action('ai').textContent).toContain('Gamma');
+});
+
+it('never carries a pending switch into another conversation or warns for a draft alone', async () => {
+  const f = await fixture({ dynamic: false });
+  f.sessions[0].messages = [{ id: 'message', role: 'user', content: 'First' }];
+  f.receive();
+  f.action('ai').click();
+  modelOption('alpha').click();
+  expect(switchNotice()).toBeNull();
+  f.action('ai').click();
+  modelOption('beta').click();
+  const stale = switchNotice()!.querySelector<HTMLButtonElement>('.primary')!;
+  f.receive({ activeId: 'second' });
+  stale.click();
+  expect(f.action('ai').textContent).toContain('Alpha');
+  f.type('Unsent draft');
+  f.action('ai').click();
+  modelOption('beta').click();
+  expect(switchNotice()).toBeNull();
+  expect(f.action('ai').textContent).toContain('Beta');
+});
+
+it('warns before switching via a model configuration shortcut, and Escape dismisses only the warning', async () => {
+  const f = await fixture({ dynamic: false });
+  f.sessions[0].messages = [{ id: 'answer', role: 'assistant', content: 'Finished', status: 'success' }];
+  f.project.fields.push({ name: 'effort', type: 'string', control: 'select', options: [{ value: 'high' }], defaultValue: 'high' });
+  f.project.paramLayout!.actions.push({ kind: 'quick', id: 'effort', label: 'Effort', params: ['effort'], summary: ['effort'] });
+  f.receive();
+  f.action('ai').click();
+  const beta = modelOption('beta');
+  beta.focus();
+  beta.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  expect(switchNotice()).not.toBeNull();
+  expect(f.action('ai').textContent).toContain('Alpha');
+  document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  expect(switchNotice()).toBeNull();
+  expect(document.activeElement).toBe(beta);
+  document.querySelector<HTMLButtonElement>('[data-model-config="beta"]')!.click();
+  expect(f.action('ai').textContent).toContain('Beta');
+  expect(document.querySelector('.quick-model-config-title')?.textContent).toContain('Beta');
+});
+
+it('confirms a reset that changes the model and cancels stale confirmations on a list refresh', async () => {
+  const f = await fixture({ dynamic: false });
+  f.action('ai').click();
+  modelOption('beta').click();
+  f.sessions[0].messages = [{ id: 'answer', role: 'assistant', content: 'Finished', status: 'success' }];
+  f.receive();
+  f.action('ai').click();
+  document.querySelector<HTMLButtonElement>('#parameter-popover [data-focus-key="reset"]')!.click();
+  expect(f.action('ai').textContent).toContain('Beta');
+  expect(switchNotice()?.textContent).toContain('Alpha');
+  switchNotice()!.querySelector<HTMLButtonElement>('.primary')!.click();
+  expect(f.action('ai').textContent).toContain('Alpha');
+  modelOption('beta').click();
+  const stale = switchNotice()!.querySelector<HTMLButtonElement>('.primary')!;
+  f.receive({ project: { ...f.project, fields: f.project.fields.map(field => field.name === 'model'
+    ? { ...field, options: [{ value: 'alpha', label: 'Alpha' }] } : field) } });
+  stale.click();
+  expect(switchNotice()).toBeNull();
+  expect(f.action('ai').textContent).toContain('Alpha');
+});
+
 it('keeps an open model picker mounted across unrelated conversation updates', async () => {
   const f = await fixture({ dynamic: false });
   const project: Project = { ...f.project, fields: f.project.fields.map(field => field.name === 'model'
@@ -913,7 +1026,10 @@ it('persists model context window selection, emits --context-window, and clears 
   f.action('ai').click();
   expect(document.querySelector('#parameter-popover [data-focus-key="config:sol"] .quick-model-meta-text')?.textContent).toBe('High · 1M');
   expect(document.querySelector('#parameter-popover [data-focus-key="config:other"] .quick-model-meta-text')?.textContent).toBe('High · 128K');
-  document.querySelector<HTMLButtonElement>('#parameter-popover [data-focus-key="option:other"]')!.click();
+  modelOption('other').click();
+  expect(f.action('effort').textContent).toBe('High · 1M');
+  expect(modelOption('astra').getAttribute('aria-selected')).toBe('true');
+  modelOption('other').click();
   expect(f.action('effort').textContent).toBe('High · 128K');
   expect(host.setState.mock.calls.at(-1)![0].params['file:///parameters:first:'].contextWindow).toBe('');
 });
