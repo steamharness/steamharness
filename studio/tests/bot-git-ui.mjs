@@ -161,8 +161,9 @@ try {
     await git.waitFor();
     assert.equal(await git.getAttribute('data-dirty'),'true');
     assert.equal(await git.textContent(),'dev');
+    const folder = view.locator('#folder-selection-current');
     const rows = view.locator('.folder-selection-row');
-    await view.locator('#folder-selection-current').click();
+    await folder.click();
     await rows.nth(0).locator('.folder-git[data-dirty=true]').waitFor();
     assert.equal(await rows.nth(0).locator('.folder-git bdi').textContent(),'dev');
     assert.equal(await rows.nth(1).locator('.folder-git').count(),0);
@@ -186,17 +187,35 @@ try {
     await search.press('Escape');
     assert.equal(await view.locator('#app').evaluate(e=>e.ownerDocument.defaultView.messages.filter(m=>m.type==='bot-git-folders').length),1);
     const chooseFolder = async name => {
-      await view.locator('#folder-selection-current').click();
+      await folder.click();
       await rows.filter({hasText:name}).click();
+    };
+    const checkFolder = async name => {
+      assert.equal(await folder.textContent(), name);
+      assert.equal(await view.locator('#folder-selection button:visible').count(), 1);
+      const layers = await folder.evaluate(button => {
+        const backgrounds = [];
+        for (let el = button; el && !el.classList.contains('composer-with-folder-selection'); el = el.parentElement) {
+          const style = getComputedStyle(el);
+          if (style.backgroundColor !== 'rgba(0, 0, 0, 0)' || style.boxShadow !== 'none') backgrounds.push(el.className);
+        }
+        return backgrounds;
+      });
+      assert.equal(layers.length, 1, 'Expected only the toolbar background, got ' + layers.join(', '));
     };
     await chooseFolder('Notes');
     await git.waitFor({ state:'hidden' });
+    await checkFolder('Notes');
     await chooseFolder('Documents');
     await view.locator('.git-picker[data-dirty=false]').waitFor();
     assert.equal(await git.textContent(),'main');
     await chooseFolder('Atlas');
     await view.locator('.git-picker[data-dirty=true]').waitFor();
     assert.equal(await git.textContent(),'dev');
+    await checkFolder('Atlas');
+    await view.locator('.composer-with-folder-selection').screenshot({ path: path.join(proof, 'composer-' + width + '.png') });
+    await folder.hover();
+    await checkFolder('Atlas');
     const worktree = [990, 320, 1340].includes(width);
     const toggle = popup.locator('[role=switch]');
     await view.locator('#message').fill('draft');
@@ -207,7 +226,7 @@ try {
     await popup.locator('[data-ref="refs/heads/feature/search"]').click();
     assert.ok(await toggle.isDisabled());
     assert.ok(await view.locator('#send').isDisabled());
-    assert.ok(await view.locator('#folder-selection-current').isDisabled());
+    assert.ok(await folder.isDisabled());
     assert.equal(await git.textContent(), 'dev');
     await view.locator('#app').evaluate(app => app.ownerDocument.defaultView.finishSwitch());
     await popup.waitFor({ state:'hidden' });
