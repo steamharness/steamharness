@@ -203,8 +203,9 @@ export class ParameterActions {
   private activeTrigger?: HTMLButtonElement;
   private activeParam?: string;
   private modelView: 'list' | 'config' = 'list';
-  private switchNotice?: { panel: HTMLElement; trigger: HTMLElement };
-  private warnedAboutSwitch = false;
+  private switchNotice?: { panel: HTMLElement; trigger: HTMLElement; field: string; target: string };
+  // The composer owns one values object per project, conversation and entrypoint.
+  private readonly lastModelSwitch = new WeakMap<ParamValues, { field: string; from: string; to: string }>();
   private pricingExpanded = true;
   private quickSignature?: string;
   private layoutFrame?: number;
@@ -683,16 +684,28 @@ export class ParameterActions {
     }
   }
 
-  // The acknowledgement belongs to this open picker. Keep the list mounted so
-  // a second click can choose any available model, including a different one.
   private requestModelSwitch(field: Field, target: ParamValue, trigger: HTMLElement, apply: () => void): void {
-    const selected = projectParamEffectiveValue(field, this.options.current().values[field.name]);
-    if (!this.options.hasConversation?.() || !selected || !target || selected === target || this.warnedAboutSwitch) {
-      this.dismissSwitchNotice();
+    const { values } = this.options.current();
+    const selected = projectParamEffectiveValue(field, values[field.name]);
+    const pending = this.switchNotice;
+    this.dismissSwitchNotice();
+    if (!this.options.hasConversation?.() || typeof selected !== 'string' || !selected ||
+        typeof target !== 'string' || !target || selected === target) {
       apply();
       return;
     }
-    this.warnedAboutSwitch = true;
+    const commit = () => {
+      apply();
+      if (projectParamEffectiveValue(field, values[field.name]) === target) {
+        this.lastModelSwitch.set(values, { field: field.name, from: selected, to: target });
+      }
+    };
+    const last = this.lastModelSwitch.get(values);
+    const returning = last?.field === field.name && last.to === selected && last.from === target;
+    if (returning || (pending?.field === field.name && pending.target === target)) {
+      commit();
+      return;
+    }
     const panel = document.createElement('div');
     panel.className = 'quick-panel model-switch-notice';
     panel.setAttribute('role', 'dialog');
@@ -710,7 +723,9 @@ export class ParameterActions {
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.textContent = t('Close');
-    cancel.addEventListener('click', () => this.dismissSwitchNotice(true));
+    cancel.addEventListener('click', () => {
+      if (this.switchNotice?.panel === panel) this.dismissSwitchNotice(true);
+    });
     const confirm = document.createElement('button');
     confirm.type = 'button';
     confirm.className = 'primary';
@@ -718,11 +733,11 @@ export class ParameterActions {
     confirm.addEventListener('click', () => {
       if (this.switchNotice?.panel !== panel) return;
       this.dismissSwitchNotice();
-      apply();
+      commit();
     });
     actions.append(cancel, confirm);
     panel.append(title, message, actions);
-    this.switchNotice = { panel, trigger };
+    this.switchNotice = { panel, trigger, field: field.name, target };
     trigger.dataset.pendingSwitch = 'true';
     this.popup.append(panel);
     this.position();
@@ -776,7 +791,6 @@ export class ParameterActions {
 
   close(restoreFocus = false): void {
     this.dismissSwitchNotice();
-    this.warnedAboutSwitch = false;
     const active = this.active;
     const trigger = this.activeTrigger ?? active?.button;
     active?.button.setAttribute('aria-expanded', 'false');
@@ -813,7 +827,6 @@ export class ParameterActions {
     })]);
     if (signature === this.quickSignature) return;
     this.dismissSwitchNotice();
-    this.warnedAboutSwitch = false;
     this.quickSignature = signature;
     const focused = this.popup.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focusKey : undefined;
     const previousScroll = this.popup.querySelector<HTMLElement>('.quick-options-list')?.scrollTop ?? 0;
@@ -1045,7 +1058,6 @@ export class ParameterActions {
     ]);
     if (signature === this.quickSignature) return;
     this.dismissSwitchNotice();
-    this.warnedAboutSwitch = false;
     this.quickSignature = signature;
 
     const focused = this.popup.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focusKey : undefined;

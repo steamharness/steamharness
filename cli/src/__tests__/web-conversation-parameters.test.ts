@@ -480,9 +480,13 @@ it('holds a model switch until confirmation, even across a streaming update, wit
   expect(f.action('ai').textContent).toContain('Beta');
   expect(f.input.value).toBe('Keep this draft');
   expect(host.postMessage.mock.calls.some(([message]) => message.type === 'command')).toBe(false);
+  f.action('ai').click();
+  modelOption('alpha').click();
+  expect(switchNotice()).toBeNull();
+  expect(f.action('ai').textContent).toContain('Alpha');
 });
 
-it.each([false, true])('a second model click applies the latest choice, including after Close (%s)', async close => {
+it('only a repeated click on the pending model switches, and only the previous selection can switch back directly', async () => {
   const f = await fixture({ dynamic: false });
   f.sessions[0].messages = [{ id: 'answer', role: 'assistant', content: 'Finished', status: 'success' }];
   const project: Project = { ...f.project, fields: f.project.fields.map(field => field.name === 'model' ? {
@@ -494,20 +498,57 @@ it.each([false, true])('a second model click applies the latest choice, includin
   f.action('ai').click();
   modelOption('beta').click();
   const confirm = switchNotice()!.querySelector<HTMLButtonElement>('.primary')!;
-  if (close) {
-    switchNotice()!.querySelector<HTMLButtonElement>('button:not(.primary)')!.click();
-    expect(switchNotice()).toBeNull();
-    expect(document.activeElement).toBe(modelOption('beta'));
-  }
-  expect(f.action('ai').textContent).toContain('Alpha');
   modelOption('gamma').click();
   confirm.click();
+  expect(switchNotice()?.textContent).toContain('Switch to Gamma?');
+  expect(document.querySelectorAll('.model-switch-notice')).toHaveLength(1);
+  expect(modelOption('beta').dataset.pendingSwitch).toBeUndefined();
+  expect(modelOption('gamma').dataset.pendingSwitch).toBe('true');
+  expect(f.action('ai').textContent).toContain('Alpha');
+  modelOption('gamma').click();
   expect(f.action('ai').textContent).toContain('Gamma');
   expect(switchNotice()).toBeNull();
   f.action('ai').click();
-  modelOption('alpha').click();
-  expect(switchNotice()).not.toBeNull();
+  modelOption('beta').click();
+  expect(switchNotice()?.textContent).toContain('Switch to Beta?');
   expect(f.action('ai').textContent).toContain('Gamma');
+  modelOption('alpha').click();
+  expect(switchNotice()).toBeNull();
+  expect(f.action('ai').textContent).toContain('Alpha');
+});
+
+it('Close cancels a pending model, even when the next click is on the same model', async () => {
+  const f = await fixture({ dynamic: false });
+  f.sessions[0].messages = [{ id: 'answer', role: 'assistant', content: 'Done' }];
+  f.receive();
+  f.action('ai').click();
+  modelOption('beta').click();
+  switchNotice()!.querySelector<HTMLButtonElement>('button:not(.primary)')!.click();
+  expect(switchNotice()).toBeNull();
+  expect(document.activeElement).toBe(modelOption('beta'));
+  modelOption('beta').click();
+  expect(switchNotice()?.textContent).toContain('Switch to Beta?');
+  expect(f.action('ai').textContent).toContain('Alpha');
+});
+
+it('keeps the previous model scoped to its conversation across navigation', async () => {
+  const f = await fixture({ dynamic: false });
+  for (const session of f.sessions) session.messages = [{ id: 'answer', role: 'assistant', content: 'Done' }];
+  f.sessions[1].parameterValues = { '': { model: 'beta' } };
+  f.receive();
+  f.action('ai').click();
+  modelOption('beta').click();
+  modelOption('beta').click();
+  f.receive({ activeId: 'second' });
+  expect(f.action('ai').textContent).toContain('Beta');
+  f.action('ai').click();
+  modelOption('alpha').click();
+  expect(switchNotice()?.textContent).toContain('Switch to Alpha?');
+  f.receive({ activeId: 'first' });
+  f.action('ai').click();
+  modelOption('alpha').click();
+  expect(switchNotice()).toBeNull();
+  expect(f.action('ai').textContent).toContain('Alpha');
 });
 
 it('never carries a pending switch into another conversation or warns for a draft alone', async () => {
@@ -546,11 +587,14 @@ it('warns before switching via a model configuration shortcut, and Escape dismis
   expect(switchNotice()).toBeNull();
   expect(document.activeElement).toBe(beta);
   document.querySelector<HTMLButtonElement>('[data-model-config="beta"]')!.click();
+  expect(f.action('ai').textContent).toContain('Alpha');
+  expect(switchNotice()).not.toBeNull();
+  document.querySelector<HTMLButtonElement>('[data-model-config="beta"]')!.click();
   expect(f.action('ai').textContent).toContain('Beta');
   expect(document.querySelector('.quick-model-config-title')?.textContent).toContain('Beta');
 });
 
-it('confirms a reset that changes the model and cancels stale confirmations on a list refresh', async () => {
+it('confirms a reset that changes the model and lets the user return to the previous model', async () => {
   const f = await fixture({ dynamic: false });
   f.action('ai').click();
   modelOption('beta').click();
@@ -562,6 +606,16 @@ it('confirms a reset that changes the model and cancels stale confirmations on a
   expect(switchNotice()?.textContent).toContain('Alpha');
   switchNotice()!.querySelector<HTMLButtonElement>('.primary')!.click();
   expect(f.action('ai').textContent).toContain('Alpha');
+  modelOption('beta').click();
+  expect(switchNotice()).toBeNull();
+  expect(f.action('ai').textContent).toContain('Beta');
+});
+
+it('cancels stale confirmations on a list refresh', async () => {
+  const f = await fixture({ dynamic: false });
+  f.sessions[0].messages = [{ id: 'answer', role: 'assistant', content: 'Finished', status: 'success' }];
+  f.receive();
+  f.action('ai').click();
   modelOption('beta').click();
   const stale = switchNotice()!.querySelector<HTMLButtonElement>('.primary')!;
   f.receive({ project: { ...f.project, fields: f.project.fields.map(field => field.name === 'model'

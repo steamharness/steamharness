@@ -298,7 +298,9 @@ try {
   await page.screenshot({ path: path.join(proofDir, 'model-config-single-context-en.png') });
   await page.keyboard.press('Escape');
   proof.push('Compact model pill pairs effort & context size; hovering unselected rows previews their effort & context, clicking model name selects directly, and clicking the right pill enters effort/context config.');
-  assert.deepEqual(inventory.accountAndModels.modelSwitchConfirmation, { requiresConversation: true, repeatSelection: 'switch' });
+  assert.deepEqual(inventory.accountAndModels.modelSwitchConfirmation, {
+    requiresConversation: true, repeatSelection: 'sameModel', returnToPrevious: 'direct',
+  });
   for (const language of ['en', 'zh-CN']) {
     for (const theme of ['light', 'dark']) {
       for (const width of [1280, 640, 360, 280]) {
@@ -472,6 +474,11 @@ try {
         assert.ok(width >= 640 ? box.x >= list.x + list.width : box.y + box.height <= list.y);
         await page.screenshot({ path: path.join(proofDir, `model-switch-${language}-${theme}-${width}.png`) });
         await sol.click();
+        assert.match(await notice.innerText(), /GPT-6.2 Sol/);
+        assert.equal(await page.locator('[data-option-value=sonnet]').getAttribute('aria-selected'), 'true');
+        assert.equal(await neon.getAttribute('data-pending-switch'), null);
+        assert.equal(await sol.getAttribute('data-pending-switch'), 'true');
+        await sol.click();
         assert.equal(await page.evaluate(() => window.quick.state.values.model), 'sol');
         assert.equal(await notice.count(), 0);
         await model.click();
@@ -479,13 +486,22 @@ try {
         await notice.getByRole('button', { name: language === 'en' ? 'Close' : '关闭' }).click();
         assert.equal(await page.evaluate(() => window.quick.state.values.model), 'sol');
         assert.equal(await neon.isVisible(), true);
-        await page.keyboard.press('Escape');
-        await model.click();
         await neon.press('Enter');
+        assert.match(await notice.innerText(), /Gemini 4 Neon/);
         await notice.getByRole('button', { name: language === 'en' ? 'Switch' : '切换', exact: true }).click();
         assert.equal(await page.evaluate(() => window.quick.state.values.model), 'neon');
         assert.equal(await page.locator('#parameter-popover').isHidden(), true);
-        proof.push(`${language}/${theme}/${width}px: model switch requires confirmation or a second selection when the conversation has messages.`);
+        await model.click();
+        await page.locator('[data-option-value=sonnet]').click();
+        assert.match(await notice.innerText(), /Claude Sonnet 5.6/);
+        await sol.click();
+        assert.equal(await notice.count(), 0);
+        assert.equal(await page.evaluate(() => window.quick.state.values.model), 'sol');
+        await model.click();
+        await page.locator('[data-option-value=sonnet]').dblclick();
+        assert.equal(await page.evaluate(() => window.quick.state.values.model), 'sonnet');
+        assert.equal(await page.locator('#parameter-popover').isHidden(), true);
+        proof.push(`${language}/${theme}/${width}px: repeat the same model to switch, or return to the previous model directly.`);
       }
     }
   }
