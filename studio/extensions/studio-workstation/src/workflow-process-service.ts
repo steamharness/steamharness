@@ -237,6 +237,7 @@ class ProjectAccessProxy {
     const googApiKeyHeader = typeof req.headers['x-goog-api-key'] === 'string' && isNonce(req.headers['x-goog-api-key']) ? req.headers['x-goog-api-key'] : undefined;
     const token = bearer ?? apiKeyHeader ?? googApiKeyHeader;
     if (!token) throw new ProxyDeniedError();
+    if (!bearer && !apiKeyHeader && googApiKeyHeader && !this.systemRoutes.has(token)) throw new ProxyDeniedError();
 
     let socket: Socket | undefined;
     let targetOrigin: string | undefined;
@@ -293,11 +294,12 @@ class ProjectAccessProxy {
       else headers['x-goog-api-key'] = upstreamToken;
       if (typeof req.headers['content-type'] === 'string') headers['Content-Type'] = req.headers['content-type'];
       if (typeof req.headers['anthropic-version'] === 'string') headers['anthropic-version'] = req.headers['anthropic-version'];
-      if (captureCatalog && typeof req.headers['x-steamharness-ai-protocol'] === 'string') {
-        headers['X-SteamHarness-AI-Protocol'] = req.headers['x-steamharness-ai-protocol'];
+      if (captureCatalog && req.headers['x-steamharness-ai-protocol'] === 'google-generative-ai') {
+        headers['X-SteamHarness-AI-Protocol'] = 'google-generative-ai';
       }
-      if (captureCatalog && typeof req.headers['cache-control'] === 'string') {
-        headers['Cache-Control'] = req.headers['cache-control'];
+      if (captureCatalog && typeof req.headers['cache-control'] === 'string'
+        && /(?:^|,)\s*no-cache(?:\s*=|\s*,|\s*$)/i.test(req.headers['cache-control'])) {
+        headers['Cache-Control'] = 'no-cache';
       }
       if (typeof req.headers.accept === 'string') headers.Accept = req.headers.accept;
 

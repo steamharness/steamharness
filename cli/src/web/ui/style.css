@@ -798,14 +798,14 @@ body:is([data-account-host=true]:not([data-remote-viewer]), .studio-embedded-bot
   .folder-selection { padding: 0 12px; }
 }
 
-.slash-menu {
+.slash-menu, .mention-menu {
   --menu-inset: 6px;
   position: fixed; z-index: 100; overflow-x: hidden;
   border-radius: 16px; border-color: color-mix(in srgb, var(--border) 70%, var(--surface));
   box-shadow: 0 2px 8px #00000008;
   scrollbar-color: color-mix(in srgb, var(--focus) 15%, transparent) transparent;
 }
-.slash-menu[data-more=true]::after {
+.slash-menu[data-more=true]::after, .mention-menu[data-more=true]::after {
   content: ''; display: block; position: sticky; bottom: calc(-1 * var(--menu-inset)); height: 28px; margin-top: -28px;
   pointer-events: none; background: linear-gradient(transparent, var(--surface));
 }
@@ -823,7 +823,7 @@ body:is([data-account-host=true]:not([data-remote-viewer]), .studio-embedded-bot
 .slash-command[aria-selected=true] { color: var(--focus); background: var(--subtle); }
 .slash-command[aria-selected=true] .slash-command-description { color: var(--muted); }
 @media (pointer: coarse) { .slash-command { min-height: 44px; } }
-@media (forced-colors: active) { .slash-menu::after { display: none; } }
+@media (forced-colors: active) { .slash-menu::after, .mention-menu::after { display: none; } }
 textarea { display: block; width: 100%; border: none; background: transparent; color: var(--vscode-input-foreground); padding: 17px 18px 6px; resize: none; min-height: 72px; max-height: 240px; line-height: 1.7; }
 #message { padding: 13px 18px 6px; min-height: 0; }
 #message:focus-visible { outline: none; }

@@ -5,17 +5,7 @@
 .mention-input.has-mentions > textarea { color: transparent; -webkit-text-fill-color: transparent; }
 .mention-input.has-mentions > textarea::selection { background: var(--vscode-editor-selectionBackground, #3574b866); }
 .mention-highlights mark { color: var(--vscode-textLink-foreground); background: color-mix(in srgb, var(--vscode-textLink-foreground) 15%, transparent); border-radius: 3px; }
-.mention-menu {
-  --menu-inset: 6px;
-  position: fixed; z-index: 100; overflow-x: hidden;
-  border-radius: 16px; border-color: color-mix(in srgb, var(--border) 70%, var(--surface));
-  box-shadow: 0 2px 8px #00000008;
-  scrollbar-color: color-mix(in srgb, var(--focus) 15%, transparent) transparent;
-}
-.mention-menu[data-more=true]::after {
-  content: ''; display: block; position: sticky; bottom: calc(-1 * var(--menu-inset)); height: 28px; margin-top: -28px;
-  pointer-events: none; background: linear-gradient(transparent, var(--surface));
-}
+.mention-menu { position: fixed; z-index: 100; }
 .mention-choice {
   display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 4px 9px;
   border: 0; border-radius: 11px; background: transparent; color: var(--muted);

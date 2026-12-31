@@ -151,9 +151,9 @@ export async function projectAccess(options: AccessOptions) {
   // The relay outlives individual CLI workers. Keep only grants whose login
   // and billing permissions the server checks again on every dispatch.
   let snapshot: { records: ServerModelGrant[]; refreshAt: number } | undefined;
-  let reading: Promise<ServerModelGrant[]> | undefined;
+  let currentRefresh: { promise: Promise<ServerModelGrant[]>; supersededBy?: Promise<ServerModelGrant[]> } | undefined;
   let catalogStale = false;
-  const forgetCatalog = () => { snapshot = undefined; reading = undefined; catalogStale = false; };
+  const forgetCatalog = () => { snapshot = undefined; currentRefresh = undefined; catalogStale = false; };
   let project: Connection | undefined, ai: Connection | undefined;
   let projectKey=nonce(), aiKey=nonce(), requests = new AbortController();
   const invalidate = () => { forgetCatalog(); requests.abort(); requests = new AbortController(); };
@@ -199,15 +199,21 @@ export async function projectAccess(options: AccessOptions) {
       throw new ModelServiceError(error instanceof Error && error.name === 'TimeoutError' ? 504 : 502);
     }
   }
-  function refreshCatalog(connection: Connection) {
-    if (reading && !catalogStale) return reading;
+  function refreshCatalog(connection: Connection, fresh = false) {
+    if (currentRefresh && !fresh && !catalogStale) return currentRefresh.promise;
+    const previous = currentRefresh;
     catalogStale = false;
     // A worker may abandon its 15 s attempt. Keep a slow upstream read alive
     // across attempts, with room for another read in Core's two-minute budget.
     const deadline = AbortSignal.timeout(55_000);
     const abort = AbortSignal.any([requests.signal, signal, deadline]);
+    const entry: { promise: Promise<ServerModelGrant[]>; supersededBy?: Promise<ServerModelGrant[]> } = {
+      promise: undefined as unknown as Promise<ServerModelGrant[]>,
+    };
     const pending = fetchCatalog(connection, abort).then(records => {
-      if (abort.aborted || reading !== pending) return forbidden();
+      if (abort.aborted) return forbidden();
+      if (entry.supersededBy) return entry.supersededBy;
+      if (currentRefresh !== entry) return forbidden();
       snapshot = reusableCatalog(records) ? {records,refreshAt:Date.now()+30_000} : undefined;
       // A refresh can finish after a worker has already received a catalog.
       // Narrow its existing scopes immediately. Only a new GET can expand them.
@@ -221,14 +227,17 @@ export async function projectAccess(options: AccessOptions) {
       }
       return records;
     }).catch(error => {
-      if (reading === pending && error instanceof ModelServiceError && [401,403,404].includes(error.status)) {
+      if (currentRefresh === entry && error instanceof ModelServiceError && [401,403,404].includes(error.status)) {
         snapshot = undefined;
         system.clear();
       }
+      if (!abort.aborted && entry.supersededBy) return entry.supersededBy;
       if (deadline.aborted) throw new ModelServiceError(504);
       throw error;
-    }).finally(() => { if (reading === pending) reading = undefined; });
-    reading = pending;
+    }).finally(() => { if (currentRefresh === entry) currentRefresh = undefined; });
+    entry.promise = pending;
+    if (previous) previous.supersededBy = pending;
+    currentRefresh = entry;
     return pending;
   }
   async function catalog(connection: Connection, caller: AbortSignal, fresh = false) {
@@ -241,7 +250,7 @@ export async function projectAccess(options: AccessOptions) {
       }
       return cached.records;
     }
-    return refreshCatalog(connection);
+    return refreshCatalog(connection, fresh);
   }
   async function fetchCatalog(connection: Connection, abort: AbortSignal) {
     const response = await modelFetch(endpoint(connection.serverUrl,'/api/ai/catalog'), {redirect:'error',credentials:'omit',signal:abort,

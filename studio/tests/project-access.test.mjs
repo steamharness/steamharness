@@ -711,3 +711,51 @@ test('no-cache catalog reads and updated system model settings refresh a warm sn
   assert.deepEqual((await read()).data.credentials.map(c => c.id), ['model:gpt-6.2-sol', 'model:gemini-4-neon', 'model:gemini-4-carbon']);
   assert.equal(reads, 3);
 });
+
+test('a no-cache refresh superseding an in-flight catalog read resolves both callers with fresh data and never returns 403', async t => {
+  const f = fixture(t);
+  const protocol = 'google-generative-ai';
+  const base = {
+    id: 'model:gpt-6.2-sol', name: 'GPT-6.2 Sol', platform: 'System AI', providerType: 'openai-responses',
+    models: ['gpt-6.2-sol'], proxyPath: '/api/auth/sub2api/llm-proxy/v1',
+    credentialToken: 'sol-token', expiresAt: new Date(Date.now() + 3600_000).toISOString(), revalidateOnUse: true,
+  };
+  const neon = {
+    id: 'model:gemini-4-neon', name: 'Gemini 4 Neon', platform: 'System AI', providerType: protocol,
+    protocols: [protocol], models: ['gemini-4-neon'], proxyPath: '/api/auth/sub2api/llm-proxy/v1beta',
+    credentialToken: 'neon-token', expiresAt: new Date(Date.now() + 3600_000).toISOString(), revalidateOnUse: true,
+  };
+  const firstStarted = Promise.withResolvers();
+  const releaseFirst = Promise.withResolvers();
+  let reads = 0;
+  const relay = await projectAccess({ ...f, target, trustedBuiltin: true, current: async () => true, fetcher: async (url) => {
+    if (url.pathname === '/api/ai/catalog') {
+      const n = ++reads;
+      if (n === 1) {
+        firstStarted.resolve();
+        await releaseFirst.promise;
+        return Response.json({ errCode: 0, data: { credentials: [base] } });
+      }
+      return Response.json({ errCode: 0, data: { credentials: [base, neon] } });
+    }
+    return new Response('ok');
+  } });
+  const [, ai] = relay.auth(undefined, connection);
+  const read = (headers = {}) => request(ai.serverUrl + '/api/ai/catalog', ai.accessToken, undefined, {
+    'x-steamharness-ai-protocol': protocol, ...headers,
+  });
+
+  const first = read();
+  await firstStarted.promise;
+  // Supersede the slow in-flight read with a fresh no-cache read that completes first.
+  const secondRes = await read({ 'cache-control': 'no-cache' });
+  assert.equal(secondRes.status, 200);
+  assert.deepEqual((await secondRes.json()).data.credentials.map(c => c.id), ['model:gpt-6.2-sol', 'model:gemini-4-neon']);
+
+  // Now let the older in-flight read finish: caller 1 must still get 200 with fresh records, not 403 or stale records.
+  releaseFirst.resolve();
+  const firstRes = await first;
+  assert.equal(firstRes.status, 200);
+  assert.deepEqual((await firstRes.json()).data.credentials.map(c => c.id), ['model:gpt-6.2-sol', 'model:gemini-4-neon']);
+  assert.equal(reads, 2);
+});

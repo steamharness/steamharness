@@ -346,6 +346,58 @@ test("newly enabled system models trigger a fresh no-cache catalog read instead 
   assert.deepEqual(cacheHeaders, [undefined, 'no-cache']);
 });
 
+test("a slower non-fresh catalog read finishing after a concurrent fresh read never overwrites the fresh catalog", async t => {
+  const protocol = 'google-generative-ai';
+  const baseRecord = {
+    id: 'model:gpt-6.2-sol', name: 'GPT-6.2 Sol', platform: 'System AI', providerType: 'openai-responses',
+    protocols: ['openai-responses'], models: ['gpt-6.2-sol'], credentialToken: 'grant-sol',
+    proxyPath: '/api/auth/sub2api/llm-proxy/v1', expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+  };
+  const neonRecord = {
+    id: 'model:gemini-4-neon', name: 'Gemini 4 Neon', platform: 'System AI', providerType: protocol,
+    protocols: [protocol], models: ['gemini-4-neon'], credentialToken: 'grant-neon',
+    proxyPath: '/api/auth/sub2api/llm-proxy/v1beta', expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+  };
+  let calls = 0;
+  const firstStarted = Promise.withResolvers<void>();
+  const releaseFirst = Promise.withResolvers<void>();
+  const server = createServer((request, response) => {
+    if (request.url === '/api/ai/catalog') {
+      const n = ++calls;
+      if (n === 1) {
+        firstStarted.resolve();
+        void releaseFirst.promise.then(() => {
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ errCode: 0, errMessage: '', data: { credentials: [baseRecord], fetchedAt: new Date().toISOString() } }));
+        });
+        return;
+      }
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ errCode: 0, errMessage: '', data: { credentials: [baseRecord, neonRecord], fetchedAt: new Date().toISOString() } }));
+      return;
+    }
+    response.writeHead(404).end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); return new Promise<void>(resolve => server.close(() => resolve())); });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const ai = { serverUrl: `http://127.0.0.1:${address.port}`, accessToken: 'fresh-order-test' };
+  await withPlatformConnections({ ai }, async () => {
+    const first = getServerLLMCredentials();
+    await firstStarted.promise;
+    const second = await getServerLLMCredentials({ fresh: true });
+    assert.deepEqual(second.map(item => item.id), ['model:gpt-6.2-sol', 'model:gemini-4-neon']);
+    releaseFirst.resolve();
+    const firstResult = await first;
+    assert.deepEqual(firstResult.map(item => item.id), ['model:gpt-6.2-sol', 'model:gemini-4-neon']);
+    const cached = await getServerLLMCredentials();
+    assert.deepEqual(cached.map(item => item.id), ['model:gpt-6.2-sol', 'model:gemini-4-neon']);
+  });
+  assert.equal(calls, 2);
+});
+
 for (const apiKind of ['openai-responses', 'anthropic-messages'] as const) {
   test(`configured ${apiKind} uses its own protocol path and key without duplicating /v1`, async t => {
     const requests: { url?: string; key?: string; model: string }[] = [];

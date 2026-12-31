@@ -183,6 +183,8 @@ class ServerLLMCredentialManager {
     fresh: boolean;
   };
   private fetchedAt = 0;
+  private catalogSequence = 0;
+  private appliedSequence = 0;
 
   constructor(
     private readonly connection: ServerLLMConnection,
@@ -424,7 +426,8 @@ class ServerLLMCredentialManager {
       const controller = new AbortController();
       let notifyUnavailable!: () => void;
       const unavailable = new Promise<void>(resolve => { notifyUnavailable = resolve; });
-      const result = this.fetchCatalog(controller.signal, notifyUnavailable, fresh).finally(() => {
+      const sequence = ++this.catalogSequence;
+      const result = this.fetchCatalog(controller.signal, notifyUnavailable, fresh, sequence).finally(() => {
         if (this.reading?.controller === controller) this.reading = undefined;
       });
       this.reading = { controller, result, unavailable, waiters: 0, fresh };
@@ -441,14 +444,14 @@ class ServerLLMCredentialManager {
       })]);
       return await waitForCatalog(result, signal);
     } finally {
-      if (--read.waiters === 0 && this.reading === read) {
-        this.reading = undefined;
+      if (--read.waiters === 0) {
+        if (this.reading === read) this.reading = undefined;
         read.controller.abort();
       }
     }
   }
 
-  private async fetchCatalog(signal: AbortSignal, unavailable: () => void, fresh = false): Promise<ServerLLMCredentialCatalog> {
+  private async fetchCatalog(signal: AbortSignal, unavailable: () => void, fresh = false, sequence = ++this.catalogSequence): Promise<ServerLLMCredentialCatalog> {
     // Retry the read-only catalogue request, never the model call or the Bot turn.
     const deadline = performance.now() + CATALOG_REFRESH_TIMEOUT_MS;
     const url = joinServerUrl(this.connection.serverUrl, "/api/ai/catalog");
@@ -491,19 +494,21 @@ class ServerLLMCredentialManager {
       signal.throwIfAborted();
       // Older relays returned an empty 403 even for a dropped connection. Never
       // reuse a cached token after a denial, including during the retry window.
-      if (response.status === 401 || response.status === 403 || response.status === 404) this.catalog = undefined;
+      if ((response.status === 401 || response.status === 403 || response.status === 404) && sequence >= this.appliedSequence) {
+        this.catalog = undefined;
+      }
       const opaqueForbidden = response.status === 403 && !payload && attempt < 2 &&
         !response.headers.has("www-authenticate") && !response.headers.has("retry-after");
       if (RETRYABLE_CATALOG_STATUSES.has(response.status) && response.status !== 429) unavailable();
       if ((opaqueForbidden || RETRYABLE_CATALOG_STATUSES.has(response.status)) && await waitForCatalogRetry(
         attempt, deadline, signal, readRetryAfterMs(response.headers.get("retry-after"), this.now()),
       )) continue;
-      return this.acceptCatalogResponse(response, payload ?? invalidApiResponse(response.status));
+      return this.acceptCatalogResponse(response, payload ?? invalidApiResponse(response.status), sequence);
     }
   }
 
   private acceptCatalogResponse(
-    response: Response, payload: ApiResponse<ServerLLMCredentialCatalog>,
+    response: Response, payload: ApiResponse<ServerLLMCredentialCatalog>, sequence: number,
   ): ServerLLMCredentialCatalog {
     if (response.status === 404) {
       throw new HarnessError({
@@ -535,9 +540,12 @@ class ServerLLMCredentialManager {
       });
     }
     const catalog = validateCatalog(payload.data);
-    this.catalog = catalog;
-    this.fetchedAt = this.now();
-    return catalog;
+    if (sequence >= this.appliedSequence) {
+      this.appliedSequence = sequence;
+      this.catalog = catalog;
+      this.fetchedAt = this.now();
+    }
+    return this.catalog && this.appliedSequence > sequence ? this.catalog : catalog;
   }
 }
 
