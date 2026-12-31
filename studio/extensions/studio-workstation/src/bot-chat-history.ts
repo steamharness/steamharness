@@ -142,10 +142,11 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
       // Only scalar presentation fields leave this read-only worker.
       const sessions = await readDatabase<ChatSummary[]>(storage, file, [], db => {
         const worktrees = path.join(storage, 'git-worktrees', projectId);
-        // Older journal headers contain only the workdir. Look up just the two
-        // fields for a candidate checkout, at the exact revision of its header.
+        // Older journal headers contain only the workdir. Read checkout metadata
+        // only for a candidate path, at the exact revision of its header.
         const legacyWorktree = !workflow && db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='conversation_bodies'").get()
-          ? db.prepare(`SELECT json_extract(body,'$.state.gitWorktree.branch') AS worktreeBranch,
+          ? db.prepare(`SELECT json_extract(body,'$.state.gitWorktree.id') AS worktreeId,
+              json_extract(body,'$.state.gitWorktree.branch') AS worktreeBranch,
               json_extract(body,'$.state.gitWorktree.source') AS worktreeSource
             FROM conversation_bodies WHERE key=? AND revision=? AND json_valid(body)
               AND json_extract(body,'$.state.workdir')=?`) : undefined;
@@ -168,6 +169,7 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
           (SELECT SUM(json_extract(m.value,'$.value.durationMs')) FROM json_each(record,'$.messages') AS m
            WHERE json_type(m.value,'$.value.durationMs') IN ('integer','real') AND json_extract(m.value,'$.value.durationMs') >= 0) AS totalDurationMs,
           json_extract(record,'$.state.workdir') AS workdir, json_extract(record,'$.bodyRevision') AS bodyRevision,
+          json_extract(record,'$.state.gitWorktree.id') AS worktreeId,
           json_extract(record,'$.state.gitWorktree.branch') AS worktreeBranch,
           json_extract(record,'$.state.gitWorktree.source') AS worktreeSource,
           json_extract(record,'$.messages[#-1].value.status') AS status,
@@ -223,10 +225,14 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
           const checkoutId = storedWorkdir && path.relative(worktrees, storedWorkdir).split(path.sep)[0];
           let worktreeName: string | undefined;
           if (storedWorkdir && checkoutId && /^[a-f0-9]{8}-[a-f0-9]{3}$/.test(checkoutId)) {
-            const meta = row.worktreeBranch == null && typeof row.bodyRevision === 'number'
+            const meta = row.worktreeId == null && row.worktreeBranch == null && typeof row.bodyRevision === 'number'
               ? legacyWorktree?.get(row.key, row.bodyRevision, storedWorkdir) : row;
             const source = meta?.worktreeSource;
-            if (meta?.worktreeBranch === 'steamharness/' + checkoutId && typeof source === 'string' && path.isAbsolute(source)
+            // New worktrees can acquire a user-named branch at any time. Only
+            // legacy records use the original generated branch as their key.
+            const matches = meta?.worktreeId == null
+              ? meta?.worktreeBranch === 'steamharness/' + checkoutId : meta.worktreeId === checkoutId;
+            if (matches && typeof source === 'string' && path.isAbsolute(source)
               && (!instanceId || boundWorkdir && !path.relative(boundWorkdir, source))) {
               worktreeName = `${path.basename(source) || source} (${checkoutId})`;
             }

@@ -142,6 +142,11 @@ try {
             }
           }
           if (type === 'send') window.finishSend = () => {
+            if (message.gitStart) {
+              session.workdir = '/git-worktrees/demo/12345678-abc';
+              session.gitWorktree = { id: '12345678-abc', source: message.workdir, baseRef: message.gitStart.ref, baseCommit: message.gitStart.commit };
+              repository.branch = repository.upstream = undefined;
+            }
             session.messages = [{ id: 'text', role: 'user', content: message.text, input: { requestId, params: {} } },
               { id: requestId, role: 'assistant', status: 'success', model: 'Atlas', gitReview: { files: review.files.map(({ hunks, ...file }) => file) },
                 content: zh ? '搜索结果现在只显示可见项，并补充了空列表的测试。' : 'Search results now show only visible items. I also added a test for empty lists.' }];
@@ -210,7 +215,10 @@ try {
     assert.equal(await view.locator('#message').inputValue(), 'draft');
     await git.click();
     assert.equal(await toggle.getAttribute('aria-checked'), 'false');
-    if (worktree) await toggle.click();
+    if (worktree) {
+      await toggle.click();
+      assert.match(await popup.locator('.git-hint').textContent(), zh ? /不新建分支/ : /without creating a branch/);
+    }
     assert.equal(await toggle.getAttribute('aria-checked'), String(worktree));
     assert.equal(await popup.getByText('Environment').count(), 0);
     const capture = async name => {
@@ -265,8 +273,14 @@ try {
     assert.equal(await view.locator('.git-context').isVisible(), false, 'Keep the strip hidden after the reply');
     const sent = await view.locator('#app').evaluate(app => app.ownerDocument.defaultView.messages.find(m => m.type === 'send'));
     assert.equal(sent.workdir, '/app');
-    if (worktree) assert.equal(sent.gitStart.ref, 'refs/remotes/origin/main');
-    else assert.ok(!Object.hasOwn(sent, 'gitStart'));
+    if (worktree) {
+      assert.equal(sent.gitStart.ref, 'refs/remotes/origin/main');
+      const details = view.locator('.conversation-worktree');
+      await details.waitFor();
+      assert.match(await details.textContent(), zh ? /未创建分支（分离 HEAD）/ : /Detached HEAD \(no branch created\)/);
+      assert.ok(!(await details.textContent()).includes('steamharness/'));
+      assert.equal(await view.locator('#assistant-folder').textContent(), 'app (12345678-abc)');
+    } else assert.ok(!Object.hasOwn(sent, 'gitStart'));
     assert.equal(await view.locator('.git-files button').count(), 2);
     await capture('summary');
     if (dock) {

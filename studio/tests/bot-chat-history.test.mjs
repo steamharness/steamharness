@@ -206,6 +206,7 @@ test('readBotChats uses the Folder Bot bound workspace directory instead of the 
   t.after(() => rm(storage, { recursive: true, force: true }));
   const projectId = randomUUID(), instanceId = randomUUID(), chatNoWorkdir = randomUUID(), chatStaleWorkdir = randomUUID();
   const linked = randomUUID(), checkout = path.join(storage, 'git-worktrees', projectId, '12345678-abc');
+  const detached = randomUUID(), detachedDir = path.join(storage, 'git-worktrees', projectId, 'abc12345-def');
   const root = localEntryDirectory(storage, projectId, 'main', { instanceId });
   await mkdir(path.join(root, 'runtime'), { recursive: true });
   const db = new DatabaseSync(path.join(root, 'runtime', 'history.sqlite'));
@@ -219,12 +220,18 @@ test('readBotChats uses the Folder Bot bound workspace directory instead of the 
   db.prepare('INSERT INTO history VALUES(?,?,?,?)').run('conversation', linked, 0, JSON.stringify({
     state: { title: 'Linked checkout', updatedAt: 150, workdir: checkout, gitWorktree: { branch: 'steamharness/12345678-abc', source: '/target-workspace' } },
   }));
+  db.prepare('INSERT INTO history VALUES(?,?,?,?)').run('conversation', detached, 0, JSON.stringify({
+    state: { title: 'Detached checkout', updatedAt: 160, workdir: detachedDir, gitWorktree: { id: 'abc12345-def', source: '/target-workspace' } },
+  }));
   db.close();
 
   const [group] = await readBotChats({
     storage,
     sources: [{ projectId, entryId: 'main', instanceId, directory: '/bot-source-dir', workdir: '/target-workspace', uri: 'file:///folder-bot.code-workspace' }],
   });
+  assert.equal(group.sessions.find(s => s.id === detached)?.workdir, detachedDir);
+  assert.equal(group.sessions.find(s => s.id === detached)?.gitWorktree, true);
+  assert.equal(group.sessions.find(s => s.id === detached)?.worktreeName, 'target-workspace (abc12345-def)');
   assert.equal(group.sessions.find(s => s.id === linked)?.workdir, checkout);
   assert.equal(group.sessions.find(s => s.id === linked)?.gitWorktree, true);
   assert.equal(group.sessions.find(s => s.id === linked)?.worktreeName, 'target-workspace (12345678-abc)');
@@ -344,14 +351,16 @@ test('legacy worktrees read only the matching checkpoint and stay scoped to the 
     return key;
   };
   const linked=add(), nested=add({workdir:path.join(checkout,'package')});
+  const detached=add({gitWorktree:{id:'abcd1234-456',source}});
   const invalid=[add({revision:2}),add({target:source}),add({gitWorktree:{source:storage,branch}}),
+    add({gitWorktree:{id:'abcd1234-457',source,branch}}),add({gitWorktree:{id:'abcd1234-456',source:storage}}),
     add({gitWorktree:{source,branch:'steamharness/abcd1234-457'}}),add({workdir:path.join(storage,'abcd1234-456')})];
   db.close();
   const [group]=await readBotChats({ storage, sources:[{ projectId, entryId:'main', instanceId, directory:storage, workdir:source, uri:'file:///bot' }] });
   const row = id => group.sessions.find(chat=>chat.id===id);
   assert.equal(row(linked).workdir,checkout);
   assert.equal(row(nested).workdir,path.join(checkout,'package'));
-  for (const id of [linked, nested]) {
+  for (const id of [linked, nested, detached]) {
     assert.equal(row(id).gitWorktree,true);
     assert.equal(row(id).worktreeName,'my project (abcd1234-456)');
   }

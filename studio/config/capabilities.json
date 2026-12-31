@@ -28,7 +28,7 @@
   },
   "conversationGit": {
     "surfaces": ["cli-web", "studio"], "branchSearch": true, "switchInPlace": true, "worktreeOptIn": true,
-    "worktrees": ["localChanges", "branch"],
+    "worktrees": ["localChanges", "branch"], "worktreeStart": "detached",
     "worktreeDetails": ["historyMarker", "source", "workdir", "branch", "id", "baseRef", "baseCommit"],
     "turnDiff": true, "fileStats": true, "workbenchTitlebar": true, "workspaceDiff": true,
     "nativeTitlebar": ["repository", "auto", "checkout", "sync", "publish"],

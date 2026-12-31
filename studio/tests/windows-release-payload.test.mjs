@@ -91,6 +91,8 @@ test('Windows packaging requires the complete command inventory in addition to e
   await write(extension, 'dist/bot-chat-ui.js', 'bot-git-repository bot-git-folders bot-git-switch bot-git-review bot-git-workspace workflow-bot-git workflow-git-action git-tool-ready');
   await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: conversation-worktree/);
   await write(extension, 'dist/bot-chat-ui.js', 'bot-git-repository bot-git-folders bot-git-switch bot-git-review bot-git-workspace workflow-bot-git workflow-git-action git-tool-ready conversation-worktree sh-history-worktree');
+  await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: Detached HEAD/);
+  await write(extension, 'dist/bot-chat-ui.js', 'bot-git-repository bot-git-folders bot-git-switch bot-git-review bot-git-workspace workflow-bot-git workflow-git-action git-tool-ready conversation-worktree sh-history-worktree Detached HEAD (no branch created)');
   await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: .git-picker/);
   await write(extension, 'dist/bot-chat-ui.css', '.git-picker .git-review .git-patch');
   await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: .folder-git/);
@@ -193,6 +195,7 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
   const complete = [center, library, welcome, assistant, ...folders, ...kanban, 'lp-chat-git workflow-bot-git git-preview studio.launchpadGitReview lp-git-tool lp-native-scm studio-git-repository studio-git-command lp-worktree-folder sh-history-worktree sf-git sf-decoration git.openChange'].join(' ');
   assert.equal(capabilities.conversationGit.switchInPlace, true);
   assert.equal(capabilities.conversationGit.worktreeOptIn, true);
+  assert.equal(capabilities.conversationGit.worktreeStart, 'detached');
   assert.deepEqual(capabilities.conversationGit.worktreeDetails, ['historyMarker','source','workdir','branch','id','baseRef','baseCommit']);
   assert.deepEqual(capabilities.conversationGit.folderPicker, ['branch', 'dirtyDot']);
   assert.equal(capabilities.conversationGit.savedFolderSourceControl, true);
