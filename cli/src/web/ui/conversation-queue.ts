@@ -1,7 +1,7 @@
 import { t } from '../localization';
 import { attachmentImageUrl } from './attachment-state';
 import { diagnosticText } from './model-notice';
-import { compactionAccepted, conversationMessageRequestId, sessionRunning, type ConversationQueuedInput, type ConversationSession } from '../workflow-types';
+import { compactionAccepted, compactionInput, compactionRunning, conversationMessageRequestId, sessionRunning, type ConversationQueuedInput, type ConversationSession } from '../workflow-types';
 import { botRowMenu } from './bot-management-controls';
 import { iconButton, iconHtml } from './ui';
 
@@ -324,10 +324,12 @@ export class ConversationQueue {
     this.root.hidden = !visible.length;
     const title = t('Queued messages ({0})', visible.length);
     this.root.ariaLabel = this.title.textContent = title;
-    this.resume.hidden = state.durable && !state.session.queuePaused || sessionRunning(state.session) || this.promoting(state.projectUri, state.session)
+    const running = sessionRunning(state.session);
+    this.resume.hidden = state.durable && !state.session.queuePaused || running || this.promoting(state.projectUri, state.session)
       || state.session.messages.some(message => message.pendingInput);
     this.heading.hidden = this.resume.hidden;
     const pending = queue.some(input => state.pendingIds.has(input.requestId ?? input.id));
+    const compacting = compactionRunning(state.session);
     this.resume.disabled = !state.ready || state.canExecute === false || pending || !!state.session.draft?.editingQueueId;
     // Only the host queue can be reordered. An Agent-owned submission already
     // has its own position, and optimistic rows don't yet have a stable row ID.
@@ -343,7 +345,9 @@ export class ConversationQueue {
       if (this.list.children[index] !== row.root) this.list.insertBefore(row.root, this.list.children[index] ?? null);
       const action = this.actionFor(input);
       this.renderImages(row, input);
-      const text = input.text || [...input.attachments, ...(input.references ?? [])].map(file => file.name).join(', ');
+      const compact = compactionInput(input);
+      const text = compact ? `${t('Compact context')} · ${input.text}`
+        : input.text || [...input.attachments, ...(input.references ?? [])].map(file => file.name).join(', ');
       if (row.label.textContent !== text) row.label.textContent = text;
       row.label.title = text;
       row.more.hidden = !hostInput(input);
@@ -353,9 +357,9 @@ export class ConversationQueue {
       row.handle.draggable = reorderable;
       row.handle.title = reorderable ? t('Drag to reorder') : '';
       if (!reorderable) delete row.root.dataset.drop;
-      row.send.disabled = !state.ready || state.canExecute === false || !!state.session.draft?.editingQueueId;
+      row.send.disabled = !state.ready || state.canExecute === false || !!state.session.draft?.editingQueueId || compacting || compact && running;
       row.remove.disabled = !state.ready;
-      row.retry.disabled = !state.ready || action?.type === 'queue-promote' && state.canExecute === false;
+      row.retry.disabled = !state.ready || action?.type === 'queue-promote' && row.send.disabled;
       row.error.hidden = !action?.error;
       const errorText = action?.error ? diagnosticText(action.error) : '';
       if (row.errorText.textContent !== errorText) row.errorText.textContent = errorText;

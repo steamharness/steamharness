@@ -339,7 +339,11 @@ export interface ConversationMessage {
 }
 
 interface BotOrigin { caller: import('steamharness').EntryCallSource; chain: string[] }
-export interface ConversationQueuedInput { botOrigin?: BotOrigin; entrySubmission?: { params: ParamValues; fileKeys?: string[] }; configurationSelection?: Run['configurationSelection']; configurationPending?: boolean; hostQueued?: boolean; allowBotArtifactPublish?: true; allowBotCredentialInput?: true; id: string; requestId?: string; text: string; params: ParamValues; states?: Record<string, ParamState>; entrypointId?: string; attachments: Attachment[]; references?: PathReference[]; workdir?: string; createdAt: number }
+export interface ConversationQueuedInput {
+  /** Trace commands target the existing owner without submitting new project parameters. */
+  compactControl?: { instructions?: string };
+  botOrigin?: BotOrigin; entrySubmission?: { params: ParamValues; fileKeys?: string[] }; configurationSelection?: Run['configurationSelection']; configurationPending?: boolean; hostQueued?: boolean; allowBotArtifactPublish?: true; allowBotCredentialInput?: true; id: string; requestId?: string; text: string; params: ParamValues; states?: Record<string, ParamState>; entrypointId?: string; attachments: Attachment[]; references?: PathReference[]; workdir?: string; createdAt: number;
+}
 
 export interface ConversationSession {
   dependencyBinding?: string;
@@ -403,6 +407,15 @@ export function conversationMessageRequestId(message: ConversationMessage): stri
 
 export function compactionInput(input: Pick<ConversationQueuedInput, 'text' | 'attachments' | 'references'>): boolean {
   return !input.references?.length && !input.attachments.length && (input.text === '/compact' || input.text === '/summarize');
+}
+
+export function compactionCommand(command: ConversationCommandDefinition): boolean {
+  return command.action.kind === 'prompt' && compactionInput({ text: command.action.text, attachments: [] });
+}
+
+export function compactionRunning(session: ConversationSession): boolean {
+  const id = session.agentConversationId ?? session.agent?.conversationId;
+  return !!session.agent?.tasks.some(task => task.kind === 'pi.compaction' && task.conversationId === id);
 }
 
 // Compaction creates a task, not a user message and assistant reply.

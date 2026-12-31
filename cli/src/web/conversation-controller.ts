@@ -12,7 +12,7 @@ import { credentialCaptureCard } from './bot-credential-capture-card';
 import { HistoryUpdates } from './history-pins';
 import { entryCardItem } from './resource-cards';
 import {
-  applyOutputChunk, outputText, validateProjectValues, projectParameters, projectParamArgs, projectParamValue, resolvedProjectValues, projectFormValue, sessionRunning, messageSettled, conversationModelName, conversationMessageRequestId, archivedConversation, compactionInput,
+  applyOutputChunk, outputText, validateProjectValues, projectParameters, projectParamArgs, projectParamValue, resolvedProjectValues, projectFormValue, sessionRunning, messageSettled, conversationModelName, conversationMessageRequestId, archivedConversation, compactionInput, compactionAccepted, compactionRunning,
   type ConversationSession, type ConversationMessage, type ConversationQueuedInput, type ConversationDraftUpdate, type Attachment,
   type Project, type Runtime, type Run, type ParamValues, type OutputItem,
   planHandoffActive, requirePlanDecision, type InputRequest, type ResolvedInput,
@@ -39,7 +39,13 @@ interface ControllerOptions {
   log(message: string): void;
 }
 type CredentialPolicy = UserSettings['agent']['permissionPolicy'];
-interface RunTask { sessionId: string; credentialInput?: true; credentialPolicy?: CredentialPolicy; credentialRequests?: Set<string>; cancelled: boolean; stopping?: boolean; retiring?: boolean; cancelConfirmed?: boolean; parking?: true; agentReady?: true; admittedInputs?: WeakSet<ConversationQueuedInput>; finished: Promise<void> }
+interface RunTask {
+  sessionId: string; credentialInput?: true; credentialPolicy?: CredentialPolicy; credentialRequests?: Set<string>;
+  cancelled: boolean; stopping?: boolean; retiring?: boolean; cancelConfirmed?: boolean; parking?: true; agentReady?: true;
+  admittedInputs?: WeakSet<ConversationQueuedInput>;
+  compactions?: Map<number, { requestId: string; taskId: number }>;
+  finished: Promise<void>;
+}
 interface PendingSave { promise: Promise<void>; resolve(): void; reject(error: unknown): void }
 const isLiveInput = (request?: InputRequest): boolean => !!(request?.credential || request?.credentialUse) || request?.metadata?.type === 'tool-approval' && request.metadata.live === true;
 type ForkIsolation = { replacements: { from: string; to: string }[]; files: Attachment[]; empty?: true };
@@ -485,7 +491,8 @@ export class ConversationController {
     }
     const id = requestId ?? globalThis.crypto.randomUUID();
     const queued: ConversationQueuedInput = { ...input, id, requestId: id, createdAt: Date.now(), params: { ...input.params }, attachments: [...input.attachments] };
-    if (entry.messages.some(message => message.id === id || message.sessionRequestId === id || message.input?.requestId === id)
+    const compact = compactionInput(input);
+    if (compactionAccepted(entry, queued, id) || entry.messages.some(message => message.id === id || message.sessionRequestId === id || message.input?.requestId === id)
       || entry.queuedInputs?.some(item => item.id === id || item.requestId === id) || this.admitted(entry, id)) return;
     const editingId = editingQueueId ?? (input.botOrigin ? undefined : entry.draft?.editingQueueId);
     if (editingId && !entry.queuedInputs?.some(item => item.id === editingId)) throw new Error(t('Queued message no longer exists.'));
@@ -498,7 +505,8 @@ export class ConversationController {
       const configChanged = this.inputConfigurationChanged(owner, input, folderBotProfile);
       delete queued.configurationPending;
       delete queued.hostQueued;
-      if (mode === 'followUp' && (this.promoting.has(entry.id) || this.agentBusy(entry) || !fromQueue && (draining || entry.queuedInputs?.length && (editingId || this.queueCanContinue(entry))))) {
+      if (mode === 'followUp' && (this.promoting.has(entry.id) || this.agentBusy(entry) || compact && agentWorkActive(owner)
+        || !fromQueue && (draining || entry.queuedInputs?.length && (compact || editingId || this.queueCanContinue(entry))))) {
         if (!this.project.conversation?.inputQueue?.enabled) throw new Error(t('The current session is running.'));
         queued.hostQueued = true;
         if (configChanged) queued.configurationPending = true;
@@ -542,7 +550,7 @@ export class ConversationController {
         owner.agentParameters.allowBotArtifactPublish = input.allowBotArtifactPublish;
         owner.agentParameters.allowBotCredentialInput = input.allowBotCredentialInput;
       }
-      if (compactionInput(input)) {
+      if (compact) {
         await this.agentCommand(entry.id, { type: 'compact', requestId: queued.id }, undefined, input.configurationSelection);
       } else {
         // The running Agent transport takes image bytes only; other files remain readable by path.
@@ -578,7 +586,7 @@ export class ConversationController {
     // A failed bootstrap may have no Agent yet; explicit input must still start.
     const waiting = entry.recoveryPaused
       || entry.messages.some((message) => message.pendingInput || message.cancelRequested || message.recovering);
-    if (entry.activeRunId || waiting || mode === 'followUp' && this.promoting.has(entry.id) || entry.queuedInputs?.length && (editingId || this.queueCanContinue(entry))) {
+    if (entry.activeRunId || waiting || mode === 'followUp' && this.promoting.has(entry.id) || entry.queuedInputs?.length && (compact || editingId || this.queueCanContinue(entry))) {
       if (!this.project.conversation?.inputQueue?.enabled) { throw new Error(t("The current session is running.")); }
       if (editingId) {
         const index = entry.queuedInputs!.findIndex((item) => item.id === editingId);
@@ -1104,11 +1112,31 @@ export class ConversationController {
       if (task && receipt.submissionId !== undefined && input && (session.agentConversationId ?? owner.agent?.conversationId) === receipt.conversationId) {
         (task.admittedInputs ??= new WeakSet()).add(input);
       }
+      // A compact receipt only acknowledges scheduling. The background task can
+      // appear in a later snapshot, or already have finished in this one.
+      if (task && receipt.status === 'accepted' && receipt.taskId !== undefined && session.agentCommands?.some(({ command }) =>
+        command.type === 'compact' && command.requestId === receipt.requestId &&
+        (command.targetId ?? owner.agent?.conversationId) === receipt.conversationId)) {
+        (task.compactions ??= new Map()).set(receipt.conversationId, { requestId: receipt.requestId, taskId: receipt.taskId });
+        this.settleCompaction(session, task, receipt.conversationId);
+      }
       session.agentCommands = session.agentCommands?.filter(item => item.command.requestId !== receipt.requestId || (item.command.targetId ?? owner.agent?.conversationId ?? receipt.conversationId) !== receipt.conversationId);
     }
     for (const [key, waiter] of this.agentWaiters) if (waiter.ownerId === owner.id && waiter.requestId === receipt.requestId && (waiter.targetId ?? owner.agent?.conversationId ?? receipt.conversationId) === receipt.conversationId) {
       waiter.resolve(receipt); this.agentWaiters.delete(key);
     }
+  }
+  private settleCompaction(entry: ConversationSession, task: RunTask, conversationId: number): void {
+    const pending = task.compactions?.get(conversationId);
+    if (!pending) return;
+    const finished = entry.agent?.history.find(item => item.conversationId === conversationId
+      && item.id === pending.taskId && item.kind === 'pi.compaction');
+    if (!finished) return;
+    task.compactions?.delete(conversationId);
+    if (finished.status !== 'completed') entry.queuePaused = true;
+    // A fast task can first appear in the same snapshot as its receipt,
+    // while the pending command still prevents the normal idle check.
+    else if (entry.queuedInputs?.length) queueMicrotask(() => this.drain(entry));
   }
   restoreAgentState(sessions = this.sessions): void {
     for (const entry of sessions) if (!archivedConversation(this.project, entry) && !entry.agentOwnerId && entry.agent) this.projectAgent(entry, entry.agent, true);
@@ -1241,6 +1269,8 @@ export class ConversationController {
           });
         }
       }
+      const run = owner.activeRunId && this.tasks.get(owner.activeRunId);
+      if (run && run.compactions) this.settleCompaction(entry, run, entry.agentConversationId);
       // An answer can commit one snapshot before its worker goes idle. Recheck
       // the queue on the idle snapshot even when no turn changed status.
       if (!restore && entry.queuedInputs?.length && !this.agentBusy(entry)) queueMicrotask(() => this.drain(entry));
@@ -1290,6 +1320,24 @@ export class ConversationController {
     const stored = entry.agentCommands?.find(item => item.command.requestId === command.requestId);
     const prepared = { ...command, targetId: command.targetId ?? stored?.command.targetId ?? entry.agentConversationId };
     if (stored && !isDeepStrictEqual(stored.command, prepared)) throw new Error('The requestId was used for another command.');
+    if (!stored && command.type === 'compact' && entry.agent && this.project.conversation.inputQueue?.enabled) {
+      const conversationId = entry.agentConversationId ?? entry.agent.conversationId;
+      const id = command.requestId;
+      const draining = this.draining.get(entry.id)?.input;
+      const dispatching = (draining?.requestId ?? draining?.id) === id || this.promoting.get(entry.id)?.id === id;
+      if (!dispatching && (prepared.targetId ?? conversationId) === conversationId &&
+        (agentWorkActive(owner) || this.agentBusy(entry) || draining || entry.queuedInputs?.length)) {
+        if (entry.messages.some(message => message.pendingInput)) throw new Error(t('Awaiting confirmation'));
+        const previous = entry.agent.receipts.find(receipt => receipt.conversationId === conversationId && receipt.requestId === id);
+        if (previous) return previous;
+        if (!entry.queuedInputs?.some(item => (item.requestId ?? item.id) === id) && !this.admitted(entry, id)) {
+          (entry.queuedInputs ??= []).push({ id, requestId: id, text: '/compact', params: {}, attachments: [],
+            hostQueued: true, createdAt: Date.now(), compactControl: { instructions: command.instructions } });
+          this.changed(entry); await this.persist(); this.drain(entry);
+        }
+        return { requestId: id, status: 'accepted', conversationId };
+      }
+    }
     if (!stored) (entry.agentCommands ??= []).push({ command: prepared, scopeId: entry.id, attachments });
     await this.persist();
     checkStop?.();
@@ -1519,18 +1567,28 @@ export class ConversationController {
       ...Object.fromEntries(Object.keys(updates).map(name => [name, revision])) } };
   }
   private queueCanContinue(entry: ConversationSession): boolean {
-    if (entry.queuePaused) return false;
+    if (entry.queuePaused !== undefined) return !entry.queuePaused;
     for (let index = entry.messages.length - 1; index >= 0; --index) {
       if (entry.messages[index].role === 'assistant') return entry.messages[index].status === 'success';
     }
     return false;
   }
   admitted(entry: ConversationSession, id?: string): boolean {
+    const owner = this.owner(entry);
+    const task = owner.activeRunId ? this.tasks.get(owner.activeRunId) : undefined;
+    const scope = entry.agentConversationId ?? owner.agent?.conversationId;
+    const compact = scope === undefined ? undefined : task?.compactions?.get(scope);
+    if (compact && (id === undefined || compact.requestId === id)) return true;
     if (!entry.agentInputs) return false;
     if (id !== undefined && entry.agentInputs[id]?.botOrigin && entry.agentCommands?.some(item => item.command.type === 'submit' && item.command.requestId === id)) return true;
-    const runId = this.owner(entry).activeRunId;
-    const inputs = runId && this.tasks.get(runId)?.admittedInputs;
+    const inputs = task?.admittedInputs;
     return !!inputs && (id === undefined ? Object.values(entry.agentInputs).some(input => inputs.has(input)) : inputs.has(entry.agentInputs[id]));
+  }
+  private compacting(entry: ConversationSession): boolean {
+    const owner = this.owner(entry);
+    const id = entry.agentConversationId ?? owner.agent?.conversationId;
+    return compactionRunning(entry) || !!(owner.activeRunId && id !== undefined && this.tasks.get(owner.activeRunId)?.compactions?.has(id))
+      || !!entry.agentCommands?.some(({ command }) => command.type === 'compact' && (command.targetId ?? id) === id);
   }
   private agentBusy(entry: ConversationSession): boolean {
     const owner = this.owner(entry), agent = owner.agent;
@@ -1538,9 +1596,18 @@ export class ConversationController {
     if (planHandoffActive(owner)) return true;
     const id = entry.agentConversationId ?? agent.conversationId;
     return (agent.contexts.find(context => context.conversationId === id)?.foreground ?? (id === agent.conversationId && agent.foreground))
+      || this.compacting(entry)
       || agent.turns.some(turn => turn.conversationId === id && pendingAgentInput(turn)) || this.admitted(entry)
       || !!entry.agentCommands?.some(({ command }) => command.type === 'submit' && (command.targetId ?? id) === id
         && !agent.turns.some(turn => turn.conversationId === id && turn.requestId === command.requestId && ['done', 'unanswered'].includes(turn.status)));
+  }
+  private async dispatchQueued(input: ConversationQueuedInput, entry: ConversationSession, mode: 'followUp' | 'reject') {
+    const requestId = input.requestId ?? input.id;
+    if (input.compactControl && compactionInput(input)) {
+      await this.agentCommand(entry.id, { type: 'compact', requestId, instructions: input.compactControl.instructions });
+    } else {
+      await this.send(input, entry, true, requestId, mode);
+    }
   }
   private drain(entry: ConversationSession, explicit = false): void | Promise<void> {
     if (archivedConversation(this.project, entry) || this.options.canStart?.() === false || !explicit && (this.options.canDrain?.(entry) === false || !this.queueCanContinue(entry)) || this.draining.has(entry.id) || this.promoting.has(entry.id)
@@ -1550,12 +1617,15 @@ export class ConversationController {
     // dequeue and requeue a message that needs the next configuration snapshot.
     const next = entry.queuedInputs?.[0];
     if (next && this.project.conversation?.durable?.enabled && agentWorkActive(this.owner(entry))
-      && this.inputConfigurationChanged(this.owner(entry), next)) return;
+      && (compactionInput(next) || this.inputConfigurationChanged(this.owner(entry), next))) return;
     const input = entry.queuedInputs?.shift();
     if (input) {
       if (this.project.conversation?.durable?.enabled) {
+        // Explicit Resume may start with a compact task. It has no user turn
+        // to replace the preceding failed answer or clear the previous pause.
+        if (explicit && compactionInput(input)) entry.queuePaused = false;
         const queued = { ...input, hostQueued: true }; delete input.hostQueued; delete input.configurationPending;
-        const done = this.send(input, entry, true, input.requestId ?? input.id).catch(error => {
+        const done = this.dispatchQueued(input, entry, 'followUp').catch(error => {
           if (entry.messages.some(message => conversationMessageRequestId(message) === (queued.requestId ?? queued.id))) return;
           if (!entry.queuedInputs?.some(item => item.id === queued.id)) (entry.queuedInputs ??= []).unshift(queued);
           entry.queuePaused = true; throw error;
@@ -2010,6 +2080,9 @@ export class ConversationController {
     if (this.options.canStart?.() === false) throw new Error(t('Project data is unavailable. Follow the Server setup guidance and choose Check again.'));
     const durable = this.project.conversation?.durable?.enabled;
     const owner = this.owner(entry), agent = owner.agent;
+    if (this.compacting(entry) || compactionInput(selected) && (sessionRunning(entry) || durable && agentWorkActive(owner))) {
+      throw new Error(t('The current session is running.'));
+    }
     if (durable && agent) {
       const targetId = entry.agentConversationId ?? agent.conversationId;
       const generation = agent.tasks.find(task => task.conversationId === targetId && task.kind === 'pi.generation' && !task.background);
@@ -2046,7 +2119,7 @@ export class ConversationController {
     queue.splice(index, 1);
     try {
       if (durable) {
-        await this.send(input, entry, true, input.requestId ?? input.id, 'reject');
+        await this.dispatchQueued(input, entry, 'reject');
       } else {
         if (entry.draft?.editingQueueId) entry.draft = { text: '', attachments: [] };
         this.start(entry, { ...input, requestId: input.requestId ?? input.id });

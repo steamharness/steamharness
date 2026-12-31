@@ -2267,6 +2267,90 @@ it('does not deliver a promoted input when Stop arrives during the command check
   expect(entry.agentCommands).toEqual([]);
 });
 
+it.each(['slash', 'trace'])('waits for queued %s compaction to finish even if the receipt precedes its live task', async source => {
+  const f = fixture(); await f.start('placed');
+  const owner = f.controller.current, initial = f.snapshot();
+  const control = vi.mocked(f.runtime.agentControl!);
+  const receipt = { requestId: 'compact', conversationId: 1, status: 'accepted' as const, taskId: 7 };
+  const task = { id: 7, conversationId: 1, kind: 'pi.compaction', label: 'pi.compaction', status: 'running', background: true, stopping: false, blockedOn: [] };
+  control.mockImplementation(async (_run, command) => command.type === 'compact' ? receipt
+    : { requestId: command.requestId, conversationId: 1, status: 'accepted', submissionId: 11 });
+  const submit = (text: string, id: string) => f.controller.send({ text, params: { model: 'one' }, attachments: [] }, owner, true, id);
+  if (source === 'trace') {
+    await f.controller.agentCommand(owner.id, { type: 'compact', requestId: 'compact', targetId: 1, instructions: 'Keep decisions' });
+  } else await submit('/compact', 'compact');
+  await submit('Follow-up', 'after');
+  expect(owner.queuedInputs?.map(item => item.text)).toEqual(['/compact', 'Follow-up']);
+  await expect(f.controller.promoteQueued('compact', owner)).rejects.toThrow();
+  expect(control).not.toHaveBeenCalled();
+  // Wait for the last background job without blocking ordinary independent turns.
+  f.emit({ ...initial, revision: 2, tasks: [{ ...task, id: 6, kind: 'project.delegation' }] });
+  await new Promise(resolve => setImmediate(resolve));
+  expect(control).not.toHaveBeenCalled();
+  f.emit({ ...initial, revision: 3 });
+  await vi.waitFor(() => expect(control).toHaveBeenCalledOnce());
+  expect(control.mock.calls[0][1]).toMatchObject({ type: 'compact', requestId: 'compact', ...(source === 'trace' && { instructions: 'Keep decisions' }) });
+  await submit('Later', 'later');
+  f.emit({ ...initial, revision: 4, receipts: [receipt], tasks: [task] });
+  await expect(f.controller.promoteQueued('after', owner)).rejects.toThrow();
+  expect(control).toHaveBeenCalledOnce();
+  expect(owner.queuedInputs?.map(item => item.text)).toEqual(['Follow-up', 'Later']);
+  f.emit({ ...initial, revision: 5, receipts: [receipt], history: [{ ...task, status: 'completed' }] });
+  await vi.waitFor(() => expect(control).toHaveBeenCalledTimes(2));
+  expect(control.mock.calls[1][1]).toMatchObject({ type: 'submit', prompt: 'Follow-up' });
+  expect(owner.queuedInputs?.map(item => item.text)).toEqual(['Later']);
+  await f.finish();
+});
+
+it.each(['failed', 'aborted'])('pauses pending messages after %s manual compaction until explicit resume', async status => {
+  const f = fixture(); await f.start('placed');
+  const owner = f.controller.current, initial = f.snapshot();
+  const control = vi.mocked(f.runtime.agentControl!);
+  const receipt = { requestId: 'summarize', conversationId: 1, status: 'accepted' as const, taskId: 7 };
+  control.mockImplementation(async (_run, command) => command.type === 'compact' ? receipt
+    : { requestId: command.requestId, conversationId: 1, status: 'accepted', submissionId: 8 });
+  await f.controller.send({ text: '/summarize', params: { model: 'one' }, attachments: [] }, owner, true, 'summarize');
+  await f.controller.send({ text: 'Wait', params: { model: 'one' }, attachments: [] }, owner, true, 'after');
+  f.emit({ ...initial, revision: 2 });
+  await vi.waitFor(() => expect(control).toHaveBeenCalledOnce());
+  f.emit({ ...initial, revision: 3, receipts: [receipt], history: [
+    { id: 7, conversationId: 1, kind: 'pi.compaction', label: 'pi.compaction', status, background: true, stopping: false, blockedOn: [] },
+  ] });
+  await new Promise(resolve => setImmediate(resolve));
+  expect(owner.queuePaused).toBe(true);
+  expect(owner.queuedInputs?.map(item => item.text)).toEqual(['Wait']);
+  expect(control).toHaveBeenCalledOnce();
+  await f.controller.runQueued(owner);
+  await vi.waitFor(() => expect(control).toHaveBeenCalledTimes(2));
+  expect(control.mock.calls[1][1]).toMatchObject({ type: 'submit', prompt: 'Wait' });
+  await f.finish();
+});
+
+it('resumes a paused queue whose first item is a compaction with no intervening live task snapshot', async () => {
+  const f = fixture(); await f.start('placed');
+  const owner = f.controller.current, initial = f.snapshot();
+  const control = vi.mocked(f.runtime.agentControl!);
+  const receipt = { requestId: 'compact', conversationId: 1, status: 'accepted' as const, taskId: 12 };
+  const turns = initial.turns.map(turn => ({ ...turn, status: 'unanswered' as const, reason: 'failed', answerId: undefined }));
+  control.mockImplementation(async (_run, command) => {
+    if (command.type !== 'compact') return { requestId: command.requestId, conversationId: 1, status: 'accepted', submissionId: 13 };
+    f.emit({ ...initial, revision: 3, turns, receipts: [receipt], history: [
+      { id: 12, conversationId: 1, kind: 'pi.compaction', label: 'pi.compaction', status: 'completed', background: true, stopping: false, blockedOn: [] },
+    ] });
+    return receipt;
+  });
+  for (const [text, id] of [['/compact', 'compact'], ['Continue', 'next']]) {
+    await f.controller.send({ text, params: { model: 'one' }, attachments: [] }, owner, true, id);
+  }
+  f.emit({ ...initial, revision: 2, turns });
+  expect(owner.queuePaused).toBe(true);
+  expect(control).not.toHaveBeenCalled();
+  await f.controller.runQueued(owner);
+  await vi.waitFor(() => expect(control.mock.calls.map(([, command]) => command.type)).toEqual(['compact', 'submit']));
+  expect(owner.queuedInputs).toEqual([]);
+  await f.finish();
+});
+
 it('holds the next queued input until the acknowledged follow-up appears and finishes', async () => {
   const f = fixture(); await f.start('placed'); const owner = f.controller.current, initial = f.snapshot();
   const control = vi.mocked(f.runtime.agentControl!);

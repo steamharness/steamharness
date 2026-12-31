@@ -273,6 +273,87 @@ it.each(['agent', 'llm'] as const)('%s Bot uses Studio host user models without 
   }
 }, 60_000);
 
+it('runs queued compaction in the real Agent worker before giving the next message its summarized context', async () => {
+  vi.stubEnv(WEB_HOST_ENV, 'studio');
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'agent-compact-queue-'));
+  const storage = runtimeStorageService();
+  const transcripts: string[] = [];
+  const releases = new Map<number, () => void>();
+  let app: Awaited<ReturnType<typeof startWebServer>> | undefined;
+  const upstream = createServer(async (request, response) => {
+    if (await storage.handle(request, response)) return;
+    if (request.method === 'GET') {
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ errCode: 0, data: { profile: { userId: 'fixture-user', displayName: 'Fixture' } } }));
+      return;
+    }
+    let raw = ''; for await (const chunk of request) raw += chunk;
+    const call = transcripts.push(JSON.stringify(JSON.parse(raw).messages));
+    const text = ['Old answer. '.repeat(180), 'Current answer', 'Saved decision: use blue', 'Final answer'][call - 1];
+    const event = (delta: object, finish_reason: string | null) =>
+      `data: ${JSON.stringify({ id: 'chunk', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.write(event({ role: 'assistant', content: text }, null));
+    const finish = () => {
+      releases.delete(call);
+      response.end(event({}, 'stop') + 'data: [DONE]\n\n');
+    };
+    if (call === 2 || call === 3) releases.set(call, finish);
+    else finish();
+  });
+  try {
+    upstream.listen(0, '127.0.0.1'); await once(upstream, 'listening');
+    const origin = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`;
+    await mkdir(path.join(directory, 'node_modules'));
+    await symlink(await resolveHarnessRoot(), path.join(directory, 'node_modules/steamharness'), process.platform === 'win32' ? 'junction' : 'dir');
+    await writeProjectFixture(path.join(directory, 'package.json'), JSON.stringify({ type: 'module', id: crypto.randomUUID(),
+      name: 'compact-queue', version: '1.0.0', devDependencies: { steamharness: await resolveHarnessVersion() }, defaultEntry: 'main',
+      entries: [{ entryId: 'main', name: 'Main', type: 'bot', root: '.', entry: 'index.ts' }] }));
+    await writeFile(path.join(directory, 'index.ts'), `export const executor = steamharness.defineBot({
+      engine: 'agent', agent: { modelSource: 'user-settings', tools: [], session: { compaction: { keepRecentTokens: 10 } } },
+      conversation: { commands: [{ command: 'compact', label: 'Compact', action: { kind: 'prompt', text: '/compact' } }] },
+    });`);
+    app = await startWebServer({ projectDir: directory, dataDir: testDataDirectory(directory), host: { surface: 'editor',
+      userSettings: { agent: { permissionPolicy: 'auto', models: [{ id: 'one', name: 'One', model: 'fixture',
+        source: 'third-party', apiKind: 'openai-completions', baseUrl: origin + '/v1', apiKey: 'offline' }] } },
+      connection: { serverUrl: origin, accessToken: 'fixture' } } });
+    const clientId = crypto.randomUUID();
+    const post = async (message: object) => {
+      const response = await fetch(app!.origin + '/api/message', { method: 'POST', headers: {
+        Authorization: 'Bearer ' + new URL(app!.url).hash.slice('#session='.length), 'Content-Type': 'application/json',
+      }, body: JSON.stringify({ clientId, requestId: crypto.randomUUID(), params: {}, ...message }) });
+      if (!response.ok) throw new Error(await response.text());
+      await response.arrayBuffer();
+    };
+    await post({ type: 'send', text: 'Old question' });
+    const session = app.controller.current;
+    await expect.poll(() => session.messages.at(-1)?.status).toBe('success');
+    await post({ type: 'send', text: 'Current question' });
+    await expect.poll(() => releases.has(2)).toBe(true);
+    await post({ type: 'command', command: 'compact' });
+    await post({ type: 'send', text: 'Use the saved decision' });
+    expect(session.queuedInputs?.map(input => input.text)).toEqual(['/compact', 'Use the saved decision']);
+    expect(transcripts).toHaveLength(2);
+    releases.get(2)!();
+    await expect.poll(() => releases.has(3)).toBe(true);
+    await expect.poll(() => session.agent?.tasks.some(task => task.kind === 'pi.compaction')).toBe(true);
+    expect(session.queuedInputs?.map(input => input.text)).toEqual(['Use the saved decision']);
+    expect(transcripts).toHaveLength(3);
+    releases.get(3)!();
+    await expect.poll(() => session.messages.at(-1)?.content).toBe('Final answer');
+    expect(transcripts).toHaveLength(4);
+    expect(transcripts[3]).toContain('Saved decision: use blue');
+    expect(transcripts[3]).toContain('Use the saved decision');
+    expect(transcripts[3]).not.toContain('Old answer.');
+    expect(session.queuedInputs).toEqual([]);
+  } finally {
+    for (const release of releases.values()) release();
+    await app?.close();
+    await new Promise<void>(resolve => { upstream.close(() => resolve()); upstream.closeAllConnections(); });
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 60_000);
+
 it('sends a queued message through the live worker while a background subagent keeps running after a catalog refresh', async () => {
   vi.stubEnv(WEB_HOST_ENV, 'studio');
   const directory = await mkdtemp(path.join(os.tmpdir(), 'agent-interject-'));

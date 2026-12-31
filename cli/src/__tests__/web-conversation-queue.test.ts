@@ -100,6 +100,22 @@ it('keeps a promoted row hidden while stale queued snapshots arrive before consu
   expect(f.action).toHaveBeenCalledOnce();
 });
 
+it('keeps manual compaction in order and lets users withdraw it without interrupting a reply', () => {
+  const f = fixture(), session = f.state.session;
+  session.queuedInputs![0].text = '/compact';
+  session.activeRunId = 'reply';
+  f.update();
+  expect(f.row().label.textContent).toContain('/compact');
+  expect(f.row().send.disabled).toBe(true);
+  expect(f.row().remove.disabled).toBe(false);
+  session.agent = { conversationId: 1, foreground: false, contexts: [], conversations: [],
+    tasks: [{ id: 7, conversationId: 1, kind: 'pi.compaction' }], turns: [] } as unknown as NonNullable<ConversationSession['agent']>;
+  session.queuedInputs!.shift(); f.update();
+  expect(f.row('two').send.disabled).toBe(true);
+  session.agent.tasks = []; f.update();
+  expect(f.row('two').send.disabled).toBe(false);
+});
+
 it('finishes a promoted summary on its task receipt without waiting for a chat reply', () => {
   const f = fixture(), session = f.state.session;
   session.queuedInputs![0].text = '/summarize'; f.update();

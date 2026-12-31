@@ -17,7 +17,7 @@ Quick menus bound to user models show model choices first and keep **Add model**
 
 In a new conversation, select a model to use it immediately. Once the conversation has messages, a prompt warns that switching models clears the context cache. Click **Switch** or select the same model again to confirm. Choosing a different model updates the prompt. Click **Close** or press Esc to cancel. You can switch back to the previous model in this conversation without confirmation.
 
-Switching models keeps your chat history. To compact first, dismiss the prompt and close the list. Once the current task finishes, send `/compact` if your Bot supports it. Wait for the summary before switching models.
+Switching models keeps your chat history. To compact first, dismiss the prompt and close the list, then send `/compact` if your Bot supports it. You can queue compaction during a reply. Wait for the summary before switching models.
 
 With GPT-6.3 Astra on an OpenAI Responses endpoint that supports a hosted `clock` or Codex compatibility, choose **Persistent** in **Effort** or pass `--effort persistent` on the command line. All tool calls in one task share a 24-hour deadline. After switching to an unsupported model, choose a fixed effort. See [Persistent reasoning](/en/core-api/agent/models#persistent).
 
@@ -106,6 +106,10 @@ Reopening unfinished business work does not rerun its batch automatically: expli
 With input queuing enabled, send consecutive messages without waiting for earlier delivery confirmations. New input after failure or Stop submits directly. Unconsumed background reports alone do not block an idle conversation. Older queued messages still wait for a successful user turn; background reports do not release them.
 
 Queued messages appear above the composer. Open **…** at the end of a row and choose **Edit queued message**. When all messages are still in the local queue, drag the handle on the left to reorder them or choose **Move up** or **Move down** from the menu.
+
+If your Bot supports input queuing and manual compaction, type `/compact` during a reply or choose **Summarize context** from the slash menu. **Compact context** appears after messages already in the queue. You can add more questions or withdraw the command before it starts.
+
+When compaction reaches the front of the queue, the Agent waits for the current reply and background tasks to finish before summarizing. The queue continues automatically after compaction. If compaction fails or stops, the original context stays intact and later messages remain queued. Review the result and choose **Resume queue** to continue.
 
 Choose **Send now** to send a message or click the trash icon to withdraw it. The row disappears immediately. If the action fails, the original message returns with a retry button. A message withdrawn while a new conversation is being created stays withdrawn after creation finishes.
 

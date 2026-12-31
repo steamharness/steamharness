@@ -740,6 +740,10 @@ function initialize(): void {
       if (declared.length) requestParams({ kind: 'param', paramName: declared[0] });
     },
   });
+  const commandNeedsQueue = () => !!state?.running || !!currentSession()?.queuedInputs?.length;
+  const commandDisabled = () => !connectionAvailable || !navigationReady() || submitting || pendingSend() || uploading > 0
+    || draftReferences.length > 0 || !!editingQueueId || !!currentSession()?.messages.some(message => message.pendingInput)
+    || commandNeedsQueue() && !canQueue();
   const conversationComposer = new ConversationComposer(textarea, document.querySelector('#slash-menu')!, document.querySelector('#composer-footer')!, {
     current: () => state ? { scope: formKey, enabled: state.project.projectType === 'bot', parameters: currentParameters(),
       values: values(), states: paramStates, footer: state.project.conversation?.footer, commands: state.project.conversation?.commands,
@@ -747,18 +751,18 @@ function initialize(): void {
         disabled: resolving || state.running || !connectionAvailable || !navigationReady(),
         retry: parameterError.hasError, run: () => requestParams({ kind: 'init' }, true),
       } : undefined,
-      commandDisabled: !connectionAvailable || !navigationReady() || submitting || pendingSend() || uploading > 0 || draftReferences.length > 0 || !!editingQueueId || state.running || !!currentSession()?.messages.some(message => message.pendingInput),
+      commandDisabled: commandDisabled(), queueOnly: commandNeedsQueue(),
       disabled: busy(), loading: parametersLoading() } : undefined,
     onChange: (name, value) => setFieldValue(name, value),
     onCommand: (command) => {
-      if (!state || !connectionAvailable || !navigationReady() || busy() || parametersLoading() || uploading || editingQueueId || state.running || currentSession()?.messages.some(message => message.pendingInput)) { return false; }
+      if (!state || busy() || parametersLoading() || commandDisabled()) { return false; }
       const session = currentSession();
       if (session && !session.messages.length && !session.workdir && state.project.conversation?.folderSelection?.enabled === true) {
         setRememberedWorkdir(state.project, selectedWorkdir ?? null);
         persist();
       }
       clearTimeout(draftTimer); saveDraft(); submitting = true;
-      post({ type: 'command', command, params: values(), workdir: selectedWorkdir, ...(git.start && { gitStart: git.start, requestId: crypto.randomUUID() }) }); updateControls(); return true;
+      post({ type: 'command', command, requestId: crypto.randomUUID(), params: values(), workdir: selectedWorkdir, ...(git.start && { gitStart: git.start }) }); updateControls(); return true;
     },
   });
   const conversationMentions = new ConversationMentions(textarea, {

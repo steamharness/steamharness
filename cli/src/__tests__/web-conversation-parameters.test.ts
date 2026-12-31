@@ -86,6 +86,33 @@ function refreshOption() {
   return document.querySelector<HTMLButtonElement>('#slash-menu [data-command="refresh"]');
 }
 
+it('offers compaction during a reply, keeps other commands disabled and preserves the surrounding draft', async () => {
+  const f = await fixture({ dynamic: false, running: true });
+  f.project.conversation!.commands = [
+    { command: 'compact', label: 'Compact', action: { kind: 'prompt', text: '/compact' } },
+    { command: 'brief', label: 'Shorten', action: { kind: 'prompt', text: '/summarize' } },
+    { command: 'export', label: 'Export', action: { kind: 'export' } },
+    { command: 'summarize', label: 'Other', action: { kind: 'prompt', text: 'Summarize a file' } },
+  ];
+  f.receive();
+  f.input.focus(); f.type('Keep this /');
+  const action = (id: string) => document.querySelector<HTMLButtonElement>(`#slash-menu [data-command="${id}"]`)!;
+  expect(action('compact').disabled).toBe(false);
+  expect(action('brief').disabled).toBe(false);
+  expect(action('summarize').disabled).toBe(true);
+  expect(action('export').disabled).toBe(true);
+  action('compact').click();
+  const sent = host.postMessage.mock.calls.map(([msg]) => msg).find(msg => msg.type === 'command');
+  expect(sent).toMatchObject({ command: 'compact', requestId: expect.any(String), sessionId: 'first' });
+  expect(f.input.value).toBe('Keep this ');
+  f.sessions[0].queuedInputs = [{ id: sent.requestId, text: '/compact', params: {}, attachments: [], createdAt: 1 }];
+  f.receive();
+  f.emit({ ...sent, type: 'command-executed' });
+  expect(document.querySelector('#input-queue .queued-input-label')?.textContent).toContain('Compact context');
+  expect(f.input.value).toBe('Keep this ');
+  expect(host.postMessage.mock.calls.some(([msg]) => msg.type === 'stop')).toBe(false);
+});
+
 it('renders static parameters without a worker or loading state while typing and receiving run updates', async () => {
   const f = await fixture({ dynamic: false });
   expect(f.requests()).toHaveLength(0); expect(f.loading()).toBe(false);

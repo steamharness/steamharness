@@ -55,7 +55,7 @@ const server = createServer(async (request, response) => {
     if (pathname === '/quick-ui.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(script); return; }
     const file = path.resolve(web, '.' + pathname);
     if (!file.startsWith(web + path.sep)) { response.writeHead(404); response.end(); return; }
-    response.setHeader('Content-Type', file.endsWith('.css') ? 'text/css' : 'font/ttf');
+    response.setHeader('Content-Type', file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : 'font/ttf');
     response.end(await fs.readFile(file));
   } catch { response.writeHead(404); response.end(); }
 });
@@ -505,6 +505,50 @@ try {
       }
     }
   }
+  assert.equal(inventory.conversationQueue.manualCompaction && inventory.conversationQueue.waitForCompaction, true);
+  assert.equal(report.conversation.inputQueue.enabled, true);
+  const queuePage = await browser.newPage({ viewport: { width: 620, height: 440 } });
+  queuePage.on('pageerror', error => errors.push(error.message));
+  queuePage.setDefaultTimeout(6000);
+  await queuePage.route('**/queue?*', route => route.fulfill({ contentType: 'text/html; charset=utf-8',
+    body: '<!doctype html><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/codicons/codicon.css">'
+      + '<link rel="stylesheet" href="/workflow-ui.css"><body><div id="app"></div><script src="/workflow-ui.js"></script></body>' }));
+  await queuePage.addInitScript(({ commands, inputQueue }) => {
+    const project = { id: 'app', uri: 'file:///app', name: 'Bot', folderPath: '/app', projectType: 'bot', fields: [], entrypoints: [],
+      entries: [{ entryId: 'main', name: 'Bot', type: 'bot', root: '.', entry: 'index.ts' }], entryId: 'main', defaultEntry: 'main',
+      conversation: { commands, inputQueue } };
+    const session = { id: 'current', title: 'Bot', activeRunId: 'run', messages: [
+      { id: 'reply', role: 'assistant', content: '', status: 'running', runId: 'run' },
+    ] };
+    const state = { type: 'state', project, sessions: [session], activeId: session.id, serverInstanceId: 'server', running: true };
+    const emit = data => requestAnimationFrame(() => dispatchEvent(new MessageEvent('message', { data: structuredClone(data) })));
+    window.acquireVsCodeApi = () => ({ getState() {}, setState() {}, postMessage(message) {
+      if (message.type === 'ready') emit(state);
+      if (message.type === 'command' && message.command === 'compact') {
+        session.queuedInputs = [{ id: message.requestId, text: '/compact', hostQueued: true, params: {}, attachments: [], createdAt: Date.now() }];
+        emit(state);
+        emit({ type: 'command-executed', sessionId: session.id, command: 'compact', requestId: message.requestId });
+      }
+    } });
+  }, report.conversation);
+  for (const locale of ['zh-CN', 'en']) {
+    await queuePage.goto(`http://127.0.0.1:${server.address().port}/queue?projectLocale=${locale}`);
+    const draft = locale === 'en' ? 'Next question' : '下一条问题';
+    const input = queuePage.locator('#message');
+    await input.fill(draft + ' /');
+    const compact = queuePage.locator('#slash-menu [data-command=compact]');
+    await compact.waitFor();
+    assert.equal(await compact.isEnabled(), true);
+    assert.equal(await queuePage.locator('#slash-menu [data-command=export]').isDisabled(), true);
+    await compact.click();
+    const row = queuePage.locator('#input-queue .queued-input');
+    assert.match(await row.innerText(), locale === 'en' ? /Compact context/ : /压缩上下文/);
+    assert.equal(await row.locator('.queue-send').isDisabled(), true);
+    assert.equal(await row.locator('.queue-remove').isEnabled(), true);
+    assert.equal(await input.inputValue(), draft + ' ');
+    await queuePage.screenshot({ path: path.join(proofDir, `queued-compaction-${locale}.png`) });
+  }
+  await queuePage.close();
   assert.deepEqual(errors, []);
   await fs.writeFile(path.join(proofDir, 'proof.json'), JSON.stringify({ proof, errors }, null, 2));
   console.log(JSON.stringify({ proof, errors, proofDir }));

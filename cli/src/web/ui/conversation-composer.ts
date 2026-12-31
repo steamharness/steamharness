@@ -1,4 +1,5 @@
 import { locale, t } from '../localization';
+import { compactionCommand } from '../workflow-types';
 import type { ConversationCommandDefinition, ConversationFooterItem, Parameters, ParamState, ParamValues } from '../workflow-types';
 
 export interface SlashToken { start: number; end: number; query: string }
@@ -17,6 +18,7 @@ interface ComposerState {
   commands?: ConversationCommandDefinition[];
   refresh?: { disabled: boolean; retry: boolean; run(): void };
   commandDisabled?: boolean;
+  queueOnly?: boolean;
   disabled: boolean;
   loading: boolean;
 }
@@ -36,7 +38,7 @@ function commandIcon(entry: SlashCommand): string {
 }
 
 function composerCommands(state: ComposerState): SlashCommand[] {
-  const entries = conversationSlashCommands(state.parameters, state.values, state.states, state.commands, state.commandDisabled);
+  const entries = conversationSlashCommands(state.parameters, state.values, state.states, state.commands, state.commandDisabled, state.queueOnly);
   if (state.refresh) {
     // A project can already own /refresh. Never shadow its parameter or action.
     const names = new Set(entries.map(entry => entry.command));
@@ -63,7 +65,7 @@ export function composerSlashToken(text: string, start: number, end = start): Sl
 }
 
 export function conversationSlashCommands(parameters: Parameters, values: ParamValues, states: Record<string, ParamState>,
-  definitions: ConversationCommandDefinition[] = [], commandDisabled = false): SlashCommand[] {
+  definitions: ConversationCommandDefinition[] = [], commandDisabled = false, queueOnly = false): SlashCommand[] {
   const commands: SlashCommand[] = [];
   for (const action of parameters.paramLayout?.actions ?? []) {
     if (action.kind !== 'slash') { continue; }
@@ -84,8 +86,10 @@ export function conversationSlashCommands(parameters: Parameters, values: ParamV
     }
   }
   for (const definition of definitions) {
+    const queued = queueOnly && compactionCommand(definition);
     commands.push({ kind: 'action', command: definition.command, label: localizedText(definition.label, definition.localizedLabel),
-      description: localizedText(definition.description ?? '', definition.localizedDescription), disabled: commandDisabled });
+      description: queued ? t('Queue context compaction before later messages.') : localizedText(definition.description ?? '', definition.localizedDescription),
+      disabled: commandDisabled || queueOnly && !queued });
   }
   return commands.filter(entry => /^[a-z][a-z0-9_-]*$/.test(entry.command) && commands.filter(other => other.command === entry.command).length === 1);
 }
