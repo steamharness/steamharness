@@ -25,10 +25,16 @@ type Entry = { key: string; revision: number; draftRevision: number | null };
 
 function header(record: RuntimeHistoryRecord): Header {
   const { id, title, origin, createdAt, updatedAt, workdir, draft, pinnedAt, agentOwnerId, agentConversationId, agent } = record.state;
+  // Studio resolves the actual checkout from the history header, without
+  // loading the conversation body or trusting a path from the webview.
+  const worktree = record.state.gitWorktree as { id?: unknown; branch?: unknown; source?: unknown } | undefined;
+  const checkout = typeof worktree?.id === "string" ? { id: worktree.id }
+    : typeof worktree?.branch === "string" ? { branch: worktree.branch } : undefined;
   const backgroundCount = (agent as { backgroundCount?: number } | undefined)?.backgroundCount;
   return {
     kind: "conversation", key: record.key, scope: record.scope, revision: record.revision, bodyRevision: record.revision,
     state: { id, title, origin, createdAt, updatedAt, workdir, draft, pinnedAt, agentOwnerId, agentConversationId,
+      ...(checkout && typeof worktree?.source === "string" && { gitWorktree: { ...checkout, source: worktree.source } }),
       ...(backgroundCount !== undefined && { agent: { backgroundCount } }) },
     messages: record.messages.map(({ id, value }) => {
       const { role, content, runId, sessionRequestId, status, createdAt, durationMs, pendingInput } = value;

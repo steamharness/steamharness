@@ -14,6 +14,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
   import './src/vs/workbench/browser/parts/views/media/views.css';
   import './src/vs/workbench/contrib/scm/browser/media/scm.css';
   import './src/vs/workbench/contrib/scm/browser/studioGitSCM.ts';
+  import { STEAMHARNESS_ICON_DATA_URI } from './src/vs/workbench/common/studioBranding.ts';
+  import { StudioGitTitle } from './src/vs/workbench/browser/studioGitTitle.ts';
+  import { IQuickInputService } from './src/vs/platform/quickinput/common/quickInput.ts';
+  import { IEditorService } from './src/vs/workbench/services/editor/common/editorService.ts';
   import { FolderBrowser } from './src/vs/workbench/browser/studioFolderBrowser.ts';
   import { DecorationsService } from './src/vs/workbench/services/decorations/browser/decorationsService.ts';
   import { IDecorationsService } from './src/vs/workbench/services/decorations/common/decorations.ts';
@@ -22,13 +26,14 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
   import { workbenchInstantiationService } from './src/vs/workbench/test/browser/workbenchTestServices.ts';
   import { TestConfigurationService } from './src/vs/platform/configuration/test/common/testConfigurationService.ts';
   import { IUserInteractionService, MockUserInteractionService } from './src/vs/platform/userInteraction/browser/userInteractionService.ts';
+  import { IWorkspaceContextService } from './src/vs/platform/workspace/common/workspace.ts';
   import { IWorkspaceTrustManagementService } from './src/vs/platform/workspace/common/workspaceTrust.ts';
   import { IViewDescriptorService, ViewContainerLocation } from './src/vs/workbench/common/views.ts';
   import { IFileService } from './src/vs/platform/files/common/files.ts';
   import { ICommandService } from './src/vs/platform/commands/common/commands.ts';
   import { Event, Emitter } from './src/vs/base/common/event.ts';
   import { DisposableStore } from './src/vs/base/common/lifecycle.ts';
-  import { constObservable } from './src/vs/base/common/observable.ts';
+  import { constObservable, observableValue } from './src/vs/base/common/observable.ts';
   import { URI } from './src/vs/base/common/uri.ts';
   import { IModelService } from './src/vs/editor/common/services/model.ts';
   import { ISCMService, ISCMViewService } from './src/vs/workbench/contrib/scm/common/scm.ts';
@@ -49,6 +54,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
   const files=services.get(IFileService);
   files.realpath=async uri=>uri; files.exists=async uri=>uri.path.endsWith('/.git') && !uri.path.startsWith('/plain/');
   const added=store.add(new Emitter()), removed=store.add(new Emitter()), resources=store.add(new Emitter());
+  const commandList=(name,branch,counts='')=>[
+    {id:'git.checkout',title:'$(git-branch) '+branch,tooltip:'Checkout Branch/Tag...',arguments:[{handle:name}]},
+    {id:'git.sync',title:'$(sync)'+(counts?' '+counts:''),tooltip:'Synchronize Changes',arguments:[{handle:name}]},
+  ];
   const createRepo=name=>{
     const rootUri=URI.file('/'+name);
     const inputBoxTextModel=store.add(services.get(IModelService).createModel('',null));
@@ -56,7 +65,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
       onDidChangeResources:resources.event, onDidChangeResourceGroups:Event.None, activeRepositoryName:constObservable(name),
       contextValue:constObservable(undefined), count:constObservable(1), commitTemplate:constObservable(''),
       actionButton:constObservable({command:{id:'git.commit',title:'Commit',arguments:[]},enabled:true}),
-      statusBarCommands:constObservable([{id:'git.checkout',title:'$(git-branch) main'}, {id:'git.sync', title:'$(sync) 2↓ 1↑'}]),artifactProvider:constObservable(undefined), historyProvider:constObservable(undefined)};
+      statusBarCommands:observableValue('commands',commandList(name,name==='module'?'dev':'main',name==='module'?'':'2↓ 1↑')),artifactProvider:constObservable(undefined), historyProvider:constObservable(undefined)};
     const repository={id:name,provider,onDidFocusRepository:Event.None};
     repository.input={repository,value:'',setValue(){}, placeholder:'Message',enabled:true,visible:true,
       onDidChange:Event.None,onDidChangePlaceholder:Event.None,onDidChangeEnablement:Event.None,onDidChangeVisibility:Event.None,
@@ -68,9 +77,25 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
   };
   const repositories=[createRepo('other')];
   services.stub(ISCMService,{repositories,get repositoryCount(){return repositories.length;}, onDidAddRepository:added.event,
-    onDidRemoveRepository:removed.event,getRepository:id=>repositories.find(item=>id===item.id)});
+    onDidRemoveRepository:removed.event,getRepository:id=>URI.isUri(id)
+      ? repositories.filter(item=>id.path.startsWith(item.provider.rootUri.path+'/')).sort((a,b)=>b.provider.rootUri.path.length-a.provider.rootUri.path.length)[0]
+      : repositories.find(item=>id===item.id)});
+  const editorChange=store.add(new Emitter());
+  let active;
+  Object.defineProperties(services.get(IEditorService),{
+    onDidActiveEditorChange:{value:editorChange.event},activeEditor:{get:()=>active}
+  });
+  window.focusFile=path=>{active={resource:URI.file(path)};editorChange.fire();};
+  const quickInput=services.get(IQuickInputService);
+  window.menu=()=>{
+    const picker=quickInput.currentQuickInput;
+    const choices=picker.items.filter(row=>row.type!=='separator');
+    return {labels:choices.map(row=>row.label),paths:choices.map(row=>row.description),selected:picker.activeItems[0]?.label,placeholder:picker.placeholder};
+  };
   const views=store.add(services.createInstance(SCMViewService));
   services.stub(ISCMViewService,views);
+  window.pin=name=>views.pinActiveRepository(repositories.find(item=>item.id===name));
+  window.pinned=()=>{const active=views.activeRepository.get();return active?.pinned?active.repository.id:undefined;};
   const commands={onWillExecuteCommand:Event.None,onDidExecuteCommand:Event.None};
   services.stub(ICommandService,commands);
   commands.executeCommand=async(id,path)=>{
@@ -89,7 +114,48 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
     },services);
     window.native.setVisible(true);
   };
+  window.showTitle=async (match=true,draft=false,changed=0)=>{
+    const repo=match?'/current':'/unregistered';
+    const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(repo));
+    const repository=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
+    const title=window.titleBar??=store.add(new StudioGitTitle(services,(en,zh)=>window.chinese?zh:en,()=>calls.push('open review')));
+    title.element.classList.add('lp-chat-git');
+    document.querySelector('#location .lp-chat-working-folder').before(title.element);
+    title.update({branch:'stale',changed,ahead:0,behind:0},{
+      repository,folder:draft?undefined:URI.file('/current'),draftFolders:draft?[URI.file('/current')]:[],changed:()=>calls.push('chat-refresh'),
+    },true);
+  };
+  window.showChrome=()=>{
+    const header=document.querySelector('header.lp-titlebar');
+    header.style.width='auto';
+    const controls=header.firstElementChild;
+    controls.className='lp-window-controls';
+    controls.innerHTML='<button class="lp-tool"><span class="codicon codicon-layout-sidebar-left"></span></button>'+
+      '<button class="lp-brand"><img><span class="lp-wordmark"><strong>SteamHarness</strong> Studio</span></button>';
+    controls.querySelector('img').src=STEAMHARNESS_ICON_DATA_URI;
+    const location=header.querySelector('.lp-location');
+    location.insertAdjacentHTML('afterbegin','<button class="lp-current-page"><span class="codicon codicon-layout"></span><span>工作台</span></button><span class="codicon codicon-chevron-right"></span>');
+    location.querySelector('.lp-current-project > span').textContent='doc-audit · steamharness 助手';
+    location.querySelector('.lp-chat-working-folder-name').textContent='doc-audit';
+    header.insertAdjacentHTML('beforeend','<div class="lp-window-actions">'+
+      '<button class="lp-open-folder-bot"><span class="codicon codicon-steamharness-bot"></span><span>用 Bot 打开文件夹</span></button>'+
+      '<button class="lp-tool lp-chat-workspace"><span class="codicon codicon-open-in-window"></span></button>'+
+      '<div class="lp-utilities"><button class="lp-tool"><span class="codicon codicon-search"></span></button>'+
+      '<button class="lp-tool"><span class="codicon codicon-bell"></span></button></div></div>');
+  };
+  window.statusCommands=(name,branch,counts)=>repositories.find(r=>r.id===name).provider.statusBarCommands.set(
+    branch?commandList(name,branch,counts):[{id:'',title:'$(loading~spin) Switching'}],undefined);
+  window.publishBranch=name=>{
+    const provider=repositories.find(r=>r.id===name).provider;
+    const checkout=commandList(name,'feature')[0];
+    provider.statusBarCommands.set([checkout,{id:'git.publish',title:'$(cloud-upload)',tooltip:'Publish Branch',arguments:[{handle:name}]}],undefined);
+  };
   window.change=()=>resources.fire();
+  window.nested=()=>{
+    const repo=createRepo('nested');
+    Object.assign(repo.provider,{rootUri:URI.file('/current/apps/api'),iconPath:{id:'repo'}});
+    repositories.push(repo); added.fire(repo);
+  };
   window.submodules=()=>{
     for (const [name,root,icon] of [['module','/current/lib','archive'],['sibling','/current/branch','worktree'],['external','/different','archive']]) {
       const repo=createRepo(name);
@@ -105,6 +171,18 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
     session.setVisible(true);
     await new Promise(resolve=>setTimeout(resolve,100));
     return session.status;
+  };
+  window.workspaceRepos=async()=>{
+    const workspace=services.get(IWorkspaceContextService);
+    const base=workspace.getWorkspaceFolder.bind(workspace);
+    workspace.getWorkspaceFolder=uri=>uri.path==='/collection'?{uri,name:'collection',index:0}:base(uri);
+    for(const name of ['web','api']){
+      const repo=createRepo(name);
+      Object.assign(repo.provider,{rootUri:URI.file('/collection/'+name),iconPath:{id:'repo'}});
+      repositories.push(repo);added.fire(repo);
+    }
+    await window.folderCheck('collection',true);
+    window.titleBar.update(window.session.status,window.session);
   };
   window.mountFolder=async()=>{
     window.session.dispose(); window.native.dispose(); window.trusted=true;
@@ -154,13 +232,13 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
 const browser = await chromium.launch({ channel: process.env.STEAMHARNESS_UI_BROWSER ?? 'chrome', headless: true });
 try {
   const errors = [];
-  const page = await browser.newPage({ viewport: { width: 650, height: 700 } });
+  const page = await browser.newPage({ viewport: { width: 650, height: 700 }, deviceScaleFactor: process.env.STUDIO_NATIVE_BAR_PREVIEW ? 2 : 1 });
   page.setDefaultTimeout(4000);
   page.on('pageerror', error => { errors.push(error.message); console.error(error.stack); });
   page.on('console', msg => { if(msg.type()==='error') console.error(msg.text().slice(0,800)); });
-  await page.route('http://localhost/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><body class="monaco-workbench studio-launchpad-window"><main class="studio-launchpad" id="launch"><div id="source"></div><div id="scm"></div></main></body></html>'}));
+  await page.route('http://localhost/**',route=>route.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><html><body class="monaco-workbench studio-launchpad-window"><main class="studio-launchpad" id="launch" data-page="workbench"><header class="lp-titlebar"><div></div><nav class="lp-location" id="location"><button class="lp-current-project"><span>example · SteamHarness</span><span class="codicon codicon-chevron-down"></span></button><button class="lp-chat-working-folder"><span class="codicon codicon-folder"></span><span class="lp-chat-working-folder-name">example</span></button></nav></header><div id="source"></div><div id="scm"></div></main></body></html>'}));
   await page.goto('http://localhost/');
-  await page.addStyleTag({content:settingsThemeCss('light')+'body{margin:0;font:13px sans-serif}#launch{display:block;pointer-events:auto}#source{width:860px;height:650px;background:var(--vscode-editor-background);--studio-window-chrome-left:0px;--vscode-gitDecoration-modifiedResourceForeground:#95640e;--vscode-gitDecoration-untrackedResourceForeground:#187544;--vscode-gitDecoration-addedResourceForeground:#187544}#scm{position:absolute;top:0;left:862px;width:440px;height:650px}'+bundle.outputFiles.find(f=>f.path.endsWith('.css')).text});
+  await page.addStyleTag({content:settingsThemeCss('light')+'body{margin:0;font:13px sans-serif}#launch{display:block}#launch header.lp-titlebar{width:840px;height:38px}#source,#scm{pointer-events:auto}#source{width:860px;height:650px;background:var(--vscode-editor-background);--studio-window-chrome-left:0px;--vscode-gitDecoration-modifiedResourceForeground:#95640e;--vscode-gitDecoration-untrackedResourceForeground:#187544;--vscode-gitDecoration-addedResourceForeground:#187544}#scm{position:absolute;top:38px;left:862px;width:440px;height:650px}'+bundle.outputFiles.find(f=>f.path.endsWith('.css')).text});
   await page.addScriptTag({type:'module',content:bundle.outputFiles.find(f=>f.path.endsWith('.js')).text});
   await page.waitForFunction(()=>typeof window.mount==='function');
   for(const [trust,match] of [[false,true],[true,false]]) {
@@ -203,8 +281,175 @@ try {
   if(process.env.STUDIO_GIT_NATIVE_SCREENSHOT) await page.screenshot({path:process.env.STUDIO_GIT_NATIVE_SCREENSHOT});
   assert.equal((await page.evaluate(()=>window.folderCheck('current',true))).changed,2,
     'Count the current root and registered submodule, excluding worktrees and unrelated paths');
+  // Use the same status entries and picker as VS Code. The unrelated
+  // checkout, sibling worktree and out-of-root archive must never be listed.
+  await page.evaluate(()=>window.showTitle(false));
+  const bar=page.locator('#location .lp-chat-git');
+  const picker=bar.locator('.studio-git-repository');
+  const items=bar.locator('.studio-git-command .statusbar-item-label');
+  await bar.locator('.studio-git-preview').waitFor();
+  assert.equal(await items.count(),0);
+  await page.evaluate(()=>window.showTitle(true,true));
+  await picker.waitFor();
+  await items.nth(1).waitFor();
+  assert.equal(await picker.textContent(),'current');
+  assert.ok(await bar.locator('.studio-git-preview').isHidden());
+  assert.equal(await page.locator('#location').evaluate(node=>getComputedStyle(node).pointerEvents),'none');
+  assert.equal(await items.first().evaluate(node=>getComputedStyle(node).pointerEvents),'auto');
+  await picker.click();
+  const quickPicker=page.locator('.quick-input-widget:visible');
+  const query=quickPicker.locator('input[type=text]');
+  await query.waitFor();
+  await quickPicker.getByText('Auto',{exact:true}).waitFor();
+  const menu=await page.evaluate(()=>window.menu());
+  const choose = async name => {
+    await quickPicker.getByText(name,{exact:true}).click();
+    await quickPicker.waitFor({state:'hidden'});
+  };
+  if(process.env.STUDIO_NATIVE_BAR_PREVIEW) await quickPicker.screenshot({path:process.env.STUDIO_NATIVE_BAR_PREVIEW.replace(/statusbar\.png$/,'repositories.png')});
+  await query.fill('module');
+  await quickPicker.getByText('current',{exact:true}).waitFor({state:'hidden'});
+  await quickPicker.locator('.monaco-list-row').filter({hasText:'module'}).click();
+  await quickPicker.waitFor({state:'hidden'});
+  await page.waitForFunction(()=>document.querySelector('.studio-git-repository')?.textContent==='module');
+  assert.deepEqual(menu.labels,['Auto','current','module']);
+  assert.deepEqual(menu.paths.slice(1),['/current','/current/lib']);
+  assert.equal(menu.selected,'Auto');
+  assert.match(menu.placeholder,/Select the active repository/);
+  assert.equal(await picker.locator('.codicon-archive').count(),1);
+  assert.equal((await items.nth(0).textContent()).trim(),'dev');
+  assert.equal((await items.nth(1).textContent()).trim(),'');
+  assert.ok(await items.nth(1).locator('.codicon-sync').isVisible());
+  const preview = async (file,locator) => {
+    if(!process.env.STUDIO_NATIVE_BAR_PREVIEW) return;
+    await page.mouse.move(1,500);
+    await page.evaluate(()=>document.activeElement?.blur());
+    await locator.screenshot({path:process.env.STUDIO_NATIVE_BAR_PREVIEW.replace(/statusbar\.png$/,file),scale:'device'});
+  };
+  await preview('idle.png',bar);
+  await items.nth(0).click();
+  assert.deepEqual(await page.evaluate(()=>window.gitCalls.at(-1)),['git.checkout',{handle:'module'}]);
+  await items.nth(1).press('Space');
+  assert.deepEqual(await page.evaluate(()=>window.gitCalls.at(-1)),['git.sync',{handle:'module'}]);
+  await page.evaluate(()=>{window.focusFile('/current/top.ts');window.statusCommands('module','master','3↓ 10↑');});
+  assert.equal((await items.nth(0).textContent()).trim(),'master');
+  assert.equal((await items.nth(1).textContent()).trim(),'3↓ 10↑');
+  await preview('statusbar.png',bar);
+  await preview('title.png',page.locator('header.lp-titlebar'));
+  // Exercise the native status entries with both outer labels and the space
+  // reserved for macOS / Windows controls. A long sync count must never
+  // escape its group into the adjacent changed-file button.
+  await page.evaluate(async()=>{
+    window.showChrome();
+    await window.showTitle(true,true,216);
+    window.statusCommands('module','feature/search','0↓ 47↑');
+  });
+  const titlebar=page.locator('header.lp-titlebar');
+  for (const [width,left,right,brand,bot] of [
+    [1480,74,0,true,true], [1230,74,0,false,true], [1044,74,0,false,false],
+    [1044,0,138,false,false], [821,0,138,false,false], [1480,74,0,true,true],
+  ]) {
+    await page.setViewportSize({width,height:700});
+    await titlebar.evaluate((header,[left,right])=>{
+      header.style.setProperty('--lp-controls-left',left+'px');
+      header.style.setProperty('--lp-controls-right',right+'px');
+    },[left,right]);
+    assert.equal(await titlebar.locator('.lp-wordmark').isVisible(),brand);
+    assert.equal(await titlebar.locator('.lp-open-folder-bot > span:last-child').isVisible(),bot);
+    assert.ok(await titlebar.locator('.lp-brand img').isVisible());
+    assert.ok(await titlebar.locator('.lp-open-folder-bot .codicon').isVisible());
+    assert.ok(await titlebar.evaluate(header=>{
+      const targets=[...header.querySelectorAll('button,a')].map(el=>el.getBoundingClientRect()).filter(rect=>rect.width);
+      const right=header.getBoundingClientRect().right;
+      return targets.every((rect,i)=>rect.right<=(targets[i+1]?.left??right)+0.5);
+    }),'The controls must not overlap at width '+width);
+    assert.equal(await items.nth(1).evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
+    assert.equal(await bar.locator('.lp-git-count').textContent(),'216');
+    if (width===1044 && left) {
+      for (const node of [titlebar.locator('.lp-current-project > span:first-child'),picker.locator('span:last-child'),items.first(),titlebar.locator('.lp-chat-working-folder-name')]) {
+        assert.ok(await node.isVisible());
+        assert.ok(await node.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Keep project, repository, branch and folder text when the outer labels collapse');
+      }
+      await preview('compact.png',titlebar);
+    }
+    if (width===1480) await preview('wide.png',titlebar);
+  }
+  await page.setViewportSize({width:650,height:700});
+  await titlebar.evaluate(header=>{
+    header.removeAttribute('style');
+    header.querySelector('.lp-window-controls').replaceChildren();
+    header.querySelector('.lp-window-actions').remove();
+    header.querySelector('.lp-current-page').remove();
+    header.querySelector('.lp-location > .codicon').remove();
+  });
+  await page.evaluate(()=>window.showTitle(true,true));
+  await page.evaluate(()=>window.statusCommands('module','feature/'+'long-title-'.repeat(12),'3↓ 10↑'));
+  for(const width of [620,480,336]) {
+    await page.locator('header.lp-titlebar').evaluate((node,width)=>node.style.width=width+'px',width);
+    assert.ok(await bar.evaluate(git=>{
+      const controls=Array.from(git.querySelectorAll('button:not(.clean),a')).map(node=>node.getBoundingClientRect());
+      const folder=git.nextElementSibling.getBoundingClientRect();
+      return controls.every((rect,i)=>rect.width>=23 && rect.right<=(controls[i+1]?.left??folder.left)+0.5)
+        && folder.right<=git.parentElement.getBoundingClientRect().right+0.5;
+    }),'Repository, checkout, sync and folder must each keep a clickable area at '+width+'px');
+  }
+  await page.locator('header.lp-titlebar').evaluate(node=>node.style.width='840px');
+  await page.evaluate(()=>window.statusCommands('module','master','3↓ 10↑'));
+  assert.equal(await page.evaluate(()=>window.gitCalls.filter(row=>row==='chat-refresh').length),0);
+  await page.evaluate(()=>window.statusCommands('module'));
+  assert.equal(await items.count(),1);
+  const beforeDisabled=await page.evaluate(()=>window.gitCalls.length);
+  await items.first().click();
+  assert.equal(await page.evaluate(()=>window.gitCalls.length),beforeDisabled);
+  await page.evaluate(()=>window.publishBranch('module'));
+  await items.nth(1).locator('.codicon-cloud-upload').waitFor();
+  await items.nth(1).click();
+  assert.deepEqual(await page.evaluate(()=>window.gitCalls.at(-1)),['git.publish',{handle:'module'}]);
+  await page.evaluate(()=>window.statusCommands('module','dev'));
+  await picker.click();
+  await query.waitFor();
+  assert.equal(await page.evaluate(()=>window.menu().selected),'module');
+  await choose('Auto');
+  await page.waitForFunction(()=>document.querySelector('.studio-git-repository')?.textContent==='current');
+  await page.evaluate(()=>{window.pin('other');window.focusFile('/current/lib/src.ts');});
+  await page.waitForFunction(()=>document.querySelector('.studio-git-repository')?.textContent==='module');
+  await page.evaluate(()=>window.nested());
+  await picker.click();
+  await query.waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.menu().paths.slice(1)),['/current','/current/apps/api','/current/lib']);
+  await choose('nested');
+  await page.waitForFunction(()=>document.querySelector('.studio-git-repository')?.textContent==='nested');
+  await items.first().click();
+  assert.deepEqual(await page.evaluate(()=>window.gitCalls.at(-1)),['git.checkout',{handle:'nested'}]);
+  assert.equal(await page.evaluate(()=>window.pinned()),'other','A launchpad pin must not change a different workspace selection');
+  await page.evaluate(()=>{window.closeRepo('nested');window.statusCommands('current','release');});
+  await page.waitForFunction(()=>document.querySelector('.studio-git-repository')?.textContent!=='nested');
+  await page.waitForFunction(()=>window.gitCalls.includes('chat-refresh'));
+  await picker.click();
+  await query.waitFor();
+  await page.evaluate(()=>window.titleBar.update());
+  await choose('current');
+  assert.equal(await items.count(),0);
+  assert.ok(await bar.isHidden());
   await page.evaluate(()=>window.closeRepo());
   await page.getByText('Retry').waitFor();
+  await page.evaluate(()=>{window.chinese=true;return window.workspaceRepos();});
+  await picker.waitFor();
+  assert.equal(await bar.locator('.lp-git-count').textContent(),'2');
+  await picker.click();
+  await query.waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.menu().paths.slice(1)),['/collection/web','/collection/api']);
+  assert.equal(await query.getAttribute('placeholder'),'选择活动存储库，键入以筛选所有存储库');
+  await choose('api');
+  assert.match(await picker.getAttribute('aria-label'),/选择活动存储库/);
+  assert.equal(await page.evaluate(()=>window.pinned()),'api');
+  assert.equal(await picker.textContent(),'api');
+  await page.evaluate(()=>window.pin('web'));
+  assert.equal(await picker.textContent(),'web','The toolbar must follow the VS Code workspace pin');
+  await picker.click();
+  await choose('Auto');
+  assert.equal(await page.evaluate(()=>window.pinned()),undefined);
+  await page.evaluate(()=>window.titleBar.update());
   assert.equal(await page.evaluate(()=>window.folderCheck('plain',true)),undefined);
   assert.equal(await page.evaluate(()=>window.folderCheck('example',false)),undefined);
   assert.equal(await page.evaluate(()=>window.gitCalls.filter(c=>c[0]==='git.openRepository').length),1);
@@ -215,9 +460,15 @@ try {
   await page.waitForFunction(()=>window.folderBrowser.git.status?.changed===3);
   assert.deepEqual(await page.evaluate(()=>window.folderBrowser.git.status),{branch:'main',changed:3,behind:2,ahead:1});
   assert.ok((await git.getAttribute('aria-label')).includes('3 changed files'));
-  assert.ok(await git.getByText('main',{exact:true}).isVisible());
-  assert.ok(await git.getByText('↓2 ↑1',{exact:true}).isVisible());
-  await git.click();
+  const native=git.locator('.studio-git-command .statusbar-item-label');
+  await native.first().waitFor();
+  assert.equal(await git.locator('.studio-git-repository').count(),0);
+  assert.ok((await native.nth(0).textContent()).includes('main'));
+  assert.ok((await native.nth(1).textContent()).includes('2↓ 1↑'));
+  await preview('single.png',git);
+  await native.nth(0).press('Enter');
+  assert.deepEqual(await page.evaluate(()=>window.gitCalls.at(-1)),['git.checkout',{handle:'example'}]);
+  await git.locator('.studio-git-preview').click();
   assert.deepEqual(await page.evaluate(()=>window.gitCalls.at(-1)),['studio.internalOpenSteamTool','git']);
   await page.evaluate(()=>window.openChange('example.ts'));
   assert.deepEqual(await page.evaluate(()=>window.gitCalls.at(-1)),['git.openChange','workingTree','/example/example.ts']);
@@ -266,5 +517,5 @@ try {
   assert.equal(await page.evaluate(()=>window.gitCalls.filter(c=>c[0]==='git.openRepository').length),2);
   await page.evaluate(()=>window.cleanup());
   assert.deepEqual(errors,[]);
-  console.log('Native SCM, folder decorations, scoped changes, diff routing, visibility and disposal passed');
+  console.log('Native SCM, repository picker, checkout and sync commands, folder decorations, scoped changes, diff routing, visibility and disposal passed');
 } finally {await browser.close();}

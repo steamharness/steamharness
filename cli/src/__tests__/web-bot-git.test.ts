@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createGitWorktree, gitFolderStatuses, gitRepository } from '../web/bot-git-repository';
+import { createGitWorktree, gitFolderStatuses, gitRepository, switchGitBranch } from '../web/bot-git-repository';
 import { compareGitSnapshots, gitSnapshot, BotGitReviews } from '../web/bot-git-review';
 import { BotGitWorkspace } from '../web/bot-git-workspace';
 import { ConversationController } from '../web/conversation-controller';
@@ -58,8 +58,61 @@ it('shows light folder status for clean, modified and detached checkouts without
   expect(await gitFolderStatuses(options, AbortSignal.abort())).toEqual([]);
 });
 
-it('reports only registered choices and keeps using the chosen repository after the first send', async () => {
-  const { root, base } = await fixture();
+it('switches local and remote branches in place and never resets an existing tracking branch', async () => {
+  const { root, base, put, repo } = await fixture();
+  await repo('branch', 'feature/图形');
+  await repo('remote', 'add', 'origin', path.join(base, 'offline.git'));
+  await repo('update-ref', 'refs/remotes/origin/release/ui', 'HEAD');
+  await put('untracked.txt', 'keep');
+  const select = async (ref: string) => {
+    const snapshot = (await gitRepository(root))!;
+    const branch = snapshot.branches.find(item => item.ref === ref)!;
+    return { repository: snapshot.id, branch: snapshot.branch, head: snapshot.head, ref, commit: branch.commit };
+  };
+  const check = vi.fn();
+  const first = await select('refs/heads/feature/图形');
+  const remote = await select('refs/remotes/origin/release/ui');
+  expect(await switchGitBranch(root, first, check)).toMatchObject({ branch: 'feature/图形', dirty: true });
+  await expect(switchGitBranch(root, remote, check)).rejects.toThrow();
+  const tracked = await switchGitBranch(root, await select(remote.ref), check);
+  expect(tracked).toMatchObject({ branch: 'release/ui', upstream: 'origin/release/ui' });
+  await put('extra.ts', 'local'); await repo('add', 'extra.ts'); await repo('commit', '-qm', 'ahead');
+  const local = await repo('rev-parse', 'HEAD');
+  await repo('switch', 'main');
+  expect(await switchGitBranch(root, await select(remote.ref), check)).toMatchObject({ head: local, branch: 'release/ui', ahead: 1 });
+  expect(await readFile(path.join(root, 'untracked.txt'), 'utf8')).toBe('keep');
+  expect((await repo('worktree', 'list', '--porcelain')).match(/^worktree /gm)).toHaveLength(1);
+  expect(check).toHaveBeenCalledTimes(3);
+}, 20_000);
+
+it('keeps the checkout and edits intact on conflict, invalid selection, revoked access or a busy worktree', async () => {
+  const { root, base, repo, put } = await fixture();
+  await repo('switch', '-c', 'other');
+  await put('hello.ts', 'incoming'); await repo('commit', '-qam', 'change');
+  await repo('switch', 'main');
+  const snapshot = (await gitRepository(root))!;
+  const target = { repository: snapshot.id, branch: snapshot.branch, head: snapshot.head, ref: 'refs/heads/other', commit: await repo('rev-parse', 'other') };
+  const check = vi.fn();
+  for (const invalid of [{ ref: 'HEAD~0' }, { ref: '--force' }, { repository: 'another' }, { commit: snapshot.head! }, { head: target.commit }]) {
+    await expect(switchGitBranch(root, { ...target, ...invalid }, check)).rejects.toThrow();
+  }
+  await expect(switchGitBranch(path.join(root, 'src'), target, check)).rejects.toThrow();
+  expect(check).not.toHaveBeenCalled();
+  await expect(switchGitBranch(root, target, () => { throw new Error('stale'); })).rejects.toThrow('stale');
+  await put('hello.ts', 'local');
+  await expect(switchGitBranch(root, target, check)).rejects.toThrow();
+  expect(await readFile(path.join(root, 'hello.ts'), 'utf8')).toBe('local');
+  expect(await repo('branch', '--show-current')).toBe('main');
+  await repo('restore', 'hello.ts');
+  await repo('worktree', 'add', path.join(base, 'existing'), 'other');
+  await expect(switchGitBranch(root, target, check)).rejects.toThrow();
+  expect(await repo('branch', '--show-current')).toBe('main');
+  expect((await repo('worktree', 'list', '--porcelain')).match(/^worktree /gm)).toHaveLength(2);
+}, 20_000);
+
+it('switches only in a registered folder before first send and keeps using the selected branch', async () => {
+  const { root, base, repo } = await fixture();
+  await repo('branch', 'topic');
   const directory = path.join(base, 'assistant'); await mkdir(directory);
   const bot = project(directory);
   bot.conversation!.folderSelection = { enabled: true };
@@ -92,11 +145,22 @@ it('reports only registered choices and keeps using the chosen repository after 
     await post('bot-git-folders', { ids: Array(9).fill(root) }, false);
     const before = (await post('bot-git-repository', { workdir: root })).repository;
     expect(before).toMatchObject({ branch: 'main', dirty: false });
+    const selection = { repository: before.id, branch: 'main', head: before.head, ref: 'refs/heads/topic', commit: before.head };
+    await post('bot-git-switch', { workdir: path.join(root, 'src'), selection }, false);
+    await post('bot-git-switch', { workdir: root, selection: { ...selection, repository: 'foreign' } }, false);
+    expect(await repo('branch', '--show-current')).toBe('main');
+    const switched = await post('bot-git-switch', { workdir: root, selection });
+    expect(switched.repository).toMatchObject({ id: before.id, branch: 'topic', dirty: false });
+    expect(await repo('branch', '--show-current')).toBe('topic');
+    expect(app.controller!.current.gitWorktree).toBeUndefined();
     await post('send', { text: 'edit', workdir: root, params: {}, attachments: [] });
     await app.controller!.idle();
     await post('bot-git-folders', { ids }, false);
     const after = (await post('bot-git-repository', { workdir: directory, listBranches: false })).repository;
-    expect(after).toMatchObject({ id: before.id, branch: 'main', changed: 1, dirty: true, branches: [] });
+    expect(after).toMatchObject({ id: before.id, branch: 'topic', changed: 1, dirty: true, branches: [] });
+    await post('bot-git-switch', { workdir: root, selection: { ...selection, branch: 'topic', ref: 'refs/heads/main' } }, false);
+    expect(await repo('branch', '--show-current')).toBe('topic');
+    expect((await repo('worktree', 'list', '--porcelain')).match(/^worktree /gm)).toHaveLength(1);
     expect((await post('bot-git-workspace')).workspace.review.files[0].path).toBe('edited.txt');
   } finally { await app.close(); }
 }, 20_000);
@@ -119,22 +183,29 @@ it('uses only indexed refs, ignores non-repositories, handles detached HEAD and 
   expect(detached?.head).toBe(state.head);
 });
 
-it('forks at the exact selected commit with or without local state and never switches the source branch', async () => {
+it('starts detached at the selected commit with or without local state and never adds a branch', async () => {
   const { root, base, repo, put } = await fixture();
   await repo('branch', 'dev');
   await put('hello.ts', 'staged\n'); await repo('add', 'hello.ts');
   await put('hello.ts', 'working tree\n'); await put('new file', 'untracked\n'); await put('ignored/temp', 'excluded');
   await rm(path.join(root, 'src/测试 1.txt'));
   const prior = await repo('status', '--porcelain');
+  const branches = await repo('show-ref', '--heads');
   const state = (await gitRepository(root))!;
   const start = { repository: state.id, ref: 'refs/heads/dev', commit: state.head! };
   await expect(createGitWorktree(root, base, { ...start, ref: '--help' })).rejects.toThrow();
   await expect(createGitWorktree(root, base, { ...start, commit: '0'.repeat(40) })).rejects.toThrow();
   await expect(createGitWorktree(root, base, { ...start, repository: 'another' })).rejects.toThrow();
   const clean = await createGitWorktree(root, base, start);
+  expect(clean).toMatchObject({ baseRef: start.ref, baseCommit: start.commit });
   expect(await readFile(path.join(clean.workdir, 'hello.ts'), 'utf8')).toContain('original');
-  expect(await git(clean.workdir, 'branch', '--show-current')).toBe(clean.branch);
+  expect(clean.id).toBe(path.basename(clean.workdir));
+  expect(await git(clean.workdir, 'branch', '--show-current')).toBe('');
+  expect(await git(clean.workdir, 'rev-parse', 'HEAD')).toBe(start.commit);
   const copy = await createGitWorktree(root, base, { ...start, ref: 'HEAD', local: true });
+  expect(await git(copy.workdir, 'branch', '--show-current')).toBe('');
+  expect(await git(copy.workdir, 'rev-parse', 'HEAD')).toBe(start.commit);
+  expect(await repo('show-ref', '--heads')).toBe(branches);
   expect(await readFile(path.join(copy.workdir, 'hello.ts'), 'utf8')).toBe('working tree\n');
   expect(await readFile(path.join(copy.workdir, 'new file'), 'utf8')).toBe('untracked\n');
   await expect(readFile(path.join(copy.workdir, 'src/测试 1.txt'))).rejects.toThrow();
@@ -145,7 +216,28 @@ it('forks at the exact selected commit with or without local state and never swi
   const registered = await repo('worktree', 'list');
   await expect(createGitWorktree(root, base, { ...start, ref: 'HEAD', local: true })).rejects.toThrow();
   expect(await repo('worktree', 'list')).toBe(registered);
+  expect(await repo('show-ref', '--heads')).toBe(branches);
 }, 20_000);
+
+it('starts a remote worktree at its exact commit and allows a team-named branch later', async () => {
+  const { root, base, repo, put } = await fixture();
+  const ref = 'refs/remotes/origin/feature/new-ui';
+  const commit = await repo('rev-parse', 'HEAD');
+  await repo('update-ref', ref, commit);
+  await put('hello.ts', 'on main');
+  await repo('commit', '-qam', 'main ahead');
+  const source = (await gitRepository(root))!;
+  const tree = await createGitWorktree(root, base, { repository: source.id, ref, commit });
+  expect(tree).toMatchObject({ baseRef: ref, baseCommit: commit });
+  const detached = (await gitRepository(tree.workdir))!;
+  expect(detached.head).toBe(commit);
+  expect(detached.branch).toBeUndefined();
+  expect(await repo('branch', '--format=%(refname:short)')).toBe('main');
+  await git(tree.workdir, 'switch', '-c', 'team/ABC-42');
+  expect((await gitRepository(tree.workdir))?.branch).toBe('team/ABC-42');
+  expect((await gitRepository(root))?.branch).toBe('main');
+  expect((await gitRepository(root))?.head).toBe(source.head);
+});
 
 it('reviews actual bytes per turn, including a commit, with no pre-existing edits, private text or ignored files', async () => {
   const { root, repo, put } = await fixture();
@@ -367,6 +459,12 @@ it('uses the authenticated session workdir, binds checkout at first send and all
     await post('send', { ...send, gitStart }, false);
     await post('send', send); await app.controller!.idle();
     expect(runs[1].workdir).toBe(runs[0].workdir);
+    expect(await git(runs[0].workdir!, 'branch', '--show-current')).toBe('');
+    const tree = { source: root, id: path.basename(runs[0].workdir!), baseRef: 'refs/heads/main', baseCommit: state.head };
+    expect(app.controller!.current.gitWorktree).toEqual(tree);
+    expect(decodeSession(encodeSession(app.controller!.current, 5)).gitWorktree).toEqual(tree);
+    const reopened = (await post('ready'))[0].sessions.find((item: ConversationSession) => item.id === sessionId);
+    expect(reopened).toMatchObject({ workdir: runs[0].workdir, gitWorktree: tree });
     const messageId = app.controller!.current.messages[1].id;
     const row = (await post('ready'))[0].sessions.find((item: ConversationSession) => item.id === sessionId).messages[1];
     expect(row.gitReview.files[0].hunks).toBeUndefined();

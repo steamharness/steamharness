@@ -745,7 +745,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       const controls=side=>root.querySelector('.titlebar-'+side+' .window-controls-container');
       return {left:controls('left'),right:controls('right')};
     }},menus,hover,{writeText:async text=>window.actions.push(['copy',text])},
-    {profiles: [{ globalStorageHome: profileStorage.with({ scheme: 'vscode-userdata' }) }]}, noticeStorage, {}, undefined, quickInput, {createInstance:()=>({ready:Promise.resolve(),layout(){},dispose(){}})}, auxiliaryWindows);
+    {profiles: [{ globalStorageHome: profileStorage.with({ scheme: 'vscode-userdata' }) }]}, noticeStorage, {}, undefined, quickInput, {createInstance:()=>({ready:Promise.resolve(),setVisible(){},layout(){},dispose(){}})}, auxiliaryWindows);
     window.addSearchProject=()=>{
       window.testSearch=[{id:crypto.randomUUID(),title:zh?'开发计划':'Development plan',updatedAt:Date.now()-90000},
         {id:crypto.randomUUID(),title:zh?'每周报告':'Weekly report',updatedAt:Date.now()-300000}];

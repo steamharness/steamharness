@@ -132,6 +132,11 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.closePage=request=>CommandsRegistry.getCommand('studio.internalBotChatFailed').handler({},request,'closed');
   window.failProjectRunPage=uri=>CommandsRegistry.getCommand('studio.internalProjectRunFailed').handler({},workflowPages.get(uri).request,'failed');
   window.refreshChats=()=>view.refreshLibraryActivity();
+  window.linkWorktree=workdir=>{
+    const chat=groups.find(group=>group.key==='instance').sessions.find(chat=>chat.id===third);
+    Object.assign(chat,{workdir,gitWorktree:true,worktreeName:'Project (01234567-89a)'});
+    window.refreshChats();
+  };
   services.set(IContextKeyService,{createScoped:()=>({
     createKey:()=>({set(){}}),bufferChangeEvents:fn=>fn(),createOverlay:entries=>new Map(entries),dispose(){}
   })});
@@ -2207,15 +2212,19 @@ try {
       assert.ok(folder.x + folder.width <= actions.x + 0.5, 'Location controls must not overlap the right-side actions');
     };
     assert.ok(await gitTitle.isHidden());
+    await page.evaluate(() => original.git({branch:'dev', changed:0, ahead:0, behind:0}));
+    await gitTitle.waitFor();
+    assert.ok(await gitTitle.locator('.lp-git-count').isHidden());
+    assert.ok(await gitTitle.locator('.lp-git-sync').isHidden());
     await page.evaluate(() => original.git({branch:'dev', changed:2, ahead:3, behind:1}));
     await gitTitle.waitFor();
     assert.equal(await gitTitle.locator('.lp-git-branch').textContent(), 'dev');
     assert.equal(await gitTitle.locator('.lp-git-count').textContent(), '2');
-    assert.equal(await gitTitle.locator('.lp-git-sync').textContent(), '↓1 ↑3');
+    assert.equal(await gitTitle.locator('.lp-git-sync').textContent(), '1↓ 3↑');
     await checkTitleLayout();
     assert.equal(await page.locator('.lp-window-actions > .lp-open-folder-bot').count(), 1);
     assert.ok(await topFolder.locator('.lp-chat-working-folder-name').isVisible());
-    await gitTitle.click();
+    await gitTitle.locator('.studio-git-preview').click();
     assert.equal(await page.evaluate(() => window.gitPreviewRequest === original.id), true);
     if (lang === 'zh-cn' && process.env.STUDIO_GIT_SCREENSHOT) await page.screenshot({ path: process.env.STUDIO_GIT_SCREENSHOT });
     await page.evaluate(() => original.git({branch:'feature/' + 'long-branch-'.repeat(12), changed:219, ahead:12, behind:1}));
@@ -2232,7 +2241,7 @@ try {
     await page.setViewportSize(gitViewport);
     await page.evaluate(() => original.git({branch:'dev', changed:2, ahead:3, behind:1, repository:'a'.repeat(64)}));
     assert.ok(await page.evaluate(() => window.dockId === original.id));
-    await gitTitle.click();
+    await gitTitle.locator('.studio-git-preview').click();
     const dock = page.locator('.lp-git-tool:visible');
     await dock.getByText('bot-git-workspace-result').waitFor();
     assert.equal(await page.locator('.lp-tools-tab.active[data-tool=git]').count(),1);
@@ -2243,7 +2252,7 @@ try {
     assert.equal(await page.evaluate(()=>window.gitDisplay.index),2);
     await dock.locator('[data-mode=scm]').click();
     assert.equal(await dock.locator('.native-scm').textContent(),'/Documents/Selected folder');
-    await gitTitle.click();
+    await gitTitle.locator('.studio-git-preview').click();
     await dock.getByText('bot-git-workspace-result').waitFor();
     await page.evaluate(()=>{previousGitReply(); original.turn('stale',1,crypto.randomUUID());});
     assert.equal(await dock.locator('.git-test-content').textContent(),'bot-git-workspace-result');
@@ -2292,6 +2301,34 @@ try {
     await recentUpdate.click();
     await checkHistorySelection(rail,recentUpdate,projectUpdate);
     assert.ok(await botPanel.isVisible());
+    assert.equal(await recentUpdate.locator('.sh-history-worktree').count(),0);
+    await topFolder.click();
+    const activeFiles=botPanel.locator('.lp-tools-files-pane:visible');
+    await activeFiles.locator('.sf-crumbs').getByText('Project',{exact:true}).waitFor();
+    const checkout='/local/git-worktrees/project/01234567-89a';
+    await page.evaluate(path=>linkWorktree(path),checkout);
+    const treeName='Project (01234567-89a)';
+    await topFolder.locator('.lp-worktree-base').waitFor();
+    const linkedLabel=topFolder.locator('.lp-chat-working-folder-name');
+    assert.equal(await linkedLabel.textContent(),treeName);
+    assert.ok(await linkedLabel.evaluate(label=>label.scrollWidth<=label.clientWidth+1),'The worktree id must fit in the title');
+    assert.equal(await topFolder.getAttribute('aria-label'),folderLabel+' · '+checkout);
+    for(const link of [recentUpdate,projectUpdate]){
+      const marker=link.locator('.sh-history-worktree');
+      await marker.waitFor();
+      assert.equal(await marker.getAttribute('aria-label'),lang==='zh-cn'?'Git 工作树':'Git worktree');
+      assert.equal(await link.locator('..').locator('.lp-folder-link').getAttribute('aria-label'),folderLabel+' · '+checkout);
+      const [textBox,iconBox]=await Promise.all([link.locator('.lp-chat-text').boundingBox(),marker.boundingBox()]);
+      assert.ok(iconBox.x>=textBox.x+textBox.width-0.5 && iconBox.width>0);
+    }
+    await activeFiles.locator('.sf-crumbs').getByText(treeName,{exact:true}).waitFor();
+    await topFolder.click();
+    await activeFiles.locator('.sf-item').filter({hasText:'plans.txt'}).dblclick();
+    assert.equal(await page.evaluate(()=>previewParts.findLast(p=>p.visible)?.activeGroup.editors.at(-1)?.resource.path),checkout+'/plans.txt');
+    if (lang==='zh-cn' && process.env.STUDIO_WORKTREE_PREVIEW) {
+      await page.mouse.move(600,150);
+      await page.screenshot({path:process.env.STUDIO_WORKTREE_PREVIEW});
+    }
     await recentUpdate.click({button:'right'});
     await page.evaluate(() => changeOwner());
     assert.equal(await page.locator('.lp-chat-editors').count(),0);
@@ -2845,7 +2882,7 @@ try {
     assert.equal(await gitTitle.locator('.lp-git-count').textContent(),'1');
     assert.ok(await gitTitle.locator('.lp-git-sync').isHidden());
     assert.match(await gitTitle.getAttribute('aria-label'),lang==='zh-cn'?/打开源代码管理/:/Open Source Control/);
-    await gitTitle.click();
+    await gitTitle.locator('.studio-git-preview').click();
     await toolsPane.locator('.native-folder-scm').waitFor();
     assert.equal(await toolsPane.locator('.native-folder-scm').textContent(),'/docs');
     await toolsPane.locator('.lp-tools-tab[data-tool=git] .lp-tools-tab-close').click();
@@ -2902,7 +2939,7 @@ try {
     assert.equal(await topFolder.locator('.lp-chat-working-folder-name').textContent(),'docs');
     await checkTitleLayout();
     if(lang==='zh-cn' && process.env.STUDIO_CHAT_FOLDER_GIT_SCREENSHOT) await page.screenshot({path:process.env.STUDIO_CHAT_FOLDER_GIT_SCREENSHOT});
-    await gitTitle.click();
+    await gitTitle.locator('.studio-git-preview').click();
     await toolsPane.locator('.native-folder-scm').waitFor();
     assert.equal(await toolsPane.locator('.native-folder-scm').textContent(),'/docs');
     await toolsPane.locator('.lp-tools-tab[data-tool=git] .lp-tools-tab-close').click();

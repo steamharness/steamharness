@@ -120,6 +120,72 @@ it('ignores stale repository replies, scopes choices and defers linked worktrees
   expect(report).toHaveBeenLastCalledWith(undefined);
 });
 
+it('switches immediately without opting into a worktree and ignores outdated status and checkout replies', () => {
+  const post = vi.fn(), report = vi.fn(), changed = vi.fn();
+  const git = new ConversationGit(post, report, changed);
+  document.body.append(git.button);
+  git.update(context);
+  const reply = (requestId: string, repo: GitRepository) => git.receive({ type: 'bot-git-repository-result', requestId, repository: repo });
+  reply(post.mock.calls[0][0].requestId, repository);
+  const pick = (ref: string) => document.querySelector<HTMLButtonElement>('#git-branch-list [data-ref="' + ref + '"]')!.click();
+  const toggle = document.querySelector<HTMLButtonElement>('#git-options [role=switch]')!;
+  git.button.click(); pick('refs/heads/dev');
+  expect(post).toHaveBeenCalledTimes(1);
+  git.refresh();
+  const stale = post.mock.calls[1][0];
+  git.button.click();
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
+  pick('refs/remotes/origin/main');
+  const request = post.mock.calls[2][0];
+  expect(request).toMatchObject({ type: 'bot-git-switch', workdir: '/repo', selection: {
+    repository: 'one', branch: 'dev', head: 'tip', ref: 'refs/remotes/origin/main', commit: 'main',
+  } });
+  expect(git.switching).toBe(true);
+  expect(toggle.disabled).toBe(true);
+  expect(git.start).toBeUndefined();
+  pick('refs/heads/dev'); git.refresh();
+  expect(post).toHaveBeenCalledTimes(3);
+  git.receive({ type: 'bot-git-switch-result', requestId: request.requestId, repository: { ...repository, branch: 'main', head: 'main' } });
+  reply(stale.requestId, repository);
+  expect(git.button.textContent).toBe('main');
+  expect(git.switching).toBe(false);
+  expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ branch: 'main' }));
+  expect(git.start).toBeUndefined();
+  git.button.click();
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
+  toggle.click(); pick('refs/heads/dev');
+  expect(git.start).toEqual({ repository: 'one', ref: 'refs/heads/dev', commit: 'tip' });
+  expect(post).toHaveBeenCalledTimes(3);
+  git.button.click(); toggle.click(); pick('refs/heads/dev');
+  expect(git.start).toBeUndefined();
+  const old = post.mock.calls[3][0];
+  git.update({ ...context, workdir: '/other', scope: 'b' });
+  reply(post.mock.calls[4][0].requestId, { ...repository, id: 'two', branch: 'next' });
+  git.receive({ type: 'bot-git-switch-result', requestId: old.requestId, repository });
+  expect(git.button.textContent).toBe('next');
+  expect(git.switching).toBe(false);
+});
+
+it('keeps the original branch and shows an actionable error when an in-place switch fails', () => {
+  const post = vi.fn();
+  const git = new ConversationGit(post);
+  document.body.append(git.button);
+  git.update(context);
+  const reply = () => git.receive({ type: 'bot-git-repository-result', requestId: post.mock.calls.at(-1)![0].requestId, repository });
+  reply();
+  git.button.click();
+  document.querySelector<HTMLButtonElement>('[data-ref="refs/remotes/origin/main"]')!.click();
+  const request = post.mock.calls.at(-1)![0];
+  git.receive({ type: 'error', requestType: request.type, requestId: request.requestId, message: 'Branch in use' });
+  expect(post.mock.calls.at(-1)![0].type).toBe('bot-git-repository');
+  reply();
+  expect(git.button.textContent).toBe('dev');
+  expect(git.start).toBeUndefined();
+  expect(git.switching).toBe(false);
+  expect(document.querySelector('.git-settings [role=status]')!.textContent).toBe('Branch in use');
+  expect(document.querySelector('.git-settings [role=switch]')!.getAttribute('aria-checked')).toBe('false');
+});
+
 it('reuses branch choices while the popup stays open and only refreshes on relevant events', () => {
   const post = vi.fn(), report = vi.fn();
   const git = new ConversationGit(post, report);

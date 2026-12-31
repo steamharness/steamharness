@@ -845,6 +845,13 @@ body:is([data-account-host=true]:not([data-remote-viewer]), .studio-embedded-bot
 .conversation-folder-action.icon-button { width: 23px; height: 24px; margin-inline-start: 5px; color: var(--muted); }
 .conversation-folder-action .codicon { font-size: 14px; }
 .conversation-opened-folder { display: flex; align-items: flex-start; gap: 7px; margin-block: 0 16px; color: var(--muted); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+#assistant-folder { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; }
+#assistant-folder:enabled { cursor: pointer; }
+#assistant-folder:enabled:hover { color: var(--vscode-textLink-foreground, var(--focus)); text-decoration: underline; }
+#assistant-folder:disabled { opacity: 1; }
+.conversation-worktree { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 3px 12px; margin: 0; min-width: 0; }
+.conversation-worktree dt { white-space: nowrap; }
+.conversation-worktree dd { margin: 0; min-width: 0; overflow-wrap: anywhere; user-select: text; }
 .conversation-opened-folder > .codicon { display: inline-flex; align-items: center; flex: none; block-size: 18px; }
 @media (max-width: 700px) {
   .folder-selection { padding: 0 12px; }

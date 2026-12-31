@@ -270,6 +270,43 @@ it.each([
   expect(conversationRow.ariaDescription).toBeNull();
 });
 
+it.each(['en', 'zh-CN'])('shows worktree paths and creation details and opens the linked directory (%s)', async language => {
+  document.documentElement.lang = language;
+  const { sessions, emit } = await renderConversation(true);
+  const tree = { source: '/Projects/example', id: '1a2b3c4d-abc', baseRef: 'refs/remotes/origin/topic', baseCommit: 'a'.repeat(40) };
+  const workdir = '/storage/git-worktrees/project/1a2b3c4d-abc';
+  sessions[0].workdir = workdir; sessions[0].gitWorktree = tree;
+  emit();
+  const folder = document.querySelector<HTMLButtonElement>('#assistant-folder')!;
+  expect(folder.textContent).toBe('example (1a2b3c4d-abc)');
+  expect(folder.title).toBe(workdir);
+  const details = document.querySelector('.conversation-worktree')!;
+  expect(Array.from(details.querySelectorAll('dd'), node => node.textContent)).toEqual([
+    workdir, tree.source, 'origin/topic', language === 'en' ? 'Detached HEAD (no branch created)' : '未创建分支（分离 HEAD）', tree.id, tree.baseCommit,
+  ]);
+  expect(details.textContent).toContain(language === 'en' ? 'Starting branch' : '起始分支');
+  const marker = document.querySelector('#session-list .session.active .sh-history-worktree');
+  expect(marker?.getAttribute('aria-label')).toBe(language === 'en' ? 'Git worktree' : 'Git 工作树');
+  expect(document.querySelectorAll('#session-list .sh-history-worktree')).toHaveLength(1);
+  expect(document.querySelector('#session-list .session.active .sh-history-result')).toBeTruthy();
+  emit();
+  expect(document.querySelector('.conversation-worktree')).toBe(details);
+  expect(document.querySelector('#session-list .sh-history-worktree')).toBe(marker);
+  host.postMessage.mockClear(); folder.click();
+  expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'conversation-open-folder', id: 'active' }));
+  sessions[0].gitWorktree = { source: 'C:\\Projects\\example', branch: 'steamharness/' + tree.id };
+  emit();
+  expect(folder.textContent).toBe('example (1a2b3c4d-abc)');
+  expect(document.querySelectorAll('.conversation-worktree dd')).toHaveLength(4);
+  expect(document.querySelector('.conversation-worktree')?.textContent).toContain('steamharness/' + tree.id);
+  delete sessions[0].gitWorktree;
+  sessions[0].workdir = '/workspace';
+  emit();
+  expect(document.querySelector('.conversation-worktree')).toBeNull();
+  expect(document.querySelector('#session-list .sh-history-worktree')).toBeNull();
+  expect(folder.textContent).toBe('steamharness-lol');
+});
+
 it('ranks folder matches, keeps search focus during Arrow navigation, and confirms the highlighted item on Enter', async () => {
   const { project, sessions, emit } = await renderConversation(true);
   project.conversation = {

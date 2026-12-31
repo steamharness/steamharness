@@ -50,7 +50,7 @@ import { createLocalActivityWriter, summarizeLocalRuns } from './local-analysis'
 import { ConversationOwnership } from './conversation-ownership';
 import { ConversationPages } from './conversation-pages';
 import { ConversationHistory } from './conversation-history';
-import { createGitWorktree, gitFolderStatuses, gitRepository } from './bot-git-repository';
+import { createGitWorktree, gitFolderStatuses, gitRepository, switchGitBranch } from './bot-git-repository';
 import type { GitCommand } from './bot-git-types';
 import { BotGitWorkspace } from './bot-git-workspace';
 import { BotGitReviews } from './bot-git-review';
@@ -1472,6 +1472,32 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (entrypointId && !project.entrypoints.some(entry => entry.id === entrypointId)) { throw new Error('Unknown entrypoint.'); }
     switch (message.type) {
       case 'ready': await workflowAccess?.refresh(); replies.push(replyState()); break;
+      case 'bot-git-switch': {
+        // This is a serialized mutation under the same conversation edit lease as send.
+        if (!gitEnabled || !ownership || !page || pinnedId || !message.sessionId || !current
+          || typeof message.requestId !== 'string' || !sessionIdPattern.test(message.requestId)) {
+          throw new Error(t('Git is unavailable for this conversation.'));
+        }
+        const epoch = storageEpoch;
+        const selected = current.workdir ?? await resolveRegisteredConversationWorkdir(message.workdir);
+        if (message.workdir !== undefined && !selected) throw new Error(t('Choose a valid folder.'));
+        const directory = gitDirectory(current, selected);
+        const check = () => {
+          checkPage();
+          if (closing || !storageReady || epoch !== storageEpoch || !controller.sessions.includes(current)
+            || selections.get(message.clientId) !== current.id || !ownership.owns(current.id)
+            || selectAccess(message.clientId, current.id).readOnly || current.origin || current.agentOwnerId || current.dependencyBinding
+            || current.gitWorktree || current.messages.length || current.activeRunId || current.queuedInputs?.length
+            || gitDirectory(current, selected) !== directory
+            || controller.sessions.some(session => gitDirectory(session) === directory && (sessionRunning(session)
+              || session.queuedInputs?.length || session.messages.some(row => row.pendingInput)))) {
+            throw new Error(t('Git is unavailable for this conversation.'));
+          }
+        };
+        check();
+        const repository = await switchGitBranch(directory, message.selection, check);
+        return [{ type: 'bot-git-switch-result', requestId: message.requestId, projectUri: project.uri, sessionId: current.id, repository }];
+      }
       case 'conversation-fork': {
         if (!storageReady || !ownership || !page || pinnedId || !message.sessionId || current.id !== selections.get(message.clientId)
           || typeof message.requestId !== 'string' || !sessionIdPattern.test(message.requestId)) throw new Error(t('Conversation forking is unavailable.'));
@@ -1644,7 +1670,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
               throw new Error(t('Connection changed.'));
             }
           });
-          current.gitWorktree = { branch: checkout.branch, source };
+          current.gitWorktree = { id: checkout.id, source, baseRef: checkout.baseRef, baseCommit: checkout.baseCommit };
           current.workdir = executionDirectory = checkout.workdir;
         }
         await controller.send({ text, params, states, entrypointId, attachments, configurationSelection, ...(executionDirectory && { workdir: executionDirectory }), ...(allowDelivery && { allowBotArtifactPublish: true }),
@@ -2090,7 +2116,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     handle: (request: IncomingMessage, response: ServerResponse) => { server.emit("request", request, response); },
     gitCommand: async (input: GitCommand) => {
       if (!gitWorkspace || closing || !storageReady) throw new Error(t('Git is unavailable for this conversation.'));
-      // Serialize confirmed operations with local sends. The HTTP API has no mutation endpoint.
+      // Remote operations require host confirmation and share the queue with sends and local branch switches.
       const command = mutations.catch(() => undefined).then(() => gitWorkspace.command(input));
       mutations = command.then(() => undefined, () => undefined);
       return command;

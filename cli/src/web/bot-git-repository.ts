@@ -7,7 +7,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { t } from './localization';
 
-import type { GitBranch, GitFolderStatus, GitRepository, GitStart } from './bot-git-types';
+import type { GitBranch, GitBranchSwitch, GitFolderStatus, GitRepository, GitStart } from './bot-git-types';
 
 const run = promisify(execFile);
 const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -122,6 +122,41 @@ export async function gitRepository(directory: string, listBranches = true): Pro
     ahead: Number(counts?.[1] ?? 0), behind: Number(counts?.[2] ?? 0) };
 }
 
+/** Switch only a ref listed for this exact checkout. Never reset a local branch,
+ * discard edits, or follow a branch to a different worktree. */
+export async function switchGitBranch(directory: string, selection: GitBranchSwitch, check: () => void): Promise<GitRepository> {
+  const root = await realpath(directory);
+  if (await gitRoot(root) !== root) throw new Error(t('Open the repository root to switch branches.'));
+  const repo = await gitRepository(root);
+  const target = repo?.branches.find(branch => branch.ref === selection?.ref && branch.commit === selection.commit);
+  if (!repo || !target || repo.id !== selection.repository || repo.branch !== selection.branch || repo.head !== selection.head) {
+    throw new Error(t('The Git selection changed. Select a branch again.'));
+  }
+  const remote = target.ref.startsWith('refs/remotes/');
+  const name = remote ? target.name.slice(target.name.indexOf('/') + 1) : target.name;
+  if (!name || name.startsWith('-') || name === '@' || name === 'HEAD' || remote && !target.name.includes('/')) {
+    throw new Error(t('The Git selection changed. Select a branch again.'));
+  }
+  const local = repo.branches.find(branch => branch.ref === 'refs/heads/' + name);
+  if (remote && local) {
+    const upstream = await gitText(root, ['for-each-ref', '--format=%(upstream)', local.ref]);
+    if (upstream !== target.ref && (upstream || local.commit !== target.commit)) {
+      throw new Error(t('A different local branch has that name. Select the local branch or create a new worktree.'));
+    }
+  }
+  check();
+  if (repo.branch === name) return repo;
+  const args = remote && !local ? ['--track', '-c', name, '--', target.ref] : ['--', name];
+  try {
+    await gitBytes(root, ['switch', '--no-guess', '--no-recurse-submodules', '--no-overwrite-ignore', ...args], 1024 * 1024, 45_000);
+  } catch {
+    throw new Error(t('Could not switch branches. Check for conflicting edits or a branch in use by another worktree.'));
+  }
+  const updated = await gitRepository(root);
+  if (!updated || updated.id !== repo.id || updated.branch !== name) throw new Error(t('The Git selection changed. Select a branch again.'));
+  return updated;
+}
+
 // Mirror only worktree contents in the selected scope. Never write the source index, run checkout
 // hooks, follow a changed symlink, or silently fall back to a clean branch on an incomplete copy.
 async function copyChanges(source: string, target: string): Promise<void> {
@@ -180,12 +215,12 @@ export async function createGitWorktree(directory: string, storage: string, star
   if (!root || inside(root, await realpath(storage))) throw new Error(t('Choose a working folder outside the Git worktree storage location.'));
   check?.();
   const id = randomUUID().slice(0, 12);
-  const branch = 'steamharness/' + id;
   const target = path.join(await realpath(storage), id);
   const workdir = path.join(target, path.relative(root, source));
   let created = false;
   try {
-    await gitBytes(root, ['worktree', 'add', '--quiet', '--no-track', '-b', branch, '--', target, start.commit], 1024 * 1024, 45_000);
+    // Pin the selected commit without reserving a branch name or locking the source branch.
+    await gitBytes(root, ['worktree', 'add', '--quiet', '--detach', '--', target, start.commit], 1024 * 1024, 45_000);
     created = true;
     const resolved = await realpath(workdir);
     if (resolved !== workdir || !(await lstat(resolved)).isDirectory()) throw new Error('Missing folder');
@@ -194,12 +229,12 @@ export async function createGitWorktree(directory: string, storage: string, star
       await copyChanges(source, resolved);
     }
     check?.();
-    return { workdir: resolved, branch };
+    const baseRef = start.ref === 'HEAD' && repo.branch ? 'refs/heads/' + repo.branch : start.ref;
+    return { workdir: resolved, id, baseRef, baseCommit: start.commit };
   } catch {
     // Only roll back the newly allocated, never-admitted worktree.
     if (created) {
-      await gitText(root, ['worktree', 'remove', '--force', '--', target])
-        .then(() => gitText(root, ['update-ref', '-d', 'refs/heads/' + branch, start.commit])).catch(() => undefined);
+      await gitText(root, ['worktree', 'remove', '--force', '--', target]).catch(() => undefined);
     }
     throw new Error(start.local
       ? t('Could not copy local changes safely. Choose a committed branch or keep using the current folder.')

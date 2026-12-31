@@ -78,11 +78,21 @@ Switching or hiding tools preserves unsaved files. Closing files or the editor t
 
 ## Review and sync Git changes in Workbench
 
-Open a local Bot conversation from **Workbench** on the home screen. When Studio detects a Git repository, the top bar shows its branch, changed file count, and incoming and outgoing commit counts. In a narrow window, click the file count to see details.
+Open a local Bot conversation or folder from **Workbench** on the home screen, or open a folder in Steam mode. Once VS Code detects a Git repository, the top bar shows the current branch.
 
-In a new conversation, open the folder list. A dot next to a branch name marks uncommitted changes in that folder. The folder and branch pickers close after your first message. Use the Git button in the Workbench top bar to review changes in the selected folder.
+- **Switch repositories.** If VS Code detects multiple repositories in the folder, click the repository name to the left of the branch and type to filter the list. Branch and sync actions apply to the repository you select. Choose **Auto** to follow the file in the active editor.
+- **Switch branches.** Click the branch name to check out a branch or tag, or create a branch in the VS Code picker. Checking out a branch changes the working directory of the selected repository.
+- **Sync.** Click the sync icon to sync the current branch using your VS Code Git settings. For example, `3↓ 10↑` means three commits to pull and ten to push. When both counts are zero, only the icon appears. If the branch has no upstream, you may see **Publish Branch** instead.
 
-Click the Git button in the top bar to compare the working tree with `HEAD`. To review an individual turn, click **View changes** below that reply. In a new conversation you can also [create a worktree from a branch](/en/cli/web).
+In a new conversation, a dot next to a branch in the folder list marks uncommitted changes. At the repository root, selecting a branch above the message box switches branches in place immediately. To work in a separate directory, turn on **New worktree** before selecting a branch. Studio [creates the worktree](/en/cli/web) when you send the first message. The pickers then close.
+
+New worktrees start at the selected commit in **detached HEAD** state. When you need a branch, click the short commit hash in the top bar, choose **Create new branch** in the VS Code checkout menu, and enter a name that follows your team's conventions. If you already committed changes while detached, create a branch at the current commit before switching away.
+
+A fork icon on the right of a conversation marks a linked worktree. The top bar shows the original folder name followed by the worktree ID, such as `example (12345678-abc)`. Click it to browse files in that worktree on the right. Check the top of the conversation for the full paths, starting branch, and commit hash.
+
+When files change, click the file count in the top bar to open **Git** on the right. In a Bot conversation, you can compare the working tree with `HEAD`. To review an individual turn, click **View changes** below that reply.
+
+You can also open **Git** directly from the right toolbar. The working tree preview in a Bot conversation offers the following actions.
 
 1. **Refresh** reads local status. To check for new remote commits, choose **Fetch**. Review the repository and destination branch in Studio before confirming.
 2. In a writable conversation opened at the repository root, wait for the Bot to finish. Depending on branch status, choose **Pull**, **Push**, or **Sync changes**. If the branch has no upstream and the repository has a usable `origin`, choose **Publish branch**.

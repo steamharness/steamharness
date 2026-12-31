@@ -86,9 +86,15 @@ Existing model setup shortcuts open Project configurations inside this panel.
 
 Install Git locally and select a repository folder in a Bot conversation. To set the working folder from the command line, run `steamharness web . --workdir /path/to/repo`. Before sending your first message, open the folder list to see the current branch for each repository. A dot next to the branch name marks uncommitted changes. Once you select a folder, its branch appears above the message box.
 
-1. Send a message to keep working in the current folder. For an isolated task, click the branch name and turn on **New worktree**.
-2. Search local branches and remote-tracking branches available on this machine. Selecting a branch enables a new worktree. To include uncommitted edits, turn on **New worktree** and select **Local file state**.
-3. When you send the first message, SteamHarness creates a worktree and a separate branch at the selected commit. The original folder stays intact. Later turns use the same worktree. Start a new conversation to choose another starting point.
+**New worktree** is off by default. To switch branches in place, open the repository root, click the branch name above the message box, and search for a branch. Selecting it switches branches immediately, before you send a message. If you select a remote-tracking branch available on this machine, SteamHarness switches to the corresponding local branch or creates a tracking branch if needed.
+
+Git refuses to switch if doing so would overwrite local edits or if another worktree already has that branch checked out. You can commit or stash your edits first, or use a separate worktree.
+
+To work in a separate directory, turn on **New worktree** before choosing a starting branch. To include uncommitted edits, select **Local file state**. When you send the first message, SteamHarness creates the worktree at the selected commit and leaves the original folder and existing branches intact. Later turns use the same worktree. Start a new conversation to choose another starting point.
+
+New worktrees start in **detached HEAD** state. SteamHarness doesn't create a branch automatically. To keep or push your work, run `git switch -c <branch-name>` in the worktree directory using your team's naming convention. If you already committed changes while detached, create a branch at the current commit before switching away so you can find those commits later.
+
+A fork icon on the right of a conversation marks a linked worktree. The top of the conversation lists the working directory, original directory, starting branch, initial state, worktree ID, and starting commit hash. Existing conversations keep their original branches and creation details.
 
 Git-ignored untracked files are excluded from the copy. Sensitive files, symbolic links, and large changes can prevent copying. If this happens, choose a committed branch or turn off **New worktree**.
 

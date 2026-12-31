@@ -178,10 +178,19 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
     const glyph = openBot.locator('.codicon-steamharness-bot');
     assert.equal(await glyph.getAttribute('aria-hidden'), 'true');
     assert.match(decodeURIComponent(await glyph.evaluate(node => getComputedStyle(node, '::before').maskImage)), /M12 8V4H8/u);
-    if (number === 1) await screenshot('folder-workbench');
+    const viewport = page.viewportSize();
+    if (number === 1) {
+      await screenshot('folder-workbench');
+      await page.setViewportSize({ ...viewport, width: 1044 });
+      assert.ok(await home.locator('.lp-titlebar .lp-wordmark').isHidden());
+      assert.ok(await openBot.locator('span:last-child').isHidden());
+      assert.equal(await openBot.getAttribute('aria-label'), t('Open folder with Bot', '用 Bot 打开文件夹'));
+      assert.ok(await glyph.isVisible());
+    }
     await openBot.click();
     if (number === 2) await page.getByText(t('New instance or another Bot…','新建分身或选择其他 Bot…'), { exact: true }).click();
     await home.locator('.lp-current-project', { hasText: botName(number) }).waitFor();
+    if (number === 1) await page.setViewportSize(viewport);
     const rows=home.locator('.lp-chat-tree .lp-index-projects > .lp-index-list > .lp-index-line');
     await rows.locator('.lp-index-row[data-kind=folder]').filter({hasText:parent}).waitFor();
     for(let i=1;i<=number;i++) {

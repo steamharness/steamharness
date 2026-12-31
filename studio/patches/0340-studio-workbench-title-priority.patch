@@ -1,0 +1,85 @@
+diff --git a/src/vs/workbench/browser/media/studioGitTitle.css b/src/vs/workbench/browser/media/studioGitTitle.css
+index fee0a4909c26dc09d4f0ecd899c59639435d31b0..cfb6fef54897d9a0ec3b2df97707d6937cacbf54 100644
+--- a/src/vs/workbench/browser/media/studioGitTitle.css
++++ b/src/vs/workbench/browser/media/studioGitTitle.css
+@@ -64,9 +64,10 @@
+ 	outline-offset: -1px;
+ }
+ .studio-git-title .studio-git-native:not(:empty) + .studio-git-preview { flex: none; }
+-.studio-git-title:has(.studio-git-command) { min-width: 48px; }
+-.studio-git-title:has(.studio-git-repository) { min-width: 72px; }
+-.studio-git-title:has(.studio-git-command):has(.studio-git-preview:not(.clean)) { min-width: 132px; }
++/* The sync count must stay beside the review button even when the branch is long. */
++.studio-git-title:has(.studio-git-command) { flex-shrink: 0; }
++.lp-chat-git .studio-git-command:first-of-type,
++.lp-chat-git .studio-git-repository > span:last-child { max-width: min(160px, 16cqi); }
+ .studio-git-title .studio-git-native > :is(.studio-git-command, .studio-git-repository) { min-width: 24px; }
+ .studio-git-title .studio-git-native > .studio-git-command:last-child:not(:first-of-type) { flex-shrink: 0; }
+ .studio-git-title .studio-git-native:empty,
+@@ -80,10 +81,12 @@
+ 	.studio-git-title .studio-git-command { max-width: 92px; }
+ }
+ @container lp-location (width < 380px) {
+-	.studio-git-title:has(.studio-git-native:not(:empty)) { flex: none; min-width: 0; }
+ 	.studio-git-title .studio-git-preview > :is(.codicon-sync, .lp-git-sync) { display: none; }
+ 	.studio-git-title .studio-git-command { flex: none; width: 24px; }
+-	.studio-git-title .studio-git-command .statusbar-item-label { text-overflow: clip; }
++	.studio-git-title .studio-git-command .statusbar-item-label:has(.codicon) { padding-inline: 4px; font-size: 0; text-overflow: clip; }
++}
++@container lp-location (width < 230px) {
++	.studio-git-title .studio-git-native:not(:empty) + .studio-git-preview .codicon-diff { display: none; }
+ }
+ @container (max-width: 800px) {
+ 	.sf-git .studio-git-repository > span:last-child { display: none; }
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index c370955d2425b8008f7833aaa70c8058f4b84481..16e739e702c8bdf9763483374b0783e96a64c1e6 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -48,6 +48,7 @@
+ .lp-utilities,.lp-filters,.lp-feature-controls,.lp-pager { display: flex; align-items: center; gap: 8px; }
+ .lp-titlebar {
+ 	grid-area: 1 / 1 / 2 / -1; display: grid; align-items: stretch; min-width: 0;
++	container: lp-titlebar / inline-size;
+ 	grid-template-columns: auto minmax(0,1fr) auto;
+ 	margin-inline: var(--lp-controls-left,0px) var(--lp-controls-right,0px);
+ 	padding-inline-end: 10px;
+@@ -86,7 +87,14 @@
+ }
+ .studio-launchpad .lp-window-actions .lp-open-folder-bot:hover { background: color-mix(in srgb,var(--lp-accent) 16%,transparent); }
+ .studio-launchpad .lp-window-actions .lp-open-folder-bot .codicon { color: inherit; }
+-@media (max-width: 480px) {
++/* Use the space left by native window controls. Keep both actions available
++   as icons before shortening the project, Git and working folder labels. */
++@container lp-titlebar (width < 1220px) {
++	.studio-launchpad[data-page=workbench] .lp-titlebar:has(.lp-chat-git:not([hidden])) .lp-window-controls .lp-wordmark { display: none; }
++}
++@container lp-titlebar (width < 1080px) {
++	.lp-location:has(.lp-chat-git:not([hidden])) { padding-inline: 4px; gap: 2px; }
++	.studio-launchpad[data-page=workbench] .lp-titlebar:has(.lp-open-folder-bot:not([hidden])) .lp-window-controls .lp-wordmark { display: none; }
+ 	.studio-launchpad .lp-window-actions .lp-open-folder-bot { width: 28px; padding: 0; }
+ 	.lp-window-actions .lp-open-folder-bot > span:last-child { display: none; }
+ }
+@@ -102,6 +110,14 @@
+ @container lp-location (width < 380px) {
+ 	.lp-chat-git:not([hidden]) + .lp-chat-working-folder .lp-chat-working-folder-name { display: none; }
+ }
++@container lp-titlebar (width < 390px) {
++	.lp-location:has(.lp-chat-git:not([hidden])) { padding-inline: 0; overflow-x: auto; scrollbar-width: none; pointer-events: auto; }
++	.lp-location .lp-chat-git { margin-inline-start: 0; }
++}
++@container lp-location (width < 260px) {
++	.lp-location:has(.lp-chat-git:not([hidden])) :is(.lp-current-page, .lp-current-project) { min-width: 24px; padding-inline: 3px; gap: 0; }
++	.studio-launchpad .lp-location .lp-chat-git:not([hidden]) + .lp-chat-working-folder { margin-inline-start: 0; padding-inline: 4px; min-width: 24px; }
++}
+ .lp-chat-working-folder > .codicon { flex: none; }
+ .lp-chat-working-folder-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ @media (max-width: 820px) {
+@@ -112,6 +128,8 @@
+ @media (max-width: 560px) {
+ 	.lp-detail-path:has(.lp-path-group) > :is(.lp-path-group,.codicon:first-child) { display: none; }
+ 	.lp-window-actions .lp-release { display: none; }
++}
++@container lp-location (width < 500px) {
+ 	.studio-launchpad[data-page=workbench] .lp-location:has(.lp-current-project:not([hidden])) .lp-current-page > .codicon { display: inline-block; }
+ 	.studio-launchpad[data-page=workbench] .lp-location:has(.lp-current-project:not([hidden])) :is(.lp-current-page > span:not(.codicon),.lp-location > .codicon) { display: none; }
+ }

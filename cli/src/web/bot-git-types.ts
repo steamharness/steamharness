@@ -7,6 +7,9 @@ export interface GitRepository {
 /** Only an exact server-listed ref can be used. No client-selected target paths or revision expressions. */
 export interface GitStart { repository: string; ref: string; commit: string; local?: boolean }
 
+/** An immediate switch is bound to both the displayed HEAD and the requested ref. */
+export type GitBranchSwitch = Omit<GitStart, 'local'> & Pick<GitRepository, 'branch' | 'head'>;
+
 export interface GitHunk { oldStart: number; newStart: number; lines: string[] }
 export interface GitFileChange {
   path: string;
