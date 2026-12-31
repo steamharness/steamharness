@@ -474,6 +474,16 @@ try {
         const box = await notice.boundingBox();
         assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= 700);
         assert.ok(width >= 640 ? box.x >= list.x + list.width : box.y + box.height <= list.y);
+        const switchButton = notice.locator('.primary');
+        await switchButton.hover();
+        assert.ok(await switchButton.evaluate(button => {
+          const sample = document.createElement('span');
+          sample.style.backgroundColor = 'var(--primary-hover)';
+          button.append(sample);
+          const matches = getComputedStyle(button).backgroundColor === getComputedStyle(sample).backgroundColor;
+          sample.remove();
+          return matches;
+        }), 'The Switch button must retain the primary hover contrast.');
         await page.screenshot({ path: path.join(proofDir, `model-switch-${language}-${theme}-${width}.png`) });
         await sol.click();
         assert.match(await notice.innerText(), /GPT-6.2 Sol/);

@@ -170,6 +170,7 @@ it('finishes a promoted summary on its task receipt without waiting for a chat r
   const f = fixture(), session = f.state.session;
   session.queuedInputs![0].text = '/summarize'; f.update();
   f.row().send.click();
+  expect(new ConversationTimeline().project('project:first', session, f.view.promotedInputs('project', session.id))).toEqual([]);
   f.view.receive({ ...f.action.mock.calls[0][0], type: 'queue-updated' });
   session.queuedInputs!.shift();
   session.agent = { conversationId: 1, receipts: [{ requestId: 'one', conversationId: 1, status: 'accepted', taskId: 4 }] } as NonNullable<ConversationSession['agent']>;

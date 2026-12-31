@@ -534,6 +534,27 @@ it.each([false, true])('compacts once from the switch prompt with the current se
   expect(f.input.value).toBe('Keep this draft');
 });
 
+it.each(['click', 'enter'])('saves an edited compaction in place via %s, using its queued settings', async via => {
+  const f = await fixture({ dynamic: false });
+  f.project.conversation!.commands = [{ command: 'compact', label: 'Summarize', action: { kind: 'prompt', text: '/compact' } }];
+  f.receive({ running: true });
+  f.action('ai').click();
+  modelOption('beta').click(); modelOption('beta').click();
+  const session = f.sessions[0];
+  session.queuedInputs = [{ id: 'summary', text: '/compact', params: { model: 'alpha' }, attachments: [], createdAt: 1, hostQueued: true }];
+  session.draft = { text: '/compact', attachments: [], editingQueueId: 'summary' };
+  session.parameterValues = { '': { model: 'alpha' } };
+  f.receive({ sessions: structuredClone(f.sessions) });
+  expect(f.input.value).toBe('/compact');
+  if (via === 'enter') {
+    f.input.focus(); f.input.setSelectionRange(8, 8);
+    f.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  } else document.querySelector<HTMLButtonElement>('#send')!.click();
+  const requests = host.postMessage.mock.calls.map(([message]) => message).filter(message => ['command', 'send', 'stop'].includes(message.type));
+  expect(requests).toEqual([expect.objectContaining({ type: 'send', text: '/compact', editingQueueId: 'summary',
+    params: expect.objectContaining({ model: 'alpha' }) })]);
+});
+
 it('does not treat a custom command named compact as a summary action', async () => {
   const f = await fixture({ dynamic: false });
   f.project.conversation!.commands = [{ command: 'compact', label: 'Other', action: { kind: 'prompt', text: 'Shorten a file' } }];

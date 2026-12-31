@@ -67,6 +67,7 @@ import {
   messageSettled,
   sessionRunning,
   compactionCommand,
+  compactionInput,
   conversationModelName,
   archivedConversation,
   type ConversationMessage, type ConversationSession, type ConversationDraftUpdate, type Project, type Field,
@@ -775,7 +776,11 @@ function initialize(): void {
   });
   const conversationComposer = new ConversationComposer(textarea, document.querySelector('#slash-menu')!, document.querySelector('#composer-footer')!, {
     current: () => state ? { scope: formKey, enabled: state.project.projectType === 'bot', parameters: currentParameters(),
-      values: values(), states: paramStates, footer: state.project.conversation?.footer, commands: state.project.conversation?.commands,
+      values: values(), states: paramStates, footer: state.project.conversation?.footer,
+      // A queued summary is stored as its prompt. Saving it must replace that
+      // row, even when Enter would normally select a matching slash command.
+      commands: editingQueueId && compactionInput({ text: textarea.value, attachments: draftFiles, references: draftReferences })
+        ? undefined : state.project.conversation?.commands,
       refresh: fields.size && currentParameters().paramResolver?.enabled ? {
         disabled: resolving || state.running || !connectionAvailable || !navigationReady(),
         retry: parameterError.hasError, run: () => requestParams({ kind: 'init' }, true),
@@ -1965,6 +1970,7 @@ function initialize(): void {
       conversationMentions.setText(session.draft?.text ?? ''); draftFiles = session.draft?.attachments ?? []; draftReferences = session.draft?.references ?? [];
       const queued = session.queuedInputs?.find((input) => input.id === editingQueueId);
       if (queued?.entrypointId) { entrypoint.value = queued.entrypointId; }
+      if (editingChanged && queued) delete parameterEdits[`${next.project.uri}:${next.activeId}:${entrypoint.value}`];
       sizeComposer();
     }
     renderHistory(switching); sessionMenu.refresh();

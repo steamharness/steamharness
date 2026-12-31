@@ -495,7 +495,11 @@ export class ConversationController {
     if (compactionAccepted(entry, queued, id) || entry.messages.some(message => message.id === id || message.sessionRequestId === id || message.input?.requestId === id)
       || entry.queuedInputs?.some(item => item.id === id || item.requestId === id) || this.admitted(entry, id)) return;
     const editingId = editingQueueId ?? (input.botOrigin ? undefined : entry.draft?.editingQueueId);
-    if (editingId && !entry.queuedInputs?.some(item => item.id === editingId)) throw new Error(t('Queued message no longer exists.'));
+    if (editingId) {
+      const original = entry.queuedInputs?.find(item => item.id === editingId);
+      if (!original) throw new Error(t('Queued message no longer exists.'));
+      if (compact && original.compactControl) queued.compactControl = original.compactControl;
+    }
     if (this.project.conversation?.durable?.enabled && (entry.agent || entry.activeRunId || entry.agentOwnerId)) {
       const owner = this.owner(entry);
       if (owner.agentInterrupted) await this.agentCommand(owner.id, { type: 'snapshot', requestId: `interrupt:${id}` });
@@ -513,7 +517,9 @@ export class ConversationController {
         const index = editingId ? entry.queuedInputs!.findIndex(item => item.id === editingId) : -1;
         if (index >= 0) { queued.id = entry.queuedInputs![index].id; entry.queuedInputs![index] = queued; }
         else (entry.queuedInputs ??= []).push(queued);
-        if (!preserveDraft) entry.draft = { text: '', attachments: [] };
+        // The edit can arrive before the separate draft save. Retire only the
+        // submitted edit so that it cannot hold the queue or clear a new draft.
+        if (!preserveDraft || editingId && entry.draft?.editingQueueId === editingId) entry.draft = { text: '', attachments: [] };
         this.changed(); await this.persist(); this.drain(entry); return;
       }
       const args = projectParamArgs(parameters.fields, input.params, input.states);
@@ -593,7 +599,7 @@ export class ConversationController {
         if (index >= 0) { queued.id = entry.queuedInputs![index].id; entry.queuedInputs![index] = queued; }
         else { entry.queuedInputs!.push(queued); }
       } else { (entry.queuedInputs ??= []).push(queued); }
-      if (!preserveDraft) entry.draft = { text: '', attachments: [] };
+      if (!preserveDraft || editingId && entry.draft?.editingQueueId === editingId) entry.draft = { text: '', attachments: [] };
       this.changed(); await this.persist();
       if (!entry.activeRunId && !waiting) { this.drain(entry); }
       return;
@@ -901,7 +907,9 @@ export class ConversationController {
         if (!this.project.conversation?.durable?.enabled) {
           if (!task.cancelled && !this.disposed && answer.status === 'success') delete entry.queuePaused;
           else entry.queuePaused = true;
-        } else if (task.cancelled || this.disposed || answer.status === 'failed') entry.queuePaused = true;
+        } else if (this.disposed || answer.status === 'failed' || (task.cancelled && !task.retiring)) {
+          entry.queuePaused = true;
+        }
       }
       if (!historical && answer.status !== 'running' && answer.status !== 'failed') answer.recovering = false;
       if (!historical && answer.status !== 'running' && !answer.recovering) this.finishDuration(answer);
@@ -1403,7 +1411,26 @@ export class ConversationController {
       }
       this.changed(); await this.persist(); return receipt;
     } catch (error) {
-      if (!retryableAgentCommandError(error)) {
+      const retry = retryableAgentCommandError(error);
+      if (retry && command.type === 'compact' && this.project.conversation.inputQueue?.enabled
+        && entry.agentCommands?.some(item => item.command.requestId === command.requestId)
+        && (prepared.targetId ?? owner.agent?.conversationId) === (entry.agentConversationId ?? owner.agent?.conversationId)
+        && !this.admitted(entry, command.requestId)) {
+        // A retained compact command blocks the queue that must retry it.
+        // Keep one durable copy with the same request ID so a late receipt
+        // remains idempotent and withdrawing the row cancels future retries.
+        const id = command.requestId;
+        entry.agentCommands = entry.agentCommands?.filter(item => item.command.requestId !== id);
+        const draining = this.draining.get(entry.id)?.input;
+        if ((draining?.requestId ?? draining?.id) !== id && !this.promoting.has(entry.id)
+          && !entry.queuedInputs?.some(input => (input.requestId ?? input.id) === id)) {
+          (entry.queuedInputs ??= []).unshift({ id, requestId: id, text: '/compact', params: {}, attachments: [],
+            hostQueued: true, createdAt: Date.now(), compactControl: { instructions: command.instructions } });
+          entry.queuePaused = true;
+          this.changed(entry);
+          await this.persist();
+        }
+      } else if (!retry) {
         if (trackSubmission) this.options.git?.discard(entry, prepared.requestId);
         entry.agentCommands = entry.agentCommands?.filter(item => item.command.requestId !== command.requestId);
         await this.persist();
@@ -1429,9 +1456,7 @@ export class ConversationController {
       || this.sessions.some(entry => (entry.agentOwnerId ?? entry.id) === owner.id && (this.admitted(entry) || entry.messages.some(message => message.pendingInput)))) return Promise.resolve();
     // Defer cancellation until the snapshot's receipts have been acknowledged.
     const reload = Promise.resolve().then(async () => {
-      const paused = owner.queuePaused;
       await this.retireAgentOwner(owner);
-      if (!paused) delete owner.queuePaused;
       if (this.disposed || !this.sessions.includes(owner)) return;
       owner.agentParameters!.configurationRevision = this.options.configurationRevision?.();
       owner.agentParameters!.userSettings = this.currentUserSettings();
@@ -1506,6 +1531,7 @@ export class ConversationController {
     if (!runId) return;
     const task = this.tasks.get(runId);
     if (!task) return;
+    // Switching settings retires an idle worker without stopping its queue.
     task.cancelled = true;
     task.retiring = true;
     this.abortCredentialPrompts(runId);
@@ -1616,8 +1642,12 @@ export class ConversationController {
     // A completed parent may still have children running. Do not repeatedly
     // dequeue and requeue a message that needs the next configuration snapshot.
     const next = entry.queuedInputs?.[0];
-    if (next && this.project.conversation?.durable?.enabled && agentWorkActive(this.owner(entry))
-      && (compactionInput(next) || this.inputConfigurationChanged(this.owner(entry), next))) return;
+    if (next && this.project.conversation?.durable?.enabled) {
+      const owner = this.owner(entry);
+      if (agentWorkActive(owner) && (compactionInput(next) || this.inputConfigurationChanged(owner, next)
+        || owner === entry && this.workflowSettingsChanged(owner, next.entrypointId,
+          projectParamArgs(projectParameters(this.project, next.entrypointId).fields, next.params, next.states)))) return;
+    }
     const input = entry.queuedInputs?.shift();
     if (input) {
       if (this.project.conversation?.durable?.enabled) {

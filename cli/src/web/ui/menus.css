@@ -132,7 +132,7 @@
   min-height: 28px; padding: 3px 8px; border: 1px solid var(--border);
   background: transparent; color: inherit; border-radius: var(--control-radius);
 }
-.model-switch-actions button:enabled:hover { background: var(--hover); }
+.model-switch-actions button:enabled:not(.primary):hover { background: var(--hover); }
 .model-switch-actions .primary { background: var(--primary); color: var(--on-primary); border-color: transparent; }
 .model-switch-actions .primary:hover { background: var(--primary-hover); }
 .quick-model-panel .quick-model-group { padding: 5px 8px 3px; font-size: 11px; }

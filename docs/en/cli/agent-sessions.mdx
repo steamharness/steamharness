@@ -113,11 +113,15 @@ With input queuing enabled, send consecutive messages without waiting for earlie
 
 Queued messages appear above the composer. Each message shows its model and effort level. A compaction task shows the model that will generate the summary.
 
-To edit a message, open **…** at the end of its row and choose **Edit queued message**. When all messages are still in the local queue, drag the handle on the left to reorder them or choose **Move up** or **Move down** from the menu.
+To edit a message, open **…** at the end of its row and choose **Edit queued message**. The composer restores that message’s model and effort level. When editing `/compact`, press Enter or click **Save queued message** to update the original row.
+
+When all messages are still in the local queue, drag the handle on the left to reorder them or choose **Move up** or **Move down** from the menu.
 
 If your Bot supports input queuing and manual compaction, type `/compact` during a reply or choose **Summarize context** from the slash menu. **Compact context** appears after messages already in the queue. You can add more questions or withdraw the command before it starts.
 
 When compaction reaches the front of the queue, the Agent waits for the current reply and background tasks to finish before summarizing. The queue continues automatically after compaction. If compaction fails or stops, the original context stays intact and later messages remain queued. Review the result and choose **Resume queue** to continue.
+
+If the Bot cannot confirm the compaction request, the queue pauses. Choose **Resume queue** to retry with the same request ID and avoid duplicate summaries. Withdrawing the row cancels further retries. Any compaction already in progress will continue.
 
 Choose **Send now** to send a message or click the trash icon to withdraw it. The row disappears immediately. If the action fails, the original message returns with a retry button. A message withdrawn while a new conversation is being created stays withdrawn after creation finishes.
 

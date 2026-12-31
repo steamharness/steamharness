@@ -274,11 +274,12 @@ it.each(['agent', 'llm'] as const)('%s Bot uses Studio host user models without 
   }
 }, 60_000);
 
-it('runs queued compaction in the real Agent worker before giving the next message its summarized context', async () => {
+it.each(['one', 'two'])('runs queued compaction on model %s before giving the next message its summarized context', async model => {
   vi.stubEnv(WEB_HOST_ENV, 'studio');
   const directory = await mkdtemp(path.join(os.tmpdir(), 'agent-compact-queue-'));
   const storage = runtimeStorageService();
   const transcripts: string[] = [];
+  const models: string[] = [];
   const releases = new Map<number, () => void>();
   let app: Awaited<ReturnType<typeof startWebServer>> | undefined;
   const upstream = createServer(async (request, response) => {
@@ -289,7 +290,9 @@ it('runs queued compaction in the real Agent worker before giving the next messa
       return;
     }
     let raw = ''; for await (const chunk of request) raw += chunk;
-    const call = transcripts.push(JSON.stringify(JSON.parse(raw).messages));
+    const body = JSON.parse(raw);
+    models.push(body.model);
+    const call = transcripts.push(JSON.stringify(body.messages));
     const text = ['Old answer. '.repeat(180), 'Current answer', 'Saved decision: use blue', 'Final answer', 'Updated summary'][call - 1];
     const event = (delta: object, finish_reason: string | null) =>
       `data: ${JSON.stringify({ id: 'chunk', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
@@ -315,8 +318,8 @@ it('runs queued compaction in the real Agent worker before giving the next messa
       conversation: { commands: [{ command: 'compact', label: 'Compact', action: { kind: 'prompt', text: '/compact' } }] },
     });`);
     app = await startWebServer({ projectDir: directory, dataDir: testDataDirectory(directory), host: { surface: 'editor',
-      userSettings: { agent: { permissionPolicy: 'auto', models: [{ id: 'one', name: 'One', model: 'fixture',
-        source: 'third-party', apiKind: 'openai-completions', baseUrl: origin + '/v1', apiKey: 'offline' }] } },
+      userSettings: { agent: { permissionPolicy: 'auto', models: ['one', 'two'].map(id => ({ id, name: id, model: 'fixture-' + id,
+        source: 'third-party' as const, apiKind: 'openai-completions' as const, baseUrl: origin + '/v1', apiKey: 'offline' })) } },
       connection: { serverUrl: origin, accessToken: 'fixture' } } });
     const clientId = crypto.randomUUID();
     const post = async (message: object) => {
@@ -331,8 +334,8 @@ it('runs queued compaction in the real Agent worker before giving the next messa
     await expect.poll(() => session.messages.at(-1)?.status).toBe('success');
     await post({ type: 'send', text: 'Current question' });
     await expect.poll(() => releases.has(2)).toBe(true);
-    await post({ type: 'command', command: 'compact' });
-    await post({ type: 'send', text: 'Use the saved decision' });
+    await post({ type: 'command', command: 'compact', params: { model } });
+    await post({ type: 'send', text: 'Use the saved decision', params: { model: 'one' } });
     expect(session.queuedInputs?.map(input => input.text)).toEqual(['/compact', 'Use the saved decision']);
     expect(transcripts).toHaveLength(2);
     releases.get(2)!();
@@ -344,6 +347,7 @@ it('runs queued compaction in the real Agent worker before giving the next messa
     releases.get(3)!();
     await expect.poll(() => session.messages.at(-1)?.content).toBe('Final answer');
     expect(transcripts).toHaveLength(4);
+    expect(models).toEqual(['fixture-one', 'fixture-one', 'fixture-' + model, 'fixture-one']);
     expect(transcripts[3]).toContain('Saved decision: use blue');
     expect(transcripts[3]).toContain('Use the saved decision');
     expect(transcripts[3]).not.toContain('Old answer.');
