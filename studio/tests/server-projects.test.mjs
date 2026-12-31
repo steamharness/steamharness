@@ -156,7 +156,7 @@ test('ID allocation accepts normalized Server entries with reordered object keys
 
 test('API errors redact credentials and retain permission status', async () => {
   const client = new ProjectServerClient({ serverUrl: 'https://steamharness.test', accessToken: 'private-token' }, async () => Response.json({ errCode: 403, errMessage: 'private-token forbidden' }, { status: 403 }));
-  await assert.rejects(client.projects(signal()), error => error.status === 403 && error.message === 'Your project or group role does not allow this operation.' && !error.message.includes('private-token'));
+  await assert.rejects(client.projects(signal()), error => error.status === 403 && error.message === 'Your project role does not allow this operation.' && !error.message.includes('private-token'));
 });
 
 test('a missing account upload grant shows the administrator instruction', async () => {
@@ -210,21 +210,21 @@ for (const oldId of [undefined, '', id]) test(`registering a source with ${oldId
   const manifest = { id: oldId, name: 'Demo', entries: entriesFor(), defaultEntry: 'main', version: '0.1.0' };
   const source = JSON.stringify(manifest, null, '\t').replaceAll('\n', '\r\n') + '\r\n'; await fs.writeFile(file, source);
   const remote = await server(t, request => request.method === 'GET' ? { status: 404, payload: { errCode: 404 } } : { data: { projectId: dependencyId, entries: entriesFor(), defaultEntry: 'main' } });
-  const registered = await registerSourceProjectId(directory, source, 'demo-group', { serverUrl: remote.url, accessToken: 'test' }, signal(), () => {});
+  const registered = await registerSourceProjectId(directory, source, { serverUrl: remote.url, accessToken: 'test' }, signal(), () => {});
   assert.equal(registered, dependencyId);
   const result = await fs.readFile(file, 'utf8'); assert.deepEqual(JSON.parse(result), { ...manifest, id: dependencyId });
   assert.ok(result.endsWith('\r\n')); assert.ok(result.includes('\r\n\t"name"')); if (oldId) assert.equal(result, source.replace(id, dependencyId));
   assert.deepEqual(remote.requests.map(r => r.method), oldId ? ['GET', 'POST'] : ['POST']);
   const create = remote.requests.at(-1); assert.equal(create.url, '/api/projects');
-  const body = JSON.parse(create.body); assert.equal(body.visibility, 'private'); assert.equal(body.groupId, 'demo-group');
-  assert.deepEqual(Object.keys(body).sort(), ['name', 'entries', 'defaultEntry', 'groupId', 'projectInfo', 'projectCard', 'visibility'].sort());
+  const body = JSON.parse(create.body); assert.equal(body.visibility, 'private'); assert.equal('groupId' in body, false);
+  assert.deepEqual(Object.keys(body).sort(), ['name', 'entries', 'defaultEntry', 'projectInfo', 'projectCard', 'visibility'].sort());
 });
 
 test('a stale, registered, unauthorized or sealed manifest never creates a remote project', async t => {
   const { directory } = await fixture(t), file = path.join(directory, 'steamharness.json'), source = await fs.readFile(file, 'utf8');
   let result = { data: { id, access: { capabilities: ['upload', 'publish'] } } };
   const remote = await server(t, () => result);
-  const attempt = text => registerSourceProjectId(directory, text, undefined, { serverUrl: remote.url, accessToken: 'test' }, signal(), () => {});
+  const attempt = text => registerSourceProjectId(directory, text, { serverUrl: remote.url, accessToken: 'test' }, signal(), () => {});
   await assert.rejects(attempt(source + '\n'), /manifest changed/); assert.equal(remote.requests.length, 0);
   await assert.rejects(attempt(source), /already registered/);
   for (const status of [401, 403, 500]) { result = { status, payload: { errCode: status } }; await assert.rejects(attempt(source), e => e.status === status); }
@@ -237,7 +237,7 @@ test('a stale, registered, unauthorized or sealed manifest never creates a remot
 test('an explicitly independent copy creates a new private record without reading or updating the original', async t => {
   const { directory } = await fixture(t), file = path.join(directory, 'steamharness.json'), source = await fs.readFile(file, 'utf8');
   const remote = await server(t, () => ({ data: { projectId: dependencyId, entries: entriesFor(), defaultEntry: 'main' } }));
-  const newId = await registerSourceProjectId(directory, source, undefined, { serverUrl: remote.url, accessToken: 'test' }, signal(), () => {}, 'independent');
+  const newId = await registerSourceProjectId(directory, source, { serverUrl: remote.url, accessToken: 'test' }, signal(), () => {}, 'independent');
   assert.equal(newId, dependencyId); assert.deepEqual(remote.requests.map(r => [r.method, r.url]), [['POST', '/api/projects']]);
   assert.equal(JSON.parse(remote.requests[0].body).visibility, 'private'); assert.ok(!remote.requests[0].body.includes(id));
   assert.equal(await fs.readFile(file, 'utf8'), source.replace(id, dependencyId));
@@ -250,7 +250,7 @@ test('concurrent registration allocates once and reports the allocated ID withou
     if (request.method === 'GET') return { status: 404, payload: { errCode: 404 } };
     received.resolve(); await finish.promise; return { data: { projectId: dependencyId, entries: entriesFor(), defaultEntry: 'main' } };
   });
-  const attempt = () => registerSourceProjectId(directory, source, undefined, { serverUrl: remote.url, accessToken: 'test' }, signal(), () => {});
+  const attempt = () => registerSourceProjectId(directory, source, { serverUrl: remote.url, accessToken: 'test' }, signal(), () => {});
   const first = attempt(); await received.promise;
   try { await assert.rejects(attempt(), /Another window/); await fs.writeFile(file, source + '\n'); } finally { finish.resolve(); }
   await assert.rejects(first, new RegExp(`assigned ID ${dependencyId}`));

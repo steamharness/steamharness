@@ -6,7 +6,6 @@ import type { ProjectEntry } from '@steamharness/project-manifest';
 export interface ServerProject {
   id: string; name: string; entries: ProjectEntry[]; defaultEntry: string; projectCard?: ProjectCardMetadata; latest: string | null;
   access?: {effectiveRole:'guest'|'developer'|'maintainer'|'owner'|null;capabilities:string[];sources:Array<{type:string;id:string;role:string}>};
-  groupId?:string|null;
   sourceDownload?: { allowed: boolean; available: boolean; target: string | null };
 }
 export interface ServerProjectVersion {
@@ -145,7 +144,7 @@ export class ProjectServerClient {
       const details = payload.data as { code?: unknown } | undefined;
       const message = response.status === 403 && details?.code === 'projectUploadPermissionRequired'
         ? t('Ask a system administrator for project upload permission.')
-        : response.status === 403 ? t('Your project or group role does not allow this operation.') : response.status === 401 ? t('Sign-in expired. Sign in again.')
+        : response.status === 403 ? t('Your project role does not allow this operation.') : response.status === 401 ? t('Sign-in expired. Sign in again.')
         : payload.errMessage || t('SteamHarness Server request failed ({0}).', response.status);
       throw new ProjectApiError(message.replaceAll(this.connection.accessToken, '[redacted]'), response.status, payload.errCode,
         typeof details?.code === 'string' ? details.code : undefined);
@@ -156,10 +155,6 @@ export class ProjectServerClient {
   async projects(signal: AbortSignal): Promise<ServerProject[]> {
     const items:ServerProject[]=[];
     for(let page=1;;page++) {const result=await this.request<{items:ServerProject[];total:number}>(`/api/projects?page=${page}&pageSize=100`,signal);items.push(...result.items);if(items.length>=result.total||!result.items.length)return items;}
-  }
-  async groups(signal:AbortSignal):Promise<Array<{id:string;name:string}>> {
-    const items:Array<{id:string;name:string}>=[];
-    for(let page=1;;page++){const result=await this.request<{items:Array<{id:string;name:string}>;total:number}>(`/api/groups?minRole=developer&pageSize=100&page=${page}`,signal);items.push(...result.items);if(items.length>=result.total||!result.items.length)return items;}
   }
   async registration(id: string, signal: AbortSignal): Promise<ProjectRegistration> {
     let project: ServerProject;

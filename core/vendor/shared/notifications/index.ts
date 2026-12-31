@@ -10,7 +10,6 @@ export const targets = [
   'store',
   'project',
   'members',
-  'group',
   'remote',
   'friend',
   'join',

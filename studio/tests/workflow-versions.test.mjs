@@ -42,7 +42,7 @@ function fixture(t, options = {}) {
     connection: options.signedOut ? undefined : { serverUrl: 'https://steamharness.test', accessToken: 'host-token' },
     projects: [{ id, name: 'Demo', latest: '0.9.0',entries:[{entryId:'main',type:'workflow',name:'Main'}],defaultEntry:'main', access: { effectiveRole: 'developer', capabilities: ['read', 'downloadSource', 'readDraft', 'upload', 'publish', 'writeData'], sources: [] }, sourceDownload: { allowed: true, available: true } },
       { id: otherId, name: 'Other', latest: '2.0.0',entries:[{entryId:'main',type:'workflow',name:'Main'}],defaultEntry:'main', access: { effectiveRole: null, capabilities: [], sources: [] }, sourceDownload: { allowed: false, available: true } }],
-    groups: [], versions: new Map([[id, [{ version: '0.9.0', latest: true, releaseLog: '<script>project notes</script>', dependencies: [] }]], [otherId, [{ version: '2.0.0', latest: true, dependencies: [] }]]]),
+    versions: new Map([[id, [{ version: '0.9.0', latest: true, releaseLog: '<script>project notes</script>', dependencies: [] }]], [otherId, [{ version: '2.0.0', latest: true, dependencies: [] }]]]),
     manifest: { id, version: '1.0.0' }, documents: [], prepared: [], progress: [], back: {}, openedManifests: [], openDownload: false, windowChoice: 'new' };
   const context = { subscriptions: [], extensionUri: fileUri('/extension'), globalState: { get: key => storage.get(key), update: async (key, value) => storage.set(key, value) } };
   const view = { visible: true, webview: { cspSource: 'vscode-resource:', asWebviewUri: value => value, postMessage: value => { messages.push(plain(value)); return Promise.resolve(true); }, onDidReceiveMessage: new Emitter().event },
@@ -109,7 +109,7 @@ function fixture(t, options = {}) {
       return project ? Response.json({ errCode: 0, data: project }) : Response.json({ errCode: 404 }, { status: 404 });
     }
     const selected = /\/projects\/([^/]+)\/versions$/.exec(url)?.[1];
-    return Response.json({ errCode: 0, data: selected ? { id: selected, versions: f.versions.get(selected) ?? [] } : { items: url.includes('/groups?') ? f.groups : f.projects, total: url.includes('/groups?') ? f.groups.length : f.projects.length, page: 1, pageSize: 100 } });
+    return Response.json({ errCode: 0, data: selected ? { id: selected, versions: f.versions.get(selected) ?? [] } : { items: f.projects, total: f.projects.length, page: 1, pageSize: 100 } });
   };
   const module = { exports: {} };
   runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name),
@@ -501,7 +501,7 @@ test('publication stays active after a cancel request and can report an unconfir
 
 test('an unregistered project opens its source manifest before building or asking for release notes', async t => {
   const f = fixture(t); f.projects = [];
-  f.pick = () => assert.fail('Project groups must be chosen when applying for an ID');
+  f.pick = () => assert.fail('Upload preflight must not open a picker');
   await f.command('studio.uploadProject');
   assert.equal(f.uploads.length, 0); assert.equal(f.uploadPanel, undefined); assert.deepEqual(f.prepared, []);
   assert.match(f.errors.at(-1), /not registered on this server/); assert.deepEqual(f.openedManifests, [demoManifestUri]);

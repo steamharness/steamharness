@@ -227,7 +227,7 @@ Studio Control `get_configurations` returns permissions; `preview: true` request
 
 Distributed templates omit excluded field and child-path names. Generated opaque rule hashes retain collision and hidden-path checks; they do not replace authenticated source download and integrity verification.
 
-Business roles combine project and ancestor-group memberships. Guests may manage personal configurations within published field rules. Managing official configurations and publication rules requires maintainer access. Local configurations and frozen execution snapshots retain their existing behavior.
+The Server checks your project membership, project visibility, and system administrator status. Guests may manage personal configurations within published field rules. Managing official configurations and publication rules requires maintainer access. Local configurations and frozen execution snapshots retain their existing behavior.
 
 ## Restrict profiles by project role
 
@@ -249,7 +249,7 @@ Declare `profilePolicy` in `configuration.json` v2 to bind runtime modes to role
 }
 ```
 
-`key` is a stable source-owned identity. `minimumRole` uses effective project and inherited group roles: `guest`, `developer`, `maintainer`, and `owner`. Optional `description` and `tags` supply list summaries without exposing secrets. All base profiles fix the same set of fields. Fixed assignments override personal values and cannot be cleared. The default must be available to guests, and fixed values must be included in published templates.
+`key` is a stable source-owned identity. `minimumRole` sets the lowest project role required. Allowed values are `guest`, `developer`, `maintainer`, and `owner`. Optional `description` and `tags` supply list summaries without exposing secrets. All base profiles fix the same set of fields. Fixed assignments override personal values and cannot be cleared. The default must be available to guests, and fixed values must be included in published templates.
 
 ### Visible profiles and management actions
 
@@ -269,7 +269,7 @@ Concurrent agents share an in-flight role lookup. Network errors, rate limits an
 
 Supplied `configuration` snapshots and resumed runs revalidate the current account, role, stable identity, and fixed assignments. Unauthorized profiles are rejected; an active Build task is never silently continued as Ask. Published templates freeze the policy using version `3`, which unsupported hosts must reject with an upgrade prompt. Projects can check `steamharness.getProjectConfiguration()?.profilePolicyVersion`. Personal exports and configuration responses include only visible profiles and attachments; source archives still carry the complete official template and never automatically include personal credentials.
 
-Server authorizes the actual authenticated actor and inherited roles, ignoring client roles and tags. Maintainers and above keep official template management. Studio Control uses the same service even with the panel closed; read-only mode additionally rejects writes. This policy does not prevent users from modifying their own source copies.
+The Server checks the authenticated account’s project permissions and ignores roles and tags supplied by the client. Maintainers and above keep official template management. Studio Control uses the same service even with the panel closed; read-only mode additionally rejects writes. This policy does not prevent users from modifying their own source copies.
 
 Supplied and restored run snapshots also enforce official field and JSON-path locks and the current source system-only AI policy. Waiting runs record their verified template and retain its values across upgrades; the current role, fixed mode and model-source restrictions still apply. Omitting or relaxing `agentModelPolicy` cannot enable third-party models.
 

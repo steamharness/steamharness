@@ -63,14 +63,8 @@ export function registerProjectIdentityIndicators(context: vscode.ExtensionConte
         assertCurrent(); record(root.toString(), id, target, result);
         if (action === check || result.state !== 'unregistered') return;
       }
-      const groups = await client.groups(signal);
-      assertCurrent();
-      const personal = { label: t('Personal project'), id: undefined as string | undefined };
-      const owner = groups.length ? await vscode.window.showQuickPick([personal, ...groups.map(group => ({ label: group.name, id: group.id }))], { title: t('Choose the owner of the new server project') }) : personal;
-      if (!owner) return;
-      assertCurrent();
       const confirm = action === independent ? t('Request my own project ID') : t('Request server ID');
-      const detail = [target.serverUrl, t('Owner: {0}', owner.label), root.fsPath,
+      const detail = [target.serverUrl, root.fsPath,
         ...(id ? [t('Current project ID: {0}', id)] : []), '',
         ...(action === independent ? [t('Only this local copy will use the new ID. The original server project and its versions will not change.')] : []),
         t('This creates a private project and writes its new ID to this source manifest. No files are uploaded. Open project sessions will close; existing conversations and settings stay under the old identity.')].join('\n');
@@ -79,7 +73,7 @@ export function registerProjectIdentityIndicators(context: vscode.ExtensionConte
       const hold = await beforeChange(root.toString(), signal);
       try {
         assertCurrent();
-        const newId = await register(root.fsPath, source, owner.id, target, signal, assertCurrent, action === independent ? 'independent' : 'register');
+        const newId = await register(root.fsPath, source, target, signal, assertCurrent, action === independent ? 'independent' : 'register');
         // Report the actual registration, but let the next preflight verify permissions and version again.
         if (same(target, account.getConnection())) {
           results.delete(root.toString());

@@ -25,7 +25,7 @@ class Emitter {
 }
 function fixture(t, language = 'en') {
   const f = { manifest: { name: 'Demo', id, entries: [{ entryId: 'main' }], defaultEntry: 'main' }, requests: [], calls: [], warnings: [], errors: [], info: [],
-    connection: { serverUrl: 'https://server.test', accessToken: 'test' }, status: 404, confirmed: false, groups: [] };
+    connection: { serverUrl: 'https://server.test', accessToken: 'test' }, status: 404, confirmed: false };
   const subscriptions = [], commands = new Map(), change = new Emitter(); let provider;
   const doc = { uri: new Uri(`${dir}/steamharness.json`), version: 1, getText: () => JSON.stringify(f.manifest, null, 2), positionAt: offset => offset };
   const vscode = { workspace: { isTrusted: true, textDocuments: [doc], getWorkspaceFolder: () => f.external ? undefined : ({ uri: new Uri(dir) }), onDidSaveTextDocument: new Emitter().event,
@@ -34,10 +34,9 @@ function fixture(t, language = 'en') {
     commands: { registerCommand(name, cb) { commands.set(name, cb); return { dispose() {} }; }, executeCommand: async name => name === 'studio.internalSidebarProjectTrust' && !f.untrusted },
     languages: { registerCodeLensProvider(_filter, value) { provider = value; return { dispose() {} }; } },
     window: { showWarningMessage: async (label, options, action) => { f.warnings.push({ label, ...options }); f.onPrompt?.(); return f.confirmed ? action : undefined; },
-      showErrorMessage: message => { f.errors.push(message); }, showInformationMessage: (message, ...actions) => { f.info.push(message); return f.choice && actions.includes(f.choice) ? f.choice : undefined; }, showQuickPick: async items => items.at(-1) } };
+      showErrorMessage: message => { f.errors.push(message); }, showInformationMessage: (message, ...actions) => { f.info.push(message); return f.choice && actions.includes(f.choice) ? f.choice : undefined; } } };
   const fetcher = async (url, init) => {
     f.requests.push([url, init.method]);
-    if (url.includes('/groups?')) return Response.json({ errCode: 0, data: { items: f.groups, total: f.groups.length } });
     if (f.status === 200 || url.endsWith(assigned)) return Response.json({ errCode: 0, data: { id: url.split('/').at(-1), access: { capabilities: ['upload', 'publish'] } } });
     return Response.json({ errCode: f.status }, { status: f.status });
   };
@@ -45,7 +44,7 @@ function fixture(t, language = 'en') {
   compileFunction(compiled.outputFiles[0].text, ['module', 'exports', 'require', 'fetch'])(entry, entry.exports, name => name === 'vscode' ? vscode : require(name), fetcher);
   entry.exports.configureLocalization(language === 'en' ? {} : zh, language);
   const api = entry.exports.registerProjectIdentityIndicators({ subscriptions }, { getConnection: () => f.connection, connectForAction: async reason => { f.loginReason = reason; return f.connection; }, onDidChange: change.event, open() { f.opened = true; } },
-    async (directory, source, groupId, connection, _signal, current, mode) => { current(); f.calls.push({ directory, source, groupId, connection, mode }); f.manifest.id = assigned; doc.version++; return assigned; },
+    async (directory, source, connection, _signal, current, mode) => { current(); f.calls.push({ directory, source, connection, mode }); f.manifest.id = assigned; doc.version++; return assigned; },
     address => address === root, new Emitter().event, async () => ({ dispose() {} }), async (uri, id) => { f.remembered = [uri, id]; });
   t.after(() => subscriptions.forEach(item => item.dispose()));
   return Object.assign(f, { doc, workspace: vscode.workspace, record: api.record, change: () => change.fire({ status: 'authenticated' }),
@@ -60,8 +59,8 @@ test('Chinese ID lenses are local until checked; requesting is separate, scoped 
   await f.click('Check'); assert.deepEqual(f.labels(), ['项目 ID：当前服务器未登记', '申请服务器 ID', '检查服务器登记状态']);
   await f.click('Request'); assert.deepEqual(f.calls, []); assert.equal(f.manifest.id, id); assert.ok(f.warnings[0].modal);
   assert.match(f.warnings[0].detail, /旧 ID/); assert.ok(f.warnings[0].detail.includes(f.connection.serverUrl));
-  f.confirmed = true; f.groups = [{ id: 'group', name: 'Group' }]; await f.click('Request');
-  assert.equal(f.calls[0].groupId, 'group'); assert.equal(f.calls[0].directory, dir); assert.deepEqual(f.labels(), ['项目 ID：已在当前服务器登记', '检查服务器登记状态', '申请自己的项目 ID']);
+  f.confirmed = true; await f.click('Request');
+  assert.ok(f.requests.every(([url]) => !url.includes('/groups'))); assert.equal(f.calls[0].directory, dir); assert.deepEqual(f.labels(), ['项目 ID：已在当前服务器登记', '检查服务器登记状态', '申请自己的项目 ID']);
   assert.ok(f.info[0].includes(assigned)); assert.ok(f.requests.every(([, method]) => method === 'GET'));
 });
 

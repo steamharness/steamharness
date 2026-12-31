@@ -76,7 +76,7 @@ describe("server workspace CLI helpers", () => {
   });
 
   it('rejects removed relationship and combined-release flags',()=>{
-    for(const flag of ['--project-group','--publish-group','--dependency','--related-project','--grant-data-access'])expect(()=>parseArgs(['upload','hello',flag])).toThrow('Unknown workspace option');
+    for(const flag of ['--group-id','--project-group','--publish-group','--dependency','--related-project','--grant-data-access'])expect(()=>parseArgs(['upload','hello',flag])).toThrow('Unknown workspace option');
     expect(()=>parseArgs(['publish','hello','--no-wait'])).toThrow('--no-wait is only supported by upload');
   });
 
@@ -568,7 +568,7 @@ describe("server workspace CLI helpers", () => {
     } finally { await rm(root,{recursive:true,force:true}); }
   });
 
-  it.each([undefined, "team-group"])("applies for a new ID with selected ownership group %s", async groupId => {
+  it("applies for a new ID owned by the current account", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "workflow-cli-allocate-"));
     const projectDir = path.join(root, "hello"); await mkdir(projectDir);
     const oldId = "8bd4fef2-e083-4201-a89f-6f7d0676df53", newId = "78648759-bcde-4fd5-b3bd-9a2dd46a7192";
@@ -580,10 +580,10 @@ describe("server workspace CLI helpers", () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(createJsonResponse({ errCode: 404, errMessage: "missing" })).mockResolvedValue(createJsonResponse({ errCode: 0, data: { projectId: newId, entries:declaration().entries,defaultEntry:"main", projectName: "Hello Workflow", visibility: "private" } }));
     vi.stubGlobal("fetch", fetchMock);
     const packageContext = await readProjectPackageContext("hello", projectDir);
-    const created = await ensureProjectCreated({ packageContext, groupId, allowNewApplication: true, server: "http://127.0.0.1:7125", token: "api-key" });
+    const created = await ensureProjectCreated({ packageContext, allowNewApplication: true, server: "http://127.0.0.1:7125", token: "api-key" });
     expect(created.projectId).toBe(newId);
     const body = JSON.parse(fetchMock.mock.calls[1][1].body);
-    expect(body).toEqual({ name: "Hello Workflow", entries:declaration().entries,defaultEntry:"main", projectInfo: { localizedNames: {}, declarations: [], platformSupport: { mode: "agnostic" }, ...createProjectInfo() }, projectCard, ...(groupId ? { groupId } : {}) });
+    expect(body).toEqual({ name: "Hello Workflow", entries:declaration().entries,defaultEntry:"main", projectInfo: { localizedNames: {}, declarations: [], platformSupport: { mode: "agnostic" }, ...createProjectInfo() }, projectCard });
     expect(JSON.parse(readFileSync(path.join(projectDir, "steamharness.json"), "utf8"))).toMatchObject({ id: newId, name: "Hello Workflow" });
     expect(readFileSync(path.join(projectDir, "package.json"), "utf8")).toBe(npmSource);
     fetchMock.mockReset().mockResolvedValue(createJsonResponse({ errCode: 0, data: { id: newId, name: "Hello Workflow", entries:declaration().entries,defaultEntry:"main", visibility: "private" } }));

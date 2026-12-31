@@ -15,7 +15,7 @@ import type { Connection } from './workflow-auth-client';
 import { t } from './localization';
 
 /** Only an explicitly confirmed request reaches here. Serialize allocation as well as the local edit across windows. */
-export async function registerSourceProjectId(directory: string, source: string, groupId: string | undefined, connection: Connection,
+export async function registerSourceProjectId(directory: string, source: string, connection: Connection,
   signal: AbortSignal, assertCurrent: () => void, mode: 'register' | 'independent' = 'register'): Promise<string> {
   const root = await realpath(directory), file = path.join(root, 'steamharness.json');
   const current = async () => {
@@ -46,7 +46,7 @@ export async function registerSourceProjectId(directory: string, source: string,
     }
     const entry = declaration.entries.find(entry => entry.entryId === declaration.defaultEntry)!;
     await current();
-    const id = await allocateServerProjectId({ connection, signal, assertCurrent, groupId, project: { name: declaration.name,
+    const id = await allocateServerProjectId({ connection, signal, assertCurrent, project: { name: declaration.name,
       entries: declaration.entries, defaultEntry: declaration.defaultEntry, projectCard: readProjectCardMetadata(manifest, entry.type), projectInfo: readProjectInfo(manifest) } });
     if (id.toLowerCase() === String(manifest.id).toLowerCase()) throw new Error(t('The server returned an invalid response.'));
     const temporary = path.join(root, `.steamharness-identity-${randomUUID()}.tmp`);

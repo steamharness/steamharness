@@ -1347,9 +1347,9 @@ steamharness.json 注册聚合入口，Core/CLI 依赖使用仓库指定精确�
 | `steamharness mcp` | 把本地项目能力暴露成 stdio MCP server。 |
 
 
-**workspace 子命令**（连接 SteamHarness Server 时）：
+**workspace 子命令**
 
-`login`、`logout`、`status`、`health`、`pack`、`upload`、`preparation`、`download`、`publish`、`versions`、`file-upload`、`file-download`、`file-delete`。常用 flag：`--path <dir>`、`--create`、`--no-wait`、`--group-id <id>`。项目端点：`/api/projects/<id>/package|publish|versions|source-files|source-archive`。
+用 `login`、`logout`、`status` 管理账号连接，`health` 检查 Server 状态，`pack` 生成本地归档。`file-upload`、`file-download` 和 `file-delete` 按当前账号的项目权限操作运行时文件。`remote` 管理远程项目连接。需要发布项目时，从 Studio 申请发布到 Store。
 
 ## 验证
 

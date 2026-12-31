@@ -15,12 +15,12 @@ import { nodeRuntimeEnvironment, type NodeRuntime } from './node-runtime';
 import { renameWithRetry, removeWithRetry } from './filesystem-node';
 
 export async function allocateServerProjectId(options: {
-  project: TemplateProjectRegistration; groupId?: string; connection: Connection; signal: AbortSignal; assertCurrent: () => void;
+  project: TemplateProjectRegistration; connection: Connection; signal: AbortSignal; assertCurrent: () => void;
 }): Promise<string> {
   options.signal.throwIfAborted();
   options.assertCurrent();
   const result = await new ProjectServerClient(options.connection).request<{ projectId: string; entries: import("@steamharness/project-manifest").ProjectEntry[]; defaultEntry: string }>('/api/projects', options.signal, {
-    ...options.project, visibility: 'private', ...(options.groupId ? { groupId: options.groupId } : {}),
+    ...options.project, visibility: 'private',
   });
   let matchingEntries = false;
   try {

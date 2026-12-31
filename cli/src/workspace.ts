@@ -56,7 +56,6 @@ interface CliOptions {
   path?: string;
   create?: boolean;
   noWait?: boolean;
-  groupId?: string;
 }
 
 interface PreparationJob {
@@ -258,7 +257,6 @@ async function commandUpload(parsed: ParsedArgs): Promise<void> {
   if (parsed.options.create === true) {
     const created = await ensureProjectCreated({
       packageContext,
-      groupId: parsed.options.groupId,
       server: parsed.options.server,
       token: parsed.options.token,
       allowNewApplication: true,
@@ -599,7 +597,6 @@ async function readProjectPackageContext(
 
 async function ensureProjectCreated(options: {
   packageContext: PackageContext;
-  groupId?: string;
   server: string;
   token: string;
   allowNewApplication?: boolean;
@@ -629,7 +626,6 @@ async function ensureProjectCreated(options: {
       entries: options.packageContext.entries, defaultEntry: options.packageContext.defaultEntry,
       projectInfo,
       projectCard: options.packageContext.projectCard,
-      ...(options.groupId?{groupId:options.groupId}:{}),
     },
   });
   if (created.errCode !== 0 || created.data === undefined) {
@@ -921,9 +917,6 @@ export function parseArgs(argv: string[]): ParsedArgs {
       case "--token":
         options.token = requireValue(rest, (index += 1), "--token");
         effective.tokenSource = "flag";
-        break;
-      case "--group-id":
-        options.groupId = requireValue(rest, (index += 1), "--group-id");
         break;
       case "--target":
         options.target = requireValue(rest, (index += 1), "--target");

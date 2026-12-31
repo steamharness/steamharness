@@ -12,7 +12,7 @@ function fixture(language: 'en' | 'zh-CN' = 'en') {
   initI18n({ preference: language });
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.open = true; } });
   Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value(this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event('close')); } });
-  const context = { token: 'confirmation', serverUrl: 'https://project.test', projectId: 'same-local-id', projectType: 'kanban', name: '<Local map>', groups: [{ id: 'team', name: '<Team>' }] };
+  const context = { token: 'confirmation', serverUrl: 'https://project.test', projectId: 'same-local-id', projectType: 'kanban', name: '<Local map>' };
   const request = vi.fn(async (message: Record<string, unknown>) => message.type === 'project-server-create-prepare'
     ? [{ type: 'project-server-create-context', context }] : message.type === 'project-server-create-confirm' ? [{ type: 'project-server-created' }] : []);
   const dialog = new ProjectServerCreateDialog(request);
@@ -25,8 +25,8 @@ it.each(['en', 'zh-CN'] as const)('lets the user review and cancel project creat
   expect(document.querySelector('h2')!.textContent).toBe(language === 'en' ? 'Apply for a new application ID' : '重新申请应用 ID');
   expect(document.querySelector('form')!.textContent).toContain(language === 'en' ? 'Existing Server data and access are not transferred' : '现有服务器数据和授权不会转移');
   expect(document.querySelector('dl')!.textContent).toContain(f.context.projectId);
-  expect(document.querySelector('select')!.textContent).toContain('<Team>');
-  expect(document.querySelector('input')!.value).toBe('<Local map>'); expect(document.querySelector('Team')).toBeNull();
+  expect(document.querySelector('select')).toBeNull();
+  expect(document.querySelector('input')!.value).toBe('<Local map>');
   document.querySelector<HTMLButtonElement>('button[type=button].prompt-button')!.click();
   expect(f.request.mock.calls.map(([message]) => message.type)).toEqual(['project-server-create-prepare', 'project-server-create-cancel']);
   expect(document.querySelector('dialog')).toBeNull();
@@ -34,17 +34,17 @@ it.each(['en', 'zh-CN'] as const)('lets the user review and cancel project creat
 
 it('submits only after explicit confirmation, preserves edits after failure, and prevents duplicate writes', async () => {
   const f = fixture(); await f.dialog.open();
-  const input = document.querySelector('input')!, select = document.querySelector('select')!, form = document.querySelector('form')!;
-  input.value = 'Reviewed name'; select.value = 'team';
+  const input = document.querySelector('input')!, form = document.querySelector('form')!;
+  input.value = 'Reviewed name';
   let reject!: (error: Error) => void;
   f.request.mockImplementationOnce(() => new Promise((_resolve, rejectRequest) => { reject = rejectRequest; }));
   form.dispatchEvent(new Event('submit', { cancelable: true })); form.dispatchEvent(new Event('submit', { cancelable: true }));
   expect(f.request.mock.calls.filter(([message]) => message.type === 'project-server-create-confirm')).toHaveLength(1);
   reject(new Error('Permission denied')); await vi.waitFor(() => expect(document.querySelector('[role=alert]')!.textContent).toBe('Permission denied'));
-  expect(input.value).toBe('Reviewed name'); expect(select.value).toBe('team'); expect(document.querySelector('button[type=submit]')!.hasAttribute('disabled')).toBe(false);
+  expect(input.value).toBe('Reviewed name'); expect(document.querySelector('button[type=submit]')!.hasAttribute('disabled')).toBe(false);
   form.dispatchEvent(new Event('submit', { cancelable: true }));
   await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
-  expect(f.request).toHaveBeenCalledWith({ type: 'project-server-create-confirm', token: 'confirmation', confirmed: true, name: 'Reviewed name', groupId: 'team' });
+  expect(f.request).toHaveBeenCalledWith({ type: 'project-server-create-confirm', token: 'confirmation', confirmed: true, name: 'Reviewed name' });
   expect(f.request.mock.calls.some(([message]) => ['upload', 'send', 'workflow-run'].includes(String(message.type)))).toBe(false);
 });
 
@@ -65,7 +65,7 @@ it('creates a personal cloud project in one click without a group dialog or dupl
   await first;
   expect(document.querySelector('dialog')).toBeNull();
   expect(f.request.mock.calls.map(([message]) => message)).toEqual([
-    { type: 'project-server-create-prepare', personal: true },
+    { type: 'project-server-create-prepare' },
     { type: 'project-server-create-confirm', token: 'confirmation', confirmed: true, name: '<Local map>' },
   ]);
 });

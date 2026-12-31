@@ -5,7 +5,6 @@ export const PROJECT_ROLES = [
   "owner",
 ] as const;
 export type ProjectRole = (typeof PROJECT_ROLES)[number];
-export type ResourceType = "project" | "group";
 export type AccessCapability =
   | "read"
   | "downloadSource"
@@ -16,12 +15,9 @@ export type AccessCapability =
   | "manageSettings"
   | "manageMembers"
   | "manageOwners"
-  | "transfer"
-  | "delete"
-  | "createProject"
-  | "createSubgroup";
+  | "delete";
 export interface AccessSource {
-  type: ResourceType | "public" | "system";
+  type: "project" | "public" | "system";
   id: string;
   name?: string;
   role: ProjectRole;
@@ -58,10 +54,7 @@ export const CAPABILITY_ROLE: Readonly<Record<AccessCapability, ProjectRole>> =
     manageSettings: "maintainer",
     manageMembers: "maintainer",
     manageOwners: "owner",
-    transfer: "owner",
     delete: "owner",
-    createProject: "developer",
-    createSubgroup: "maintainer",
   };
 export function isProjectRole(value: unknown): value is ProjectRole {
   return (

@@ -87,7 +87,7 @@ it('locks separate confirmations and reuses an allocated ID when a concurrent ma
   const posts: unknown[] = [];
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
     if (options?.method === 'POST') { posts.push(JSON.parse(String(options.body))); return Response.json({ errCode: 0, data: { projectId: newId, projectType: 'workflow' } }); }
-    return String(url).includes('/api/groups?') ? Response.json({ errCode: 0, data: { items: [], total: 0 } }) : new Response('', { status: 404 });
+    return new Response('', { status: 404 });
   });
   let edit = true;
   const creation = new ProjectServerCreation(project, () => connection, () => 'user', () => ({ kind: 'project-unavailable' }), async () => {

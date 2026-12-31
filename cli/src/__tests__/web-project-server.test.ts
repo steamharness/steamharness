@@ -26,7 +26,7 @@ it('creates an explicitly requested personal cloud project without requiring pro
   });
   const creation = new ProjectServerCreation(project, () => connection, () => 'user', () => ({ kind: 'project-unavailable' }));
   try {
-    const context = await creation.prepare(true); expect(context.groups).toEqual([]);
+    const context = await creation.prepare(); expect(context).not.toHaveProperty('groups');
     expect(fetcher.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);
     expect(await creation.confirm({ token: context.token, confirmed: true, name: context.name })).toBe(allocated);
     expect(JSON.parse(await readFile(path.join(folder, 'steamharness.json'), 'utf8')).id).toBe(allocated);

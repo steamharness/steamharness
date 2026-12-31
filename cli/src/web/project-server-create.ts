@@ -13,12 +13,11 @@ import { t } from './localization';
 
 export interface ProjectServerCreateContext {
   token: string; serverUrl: string; projectId: string; projectType: string; name: string;
-  groups: { id: string; name: string }[];
 }
 interface Confirmation {
   context: ProjectServerCreateContext; connection: WebConnection; identity: string;
   projectInfo: NonNullable<Project['projectInfo']>; expiresAt: number; busy: boolean; abort: AbortController;
-  allocatedId?: string; selection?: string;
+  allocatedId?: string; requestedName?: string;
 }
 
 /** Preparing/cancelling is read-only. Only a separate, confirmed request creates a record. */
@@ -30,7 +29,7 @@ export class ProjectServerCreation {
     private readonly identity: () => string, private readonly issue: () => ProjectServerIssue | undefined,
     private readonly beforeIdentityChange: () => Promise<void> = async () => {}) {}
 
-  async prepare(personal = false): Promise<ProjectServerCreateContext> {
+  async prepare(): Promise<ProjectServerCreateContext> {
     const connection = this.connection(), identity = this.identity(), issue = this.issue(), generation = this.generation;
     if (!connection || !identity) throw new Error(t('Sign in with an account before creating a Server project.'));
     if (this.project.assistant || issue?.kind !== 'project-unavailable' || issue.projectId && issue.projectId.toLowerCase() !== this.project.id.toLowerCase()) {
@@ -43,34 +42,22 @@ export class ProjectServerCreation {
     const abort = new AbortController();
     const existing = await this.request(connection, `/api/projects/${encodeURIComponent(this.project.id)}`, abort.signal, true);
     if (existing.status !== 404) throw new Error(t('The project is already available or needs access. Choose Check again before continuing.'));
-    const groups: ProjectServerCreateContext['groups'] = [];
-    for (let page = 1; !personal; page++) {
-      const result = await this.request(connection, `/api/groups?minRole=developer&pageSize=100&page=${page}`, abort.signal);
-      const data = result.data;
-      if (!Array.isArray(data?.items) || !Number.isInteger(data.total) || data.total < 0 || page > 100) throw new Error(t('Could not load project groups. Try again.'));
-      for (const group of data.items) {
-        if (typeof group?.id !== 'string' || typeof group?.name !== 'string') throw new Error(t('Could not load project groups. Try again.'));
-        groups.push({ id: group.id, name: group.name });
-      }
-      if (groups.length >= data.total || !data.items.length) break;
-    }
     this.assertCurrent(connection, identity);
     if (generation !== this.generation) throw new Error(t('Account or Server changed. Open the project creation dialog again.'));
     for (const [token, confirmation] of this.confirmations) if (confirmation.expiresAt <= Date.now()) { confirmation.abort.abort(); this.confirmations.delete(token); }
     if (this.confirmations.size >= 8) throw new Error(t('Close an existing project creation dialog and try again.'));
     const context = { token: randomBytes(24).toString('hex'), serverUrl: connection.serverUrl, projectId: this.project.id,
-      projectType: this.project.projectType, name: this.project.aggregateName ?? this.project.name, groups };
+      projectType: this.project.projectType, name: this.project.aggregateName ?? this.project.name };
     this.confirmations.set(context.token, { context, connection, identity, projectInfo, expiresAt: Date.now() + 10 * 60_000, busy: false, abort });
     return context;
   }
 
-  async confirm(input: { token?: unknown; confirmed?: unknown; name?: unknown; groupId?: unknown }): Promise<string> {
+  async confirm(input: { token?: unknown; confirmed?: unknown; name?: unknown }): Promise<string> {
     const confirmation = typeof input.token === 'string' ? this.confirmations.get(input.token) : undefined;
     if (!confirmation || confirmation.expiresAt <= Date.now() || input.confirmed !== true) throw new Error(t('Project creation confirmation expired. Open the dialog again.'));
     if (this.applying || confirmation.busy) throw new Error(t('Project creation is already in progress.'));
     this.assertCurrent(confirmation.connection, confirmation.identity);
     if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 200) throw new Error(t('Enter a project name.'));
-    if (input.groupId !== undefined && (typeof input.groupId !== 'string' || !confirmation.context.groups.some(group => group.id === input.groupId))) throw new Error(t('Choose an available project group.'));
     this.applying = confirmation.busy = true;
     try {
       // Lock before reading: two confirmed requests must not both pass validation.
@@ -83,8 +70,8 @@ export class ProjectServerCreation {
       if (this.confirmations.get(confirmation.context.token) !== confirmation || confirmation.expiresAt <= Date.now() || confirmation.abort.signal.aborted) {
         throw new Error(t('Project creation confirmation expired. Open the dialog again.'));
       }
-      const selection = JSON.stringify([input.name.trim(), input.groupId]);
-      if (confirmation.allocatedId && selection !== confirmation.selection) throw new Error(t('A new ID was already allocated. Retry with the original name and project group.'));
+      const requestedName = input.name.trim();
+      if (confirmation.allocatedId && requestedName !== confirmation.requestedName) throw new Error(t('A new ID was already allocated. Retry with the original name.'));
       if (!confirmation.allocatedId) {
         const existing = await this.request(confirmation.connection, `/api/projects/${encodeURIComponent(this.project.id)}`, confirmation.abort.signal, true);
         if (existing.status !== 404) throw new Error(t('The project is already available or needs access. Choose Check again before continuing.'));
@@ -92,12 +79,12 @@ export class ProjectServerCreation {
         const result = await this.request(confirmation.connection, '/api/projects', confirmation.abort.signal, false, {
           name: input.name.trim(), entries: manifest.entries, defaultEntry: manifest.defaultEntry, projectInfo: confirmation.projectInfo,
           projectCard: readProjectCardMetadata(pkg, this.project.projectType),
-          visibility: 'private', ...(input.groupId ? { groupId: input.groupId } : {}),
+          visibility: 'private',
         });
         const id = result.data?.projectId;
         if (typeof id !== 'string' || !isProjectUuid(id) || id.toLowerCase() === this.project.id.toLowerCase()
 ) throw new Error(t('The Server returned an invalid new application ID.'));
-        confirmation.allocatedId = id; confirmation.selection = selection;
+        confirmation.allocatedId = id; confirmation.requestedName = requestedName;
       }
       this.assertCurrent(confirmation.connection, confirmation.identity);
       confirmation.abort.signal.throwIfAborted();
@@ -125,9 +112,9 @@ export class ProjectServerCreation {
     try {
       if (allowMissing && response.status === 404) return { status: 404 };
       if (response.status === 401) throw new Error(t('Sign in with an account before creating a Server project.'));
-      if (response.status === 403) throw new Error(t('Your account cannot create a project here. Check the account and project group.'));
+      if (response.status === 403) throw new Error(t('Your account cannot create a project here. Check your account permissions.'));
       const value = await response.json().catch(() => undefined);
-      if (!response.ok || value?.errCode !== 0) throw new Error(t('Could not create the Server project. Check the Server and project group, then try again.'));
+      if (!response.ok || value?.errCode !== 0) throw new Error(t('Could not create the Server project. Check the Server connection and try again.'));
       return { status: response.status, data: value.data };
     } finally { await response.body?.cancel().catch(() => undefined); }
   }
