@@ -99,7 +99,7 @@ export async function verifyDesktopWorkbench(app) {
       .map(file => readFile(path.join(extension, 'dist', file), 'utf8')));
     for (const [asset, identifiers] of [
       [bundle, ['workflow-bot-git', 'workflow-git-action', 'studio-bot-git', 'studio.launchpadGitReview', 'workflow-git-reply']],
-      [chat, ['bot-git-repository', 'bot-git-review', 'bot-git-workspace', 'workflow-bot-git', 'workflow-git-action', 'git-tool-ready', 'bot-git-folders', 'bot-git-switch']],
+      [chat, ['bot-git-repository', 'bot-git-review', 'bot-git-workspace', 'workflow-bot-git', 'workflow-git-action', 'git-tool-ready', 'bot-git-folders', 'bot-git-switch', 'conversation-worktree', 'sh-history-worktree']],
       [styles, ['.git-picker', '.git-review', '.git-patch', '.folder-git']],
       [git, ['git-ready', 'git-display', 'git-action']],
       [gitStyles, ['.git-docked']],
@@ -142,7 +142,7 @@ export async function verifyLaunchpadPayload(app) {
     'lp-home-gift', 'studio.internalClaimWelcomePack', 'studio.createToolInstance', 'studio.tool.assistant',
     'studio.internalGetSignInFolder', 'studio.internalResumeSignInFolder', 'workflow-kanban', 'studio.kanban.stop',
     'lp-chat-git', 'workflow-bot-git', 'git-preview', 'studio.launchpadGitReview', 'lp-git-tool', 'lp-native-scm',
-    'studio-git-repository', 'studio-git-command', 'sf-git', 'sf-decoration', 'git.openChange'];
+    'studio-git-repository', 'studio-git-command', 'lp-worktree-folder', 'sh-history-worktree', 'sf-git', 'sf-decoration', 'git.openChange'];
   for (const [name, required] of [
     [`${tray}/studioTrayPreview.html`, ['Content-Security-Policy', "default-src 'none'", 'img-src data:', '#open-center']],
     [`${tray}/preload-studioTrayPreview.js`, [...channels, 'data:image/png;base64,']],

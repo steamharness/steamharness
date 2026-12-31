@@ -129,6 +129,11 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.closePage=request=>CommandsRegistry.getCommand('studio.internalBotChatFailed').handler({},request,'closed');
   window.failProjectRunPage=uri=>CommandsRegistry.getCommand('studio.internalProjectRunFailed').handler({},workflowPages.get(uri).request,'failed');
   window.refreshChats=()=>view.refreshLibraryActivity();
+  window.linkWorktree=workdir=>{
+    const chat=groups.find(group=>group.key==='instance').sessions.find(chat=>chat.id===third);
+    Object.assign(chat,{workdir,gitWorktree:true,worktreeName:'Project (01234567-89a)'});
+    window.refreshChats();
+  };
   services.set(IContextKeyService,{createScoped:()=>({
     createKey:()=>({set(){}}),bufferChangeEvents:fn=>fn(),createOverlay:entries=>new Map(entries),dispose(){}
   })});
@@ -2283,6 +2288,34 @@ try {
     await recentUpdate.click();
     await checkHistorySelection(rail,recentUpdate,projectUpdate);
     assert.ok(await botPanel.isVisible());
+    assert.equal(await recentUpdate.locator('.sh-history-worktree').count(),0);
+    await topFolder.click();
+    const activeFiles=botPanel.locator('.lp-tools-files-pane:visible');
+    await activeFiles.locator('.sf-crumbs').getByText('Project',{exact:true}).waitFor();
+    const checkout='/local/git-worktrees/project/01234567-89a';
+    await page.evaluate(path=>linkWorktree(path),checkout);
+    const treeName='Project (01234567-89a)';
+    await topFolder.locator('.lp-worktree-base').waitFor();
+    const linkedLabel=topFolder.locator('.lp-chat-working-folder-name');
+    assert.equal(await linkedLabel.textContent(),treeName);
+    assert.ok(await linkedLabel.evaluate(label=>label.scrollWidth<=label.clientWidth+1),'The worktree id must fit in the title');
+    assert.equal(await topFolder.getAttribute('aria-label'),folderLabel+' · '+checkout);
+    for(const link of [recentUpdate,projectUpdate]){
+      const marker=link.locator('.sh-history-worktree');
+      await marker.waitFor();
+      assert.equal(await marker.getAttribute('aria-label'),lang==='zh-cn'?'Git 工作树':'Git worktree');
+      assert.equal(await link.locator('..').locator('.lp-folder-link').getAttribute('aria-label'),folderLabel+' · '+checkout);
+      const [textBox,iconBox]=await Promise.all([link.locator('.lp-chat-text').boundingBox(),marker.boundingBox()]);
+      assert.ok(iconBox.x>=textBox.x+textBox.width-0.5 && iconBox.width>0);
+    }
+    await activeFiles.locator('.sf-crumbs').getByText(treeName,{exact:true}).waitFor();
+    await topFolder.click();
+    await activeFiles.locator('.sf-item').filter({hasText:'plans.txt'}).dblclick();
+    assert.equal(await page.evaluate(()=>previewParts.findLast(p=>p.visible)?.activeGroup.editors.at(-1)?.resource.path),checkout+'/plans.txt');
+    if (lang==='zh-cn' && process.env.STUDIO_WORKTREE_PREVIEW) {
+      await page.mouse.move(600,150);
+      await page.screenshot({path:process.env.STUDIO_WORKTREE_PREVIEW});
+    }
     await recentUpdate.click({button:'right'});
     await page.evaluate(() => changeOwner());
     assert.equal(await page.locator('.lp-chat-editors').count(),0);

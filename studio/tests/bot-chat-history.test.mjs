@@ -227,6 +227,7 @@ test('readBotChats uses the Folder Bot bound workspace directory instead of the 
   });
   assert.equal(group.sessions.find(s => s.id === linked)?.workdir, checkout);
   assert.equal(group.sessions.find(s => s.id === linked)?.gitWorktree, true);
+  assert.equal(group.sessions.find(s => s.id === linked)?.worktreeName, 'target-workspace (12345678-abc)');
   assert.equal(group.sessions.find(s => s.id === chatNoWorkdir)?.workdir, '/target-workspace');
   assert.equal(group.sessions.find(s => s.id === chatStaleWorkdir)?.workdir, '/target-workspace');
 
@@ -321,4 +322,43 @@ test('the latest draft protects both legacy and journaled chats without exposing
     assert.deepEqual(await searchBotChats({ storage, targets, query: 'secret' }), []);
     await lease.close();
   }
+});
+
+test('legacy worktrees read only the matching checkpoint and stay scoped to the bound folder', async t => {
+  const storage = await mkdtemp(path.join(tmpdir(), 'studio-worktree-history-'));
+  t.after(() => rm(storage, { recursive: true, force: true }));
+  const projectId = randomUUID(), instanceId = randomUUID();
+  const source = path.join(storage, 'source', 'my project');
+  const checkout = path.join(storage, 'git-worktrees', projectId, 'abcd1234-456');
+  const branch = 'steamharness/abcd1234-456';
+  const root = localEntryDirectory(storage, projectId, 'main', { instanceId });
+  await mkdir(path.join(root,'runtime'), { recursive:true });
+  const db = new DatabaseSync(path.join(root,'runtime','history.sqlite'));
+  db.exec('CREATE TABLE history(kind TEXT,key TEXT,deleted INTEGER,record TEXT); CREATE TABLE conversation_bodies(key TEXT PRIMARY KEY,revision INTEGER,body TEXT)');
+  const add = ({ workdir=checkout, revision=3, target=workdir, gitWorktree={source,branch} }={}) => {
+    const key = randomUUID();
+    db.prepare("INSERT INTO history VALUES('conversation',?,0,?)").run(key, JSON.stringify({ bodyRevision:3,
+      state:{ title:'Chat',workdir,updatedAt:200 } }));
+    db.prepare('INSERT INTO conversation_bodies VALUES(?,?,?)').run(key,revision,JSON.stringify({
+      state:{workdir:target,gitWorktree,privateDetails:'do not copy'},messages:[] }));
+    return key;
+  };
+  const linked=add(), nested=add({workdir:path.join(checkout,'package')});
+  const invalid=[add({revision:2}),add({target:source}),add({gitWorktree:{source:storage,branch}}),
+    add({gitWorktree:{source,branch:'steamharness/abcd1234-457'}}),add({workdir:path.join(storage,'abcd1234-456')})];
+  db.close();
+  const [group]=await readBotChats({ storage, sources:[{ projectId, entryId:'main', instanceId, directory:storage, workdir:source, uri:'file:///bot' }] });
+  const row = id => group.sessions.find(chat=>chat.id===id);
+  assert.equal(row(linked).workdir,checkout);
+  assert.equal(row(nested).workdir,path.join(checkout,'package'));
+  for (const id of [linked, nested]) {
+    assert.equal(row(id).gitWorktree,true);
+    assert.equal(row(id).worktreeName,'my project (abcd1234-456)');
+  }
+  for (const id of invalid) {
+    assert.equal(row(id).workdir,source);
+    assert.equal(row(id).gitWorktree,undefined);
+    assert.equal(row(id).worktreeName,undefined);
+  }
+  assert.ok(!JSON.stringify(group).includes('do not copy'));
 });
