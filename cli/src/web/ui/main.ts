@@ -777,7 +777,7 @@ function initialize(): void {
         scheduled = false;
         const composer = document.querySelector<HTMLElement>('.composer-area')!, menu = document.querySelector<HTMLElement>('#mention-menu');
         if (!composer || !textarea.isConnected) return;
-        const inputHeight = Math.max(0, (parseFloat(textarea.style.height) || 72) - textarea.getBoundingClientRect().height);
+        const inputHeight = Math.max(0, (parseFloat(textarea.style.height) || 0) - textarea.getBoundingClientRect().height);
         const height = promptDock.hidden ? composer.getBoundingClientRect().height + inputHeight : promptDock.scrollHeight;
         const value = { type: 'view-layout', composerHeight: Math.max(40, Math.ceil(height)),
           menuHeight: menu && !menu.hidden ? Math.min(360, menu.scrollHeight + 16) : 0 };

@@ -5,18 +5,42 @@
 .mention-input.has-mentions > textarea { color: transparent; -webkit-text-fill-color: transparent; }
 .mention-input.has-mentions > textarea::selection { background: var(--vscode-editor-selectionBackground, #3574b866); }
 .mention-highlights mark { color: var(--vscode-textLink-foreground); background: color-mix(in srgb, var(--vscode-textLink-foreground) 15%, transparent); border-radius: 3px; }
-.mention-menu { position: fixed; z-index: 100; }
-.mention-choice { display: flex; align-items: center; gap: 10px; width: 100%; min-height: max(40px, var(--menu-row)); padding: 7px 9px; border: 0; border-radius: var(--control-radius); background: transparent; color: var(--vscode-editor-foreground); text-align: left; }
-.mention-choice[aria-selected=true] { background: var(--selection); color: var(--focus); }
-.mention-choice > .codicon { flex: 0 0 auto; font-size: 18px; }
-.mention-choice-text { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 3px; }
-.mention-choice-text > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.mention-choice[data-kind=file] .mention-choice-text > span { white-space: pre-wrap; overflow-wrap: anywhere; }
-.mention-choice-text > small, .mention-choice-kind, .mention-status { color: var(--muted); font-size: 11px; }
-.mention-choice[aria-selected=true] .mention-choice-text > span { font-weight: 600; }
-.mention-choice-kind { flex-shrink: 0; }
-.mention-status { padding: 10px; overflow-wrap: anywhere; }
+.mention-menu {
+  --menu-inset: 6px;
+  position: fixed; z-index: 100; overflow-x: hidden;
+  border-radius: 16px; border-color: color-mix(in srgb, var(--border) 70%, var(--surface));
+  box-shadow: 0 2px 8px #00000008;
+  scrollbar-color: color-mix(in srgb, var(--focus) 15%, transparent) transparent;
+}
+.mention-menu[data-more=true]::after {
+  content: ''; display: block; position: sticky; bottom: calc(-1 * var(--menu-inset)); height: 28px; margin-top: -28px;
+  pointer-events: none; background: linear-gradient(transparent, var(--surface));
+}
+.mention-choice {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 4px 9px;
+  border: 0; border-radius: 11px; background: transparent; color: var(--muted);
+  text-align: start; font-size: 13px; line-height: 1.5; white-space: nowrap;
+}
+.mention-choice > .codicon { flex: none; font-size: 16px; }
+.mention-choice-text { display: flex; flex: 1; align-items: baseline; min-width: 0; gap: 8px; }
+.mention-choice-label, .mention-choice-description { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mention-choice-label { flex: 0 0 auto; max-width: 55%; }
+.mention-choice-description { flex: 1 1 auto; color: color-mix(in srgb, var(--muted) 90%, var(--surface)); font-size: 13px; }
+.mention-choice-description:empty { display: none; }
+.mention-choice:has(.mention-choice-description:empty) .mention-choice-label,
+.mention-choice:not(:has(.mention-choice-description)) .mention-choice-label { flex-shrink: 1; max-width: none; }
+.mention-choice-kind { flex: none; margin-inline-start: auto; color: color-mix(in srgb, var(--muted) 90%, var(--surface)); font-size: 12px; }
+.mention-choice-kind > .codicon { display: block; font-size: 14px; }
+.mention-choice[aria-selected=true] { color: var(--focus); background: var(--subtle); }
+.mention-choice[aria-selected=true] .mention-choice-description,
+.mention-choice[aria-selected=true] .mention-choice-kind { color: var(--muted); }
+.mention-status {
+  display: flex; align-items: center; min-height: 28px; padding: 4px 9px;
+  color: var(--muted); font-size: 12px; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+@media (pointer: coarse) { .mention-choice { min-height: 44px; } }
 @media (forced-colors: active) {
+  .mention-menu::after { display: none; }
   .mention-highlights mark { color: LinkText; }
   .mention-choice[aria-selected=true] { background: Highlight; color: HighlightText; outline: 1px solid Highlight; }
 }

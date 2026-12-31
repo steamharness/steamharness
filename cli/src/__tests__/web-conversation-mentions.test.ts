@@ -216,4 +216,38 @@ describe('Conversation @ menu', () => {
     const paste = Object.assign(new Event('paste', { cancelable: true }), { clipboardData: { getData: () => source } }); f.textarea.dispatchEvent(paste);
     expect(paste.defaultPrevented).toBe(true); expect(f.textarea.value).toBe('@file:"main file.ts" '); expect(f.mentions.text()).toBe(source);
   });
+
+  it('matches the slash menu width, vertical geometry, single-line row structure, and overflow fade', () => {
+    const f = fixture();
+    const composerEl = document.querySelector<HTMLElement>('.composer')!;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+    vi.spyOn(composerEl, 'getBoundingClientRect').mockReturnValue({ top: 400, left: 40, width: 800, height: 88, right: 840, bottom: 488, x: 40, y: 400, toJSON: () => ({}) });
+
+    f.type('@');
+    expect(f.popup.style.width).toBe('800px');
+    expect(f.popup.style.left).toBe('40px');
+    expect(f.popup.style.bottom).toBe('404px');
+    expect(f.popup.style.maxHeight).toBe('320px');
+
+    const rows = f.rows();
+    expect(rows).toHaveLength(3);
+    for (const [index, kind] of (['skill', 'file', 'entry'] as const).entries()) {
+      const row = rows[index]!;
+      expect(row.querySelector('.mention-choice-label')?.textContent).toBeTruthy();
+      expect(row.querySelector('.mention-choice-description')?.textContent).toBe(`@${kind}:`);
+      expect(row.querySelector('.mention-choice-kind > .codicon-chevron-right')).not.toBeNull();
+      expect(row.getAttribute('aria-label')).toContain(`@${kind}:`);
+    }
+
+    Object.defineProperty(f.popup, 'clientHeight', { configurable: true, value: 66 });
+    Object.defineProperty(f.popup, 'scrollHeight', { configurable: true, value: 120 });
+    f.popup.scrollTop = 0;
+    f.popup.dispatchEvent(new Event('scroll'));
+    expect(f.popup.dataset.more).toBe('true');
+
+    f.popup.scrollTop = 54;
+    f.popup.dispatchEvent(new Event('scroll'));
+    expect(f.popup.dataset.more).toBe('false');
+  });
 });

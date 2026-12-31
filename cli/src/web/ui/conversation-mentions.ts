@@ -75,8 +75,14 @@ export class ConversationMentions {
     textarea.addEventListener('blur', () => this.close(true));
     this.popup.addEventListener('pointerdown', event => event.preventDefault());
     document.addEventListener('pointerdown', event => { if (event.target !== textarea && !this.popup.contains(event.target as Node)) this.close(true); });
-    window.addEventListener('resize', () => this.layout()); window.addEventListener('scroll', () => this.position(), true);
+    window.addEventListener('resize', () => this.layout());
+    window.addEventListener('scroll', event => {
+      if (event.target === this.popup) this.updateOverflow();
+      else this.position();
+    }, true);
     new ResizeObserver(() => this.layout()).observe(textarea);
+    const composer = textarea.closest('.composer');
+    if (composer && composer !== textarea) new ResizeObserver(() => this.position()).observe(composer);
     window.addEventListener('pagehide', () => this.reset());
   }
 
@@ -108,7 +114,7 @@ export class ConversationMentions {
       choices.push(...group.items.filter(item => item.suggest !== false && [item.value, item.label, item.description ?? ''].some(value => value.toLocaleLowerCase().includes(search)))
         .map(item => ({ id: `${group.kind}:${item.value}`, label: item.label, description: item.description, kind: group.kind, value: item.value })));
     }
-    if (categories) choices.push(...kinds.map(kind => ({ id: kind, label: label(kind), kind })));
+    if (categories) choices.push(...kinds.map(kind => ({ id: kind, label: label(kind), description: `@${kind}:`, kind })));
     else {
       if (!token.kind || token.kind === 'skill') {
         if (!this.skills && !this.skillsRequest && !this.skillsError) this.request('skill');
@@ -136,8 +142,9 @@ export class ConversationMentions {
     const status = loading ? t('Loading references...') : !choices.length ? t('No matching references')
       : this.files?.truncated && (!token.kind || token.kind === 'file') ? t('Type more to narrow the file list') : '';
     const signature = JSON.stringify([choices, status]);
-    if (signature !== this.menuSignature) {
-      const previous = changed ? undefined : this.choices[this.active]?.id;
+    const previous = changed ? undefined : this.choices[this.active]?.id;
+    const refresh = signature !== this.menuSignature || !!this.popup.hidden;
+    if (refresh) {
       this.menuSignature = signature; this.choices = choices;
       this.active = Math.max(0, choices.findIndex(choice => choice.id === previous));
       this.popup.replaceChildren(...choices.map((choice, index) => {
@@ -145,17 +152,24 @@ export class ConversationMentions {
         row.id = `${this.popup.id}-${index}`; row.setAttribute('role', 'option'); row.dataset.kind = choice.kind;
         row.innerHTML = iconHtml(choice.retry ? 'refresh' : glyph(choice.kind));
         const text = document.createElement('span'); text.className = 'mention-choice-text';
-        const title = document.createElement('span'); title.textContent = choice.label; text.append(title);
-        if (choice.description) { const detail = document.createElement('small'); detail.textContent = choice.description; text.append(detail); }
-        const suffix = document.createElement('small'); suffix.className = 'mention-choice-kind'; suffix.textContent = categories && choice.value === undefined ? '›' : groupLabel(choice.kind);
-        row.append(text, suffix); row.title = choice.title ?? [choice.label, choice.description].filter(Boolean).join('\n');
-        row.addEventListener('pointermove', () => { this.active = index; this.highlight(); });
+        const title = document.createElement('span'); title.className = 'mention-choice-label'; title.textContent = choice.label;
+        const detail = document.createElement('span'); detail.className = 'mention-choice-description'; detail.textContent = choice.description ?? '';
+        text.append(title, detail);
+        const suffix = document.createElement('span'); suffix.className = 'mention-choice-kind';
+        if (categories && choice.value === undefined) suffix.innerHTML = iconHtml('chevron-right');
+        else suffix.textContent = groupLabel(choice.kind);
+        row.append(text, suffix);
+        row.title = choice.title ?? [choice.label, choice.description].filter(Boolean).join(' - ');
+        row.setAttribute('aria-label', row.title);
+        row.addEventListener('pointermove', () => {
+          if (this.active !== index) { this.active = index; this.highlight(false); }
+        });
         row.addEventListener('click', () => this.choose(choice)); return row;
       }));
       if (status) { const message = document.createElement('div'); message.className = 'mention-status'; message.setAttribute('role', 'status'); message.textContent = status; this.popup.append(message); }
     }
     this.popup.hidden = false; this.textarea.setAttribute('aria-controls', this.popup.id); this.textarea.setAttribute('aria-expanded', 'true');
-    this.highlight(); this.position();
+    this.position(); this.highlight(refresh || previous !== choices[this.active]?.id);
   }
 
   private request(kind: 'skill' | 'file', query?: string): void {
@@ -224,13 +238,19 @@ export class ConversationMentions {
     this.textarea.dispatchEvent(new Event('input', { bubbles: true })); this.update();
   }
 
-  private highlight(): void {
-    for (const [index, row] of Array.from(this.popup.querySelectorAll<HTMLElement>('.mention-choice')).entries()) row.setAttribute('aria-selected', String(index === this.active));
-    const row = this.popup.querySelectorAll<HTMLElement>('.mention-choice')[this.active];
+  private highlight(reveal = true): void {
+    const rows = Array.from(this.popup.querySelectorAll<HTMLElement>('.mention-choice'));
+    for (const [index, row] of rows.entries()) row.setAttribute('aria-selected', String(index === this.active));
+    const row = rows[this.active];
     if (!row) { this.textarea.removeAttribute('aria-activedescendant'); return; }
     this.textarea.setAttribute('aria-activedescendant', row.id);
-    if (row.offsetTop < this.popup.scrollTop) this.popup.scrollTop = row.offsetTop;
-    else if (row.offsetTop + row.offsetHeight > this.popup.scrollTop + this.popup.clientHeight) this.popup.scrollTop = row.offsetTop + row.offsetHeight - this.popup.clientHeight;
+    if (!reveal) return;
+    const top = row.offsetTop, bottom = top + row.offsetHeight;
+    const inset = Math.min(22, Math.max(0, this.popup.clientHeight - row.offsetHeight));
+    if (this.active === 0) this.popup.scrollTop = 0;
+    else if (top < this.popup.scrollTop) this.popup.scrollTop = top;
+    else if (bottom + inset > this.popup.scrollTop + this.popup.clientHeight) this.popup.scrollTop = bottom + inset - this.popup.clientHeight;
+    this.updateOverflow();
   }
 
   private renderHighlights(enabled: boolean): void {
@@ -253,16 +273,24 @@ export class ConversationMentions {
     this.layout();
   }
 
+  private updateOverflow(): void {
+    this.popup.dataset.more = String(this.popup.scrollHeight - this.popup.scrollTop - this.popup.clientHeight > 1);
+  }
+
   private syncScroll(): void { this.highlights.scrollTop = this.textarea.scrollTop; this.highlights.scrollLeft = this.textarea.scrollLeft; }
   private layout(): void { this.highlights.style.width = `${this.textarea.clientWidth}px`; this.highlights.style.height = `${this.textarea.clientHeight}px`; this.syncScroll(); this.position(); }
   private position(): void {
     if (this.popup.hidden) return;
     const rect = (this.textarea.closest('.composer') ?? this.textarea).getBoundingClientRect();
-    const width = Math.min(480, rect.width, Math.max(0, window.innerWidth - 24));
+    const width = Math.min(rect.width, Math.max(0, window.innerWidth - 24));
     const compact = rect.top < 64;
-    Object.assign(this.popup.style, { width: `${width}px`, left: `${Math.max(12, Math.min(rect.left, window.innerWidth - width - 12))}px`,
-      bottom: `${compact ? 8 : Math.max(8, window.innerHeight - rect.top + 8)}px`,
-      maxHeight: `${Math.min(340, Math.max(0, compact ? window.innerHeight - 16 : rect.top - 16))}px` });
+    Object.assign(this.popup.style, {
+      width: `${width}px`,
+      left: `${Math.max(12, Math.min(rect.left, window.innerWidth - width - 12))}px`,
+      bottom: `${compact ? 8 : Math.max(8, window.innerHeight - rect.top + 4)}px`,
+      maxHeight: `${Math.min(320, Math.max(0, compact ? window.innerHeight - 16 : rect.top - 12))}px`,
+    });
+    this.updateOverflow();
   }
 
   private close(dismiss = false): void {
