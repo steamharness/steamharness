@@ -1,4 +1,4 @@
-import type { GitRepository, GitStart } from '../bot-git-types';
+import type { GitBranchSwitch, GitRepository, GitStart } from '../bot-git-types';
 import { t } from '../localization';
 import { iconHtml } from './ui';
 import './conversation-git.css';
@@ -16,7 +16,7 @@ const branchName = (repository: GitRepository) => repository.branch || repositor
 const startLabel = (repo: GitRepository, start?: GitStart) => !start || start.ref === 'HEAD'
   ? branchName(repo) : start.ref.replace(/^refs\/(heads|remotes)\//, '');
 
-/** A choice is a starting point, not a checkout command. The host creates the worktree on first send. */
+/** Only an explicitly enabled worktree is deferred until first send. */
 export class ConversationGit {
   readonly button = document.createElement('button');
   private readonly popup = document.createElement('div');
@@ -29,7 +29,7 @@ export class ConversationGit {
   private readonly status = document.createElement('div');
   private context?: Context;
   private repository?: GitRepository;
-  private requestId?: string;
+  private pending?: { id: string; type: 'bot-git-repository' | 'bot-git-switch' };
   private refreshPending = false;
   private readonly choices = new Map<string, GitStart | undefined>();
   private active = 0;
@@ -38,7 +38,8 @@ export class ConversationGit {
   private timer?: ReturnType<typeof setTimeout>;
 
   constructor(private readonly post: (request: object) => void,
-    private readonly report?: (value: Pick<GitRepository, 'changed' | 'ahead' | 'behind'> & { branch: string; repository: string } | undefined) => void) {
+    private readonly report?: (value: Pick<GitRepository, 'changed' | 'ahead' | 'behind'> & { branch: string; repository: string } | undefined) => void,
+    private readonly onSwitch?: (error?: string) => void) {
     this.button.type = 'button'; this.button.className = 'git-picker'; this.button.hidden = true;
     this.button.innerHTML = iconHtml('git-branch');
     this.label.className = 'git-picker-name';
@@ -56,6 +57,7 @@ export class ConversationGit {
     this.toggle.append(t('New worktree'), document.createElement('i'));
     this.toggle.onclick = () => {
       const repo = this.repository!;
+      this.status.textContent = '';
       this.choose(this.start ? undefined : { repository: repo.id, ref: 'HEAD', commit: repo.head! });
       this.search.focus();
     };
@@ -90,6 +92,7 @@ export class ConversationGit {
     this.button.onclick = () => {
       if (this.popup.matches(':popover-open')) { this.close(); return; }
       this.search.value = '';
+      this.status.textContent = '';
       this.popup.showPopover(); this.button.setAttribute('aria-expanded', 'true');
       this.render();
       if (this.popup.dataset.fixed !== 'true') this.search.focus();
@@ -98,10 +101,12 @@ export class ConversationGit {
       if (!this.popup.matches(':popover-open')) this.button.setAttribute('aria-expanded', 'false');
     });
     window.addEventListener('resize', () => this.position());
-    window.addEventListener('focus', () => { if (!this.requestId) this.schedule(); });
+    window.addEventListener('focus', () => { if (!this.pending) this.schedule(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) this.schedule(); });
     window.addEventListener('pagehide', () => { clearTimeout(this.timer); this.close(); });
   }
+
+  get switching() { return this.pending?.type === 'bot-git-switch'; }
 
   get start(): GitStart | undefined {
     return this.context && !this.context.locked ? this.choices.get(this.context.scope) : undefined;
@@ -117,19 +122,26 @@ export class ConversationGit {
     const previous = this.context;
     this.context = next;
     if (next?.scope !== previous?.scope) {
-      this.close(); this.requestId = this.repository = undefined; this.button.hidden = true;
+      this.close(); this.pending = this.repository = undefined; this.button.hidden = true;
+      this.refreshPending = false;
       clearTimeout(this.timer);
       this.status.textContent = '';
       this.lastReport = '';
       this.report?.(undefined);
     }
     if (!next) return;
-    this.button.disabled = !next.ready || !!next.creating;
-    this.button.setAttribute('aria-busy', String(!!next.creating));
-    if (!next.ready) { clearTimeout(this.timer); this.requestId = undefined; this.close(); return; }
+    if (!next.ready) { clearTimeout(this.timer); this.pending = undefined; this.close(); }
+    this.updateBusy();
+    if (!next.ready) return;
     if (next.scope !== previous?.scope || !previous.ready) this.refresh();
     else if ((previous.running && !next.running) || (previous.locked && !next.locked)) this.schedule();
     if (previous?.locked !== next.locked || previous?.creating !== next.creating) { this.close(); this.render(); }
+  }
+
+  private updateBusy() {
+    this.button.disabled = !this.context?.ready || !!this.context.creating || this.switching;
+    this.button.setAttribute('aria-busy', String(!!this.context?.creating || this.switching));
+    this.toggle.disabled = this.list.inert = this.search.readOnly = this.switching;
   }
 
   private schedule() {
@@ -149,19 +161,36 @@ export class ConversationGit {
   refresh() {
     clearTimeout(this.timer);
     if (!this.context?.ready || !this.visible || document.hidden || (this.context.locked && !this.report)) return;
-    this.refreshPending = !!this.requestId;
-    if (this.requestId) return;
-    this.requestId = crypto.randomUUID();
-    this.post({ type: 'bot-git-repository', requestId: this.requestId, workdir: this.context.workdir, listBranches: !this.context.locked });
+    if (this.switching) return;
+    this.refreshPending = !!this.pending;
+    if (this.pending) return;
+    this.pending = { type: 'bot-git-repository', id: crypto.randomUUID() };
+    this.post({ type: this.pending.type, requestId: this.pending.id, workdir: this.context.workdir, listBranches: !this.context.locked });
   }
 
   receive(message: Record<string, any>): boolean {
-    if (message.type !== 'bot-git-repository-result' && !(message.type === 'error' && message.requestType === 'bot-git-repository')) return false;
-    if (!this.context || !this.requestId || this.requestId !== message.requestId) return true;
-    this.requestId = undefined;
+    const type = message.type === 'error' ? message.requestType
+      : message.type === 'bot-git-switch-result' ? 'bot-git-switch'
+        : message.type === 'bot-git-repository-result' ? 'bot-git-repository' : undefined;
+    if (type !== 'bot-git-switch' && type !== 'bot-git-repository') return false;
+    if (!this.context || !this.pending || this.pending.type !== type || this.pending.id !== message.requestId) return true;
+    this.pending = undefined;
     if (this.refreshPending) this.schedule();
+    if (type === 'bot-git-switch') {
+      this.updateBusy();
+      const open = this.popup.matches(':popover-open');
+      if (message.type === 'error' || !message.repository) {
+        const error = message.message || t('The Git selection changed. Select a branch again.');
+        this.status.textContent = error;
+        this.onSwitch?.(open ? undefined : error);
+        this.refresh();
+        return true;
+      }
+      if (open) { this.close(); this.button.focus(); }
+      this.choose(undefined);
+      this.onSwitch?.();
+    }
     if (message.type === 'error') { this.status.textContent = message.message; return true; }
-    this.status.textContent = '';
     const repo: GitRepository | undefined = message.repository;
     const previous = this.repository;
     this.repository = repo;
@@ -174,6 +203,27 @@ export class ConversationGit {
       this.render(true);
     }
     return true;
+  }
+
+  private selectBranch(target?: GitStart) {
+    const repo = this.repository, context = this.context;
+    if (!repo || !context?.ready || context.locked || context.running || this.switching) return;
+    const worktree = this.start;
+    if (worktree || !target || (repo.branch && target.ref === 'refs/heads/' + repo.branch)) {
+      this.choose(worktree ? target : undefined);
+      this.close();
+      this.button.focus();
+      return;
+    }
+    // Discard any older status read. The switch response contains the refreshed repository.
+    clearTimeout(this.timer);
+    this.refreshPending = false;
+    this.status.textContent = '';
+    this.pending = { type: 'bot-git-switch', id: crypto.randomUUID() };
+    const selection: GitBranchSwitch = { ...target, head: repo.head, branch: repo.branch };
+    this.updateBusy();
+    this.post({ type: this.pending.type, requestId: this.pending.id, workdir: context.workdir, selection });
+    this.onSwitch?.();
   }
 
   private choose(choice?: GitStart) {
@@ -203,7 +253,7 @@ export class ConversationGit {
     this.hint.textContent = !repo.head ? t('Create a commit before starting a new worktree.')
       : choice?.local ? t('Copy local changes to a new worktree on first send.')
         : choice ? t('Start from the selected commit in a new worktree on first send.')
-          : t('Use the current folder. Choosing another branch creates a new worktree.');
+          : t('Selecting a branch switches to it in the current folder.');
     if (!fixed) this.renderChoices(preserveSelection);
     else this.position();
   }
@@ -257,7 +307,7 @@ export class ConversationGit {
       if (current) { checked = count; button.insertAdjacentHTML('beforeend', iconHtml('check')); }
       const index = count++;
       button.onpointermove = () => { if (this.active !== index) this.highlight(index); };
-      button.onclick = () => { this.choose(start); this.close(); this.button.focus(); };
+      button.onclick = () => this.selectBranch(start);
       this.list.append(button);
     };
     const current = branchName(repo);

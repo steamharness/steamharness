@@ -7,7 +7,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { t } from './localization';
 
-import type { GitBranch, GitFolderStatus, GitRepository, GitStart } from './bot-git-types';
+import type { GitBranch, GitBranchSwitch, GitFolderStatus, GitRepository, GitStart } from './bot-git-types';
 
 const run = promisify(execFile);
 const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -120,6 +120,41 @@ export async function gitRepository(directory: string, listBranches = true): Pro
   const id = createHash('sha256').update(await realpath(directory)).digest('hex');
   return { id, branch, head, dirty: changed > 0, branches, changed, upstream: field('upstream'),
     ahead: Number(counts?.[1] ?? 0), behind: Number(counts?.[2] ?? 0) };
+}
+
+/** Switch only a ref listed for this exact checkout. Never reset a local branch,
+ * discard edits, or follow a branch to a different worktree. */
+export async function switchGitBranch(directory: string, selection: GitBranchSwitch, check: () => void): Promise<GitRepository> {
+  const root = await realpath(directory);
+  if (await gitRoot(root) !== root) throw new Error(t('Open the repository root to switch branches.'));
+  const repo = await gitRepository(root);
+  const target = repo?.branches.find(branch => branch.ref === selection?.ref && branch.commit === selection.commit);
+  if (!repo || !target || repo.id !== selection.repository || repo.branch !== selection.branch || repo.head !== selection.head) {
+    throw new Error(t('The Git selection changed. Select a branch again.'));
+  }
+  const remote = target.ref.startsWith('refs/remotes/');
+  const name = remote ? target.name.slice(target.name.indexOf('/') + 1) : target.name;
+  if (!name || name.startsWith('-') || name === '@' || name === 'HEAD' || remote && !target.name.includes('/')) {
+    throw new Error(t('The Git selection changed. Select a branch again.'));
+  }
+  const local = repo.branches.find(branch => branch.ref === 'refs/heads/' + name);
+  if (remote && local) {
+    const upstream = await gitText(root, ['for-each-ref', '--format=%(upstream)', local.ref]);
+    if (upstream !== target.ref && (upstream || local.commit !== target.commit)) {
+      throw new Error(t('A different local branch has that name. Select the local branch or create a new worktree.'));
+    }
+  }
+  check();
+  if (repo.branch === name) return repo;
+  const args = remote && !local ? ['--track', '-c', name, '--', target.ref] : ['--', name];
+  try {
+    await gitBytes(root, ['switch', '--no-guess', '--no-recurse-submodules', '--no-overwrite-ignore', ...args], 1024 * 1024, 45_000);
+  } catch {
+    throw new Error(t('Could not switch branches. Check for conflicting edits or a branch in use by another worktree.'));
+  }
+  const updated = await gitRepository(root);
+  if (!updated || updated.id !== repo.id || updated.branch !== name) throw new Error(t('The Git selection changed. Select a branch again.'));
+  return updated;
 }
 
 // Mirror only worktree contents in the selected scope. Never write the source index, run checkout

@@ -352,7 +352,7 @@ function initialize(): void {
   const git = new ConversationGit(request => post({ ...request }), launchpad ? status => {
     if (!status) gitTool?.reset();
     if (state) window.parent.postMessage({ type: 'workflow-bot-git', version: 1, id: state.activeId, git: status }, '*');
-  } : undefined);
+  } : undefined, error => { updateControls(); if (error) showError(error); });
   const gitTool = launchpad ? new ConversationGitTool(message => window.parent.postMessage(message, '*'), request => post({ ...request }),
     () => state?.botGit && !hostHistory() && !oldEngine() && navigationReady() ? { id: state.activeId, workdir: activeSessionWorkdir() } : undefined,
     () => git.refresh()) : undefined;
@@ -696,7 +696,7 @@ function initialize(): void {
   const pendingSend = (): boolean => !!state && submissions.busy(state.project.uri, state.activeId);
   const creatingWorktree = (): boolean => !!state && submissions.list().some(entry => entry.projectUri === state!.project.uri
     && entry.sessionId === state!.activeId && entry.gitStart && entry.phase !== 'failed');
-  const sendBlocked = (): boolean => submitting || creatingWorktree() || pendingSend() && !canQueue();
+  const sendBlocked = (): boolean => submitting || git.switching || creatingWorktree() || pendingSend() && !canQueue();
   const busy = (): boolean => readOnly() || sendBlocked() || hideComposer() || (!!state?.running || !!currentSession()?.messages.some((message) => message.pendingInput)) && !canQueue();
   // Background draft saves keep the current server target available.
   const navigationReady = (): boolean => !!state && !navigationNeeded
@@ -736,7 +736,7 @@ function initialize(): void {
         disabled: resolving || state.running || !connectionAvailable || !navigationReady(),
         retry: parameterError.hasError, run: () => requestParams({ kind: 'init' }, true),
       } : undefined,
-      commandDisabled: !connectionAvailable || !navigationReady() || submitting || pendingSend() || uploading > 0 || draftReferences.length > 0 || !!editingQueueId || state.running || !!currentSession()?.messages.some(message => message.pendingInput),
+      commandDisabled: !connectionAvailable || !navigationReady() || submitting || git.switching || pendingSend() || uploading > 0 || draftReferences.length > 0 || !!editingQueueId || state.running || !!currentSession()?.messages.some(message => message.pendingInput),
       disabled: busy(), loading: parametersLoading() } : undefined,
     onChange: (name, value) => setFieldValue(name, value),
     onCommand: (command) => {
@@ -1592,7 +1592,7 @@ function initialize(): void {
         if (hostHistory()) return;
         const submission = submissions.forMessage(view.message);
         if (submission) {
-          if (!connectionAvailable || pendingSend() || state?.running) return;
+          if (!connectionAvailable || git.switching || pendingSend() || state?.running) return;
           if (currentSession()?.messages.every(row => submissions.local(row))) submission.gitStart = git.retryStart(submission.gitStart);
           submissions.retry(submission.input.id); render(state!, false); persist(); syncNavigation(); dispatchSubmissions(); return;
         }
