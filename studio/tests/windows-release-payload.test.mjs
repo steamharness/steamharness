@@ -87,6 +87,8 @@ test('Windows packaging requires the complete command inventory in addition to e
   await write(extension, 'dist/bot-chat-ui.js', 'bot-git-repository bot-git-review bot-git-workspace workflow-bot-git workflow-git-action git-tool-ready');
   await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: bot-git-folders/);
   await write(extension, 'dist/bot-chat-ui.js', 'bot-git-repository bot-git-folders bot-git-review bot-git-workspace workflow-bot-git workflow-git-action git-tool-ready');
+  await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: bot-git-switch/);
+  await write(extension, 'dist/bot-chat-ui.js', 'bot-git-repository bot-git-folders bot-git-switch bot-git-review bot-git-workspace workflow-bot-git workflow-git-action git-tool-ready');
   await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: .git-picker/);
   await write(extension, 'dist/bot-chat-ui.css', '.git-picker .git-review .git-patch');
   await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio Git capability: .folder-git/);
@@ -187,6 +189,8 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
   const kanban = ['workflow-kanban', 'studio.kanban.stop'];
   assert.deepEqual(capabilities.kanbanLaunch.surfaces, ['workbench', 'editor']);
   const complete = [center, library, welcome, assistant, ...folders, ...kanban, 'lp-chat-git workflow-bot-git git-preview studio.launchpadGitReview lp-git-tool lp-native-scm studio-git-repository studio-git-command sf-git sf-decoration git.openChange'].join(' ');
+  assert.equal(capabilities.conversationGit.switchInPlace, true);
+  assert.equal(capabilities.conversationGit.worktreeOptIn, true);
   assert.deepEqual(capabilities.conversationGit.folderPicker, ['branch', 'dirtyDot']);
   assert.equal(capabilities.conversationGit.savedFolderSourceControl, true);
   assert.deepEqual(capabilities.folderGit, {

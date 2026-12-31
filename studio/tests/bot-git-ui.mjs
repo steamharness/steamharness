@@ -123,6 +123,14 @@ try {
             if (window.deferGit) window.replyGit = reply;
             else reply();
           }
+          if (type === 'bot-git-switch') {
+            const finish = () => {
+              repository.branch = message.selection.ref.replace(/^refs\/(?:heads|remotes\/origin)\//, '');
+              emit({ type: type + '-result', requestId, repository: { ...repository } });
+            };
+            if (message.selection.ref === 'refs/heads/feature/search') window.finishSwitch = finish;
+            else finish();
+          }
           if (type === 'bot-git-review') emit({ type: type + '-result', requestId, review });
           if (type === 'bot-git-workspace') {
             if (message.fileId) {
@@ -184,9 +192,26 @@ try {
     await chooseFolder('Atlas');
     await view.locator('.git-picker[data-dirty=true]').waitFor();
     assert.equal(await git.textContent(),'dev');
+    const worktree = [990, 320, 1340].includes(width);
+    const toggle = popup.locator('[role=switch]');
+    await view.locator('#message').fill('draft');
     await git.click();
-    await popup.locator('[role=switch]').click();
-    assert.equal(await popup.locator('[role=switch]').getAttribute('aria-checked'), 'true');
+    assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+    assert.equal(await popup.locator('.git-hint').textContent(), zh ? '选择分支后，直接在当前目录切换。' : 'Selecting a branch switches to it in the current folder.');
+    await page.screenshot({path:path.join(proof,'switch-'+width+'.png')});
+    await popup.locator('[data-ref="refs/heads/feature/search"]').click();
+    assert.ok(await toggle.isDisabled());
+    assert.ok(await view.locator('#send').isDisabled());
+    assert.ok(await view.locator('#folder-selection-current').isDisabled());
+    assert.equal(await git.textContent(), 'dev');
+    await view.locator('#app').evaluate(app => app.ownerDocument.defaultView.finishSwitch());
+    await popup.waitFor({ state:'hidden' });
+    assert.equal(await git.textContent(), 'feature/search');
+    assert.equal(await view.locator('#message').inputValue(), 'draft');
+    await git.click();
+    assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+    if (worktree) await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-checked'), String(worktree));
     assert.equal(await popup.getByText('Environment').count(), 0);
     const capture = async name => {
       const box = await view.locator('#app').evaluate(app => [app.ownerDocument.documentElement.scrollWidth, app.ownerDocument.documentElement.clientWidth]);
@@ -220,20 +245,28 @@ try {
     assert.ok(await popup.evaluate(node => node.querySelector('[data-active=true]') === node.ownerDocument.defaultView.selectedBranch));
     assert.equal(await input.inputValue(), 'origin');
     await input.press('Enter');
-    assert.match(await git.textContent(), /origin\/main/);
+    await popup.waitFor({ state:'hidden' });
+    if (worktree) assert.match(await git.textContent(), /origin\/main/);
+    else assert.equal(await git.textContent(), 'main');
+    assert.equal(await view.locator('#app').evaluate(app => app.ownerDocument.defaultView.messages.filter(m => m.type === 'bot-git-switch').length),worktree?1:2);
     await view.locator('#message').fill(zh ? '只显示可见的搜索结果，并补充测试。' : 'Show only visible search results and add a test.');
     await view.locator('#send').click();
-    assert.equal(await git.getAttribute('aria-busy'), 'true');
+    assert.equal(await git.getAttribute('aria-busy'), String(worktree));
     assert.equal(await view.locator('.git-context').isVisible(), false, 'Hide the entire strip on first send');
-    await view.locator('#message').fill('pending');
-    assert.equal(await view.locator('#send').isDisabled(), true);
-    await view.locator('#message').press('Enter');
-    assert.equal(await view.locator('#app').evaluate(app => app.ownerDocument.defaultView.messages.filter(m => m.type === 'send').length), 1);
-    await view.locator('#message').fill('');
+    if (worktree) {
+      await view.locator('#message').fill('pending');
+      assert.equal(await view.locator('#send').isDisabled(), true);
+      await view.locator('#message').press('Enter');
+      assert.equal(await view.locator('#app').evaluate(app => app.ownerDocument.defaultView.messages.filter(m => m.type === 'send').length), 1);
+      await view.locator('#message').fill('');
+    }
     await view.locator('#app').evaluate(app => app.ownerDocument.defaultView.finishSend());
     await view.locator('.git-review').waitFor();
     assert.equal(await view.locator('.git-context').isVisible(), false, 'Keep the strip hidden after the reply');
-    assert.equal(await view.locator('#app').evaluate(app => app.ownerDocument.defaultView.messages.find(m => m.type === 'send').gitStart.ref), 'refs/remotes/origin/main');
+    const sent = await view.locator('#app').evaluate(app => app.ownerDocument.defaultView.messages.find(m => m.type === 'send'));
+    assert.equal(sent.workdir, '/app');
+    if (worktree) assert.equal(sent.gitStart.ref, 'refs/remotes/origin/main');
+    else assert.ok(!Object.hasOwn(sent, 'gitStart'));
     assert.equal(await view.locator('.git-files button').count(), 2);
     await capture('summary');
     if (dock) {

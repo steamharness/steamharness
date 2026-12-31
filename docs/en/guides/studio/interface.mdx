@@ -84,7 +84,7 @@ Open a local Bot conversation or folder from **Workbench** on the home screen, o
 - **Switch branches.** Click the branch name to check out a branch or tag, or create a branch in the VS Code picker. Checking out a branch changes the working directory of the selected repository.
 - **Sync.** Click the sync icon to sync the current branch using your VS Code Git settings. For example, `3↓ 10↑` means three commits to pull and ten to push. When both counts are zero, only the icon appears. If the branch has no upstream, you may see **Publish Branch** instead.
 
-In a new conversation, a dot next to a branch in the folder list marks uncommitted changes. To work in a separate directory, [create a worktree from a branch](/en/cli/web) before sending your first message. The pickers above the input close after you send it.
+In a new conversation, a dot next to a branch in the folder list marks uncommitted changes. At the repository root, selecting a branch above the message box switches branches in place immediately. To work in a separate directory, turn on **New worktree** before selecting a branch. Studio [creates the worktree](/en/cli/web) when you send the first message. The pickers then close.
 
 When files change, click the file count in the top bar to open **Git** on the right. In a Bot conversation, you can compare the working tree with `HEAD`. To review an individual turn, click **View changes** below that reply.
 

@@ -27,7 +27,8 @@
     "decorations": ["list", "icons", "directories"], "openChanges": true
   },
   "conversationGit": {
-    "surfaces": ["cli-web", "studio"], "branchSearch": true, "worktrees": ["localChanges", "branch"],
+    "surfaces": ["cli-web", "studio"], "branchSearch": true, "switchInPlace": true, "worktreeOptIn": true,
+    "worktrees": ["localChanges", "branch"],
     "turnDiff": true, "fileStats": true, "workbenchTitlebar": true, "workspaceDiff": true,
     "nativeTitlebar": ["repository", "auto", "checkout", "sync", "publish"],
     "folderPicker": ["branch", "dirtyDot"], "savedFolderSourceControl": true,
