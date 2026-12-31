@@ -70,6 +70,22 @@ export function renderHistoryResult(link: HTMLButtonElement, status: string | un
 	if (link.title) { link.ariaLabel = `${link.title} · ${label}`; }
 }
 
+const worktreeMarkers = new WeakMap<HTMLButtonElement, HTMLElement>();
+
+/** A linked checkout is independent of the run status and the row's hover actions. */
+export function renderHistoryWorktree(link: HTMLButtonElement, label: string | undefined): void {
+	let mark = worktreeMarkers.get(link);
+	if (!label) { mark?.remove(); return; }
+	if (!mark) {
+		mark = document.createElement('span');
+		mark.className = 'sh-history-worktree codicon codicon-worktree';
+		mark.setAttribute('role', 'img');
+		worktreeMarkers.set(link, mark);
+	}
+	if (mark.title !== label) { mark.title = mark.ariaLabel = label; }
+	if (link.lastElementChild !== mark) { link.append(mark); }
+}
+
 export function bindHistoryMenu(row: HTMLElement, show: (event?: MouseEvent) => void): void {
 	row.addEventListener('contextmenu', event => {
 		event.preventDefault();

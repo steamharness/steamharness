@@ -344,7 +344,7 @@ export interface ConversationSession {
   origin?: 'host';
   engine?: NonNullable<Project['conversation']>['engine'];
   agentParameters?: { botOrigin?: BotOrigin; userSettings?: import('steamharness').UserSettings; folderBotProfile?: Run['folderBotProfile']; allowBotArtifactPublish?: true; allowBotCredentialInput?: true; configurationRevision?: number; configurationSelection?: Run['configurationSelection']; args: string[]; entrypointId?: string; policies: unknown };
-  gitWorktree?: { branch: string; source: string };
+  gitWorktree?: { branch: string; source: string; baseRef?: string; baseCommit?: string };
   /** Fixed after the first message when folder selection is enabled. */
   workdir?: string;
   agent?: AgentSessionSnapshot;

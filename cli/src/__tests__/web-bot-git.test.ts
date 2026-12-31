@@ -196,6 +196,7 @@ it('forks at the exact selected commit with or without local state and never swi
   await expect(createGitWorktree(root, base, { ...start, commit: '0'.repeat(40) })).rejects.toThrow();
   await expect(createGitWorktree(root, base, { ...start, repository: 'another' })).rejects.toThrow();
   const clean = await createGitWorktree(root, base, start);
+  expect(clean).toMatchObject({ baseRef: start.ref, baseCommit: start.commit });
   expect(await readFile(path.join(clean.workdir, 'hello.ts'), 'utf8')).toContain('original');
   expect(await git(clean.workdir, 'branch', '--show-current')).toBe(clean.branch);
   const copy = await createGitWorktree(root, base, { ...start, ref: 'HEAD', local: true });
@@ -431,6 +432,11 @@ it('uses the authenticated session workdir, binds checkout at first send and all
     await post('send', { ...send, gitStart }, false);
     await post('send', send); await app.controller!.idle();
     expect(runs[1].workdir).toBe(runs[0].workdir);
+    const tree = { source: root, branch: 'steamharness/' + path.basename(runs[0].workdir!), baseRef: 'refs/heads/main', baseCommit: state.head };
+    expect(app.controller!.current.gitWorktree).toEqual(tree);
+    expect(decodeSession(encodeSession(app.controller!.current, 5)).gitWorktree).toEqual(tree);
+    const reopened = (await post('ready'))[0].sessions.find((item: ConversationSession) => item.id === sessionId);
+    expect(reopened).toMatchObject({ workdir: runs[0].workdir, gitWorktree: tree });
     const messageId = app.controller!.current.messages[1].id;
     const row = (await post('ready'))[0].sessions.find((item: ConversationSession) => item.id === sessionId).messages[1];
     expect(row.gitReview.files[0].hunks).toBeUndefined();

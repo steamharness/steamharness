@@ -229,7 +229,8 @@ export async function createGitWorktree(directory: string, storage: string, star
       await copyChanges(source, resolved);
     }
     check?.();
-    return { workdir: resolved, branch };
+    const baseRef = start.ref === 'HEAD' && repo.branch ? 'refs/heads/' + repo.branch : start.ref;
+    return { workdir: resolved, branch, baseRef, baseCommit: start.commit };
   } catch {
     // Only roll back the newly allocated, never-admitted worktree.
     if (created) {

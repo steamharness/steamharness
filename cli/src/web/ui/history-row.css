@@ -10,6 +10,7 @@
 	height: auto; border: 0; border-radius: inherit; background: transparent; color: inherit; text-align: start; font: inherit; cursor: pointer;
 }
 .sh-history-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sh-history-link > .sh-history-worktree { flex: none; margin-inline-start: auto; color: var(--sh-history-muted, currentColor); font-size: 14px; }
 .sh-history-result { flex: none; white-space: nowrap; font-size: 12px; color: var(--sh-history-muted); }
 .sh-history-result:is([data-status=running],[data-status=background]) {
 	display: inline-flex; color: var(--vscode-charts-green,var(--vscode-testing-iconPassed,currentColor));

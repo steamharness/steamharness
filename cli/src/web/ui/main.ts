@@ -52,7 +52,8 @@ import { conversationHistoryStatus, updateConversationRunningCount } from './his
 import { compareHistoryPins, historyItemPinned } from '../history-pins';
 import { historyMenuItems } from './history-menu';
 import { HistoryList } from './history-list';
-import { historyBusy } from './history-row';
+import { historyBusy, renderHistoryWorktree } from './history-row';
+import { ConversationFolderNotice, worktreeFolderName } from './conversation-worktree';
 import { bindProjectReload, bindStoreUpdate, narrowMenuDismiss, projectToolbarButtons } from './toolbar';
 import { updateProjectAvatar, updateConversationAvatar } from './avatar';
 import './style.css';
@@ -99,7 +100,7 @@ function initialize(): void {
         <div class="project-heading">
           <h1 id="conversation-title">Workflow</h1>
           <div class="project-context">
-            <span id="project-identity" class="project-identity" hidden><span id="assistant-folder" hidden></span><span id="project-name" class="project-name"></span></span>
+            <span id="project-identity" class="project-identity" hidden><button id="assistant-folder" type="button" hidden disabled></button><span id="project-name" class="project-name"></span></span>
             <span id="running-count" class="running-count" hidden></span>
             <span id="bot-invocation" class="bot-invocation" title="${t('Read-only IM history. Continue this conversation in IM.')}" hidden>${icon('robot')}<span></span></span>
           </div>
@@ -234,11 +235,7 @@ function initialize(): void {
   const promptDock = document.querySelector<HTMLElement>('.prompt-dock')!;
   const transcript = document.querySelector<HTMLDivElement>('#transcript')!;
   const transcriptContent = document.querySelector<HTMLDivElement>('#transcript-content')!;
-  const openedFolder = document.createElement('div');
-  openedFolder.className = 'conversation-opened-folder';
-  openedFolder.innerHTML = icon('folder');
-  const openedFolderLabel = document.createElement('span');
-  openedFolder.append(openedFolderLabel);
+  const openedFolder = new ConversationFolderNotice();
   const sendButton = document.querySelector<HTMLButtonElement>('#send')!;
   const composerOutput = new ComposerOutput();
   sendButton.before(composerOutput.root);
@@ -284,6 +281,15 @@ function initialize(): void {
     if (action === 'pin') post({ type: 'session-action', id, action, pinned });
     else post({ type: 'session-action', id, action, currentTitle: session.title });
   };
+  const canOpenFolder = () => !!(!embeddedConversation && state?.localWorkingFolders || vscode.canRevealAttachments);
+  const openFolder = (id: string) => {
+    const workdir = state?.sessions.find(session => session.id === id)?.workdir;
+    if (!workdir) return;
+    if (vscode.canRevealAttachments) post({ type: 'open-path', path: workdir });
+    else if (!embeddedConversation && state?.localWorkingFolders) post({ type: 'conversation-open-folder', id });
+  };
+  const folderButton = document.querySelector<HTMLButtonElement>('#assistant-folder')!;
+  folderButton.onclick = () => { if (state) openFolder(state.activeId); };
   const histories = new HistoryList<ConversationSession>({
     kind: 'bot', action: historyAction, embedded: !!embeddedConversation,
     readOnly: entry => entry.origin === 'host',
@@ -297,18 +303,15 @@ function initialize(): void {
     },
     extra: (button, entry) => {
       if (entry.workdir) button.title = `${entry.title}\n${entry.workdir}`;
-      button.ariaDescription = entry.workdir ?? null;
+      const worktree = entry.gitWorktree ? t('Git worktree') : undefined;
+      renderHistoryWorktree(button, worktree);
+      button.ariaDescription = [worktree, entry.workdir].filter(Boolean).join(' · ') || null;
       const title = button.querySelector<HTMLElement>('.session-title')!;
       let folder = button.parentElement!.querySelector<HTMLButtonElement>('.conversation-folder-action');
-      if (entry.workdir && (!embeddedConversation && state?.localWorkingFolders || vscode.canRevealAttachments)) {
+      if (entry.workdir && canOpenFolder()) {
         const label = t('Open working folder: {0}', entry.workdir);
         if (!folder) {
-          folder = iconButton('folder', label, () => {
-            const workdir = state?.sessions.find(session => session.id === entry.id)?.workdir;
-            if (!workdir) return;
-            if (vscode.canRevealAttachments) post({ type: 'open-path', path: workdir });
-            else if (!embeddedConversation && state?.localWorkingFolders) post({ type: 'conversation-open-folder', id: entry.id });
-          });
+          folder = iconButton('folder', label, () => openFolder(entry.id));
           folder.classList.add('conversation-folder-action');
           button.before(folder);
         }
@@ -1811,11 +1814,13 @@ function initialize(): void {
     composerOutput.update(conversation ? composerOutputItems(session.messages, scope?.outputs) : [], `${next.project.uri}:${next.activeId}`);
     const projectChanged = renderedProject !== next.project.uri;
     app.dataset.projectUri = next.project.uri;
-    const folder = document.querySelector<HTMLElement>('#assistant-folder')!;
-    const folderName = next.project.assistant?.roots.find((root) => root.folderPath === next.project.assistant?.workdir)?.name;
-    folder.hidden = !folderName;
-    folder.textContent = folderName ?? '';
-    folder.title = next.project.assistant?.workdir ?? '';
+    const tree = session.workdir && session.gitWorktree;
+    const folderName = tree ? worktreeFolderName(tree)
+      : next.project.assistant?.roots.find(root => root.folderPath === next.project.assistant?.workdir)?.name;
+    folderButton.hidden = !folderName;
+    folderButton.disabled = !tree || !canOpenFolder();
+    folderButton.textContent = folderName ?? '';
+    folderButton.title = (tree ? session.workdir : next.project.assistant?.workdir) ?? '';
     const switching = projectChanged || renderedSession !== next.activeId;
     if (switching) { vscode.postMessage({ type: 'trace-active', sessionId: next.activeId }); }
     if (switching) { followingLatest = true; }
@@ -1909,12 +1914,9 @@ function initialize(): void {
     document.querySelector<HTMLElement>('#editing-queue')!.hidden = !editingQueueId;
     renderDraftAttachments();
     const indexedMessages: IndexedUserMessage[] = [];
-    const folderPath = conversation && session.messages.length ? session.workdir : undefined;
-    if (folderPath) {
-      const label = t('Opened folder: {0}', folderPath);
-      if (openedFolderLabel.textContent !== label) openedFolderLabel.textContent = label;
-      if (transcriptContent.firstElementChild !== openedFolder) transcriptContent.prepend(openedFolder);
-    } else openedFolder.remove();
+    if (conversation) openedFolder.update(transcriptContent, session);
+    else openedFolder.element.remove();
+    const messageOffset = openedFolder.element.parentElement === transcriptContent ? 1 : 0;
     if (!session.messages.length) {
       if (!transcriptContent.querySelector('.empty')) { transcriptContent.innerHTML = `<div class="empty">${icon(conversation ? 'comment-discussion' : 'run-all')}</div>`; }
     } else {
@@ -1941,7 +1943,7 @@ function initialize(): void {
         if (!view) { view = createMessage(message); transcriptContent.append(view.root); }
         view.root.dataset.messageId = id;
         messages.set(id, view);
-        const current = transcriptContent.children[index + (folderPath ? 1 : 0)] ?? null;
+        const current = transcriptContent.children[index + messageOffset] ?? null;
         if (current !== view.root) transcriptContent.insertBefore(view.root, current);
         const cardRequests = new Set([message.sessionRequestId, message.input?.requestId, message.agentAnchorRequestId, message.id, id].filter((value): value is string => !!value));
         updateMessage(view, message, files, filesSignature, previous ? [] : [...cardRequests].flatMap(requestId => cardsByRequest.get(requestId) ?? []), progress);
