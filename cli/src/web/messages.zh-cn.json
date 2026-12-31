@@ -356,6 +356,7 @@
   "Close search": "关闭搜索",
   "Code": "代码",
   "Command": "命令",
+  "Compact": "压缩",
   "Compact context": "压缩上下文",
   "Queue context compaction before later messages.": "加入待发队列，压缩完成后再发送后续消息。",
   "Context window": "上下文窗口",

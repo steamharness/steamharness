@@ -565,6 +565,10 @@ main.file-drop-active .composer { outline: 2px solid var(--vscode-focusBorder); 
 .queued-input-images { display: flex; flex: none; gap: 4px; max-width: 60%; overflow-x: auto; scrollbar-width: none; }
 .queued-input-images img { flex: none; width: 24px; height: 24px; object-fit: cover; border: 1px solid var(--control-border); border-radius: 4px; background: var(--surface); }
 .queued-input-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; line-height: 1.5; }
+.queued-input-metadata { display: flex; align-items: baseline; min-width: 0; gap: 5px; font-size: 12px; line-height: 1.4; color: var(--muted); }
+.queued-input-metadata > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.queued-input-effort { flex-shrink: 0; max-width: 50%; }
+.queued-input-model:not([hidden]) + .queued-input-effort::before { content: '·'; margin-right: 5px; }
 .queued-input-actions { display: flex; align-items: center; gap: 1px; color: var(--muted); white-space: nowrap; }
 .queued-input-actions .icon-button { border-radius: 16px; }
 .queued-input-actions .codicon-newline { transform: scaleX(-1); }
@@ -574,6 +578,13 @@ main.file-drop-active .composer { outline: 2px solid var(--vscode-focusBorder); 
 .queued-input-error { grid-column: 2 / -1; display: flex; align-items: center; gap: 8px; padding-bottom: 4px; color: var(--vscode-errorForeground); font-size: 12px; }
 .queued-input-error > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .composer-area:has(.input-queue:not([hidden])) .editing-queue { padding-inline: 16px; border-top: 1px solid var(--border); }
+@container (width >= 560px) {
+  .queued-input:has(.queued-input-metadata:not([hidden])) { grid-template-columns: 28px minmax(0, 1fr) auto auto; }
+  .queued-input-metadata { max-width: 42cqw; padding-inline: 6px; }
+}
+@container (width < 560px) {
+  .queued-input-metadata { grid-column: 2 / -1; grid-row: 2; padding-bottom: 3px; }
+}
 @container (width < 430px) {
   .queued-input { padding-right: 5px; column-gap: 4px; grid-template-columns: 24px minmax(0, 1fr) auto; }
   .queued-input-actions .queue-send { width: 28px; padding: 0; }

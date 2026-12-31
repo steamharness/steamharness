@@ -66,6 +66,7 @@ import {
   mergeProjectParamStates,
   messageSettled,
   sessionRunning,
+  compactionCommand,
   conversationModelName,
   archivedConversation,
   type ConversationMessage, type ConversationSession, type ConversationDraftUpdate, type Project, type Field,
@@ -617,6 +618,7 @@ function initialize(): void {
   accessNotice.append(accessLabel, takeOver, forkAccess);
   document.querySelector('main')!.prepend(accessNotice);
   const queueView = new ConversationQueue(document.querySelector<HTMLElement>('#input-queue')!, {
+    pendingModel: id => submissions.get(id)?.modelName,
     action: action => {
       const fail = (error: unknown): void => { queueView.receive({ ...action, type: 'error', requestType: action.type, message: String((error as Error)?.message ?? error) }); };
       try {
@@ -715,9 +717,40 @@ function initialize(): void {
   draftFeedback.className = 'stop-feedback'; draftFeedback.setAttribute('role', 'status'); draftFeedback.hidden = true;
   draftFeedback.textContent = t('This draft is still in this tab. Retrying the save…');
   document.querySelector('.composer-area')!.prepend(stopFeedback, draftFeedback);
+  const commandNeedsQueue = () => !!state?.running || !!currentSession()?.queuedInputs?.length;
+  const commandDisabled = () => !connectionAvailable || !navigationReady() || submitting || pendingSend() || uploading > 0
+    || !!editingQueueId || !!currentSession()?.messages.some(message => message.pendingInput)
+    || commandNeedsQueue() && !canQueue();
+  function runConversationCommand(command: string): boolean {
+    if (!state || busy() || parametersLoading() || commandDisabled()) return false;
+    const session = currentSession();
+    if (session && !session.messages.length && !session.workdir && state.project.conversation?.folderSelection?.enabled === true) {
+      setRememberedWorkdir(state.project, selectedWorkdir ?? null);
+      persist();
+    }
+    clearTimeout(draftTimer); saveDraft(); submitting = true;
+    post({ type: 'command', command, requestId: crypto.randomUUID(), params: structuredClone(values()),
+      entrypointId: entrypoint.value, workdir: selectedWorkdir, ...(git.start && { gitStart: git.start }) });
+    updateControls();
+    return true;
+  }
   const parameterActions = new ParameterActions(document.querySelector('#parameter-actions')!, {
     current: () => ({ values: values(), states: paramStates, disabled: busy(), loading: parametersLoading(), modelConfigurationRequired: configurationPanel.needsAgentModels() }),
     conversation: () => state?.project.projectType === 'bot' ? currentSession() : undefined,
+    compaction: () => {
+      const command = state?.project.conversation?.commands?.find(compactionCommand);
+      const action = { disabled: busy() || parametersLoading() || commandDisabled(), queued: commandNeedsQueue() };
+      if (command) return { ...action, run: () => runConversationCommand(command.command) };
+      // An Agent without a slash command can use the same scoped control as Trace.
+      // Embedded views only accept declared commands for compaction.
+      const session = currentSession(), agent = session?.agent;
+      if (!agent || embeddedConversation || !state?.project.conversation?.durable?.enabled) return;
+      return { ...action, run: () => {
+        const requestId = crypto.randomUUID();
+        post({ type: 'agent-command', requestId, agentOwner: agent.ownerId,
+          command: { type: 'compact', requestId, targetId: session.agentConversationId ?? agent.conversationId } });
+      } };
+    },
     fieldRoot: (name) => fields.get(name)!.root,
     onChange: (name, value) => setFieldValue(name, value),
     projectModel: id => configurationPanel.projectModel(id),
@@ -740,10 +773,6 @@ function initialize(): void {
       if (declared.length) requestParams({ kind: 'param', paramName: declared[0] });
     },
   });
-  const commandNeedsQueue = () => !!state?.running || !!currentSession()?.queuedInputs?.length;
-  const commandDisabled = () => !connectionAvailable || !navigationReady() || submitting || pendingSend() || uploading > 0
-    || draftReferences.length > 0 || !!editingQueueId || !!currentSession()?.messages.some(message => message.pendingInput)
-    || commandNeedsQueue() && !canQueue();
   const conversationComposer = new ConversationComposer(textarea, document.querySelector('#slash-menu')!, document.querySelector('#composer-footer')!, {
     current: () => state ? { scope: formKey, enabled: state.project.projectType === 'bot', parameters: currentParameters(),
       values: values(), states: paramStates, footer: state.project.conversation?.footer, commands: state.project.conversation?.commands,
@@ -751,19 +780,10 @@ function initialize(): void {
         disabled: resolving || state.running || !connectionAvailable || !navigationReady(),
         retry: parameterError.hasError, run: () => requestParams({ kind: 'init' }, true),
       } : undefined,
-      commandDisabled: commandDisabled(), queueOnly: commandNeedsQueue(),
+      commandDisabled: commandDisabled() || draftReferences.length > 0, queueOnly: commandNeedsQueue(),
       disabled: busy(), loading: parametersLoading() } : undefined,
     onChange: (name, value) => setFieldValue(name, value),
-    onCommand: (command) => {
-      if (!state || busy() || parametersLoading() || commandDisabled()) { return false; }
-      const session = currentSession();
-      if (session && !session.messages.length && !session.workdir && state.project.conversation?.folderSelection?.enabled === true) {
-        setRememberedWorkdir(state.project, selectedWorkdir ?? null);
-        persist();
-      }
-      clearTimeout(draftTimer); saveDraft(); submitting = true;
-      post({ type: 'command', command, requestId: crypto.randomUUID(), params: values(), workdir: selectedWorkdir, ...(git.start && { gitStart: git.start }) }); updateControls(); return true;
-    },
+    onCommand: runConversationCommand,
   });
   const conversationMentions = new ConversationMentions(textarea, {
     current: () => state ? { scope: JSON.stringify([formKey, state.serverInstanceId, activeSessionWorkdir() ?? '']), project: state.project,
@@ -1531,7 +1551,7 @@ function initialize(): void {
   function renderQueue(): void {
     const session = currentSession();
     if (!state || !session) return;
-    queueView.update({ projectUri: state.project.uri, session, sessions: state.sessions, durable: state.project.conversation?.durable?.enabled === true,
+    queueView.update({ projectUri: state.project.uri, project: state.project, session, sessions: state.sessions, durable: state.project.conversation?.durable?.enabled === true,
       ready: !readOnly() && connectionAvailable, canExecute: true,
       pendingIds: new Set(submissions.list().filter(entry => entry.projectUri === state!.project.uri && (entry.phase === 'pending' || entry.phase === 'sending')).map(entry => entry.input.id)) });
   }

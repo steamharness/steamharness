@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { ConversationQueue } from '../web/ui/conversation-queue';
 import { ConversationTimeline } from '../web/ui/conversation-timeline';
-import type { ConversationSession } from '../web/workflow-types';
+import type { ConversationSession, Project } from '../web/workflow-types';
 
 afterEach(() => { document.body.replaceChildren(); });
 
@@ -16,7 +16,7 @@ function fixture(durable = true) {
   const action = vi.fn(), edit = vi.fn(), reorder = vi.fn(), resume = vi.fn();
   const view = new ConversationQueue(root, { action, edit, reorder, resume });
   const current = session();
-  const state = { projectUri: 'project', session: current, sessions: [current], durable, ready: true, canExecute: true, pendingIds: new Set<string>() };
+  const state = { projectUri: 'project', project: undefined as Project | undefined, session: current, sessions: [current], durable, ready: true, canExecute: true, pendingIds: new Set<string>() };
   const update = (patch: Partial<typeof state> = {}) => { Object.assign(state, patch); view.update(state); };
   const row = (id = 'one') => {
     const element = root.querySelector<HTMLElement>('[data-id="' + id + '"]')!;
@@ -24,7 +24,8 @@ function fixture(durable = true) {
     const menu = element.querySelector<HTMLElement>('[role=menu]')!;
     menu.showPopover = () => {}; menu.hidePopover = () => {};
     const [edit, up, down] = menu.querySelectorAll('button');
-    return { root: element, label: find('.queued-input-label'), handle: find('.queued-input-handle'), edit, up, down,
+    return { root: element, label: find('.queued-input-label'), metadata: find('.queued-input-metadata'),
+      model: find('.queued-input-model'), effort: find('.queued-input-effort'), handle: find('.queued-input-handle'), edit, up, down,
       more: find('[aria-haspopup=menu]'), send: find('.queue-send'), remove: find('.queue-remove'),
       error: find('.queued-input-error'), errorText: find('.queued-input-error > span'), retry: find('.queued-input-error > button') };
   };
@@ -98,6 +99,55 @@ it('keeps a promoted row hidden while stale queued snapshots arrive before consu
     expect(f.ids()).toEqual(['two']);
   }
   expect(f.action).toHaveBeenCalledOnce();
+});
+
+it('keeps model and effort labels with each input across reordering, edits and restored defaults', () => {
+  const f = fixture();
+  const [one, two] = f.state.session.queuedInputs!;
+  expect(f.row().metadata.hidden).toBe(true);
+  const project = { fields: [
+    { name: 'model', type: 'string', userSetting: { key: 'agent.model', mode: 'default' }, userSettingValue: 'a',
+      options: [{ value: 'a', label: 'Default model' }, { value: 'b', label: 'Another model' }] },
+    { name: 'effort', flag: '--effort', type: 'string', control: 'select', defaultValue: 'high', options: [{ value: 'high' }] },
+  ], entrypoints: [] } as unknown as Project;
+  one.params = { model: '', effort: 'off' };
+  two.params = { model: 'b', effort: 'xhigh' };
+  two.states = { model: { resolvedOptions: [{ value: 'b', label: 'Resolved model' }] } };
+  f.update({ project });
+  expect(f.row().metadata.title).toBe('Default model · High');
+  expect(f.row('two').model.textContent).toBe('Resolved model');
+  expect(f.row('two').effort.textContent).toBe('Extra high');
+  const saved = f.row('two').root;
+  f.state.session.queuedInputs = [two, one];
+  f.update();
+  expect(f.ids()).toEqual(['two', 'one']);
+  expect(f.row('two').root).toBe(saved);
+  expect(f.row('two').metadata.title).toBe('Resolved model · Extra high');
+  two.states = { effort: { resolvedOptions: [{ value: 'max', label: 'Deep work' }] } };
+  two.params = { model: 'a', effort: 'max' };
+  f.update();
+  expect(f.row('two').metadata.title).toBe('Default model · Deep work');
+  two.text = '/compact';
+  f.update();
+  expect(f.row('two').model.textContent).toBe('Default model');
+  expect(f.row('two').effort.hidden).toBe(true);
+  expect(f.row('two').metadata.title).toBe('Default model');
+});
+
+it('labels Trace compaction with the target Agent model or the preceding queued selection', () => {
+  const f = fixture(), session = f.state.session;
+  const [one, two] = session.queuedInputs!;
+  one.text = '/compact'; one.compactControl = {};
+  two.params = { model: 'Next model', effort: 'medium' };
+  session.agentConversationId = 2;
+  session.agent = { conversationId: 1, configuration: { model: 'Parent' }, foreground: false, conversations: [],
+    contexts: [{ conversationId: 2, configuration: { model: 'Child' } }], tasks: [], turns: [] } as unknown as NonNullable<ConversationSession['agent']>;
+  f.update();
+  expect(f.row().metadata.title).toBe('Child');
+  expect(f.row('two').metadata.title).toBe('Next model · Medium');
+  session.queuedInputs = [two, one];
+  f.update();
+  expect(f.row().metadata.title).toBe('Next model');
 });
 
 it('keeps manual compaction in order and lets users withdraw it without interrupting a reply', () => {

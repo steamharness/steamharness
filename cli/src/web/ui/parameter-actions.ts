@@ -24,6 +24,7 @@ interface ParameterActionOptions {
   onReset(names: string[]): void;
   onConfigureModel?(): void;
   conversation?(): ConversationSession | undefined;
+  compaction?(): { disabled: boolean; queued: boolean; run(): void } | undefined;
   projectModel?(id: string): { name: string; model: string } | undefined;
   onOpenUserSetting?(key: string): void;
 }
@@ -170,8 +171,12 @@ export function localizeParameterLabel(label: string | undefined, fallback: stri
   return text;
 }
 
+export function effortLabel(value: string, label?: string): string {
+  return matchKnownText(label, EFFORT_LABELS[value]) || value;
+}
+
 export function localizeParameterOptionLabel(field: Field, option: { value: string; label?: string }): string {
-  if (isEffortField(field)) return matchKnownText(option.label, EFFORT_LABELS[option.value]) || option.value;
+  if (isEffortField(field)) return effortLabel(option.value, option.label);
   if (isPermissionPolicyField(field)) return matchKnownText(option.label, PERMISSION_LABELS[option.value]) || option.value;
   return option.label || option.value;
 }
@@ -203,7 +208,7 @@ export class ParameterActions {
   private activeTrigger?: HTMLButtonElement;
   private activeParam?: string;
   private modelView: 'list' | 'config' = 'list';
-  private switchNotice?: { panel: HTMLElement; trigger: HTMLElement; field: string; target: string };
+  private switchNotice?: { panel: HTMLElement; trigger: HTMLElement; field: string; target: string; compact: HTMLButtonElement };
   // The composer owns one values object per project, conversation and entrypoint.
   private readonly lastModelSwitch = new WeakMap<ParamValues, { field: string; from: string; to: string }>();
   private pricingExpanded = true;
@@ -576,6 +581,7 @@ export class ParameterActions {
       if (this.switchNotice) {
         const session = this.options.conversation?.();
         if (!session?.messages.length || hasFreshCompaction(session)) this.dismissSwitchNotice(true);
+        else this.updateCompactButton(this.switchNotice.compact);
       }
       const managesModels = this.active.action.kind === 'quick' && this.groupFields(this.active.action).some(field => field.userSetting?.key === 'agent.model');
       if (this.active.compactModel && this.modelView === 'config' && (!this.compactModelConfigInfo(this.active).hasConfig || disabled)) {
@@ -688,6 +694,13 @@ export class ParameterActions {
     }
   }
 
+  private updateCompactButton(button: HTMLButtonElement): void {
+    const action = this.options.compaction?.();
+    button.hidden = !action;
+    button.disabled = !action || action.disabled;
+    button.title = action?.queued ? t('Queue context compaction before later messages.') : t('Compact context');
+  }
+
   private requestModelSwitch(field: Field, target: ParamValue, trigger: HTMLElement, apply: () => void): void {
     const { values } = this.options.current();
     const session = this.options.conversation?.();
@@ -731,6 +744,18 @@ export class ParameterActions {
     cancel.addEventListener('click', () => {
       if (this.switchNotice?.panel === panel) this.dismissSwitchNotice(true);
     });
+    const compact = document.createElement('button');
+    compact.type = 'button';
+    compact.className = 'model-switch-compact';
+    compact.textContent = t('Compact');
+    this.updateCompactButton(compact);
+    compact.addEventListener('click', () => {
+      if (this.switchNotice?.panel !== panel) return;
+      const action = this.options.compaction?.();
+      if (!action || action.disabled) return;
+      this.close(true);
+      action.run();
+    });
     const confirm = document.createElement('button');
     confirm.type = 'button';
     confirm.className = 'primary';
@@ -740,9 +765,9 @@ export class ParameterActions {
       this.dismissSwitchNotice();
       commit();
     });
-    actions.append(cancel, confirm);
+    actions.append(cancel, compact, confirm);
     panel.append(title, message, actions);
-    this.switchNotice = { panel, trigger, field: field.name, target };
+    this.switchNotice = { panel, trigger, field: field.name, target, compact };
     trigger.dataset.pendingSwitch = 'true';
     this.popup.append(panel);
     this.position();

@@ -492,6 +492,82 @@ const compaction = (status: string, summary?: string, auto = false) => ({
   metadata: { kind: 'agent-part', partType: 'compaction', status },
 });
 
+it.each([false, true])('compacts once from the switch prompt with the current selection and preserves the draft (running=%s)', async running => {
+  const f = await fixture({ dynamic: false });
+  f.project.conversation!.commands = [
+    { command: 'compact', label: 'Unrelated', action: { kind: 'prompt', text: 'Shorten a file' } },
+    { command: 'brief', label: 'Summarize', action: { kind: 'prompt', text: '/summarize' } },
+  ];
+  f.project.fields.push({ name: 'effort', type: 'string', control: 'select', options: [{ value: 'high' }], defaultValue: 'high' });
+  f.sessions[0].messages = [{ id: 'answer', role: 'assistant', content: 'Done', status: 'success' }];
+  f.receive({ running });
+  f.type('Keep this draft');
+  f.action('ai').click();
+  modelOption('beta').click();
+  const compact = switchNotice()!.querySelector<HTMLButtonElement>('.model-switch-compact')!;
+  expect(compact.hidden || compact.disabled).toBe(false);
+  expect(compact.title).toBe(running ? 'Queue context compaction before later messages.' : 'Compact context');
+  const confirm = switchNotice()!.querySelector<HTMLButtonElement>('.primary')!;
+  compact.click(); compact.click(); confirm.click();
+  expect(switchNotice()).toBeNull();
+  expect(document.querySelector<HTMLElement>('#parameter-popover')!.hidden).toBe(true);
+  const commands = host.postMessage.mock.calls.map(([message]) => message).filter(message => message.type === 'command');
+  expect(commands).toEqual([expect.objectContaining({ command: 'brief', sessionId: 'first', requestId: expect.any(String),
+    params: expect.objectContaining({ model: 'alpha', effort: 'high' }) })]);
+  expect(host.postMessage.mock.calls.some(([message]) => ['stop', 'send'].includes(message.type))).toBe(false);
+  expect(f.action('ai').textContent).toContain('Alpha');
+  expect(f.input.value).toBe('Keep this draft');
+  if (running) {
+    f.sessions[0].queuedInputs = [{ id: commands[0].requestId, text: '/summarize', params: commands[0].params, attachments: [], createdAt: 1 }];
+    f.receive();
+  }
+  f.emit({ ...commands[0], type: 'command-executed' });
+  if (running) {
+    f.action('ai').click();
+    modelOption('beta').click();
+    expect(switchNotice()).not.toBeNull();
+    modelOption('beta').click();
+    expect(f.action('ai').textContent).toContain('Beta');
+    expect(document.querySelector('.queued-input-model')?.textContent).toBe('Alpha');
+    expect(document.querySelector<HTMLElement>('.queued-input-effort')?.hidden).toBe(true);
+  }
+  expect(f.input.value).toBe('Keep this draft');
+});
+
+it('does not treat a custom command named compact as a summary action', async () => {
+  const f = await fixture({ dynamic: false });
+  f.project.conversation!.commands = [{ command: 'compact', label: 'Other', action: { kind: 'prompt', text: 'Shorten a file' } }];
+  f.sessions[0].messages = [{ role: 'assistant', content: 'Finished' }];
+  f.receive();
+  f.action('ai').click(); modelOption('beta').click();
+  const button = switchNotice()!.querySelector<HTMLButtonElement>('.model-switch-compact')!;
+  expect(button.hidden).toBe(true);
+  button.click();
+  expect(host.postMessage.mock.calls.some(([message]) => message.type === 'command')).toBe(false);
+});
+
+it('uses the current durable conversation for native compaction when no slash command is declared', async () => {
+  const f = await fixture({ dynamic: false });
+  f.project.conversation!.durable = { enabled: true };
+  const session = f.sessions[0];
+  session.agentConversationId = 2;
+  session.agent = { version: 1, ownerId: 'owner', revision: 1, conversationId: 1, foreground: false, backgroundCount: 0, epoch: 0,
+    configuration: { version: 0, provider: 'fixture', model: 'alpha', effort: 'high' }, prompt: { hash: 'prompt', version: 1 }, plan: { version: 0, items: [] },
+    conversations: [{ id: 1, title: 'Main', background: false }, { id: 2, parentId: 1, title: 'Child', background: false }], contexts: [],
+    tasks: [], history: [], turns: [], receipts: [], records: [], usage: [] };
+  session.messages = [{ role: 'assistant', content: 'Done', status: 'success' }];
+  f.receive();
+  f.action('ai').click(); modelOption('beta').click();
+  const compact = switchNotice()!.querySelector<HTMLButtonElement>('.model-switch-compact')!;
+  expect(compact.hidden).toBe(false);
+  compact.click(); compact.click();
+  const requests = host.postMessage.mock.calls.map(([msg]) => msg).filter(msg => msg.type === 'agent-command');
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({ sessionId: 'first', agentOwner: 'owner',
+    command: { type: 'compact', targetId: 2, requestId: requests[0].requestId } });
+  expect(f.action('ai').textContent).toContain('Alpha');
+});
+
 it('dismisses a pending warning on successful compaction and lets the user pick a model in one click', async () => {
   const f = await fixture({ dynamic: false });
   const session = f.sessions[0];

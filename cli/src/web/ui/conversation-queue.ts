@@ -1,12 +1,16 @@
 import { t } from '../localization';
 import { attachmentImageUrl } from './attachment-state';
 import { diagnosticText } from './model-notice';
-import { compactionAccepted, compactionInput, compactionRunning, conversationMessageRequestId, sessionRunning, type ConversationQueuedInput, type ConversationSession } from '../workflow-types';
+import { compactionAccepted, compactionInput, compactionRunning, conversationMessageRequestId, conversationModelName,
+  projectParameters, projectParamEffectiveValue, sessionRunning, type ConversationQueuedInput, type ConversationSession,
+  type Field, type Project } from '../workflow-types';
+import { effortLabel } from './parameter-actions';
 import { botRowMenu } from './bot-management-controls';
 import { iconButton, iconHtml } from './ui';
 
 interface QueueState {
   projectUri: string;
+  project?: Project;
   session: ConversationSession;
   sessions: ConversationSession[];
   durable: boolean;
@@ -34,6 +38,9 @@ interface QueueRow {
   images: HTMLSpanElement;
   imageSignature: string;
   label: HTMLSpanElement;
+  metadata: HTMLSpanElement;
+  model: HTMLSpanElement;
+  effort: HTMLSpanElement;
   handle: HTMLSpanElement;
   more: HTMLButtonElement;
   send: HTMLButtonElement;
@@ -50,6 +57,17 @@ function lastReplyId(session: ConversationSession): string | undefined {
   }
 }
 
+function queuedEffort(input: ConversationQueuedInput, fields: Field[], fallback?: string): string | undefined {
+  const field = fields.find(field => field.name === 'effort');
+  const state = input.states?.effort;
+  if (state?.visible === false) return;
+  const raw = input.params.effort ?? state?.value ?? undefined;
+  const value = field ? projectParamEffectiveValue(field, raw) : raw ?? fallback;
+  if (typeof value !== 'string' || !value) return;
+  const option = (state?.resolvedOptions ?? field?.options)?.find(option => option.value === value);
+  return effortLabel(value, option?.label);
+}
+
 export class ConversationQueue {
   private state?: QueueState;
   private scope = '';
@@ -63,6 +81,7 @@ export class ConversationQueue {
 
   constructor(private readonly root: HTMLElement, private readonly options: {
     action(action: QueueAction): void;
+    pendingModel?(id: string): string | undefined;
     pendingAction?(action: QueueAction): boolean;
     edit(id: string): void;
     reorder(ids: string[]): void;
@@ -222,6 +241,10 @@ export class ConversationQueue {
     const images = document.createElement('span'); images.className = 'queued-input-images'; images.hidden = true;
     const label = document.createElement('span'); label.className = 'queued-input-label';
     summary.append(images, label);
+    const metadata = document.createElement('span'); metadata.className = 'queued-input-metadata';
+    const model = document.createElement('span'); model.className = 'queued-input-model';
+    const effort = document.createElement('span'); effort.className = 'queued-input-effort';
+    metadata.append(model, effort);
     const controls = document.createElement('div'); controls.className = 'queued-input-actions';
     const send = iconButton('newline', t('Send now'), () => this.act(id, 'queue-promote'));
     send.classList.add('queue-send');
@@ -241,7 +264,7 @@ export class ConversationQueue {
       if (action?.phase === 'failed') this.act(id, action.type);
     });
     error.append(errorText, retry);
-    controls.append(send, remove, more); root.append(handle, summary, controls, error);
+    controls.append(send, remove, more); root.append(handle, summary, metadata, controls, error);
     const dropAfter = (event: DragEvent) => {
       const rect = root.getBoundingClientRect();
       return event.clientY >= rect.top + rect.height / 2;
@@ -273,7 +296,7 @@ export class ConversationQueue {
       const offset = to - from + Number(dropAfter(event)) - Number(from < to);
       if (offset) this.move(source, offset);
     });
-    return { root, images, imageSignature: '[]', label, handle, more, send, remove, error, errorText, retry };
+    return { root, images, imageSignature: '[]', label, metadata, model, effort, handle, more, send, remove, error, errorText, retry };
   }
 
   private renderImages(row: QueueRow, input: ConversationQueuedInput): void {
@@ -307,7 +330,8 @@ export class ConversationQueue {
     if (!state) return;
     const conversationId = state.session.agentConversationId ?? state.session.agent?.conversationId;
     const agent = state.session.agent;
-    const foreground = agent?.contexts.find(context => context.conversationId === conversationId)?.foreground
+    const context = agent?.contexts.find(context => context.conversationId === conversationId);
+    const foreground = context?.foreground
       ?? (agent?.conversationId === conversationId ? agent?.foreground : false);
     const executing = foreground || agent?.turns.some(turn => turn.conversationId === conversationId && turn.status === 'placed');
     const queue = [...(state.session.queuedInputs ?? [])];
@@ -338,6 +362,11 @@ export class ConversationQueue {
     const reorderable = state.ready && !pending && visible.length > 1 && visible.length === state.session.queuedInputs?.length
       && visible.every((input, index) => hostInput(input) && state.session.queuedInputs?.[index] === input);
     for (const [id, row] of this.rows) if (!visible.some(input => input.id === id)) { row.root.remove(); this.rows.delete(id); }
+    const configuration = context?.configuration ?? agent?.configuration;
+    const activeModel = configuration?.model;
+    const modelOptions = state.project?.fields.find(field => field.name === 'model')?.options;
+    const activeLabel = activeModel && (modelOptions?.find(option => option.value === activeModel || option.description === activeModel)?.label || activeModel);
+    let precedingModel = activeLabel;
     for (const [index, input] of visible.entries()) {
       let row = this.rows.get(input.id);
       if (!row) { row = this.createRow(input.id); this.rows.set(input.id, row); }
@@ -350,6 +379,19 @@ export class ConversationQueue {
         : input.text || [...input.attachments, ...(input.references ?? [])].map(file => file.name).join(', ');
       if (row.label.textContent !== text) row.label.textContent = text;
       row.label.title = text;
+      // Trace compacts the resident Agent. Composer commands carry their own
+      // selection, just like messages, even if the picker has changed since.
+      const fields = state.project ? projectParameters(state.project, input.entrypointId).fields : [];
+      const model = input.compactControl ? precedingModel : this.options.pendingModel?.(input.id)
+        ?? conversationModelName(input, fields) ?? activeLabel;
+      const effort = compact ? undefined : queuedEffort(input, fields, configuration?.effort);
+      if (model) precedingModel = model;
+      if (row.model.textContent !== (model ?? '')) row.model.textContent = model ?? '';
+      if (row.effort.textContent !== (effort ?? '')) row.effort.textContent = effort ?? '';
+      row.model.hidden = !model;
+      row.effort.hidden = !effort;
+      row.metadata.hidden = !model && !effort;
+      row.metadata.title = [model, effort].filter(Boolean).join(' · ');
       row.more.hidden = !hostInput(input);
       row.root.setAttribute('aria-busy', 'false');
       row.more.disabled = !state.ready || !!state.session.draft?.editingQueueId || state.pendingIds.has(input.requestId ?? input.id)

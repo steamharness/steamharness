@@ -2,7 +2,12 @@
   "projectDependencyModes": { "default": "studio", "choices": ["studio", "fixed", "npm"] },
   "schemaVersion": 1,
   "conversationNavigation": { "independentDrafts": true, "selectionReceipts": true, "incrementalHistory": true },
-  "conversationQueue": { "manualCompaction": true, "waitForCompaction": true },
+  "conversationQueue": {
+    "manualCompaction": true,
+    "waitForCompaction": true,
+    "messageDetails": ["model", "effort"],
+    "compactionDetails": ["model"]
+  },
   "remoteProjects": { "desktopWindow": "steam", "executionIndicator": true, "recentChatIcons": ["project", "remote"], "workbench": ["bot", "workflow", "kanban"], "accountScoped": true, "web": "external" },
   "notifications": {
     "locations": ["online", "local"], "categories": ["store", "library", "collaboration", "models", "billing", "security", "system"],
@@ -77,6 +82,7 @@
       "requiresConversation": true,
       "repeatSelection": "sameModel",
       "returnToPrevious": "direct",
+      "compactAction": "runOrQueue",
       "afterCompaction": "directUntilNextMessage"
     },
     "singleAccount": true,

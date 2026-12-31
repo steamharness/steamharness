@@ -19,7 +19,9 @@ You can select a model in a new conversation or switch back to the previous mode
 
 When you see the cache warning, click **Switch** or select the same model again to confirm. Choosing a different model updates the prompt. Click **Close** or press Esc to cancel.
 
-To compact the context first, dismiss the prompt and close the model list, then send `/compact` if your Bot supports it. If the Bot is replying, the command joins the queue.
+If your Bot supports manual compaction, click **Compact** in the prompt to summarize the conversation with the current model. Your draft and model selection stay unchanged.
+
+Compaction starts immediately when the Bot is idle and the queue is empty. With input queuing enabled, the task goes to the end of the queue if the Bot is replying or messages are already waiting.
 
 **Once the summary is ready, you can switch models without confirmation.** Any open warning closes automatically and your current model stays selected. The usual confirmation rules apply again when the Bot starts processing the next message, including a queued message, or resumes its reply.
 
@@ -109,7 +111,9 @@ Reopening unfinished business work does not rerun its batch automatically: expli
 
 With input queuing enabled, send consecutive messages without waiting for earlier delivery confirmations. New input after failure or Stop submits directly. Unconsumed background reports alone do not block an idle conversation. Older queued messages still wait for a successful user turn; background reports do not release them.
 
-Queued messages appear above the composer. Open **…** at the end of a row and choose **Edit queued message**. When all messages are still in the local queue, drag the handle on the left to reorder them or choose **Move up** or **Move down** from the menu.
+Queued messages appear above the composer. Each message shows its model and effort level. A compaction task shows the model that will generate the summary.
+
+To edit a message, open **…** at the end of its row and choose **Edit queued message**. When all messages are still in the local queue, drag the handle on the left to reorder them or choose **Move up** or **Move down** from the menu.
 
 If your Bot supports input queuing and manual compaction, type `/compact` during a reply or choose **Summarize context** from the slash menu. **Compact context** appears after messages already in the queue. You can add more questions or withdraw the command before it starts.
 

@@ -31,6 +31,7 @@ const script = bundled.outputFiles[0].text + `
   const openedSettings = [];
   const controls = new ParameterActions(document.querySelector('#parameter-actions'), { current: () => state,
     conversation: () => state.conversation,
+    compaction: () => ({ disabled: state.disabled, queued: false, run() { state.compactions = (state.compactions ?? 0) + 1; } }),
     onOpenUserSetting(key) { openedSettings.push(key); },
     fieldRoot() { throw new Error('Only Quick parameters are expected.'); },
     onChange(name, value) { state.values[name] = value; controls.update(); },
@@ -299,7 +300,8 @@ try {
   await page.keyboard.press('Escape');
   proof.push('Compact model pill pairs effort & context size; hovering unselected rows previews their effort & context, clicking model name selects directly, and clicking the right pill enters effort/context config.');
   assert.deepEqual(inventory.accountAndModels.modelSwitchConfirmation, {
-    requiresConversation: true, repeatSelection: 'sameModel', returnToPrevious: 'direct', afterCompaction: 'directUntilNextMessage',
+    requiresConversation: true, repeatSelection: 'sameModel', returnToPrevious: 'direct', compactAction: 'runOrQueue',
+    afterCompaction: 'directUntilNextMessage',
   });
   for (const language of ['en', 'zh-CN']) {
     for (const theme of ['light', 'dark']) {
@@ -526,11 +528,16 @@ try {
         await model.click();
         await sol.click();
         assert.match(await notice.innerText(), /GPT-6.2 Sol/);
+        await notice.getByRole('button', { name: language === 'en' ? 'Compact' : '压缩', exact: true }).click();
+        assert.deepEqual(await page.evaluate(() => [window.quick.state.compactions, window.quick.state.values.model]), [1, 'neon']);
+        assert.equal(await page.locator('#parameter-popover').isHidden(), true);
         proof.push(`${language}/${theme}/${width}px: a summary dismisses the warning and allows direct switching until the next message.`);
       }
     }
   }
   assert.equal(inventory.conversationQueue.manualCompaction && inventory.conversationQueue.waitForCompaction, true);
+  assert.deepEqual(inventory.conversationQueue.messageDetails, ['model', 'effort']);
+  assert.deepEqual(inventory.conversationQueue.compactionDetails, ['model']);
   assert.equal(report.conversation.inputQueue.enabled, true);
   const queuePage = await browser.newPage({ viewport: { width: 620, height: 440 } });
   queuePage.on('pageerror', error => errors.push(error.message));
@@ -539,10 +546,19 @@ try {
     body: '<!doctype html><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/codicons/codicon.css">'
       + '<link rel="stylesheet" href="/workflow-ui.css"><body><div id="app"></div><script src="/workflow-ui.js"></script></body>' }));
   await queuePage.addInitScript(({ commands, inputQueue }) => {
-    const project = { id: 'app', uri: 'file:///app', name: 'Bot', folderPath: '/app', projectType: 'bot', fields: [], entrypoints: [],
+    const project = { id: 'app', uri: 'file:///app', name: 'Bot', folderPath: '/app', projectType: 'bot', entrypoints: [],
+      fields: [
+        { name: 'model', type: 'string', control: 'select', panel: 'auxiliary', defaultValue: 'sonnet',
+          options: [{ value: 'sonnet', label: 'Claude Sonnet 5.6' }, { value: 'opus', label: 'Claude Opus 5.6' }] },
+        { name: 'effort', flag: '--effort', type: 'string', control: 'select', panel: 'auxiliary', defaultValue: 'high',
+          options: [{ value: 'high' }, { value: 'xhigh' }] },
+      ],
+      paramLayout: { actions: ['model', 'effort'].map(name => ({ kind: 'quick', id: name, label: name, params: [name], summary: [name] })) },
       entries: [{ entryId: 'main', name: 'Bot', type: 'bot', root: '.', entry: 'index.ts' }], entryId: 'main', defaultEntry: 'main',
       conversation: { commands, inputQueue } };
-    const session = { id: 'current', title: 'Bot', activeRunId: 'run', messages: [
+    const queuedInputs = new URLSearchParams(location.search).has('switch')
+      ? [{ id: 'prior', text: 'Check the latest changes', hostQueued: true, params: { model: 'opus', effort: 'xhigh' }, attachments: [], createdAt: 1 }] : [];
+    const session = { id: 'current', title: 'Bot', activeRunId: 'run', queuedInputs, messages: [
       { id: 'reply', role: 'assistant', content: '', status: 'running', runId: 'run' },
     ] };
     const state = { type: 'state', project, sessions: [session], activeId: session.id, serverInstanceId: 'server', running: true };
@@ -550,7 +566,7 @@ try {
     window.acquireVsCodeApi = () => ({ getState() {}, setState() {}, postMessage(message) {
       if (message.type === 'ready') emit(state);
       if (message.type === 'command' && message.command === 'compact') {
-        session.queuedInputs = [{ id: message.requestId, text: '/compact', hostQueued: true, params: {}, attachments: [], createdAt: Date.now() }];
+        queuedInputs.push({ id: message.requestId, text: '/compact', hostQueued: true, params: message.params, attachments: [], createdAt: Date.now() });
         emit(state);
         emit({ type: 'command-executed', sessionId: session.id, command: 'compact', requestId: message.requestId });
       }
@@ -572,6 +588,32 @@ try {
     assert.equal(await row.locator('.queue-remove').isEnabled(), true);
     assert.equal(await input.inputValue(), draft + ' ');
     await queuePage.screenshot({ path: path.join(proofDir, `queued-compaction-${locale}.png`) });
+    await queuePage.goto(`http://127.0.0.1:${server.address().port}/queue?switch&projectLocale=${locale}`);
+    await input.fill(draft);
+    const model = queuePage.locator('[data-action-id=model]');
+    await model.click();
+    await queuePage.locator('[data-option-value=opus]').click();
+    await queuePage.locator('.model-switch-compact').click();
+    await row.nth(1).waitFor();
+    assert.equal(await row.count(), 2);
+    assert.equal(await row.first().locator('.queued-input-model').innerText(), 'Claude Opus 5.6');
+    assert.equal(await row.first().locator('.queued-input-effort').innerText(), locale === 'en' ? 'Extra high' : '极高');
+    assert.equal(await row.last().locator('.queued-input-model').innerText(), 'Claude Sonnet 5.6');
+    assert.equal(await row.last().locator('.queued-input-effort').isHidden(), true);
+    assert.equal(await row.last().locator('.queue-send').isDisabled(), true);
+    assert.ok((await model.getAttribute('aria-label')).includes('Claude Sonnet 5.6'));
+    assert.equal(await input.inputValue(), draft);
+    for (const width of [720, 360, 280]) {
+      await queuePage.setViewportSize({ width, height: 610 });
+      assert.equal(await row.evaluateAll(rows => rows.every(row => {
+        const metadata = row.querySelector('.queued-input-metadata').getBoundingClientRect();
+        const actions = row.querySelector('.queued-input-actions').getBoundingClientRect();
+        return row.scrollWidth <= row.clientWidth && metadata.width > 0 &&
+          (metadata.right <= actions.left || metadata.top >= actions.bottom);
+      })), true);
+      await queuePage.screenshot({ path: path.join(proofDir, `switch-queue-${locale}-${width}.png`) });
+    }
+    proof.push(`${locale}: Compact queues one summary using the current model and keeps the earlier message's model and effort.`);
   }
   await queuePage.close();
   assert.deepEqual(errors, []);
