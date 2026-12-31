@@ -22,6 +22,7 @@ export interface CreateLLMProviderOptions {
   defaults?: LLMCallSettings;
   fetch?: typeof fetch;
   webSearch?: boolean;
+  contextWindow?: number;
   modelAttributes?: AgentModelAttributes;
 }
 

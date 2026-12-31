@@ -1,4 +1,4 @@
-import { AGENT_INPUT_MODALITIES, formatContextWindowTokens, MODEL_THINKING_LEVELS, parseContextWindowOptionsInput, parseModelAttributes, type AgentModelAttributes } from '../../../../shared/project-configuration/model-attributes';
+import { AGENT_INPUT_MODALITIES, formatContextWindowOptionInput, MODEL_THINKING_LEVELS, parseContextWindowOptionsInput, parseModelAttributes, type AgentModelAttributes } from '../../../../shared/project-configuration/model-attributes';
 import { t } from './localization';
 
 const capabilityLabels = {
@@ -111,7 +111,7 @@ export class ModelAttributesEditor {
     this.modalities.value = AGENT_INPUT_MODALITIES.filter(value => attributes?.input?.includes(value)).join(',');
     for (const [key, input] of this.limits) input.value = String(attributes?.[key] ?? '');
     this.contextWindowOptions.value = attributes?.contextWindowOptions?.length
-      ? attributes.contextWindowOptions.map(formatContextWindowTokens).join(', ') : '';
+      ? attributes.contextWindowOptions.map(formatContextWindowOptionInput).join(', ') : '';
     for (const [key, input] of this.costs) input.value = String(attributes?.cost?.[key] ?? '');
     const persistent = attributes?.thinkingLevelMap?.persistent;
     this.persistent.value = persistent === null ? 'unsupported' : persistent ?? '';

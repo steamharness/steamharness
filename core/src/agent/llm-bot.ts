@@ -229,11 +229,21 @@ async function resolveProvider(input: AgentInput, options: Pick<BotLLMOptions, "
     const { id, model, apiKind, baseUrl, apiKey } = selection.selected;
     const type = apiKind === "anthropic-messages" ? "anthropic" : apiKind === "openai-responses" ? apiKind : "openai-completion";
     const attributes = selection.attributes;
-    const withWindow = input.contextWindow === undefined ? attributes : { ...attributes, contextWindow: input.contextWindow };
-    const modelAttributes = withWindow && input.effort === "off"
-      ? { ...withWindow, reasoning: false, thinkingLevelMap: undefined }
-      : withWindow;
-    return { id, model, provider: createLLMProvider({ type, baseURL: baseUrl, apiKey, model, modelAttributes }) };
+    const modelAttributes = attributes && input.effort === "off"
+      ? { ...attributes, reasoning: false, thinkingLevelMap: undefined }
+      : attributes;
+    return {
+      id,
+      model,
+      provider: createLLMProvider({
+        type,
+        baseURL: baseUrl,
+        apiKey,
+        model,
+        ...(input.contextWindow === undefined ? {} : { contextWindow: input.contextWindow }),
+        modelAttributes,
+      }),
+    };
   }
   const { credential, model } = selection ? { credential: selection.credential, model: selection.selected.model } :
     selectAgentSystemLLM(await readAgentSystemCredentials(signal), { provider: input.provider, model: input.model ?? options.model });

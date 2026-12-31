@@ -211,6 +211,14 @@ export function formatContextWindowTokens(tokens: number): string {
   return String(Math.round(tokens));
 }
 
+/** Formats a context window size for editable inputs so parsing it back is lossless. */
+export function formatContextWindowOptionInput(tokens: number): string {
+  if (!Number.isSafeInteger(tokens) || tokens <= 0) return String(tokens);
+  if (tokens % 1_000_000 === 0) return `${tokens / 1_000_000}M`;
+  if (tokens % 1_000 === 0) return `${tokens / 1_000}K`;
+  return String(tokens);
+}
+
 /** Parses human-friendly token sizes like "272K", "1M", "272000", or "1,000,000". */
 export function parseContextWindowSizeInput(raw: string): number | undefined {
   const normalized = raw.trim().replace(/[,_\s]+/g, "");

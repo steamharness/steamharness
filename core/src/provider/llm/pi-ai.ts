@@ -4,7 +4,7 @@ import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completio
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { HarnessError } from "../../workflow/errors";
 import { systemModelFailure } from "../../agent/stream-error";
-import { ASTRA_63_THINKING_LEVELS, isAstra63 } from "@steamharness/project-configuration";
+import { ASTRA_63_THINKING_LEVELS, isAstra63, resolveModelContextWindowOptions } from "@steamharness/project-configuration";
 import { persistentFailure, PersistentResponse, supportsPersistentModel, unsupportedPersistent, type PersistentTurn } from "../../agent/persistent-reasoning";
 import type { AgentThinkingLevel } from "../../agent/effort";
 import type { CreateLLMProviderOptions } from "./factory";
@@ -49,7 +49,7 @@ export class PiAiLLMProvider implements LLMProvider {
       input: attributes?.input ? [...attributes.input] : ["text", "image"],
       reasoning: attributes?.reasoning ?? options.type === "google-generative-ai",
       thinkingLevelMap: attributes?.thinkingLevelMap,
-      contextWindow: attributes?.contextWindow ?? attributes?.contextWindowOptions?.[0] ?? 128_000, maxTokens: attributes?.maxTokens ?? 4_096,
+      contextWindow: options.contextWindow ?? resolveModelContextWindowOptions(attributes).defaultWindow ?? 128_000, maxTokens: attributes?.maxTokens ?? 4_096,
       cost: attributes?.cost ?? ZERO_COST,
     };
     this.models.setProvider(createProvider({
@@ -134,7 +134,7 @@ export class PiAiLLMProvider implements LLMProvider {
       ...(astra && {
         thinkingLevelMap: { ...ASTRA_63_THINKING_LEVELS, ...this.model.thinkingLevelMap },
         maxTokens: this.options.modelAttributes?.maxTokens ?? 128_000,
-        contextWindow: this.options.modelAttributes?.contextWindow ?? this.options.modelAttributes?.contextWindowOptions?.[0] ?? 272_000,
+        contextWindow: this.options.contextWindow ?? resolveModelContextWindowOptions(this.options.modelAttributes).defaultWindow ?? 272_000,
       }),
     };
     if (effort === "persistent" && !supportsPersistentModel(model)) throw unsupportedPersistent();

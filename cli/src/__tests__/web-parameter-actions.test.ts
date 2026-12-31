@@ -722,6 +722,7 @@ describe('user setting parameter bindings', () => {
     try {
       const f = fixture();
       const model = f.parameters.fields[0];
+      model.label = 'Model';
       model.userSetting = { key: 'agent.model', mode: 'default' }; model.userSettingValue = 'short';
       model.userModelContextWindows = { short: { defaultWindow: 272_000, options: [272_000, 1_000_000] } };
       const permission = f.parameters.fields[1];
@@ -751,8 +752,13 @@ describe('user setting parameter bindings', () => {
       expect(permissionBtn.title).toBe('权限: 自动批准');
 
       configBtn.dispatchEvent(new Event('click'));
+      expect(f.popup.querySelector('[data-focus-key=back]')?.title).toBe('返回 模型');
       expect(f.popup.querySelector('[data-param=effort]')!.querySelectorAll('[role=option]').map(option => option.textContent || option.querySelector('.quick-segment-row-label')?.textContent))
         .toEqual(['最低', '低', '中等', '高', '极高', '最大值', '持续推理']);
+
+      const [modelBtn] = f.container.children;
+      modelBtn.dispatchEvent(new Event('click'));
+      expect(f.popup.querySelector('[role=listbox]')?.ariaLabel).toBe('模型');
 
       permissionBtn.dispatchEvent(new Event('click'));
       expect(f.popup.querySelector('.quick-permission-scope')?.children[0]?.textContent).toBe('当前对话');
@@ -763,5 +769,42 @@ describe('user setting parameter bindings', () => {
     } finally {
       await i18n.changeLanguage(previous);
     }
+  });
+
+  it('respects disabled effort state in compact model rows and config reset, and resets contextWindow from model list', () => {
+    const f = fixture();
+    const model = f.parameters.fields[0];
+    model.userSetting = { key: 'agent.model', mode: 'default' };
+    model.userSettingValue = 'short';
+    model.userModelContextWindows = {
+      short: { defaultWindow: 200_000, options: [] },
+      long: { defaultWindow: 272_000, options: [272_000, 1_000_000] },
+    };
+    f.parameters.fields.push({
+      name: 'effort', type: 'string', label: 'Effort', control: 'select', defaultValue: 'high',
+      options: [{ value: 'low', label: 'Low' }, { value: 'high', label: 'High' }],
+    });
+    f.parameters.paramLayout!.actions.push({ kind: 'quick', id: 'effort', label: 'Effort', params: ['effort'], summary: ['effort'] });
+    f.state.values.model = 'short';
+    f.state.states.effort = { disabled: true };
+    f.actions.render(f.parameters); f.flush();
+
+    const [modelBtn, configBtn] = f.container.children;
+    expect(configBtn.disabled).toBe(true);
+    modelBtn.dispatchEvent(new Event('click'));
+    // Single-window model has no config trigger when effort is disabled; multi-window model still has one.
+    expect(f.popup.querySelector('[data-model-config=short]')).toBeNull();
+    expect(f.popup.querySelector('[data-model-config=long]')).not.toBeNull();
+
+    // Resetting the model list still includes contextWindow even when current model has <= 1 option.
+    f.popup.querySelector('[data-focus-key=reset]')!.dispatchEvent(new Event('click'));
+    expect(f.onReset).toHaveBeenCalledWith(['model', 'contextWindow']);
+
+    // Opening config for multi-window model while effort is disabled keeps reset scoped to contextWindow only.
+    f.onReset.mockClear();
+    f.popup.querySelector('[data-model-config=long]')!.dispatchEvent(new Event('click'));
+    expect(f.popup.querySelector('[data-focus-key=reset]')?.disabled).toBe(false);
+    f.popup.querySelector('[data-focus-key=reset]')!.dispatchEvent(new Event('click'));
+    expect(f.onReset).toHaveBeenCalledWith(['contextWindow']);
   });
 });

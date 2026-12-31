@@ -275,8 +275,6 @@ class ServerLLMCredentialManager {
         }
         const protocol = selectProtocol(options.protocol);
         const attributes = toAgentModelAttributes(modelDetailsById.get(model), model);
-        const modelAttributes = options.contextWindow === undefined ? attributes
-          : { ...attributes, contextWindow: options.contextWindow };
         return createLLMProvider({
           type: protocol,
           apiKey: "steamharness-server-proxy",
@@ -285,7 +283,8 @@ class ServerLLMCredentialManager {
           system: options.system,
           defaults: options.defaults,
           webSearch: options.webSearch,
-          modelAttributes,
+          ...(options.contextWindow === undefined ? {} : { contextWindow: options.contextWindow }),
+          modelAttributes: attributes,
           fetch: this.createCredentialFetch(record.id, protocol, protocol === 'google-generative-ai' ? undefined
             : `${proxyBase}/${modelEndpoint(protocol)}`),
         });

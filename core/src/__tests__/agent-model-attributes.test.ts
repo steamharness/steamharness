@@ -141,6 +141,25 @@ test("an explicit window still outranks the catalogue's", async () => {
   assert.equal(runtime.model.contextWindow, 4_096);
 });
 
+test("runtime default context window matches resolveModelContextWindowOptions when contextWindow is outside contextWindowOptions", async () => {
+  const runtime = await createEndpointRuntime({
+    modelAttributes: {
+      contextWindow: 128_000,
+      contextWindowOptions: [272_000, 1_000_000],
+    },
+  });
+  assert.equal(runtime.model.contextWindow, 272_000);
+
+  const explicit = await createEndpointRuntime({
+    contextWindow: 500_000,
+    modelAttributes: {
+      contextWindow: 272_000,
+      contextWindowOptions: [272_000, 1_000_000],
+    },
+  });
+  assert.equal(explicit.model.contextWindow, 500_000);
+});
+
 test("a model nobody described keeps the previous defaults", async () => {
   const runtime = await createEndpointRuntime({});
 

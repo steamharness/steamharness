@@ -8,7 +8,7 @@ import type {
   SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
 import { getConfig, currentConfigurationValues } from "../configuration";
-import { ASTRA_63_THINKING_LEVELS, isAstra63, supportsPersistentReasoning, validThinkingLevelTarget } from "@steamharness/project-configuration";
+import { ASTRA_63_THINKING_LEVELS, isAstra63, resolveModelContextWindowOptions, supportsPersistentReasoning, validThinkingLevelTarget } from "@steamharness/project-configuration";
 import { supportsPersistentModel, unsupportedPersistent } from "./persistent-reasoning";
 import type { AgentThinkingLevel } from "./effort";
 import type { AgentModelAttributes } from "./types";
@@ -418,7 +418,7 @@ function createCustomModel(
     reasoning: attributes?.reasoning ?? true,
     input: modalities.length ? modalities : ["text"],
     cost: attributes?.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: options.contextWindow ?? attributes?.contextWindow ?? attributes?.contextWindowOptions?.[0] ?? resolveAgentModelContextWindow(modelId),
+    contextWindow: options.contextWindow ?? resolveModelContextWindowOptions(attributes).defaultWindow ?? resolveAgentModelContextWindow(modelId),
     maxTokens: options.maxTokens ?? attributes?.maxTokens ?? (astra ? 128_000 : DEFAULT_AGENT_MAX_TOKENS),
     ...(Object.keys(thinkingLevelMap).length > 0 && { thinkingLevelMap }),
   };

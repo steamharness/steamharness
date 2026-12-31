@@ -687,8 +687,8 @@ export class ParameterActions {
     this.popup.hidden = false;
     this.popup.dataset.kind = view.action.kind;
     this.popup.ariaLabel = view.compactModel && this.modelView === 'config'
-      ? (view.configButton?.ariaLabel || view.action.label)
-      : view.action.label;
+      ? (view.configButton?.ariaLabel || localizeParameterLabel(view.action.label, view.action.id))
+      : localizeParameterLabel(view.action.label, view.action.id);
     this.popup.setAttribute('role', view.action.kind === 'quick' ? 'menu' : 'dialog');
     if (view.action.kind === 'quick') { this.renderQuick(); }
     else {
@@ -985,7 +985,7 @@ export class ParameterActions {
     const list = document.createElement('div');
     list.className = 'quick-options-list';
     list.setAttribute('role', 'listbox');
-    list.ariaLabel = field.label || field.name;
+    list.ariaLabel = localizeParameterLabel(field.label, field.name);
 
     if (field.userSetting?.key === 'agent.model' && visibleModels.length === 0 && unavailableModels.length === 0) {
       const hint = document.createElement('div');
@@ -998,13 +998,14 @@ export class ParameterActions {
     const groupedModels = field.userSetting?.key === 'agent.model' && (!!field.userModelSources || unavailableModels.length > 0);
     const systemChoices = groupedModels ? visibleModels.filter(option => field.userModelSources?.[option.value] === 'system') : [];
     const customChoices = groupedModels ? visibleModels.filter(option => field.userModelSources?.[option.value] !== 'system') : visibleModels;
+    const effortConfigurable = !!info.effortField && effortState?.disabled !== true;
     const appendModelRow = (option: NonNullable<Field['options']>[number], source: 'system' | 'third-party') => {
       const selected = selectedModel === option.value;
       const rowDisabled = disabled || loading || field.userSetting?.mode === 'fixed'
         || modelState?.disabled === true || modelState?.options?.[option.value]?.disabled === true;
       const rowHasConfig = !disabled && !loading && (selected
-        ? info.hasConfig
-        : !rowDisabled && (!!info.effortField || (field.userModelContextWindows?.[option.value]?.options.length ?? 0) > 1));
+        ? (effortConfigurable || info.hasContextOptions)
+        : !rowDisabled && (effortConfigurable || (field.userModelContextWindows?.[option.value]?.options.length ?? 0) > 1));
 
       const item = document.createElement('div');
       item.className = 'quick-model-item';
@@ -1056,7 +1057,7 @@ export class ParameterActions {
         const rowInfo = this.modelRowSummary(field, option.value, selected, info);
         const configHeading = info.effortField && rowInfo.hasContextOptions
           ? t('Effort & context')
-          : info.effortField ? (info.effortField.label || t('Effort')) : t('Context size');
+          : info.effortField ? localizeParameterLabel(info.effortField.label, t('Effort')) : t('Context size');
         if (rowInfo.summary) {
           const metaText = document.createElement('span');
           metaText.className = 'quick-model-meta-text';
@@ -1120,7 +1121,7 @@ export class ParameterActions {
         reset.title = reset.ariaLabel = t('Reset to user settings');
         reset.append(icon('discard'));
         reset.addEventListener('click', () => {
-          this.options.onReset([field.name, ...(info.hasContextOptions ? ['contextWindow'] : [])]);
+          this.options.onReset([field.name, ...(field.userModelContextWindows ? ['contextWindow'] : [])]);
         });
         footer.append(reset);
       }
@@ -1134,7 +1135,7 @@ export class ParameterActions {
       reset.textContent = t('Reset options');
       reset.append(icon('discard'));
       reset.addEventListener('click', () => {
-        this.options.onReset([field.name, ...(info.hasContextOptions ? ['contextWindow'] : [])]);
+        this.options.onReset([field.name, ...(field.userModelContextWindows ? ['contextWindow'] : [])]);
       });
       footer.append(reset);
     }
@@ -1162,7 +1163,7 @@ export class ParameterActions {
     back.type = 'button';
     back.className = 'quick-detail-heading quick-model-config-back';
     back.dataset.focusKey = 'back';
-    back.title = back.ariaLabel = t('Back to {0}', modelField.label || view.action.label);
+    back.title = back.ariaLabel = t('Back to {0}', localizeParameterLabel(modelField.label, view.action.label));
     const selectedLabel = parameterSelectionLabel(modelField, values[modelField.name], states[modelField.name]);
     const title = document.createElement('span');
     title.className = 'quick-model-config-title';
@@ -1170,17 +1171,20 @@ export class ParameterActions {
     back.append(icon('arrow-left'), title);
     back.addEventListener('click', () => this.switchModelView('list'));
 
+    const effortResettable = !!info.effortField
+      && info.effortField.userSetting?.mode !== 'fixed'
+      && states[info.effortField.name]?.disabled !== true;
     const reset = document.createElement('button');
     reset.type = 'button';
     reset.className = 'quick-reset quick-reset-icon';
     reset.setAttribute('role', 'menuitem');
     reset.dataset.focusKey = 'reset';
-    reset.disabled = disabled || loading || (!info.hasContextOptions && (!info.effortField || info.effortField.userSetting?.mode === 'fixed'));
+    reset.disabled = disabled || loading || (!info.hasContextOptions && !effortResettable);
     reset.title = reset.ariaLabel = t('Reset options');
     reset.append(icon('discard'));
     reset.addEventListener('click', () => {
       const names = [
-        ...(info.effortField && info.effortField.userSetting?.mode !== 'fixed' ? [info.effortField.name] : []),
+        ...(effortResettable && info.effortField ? [info.effortField.name] : []),
         ...(info.hasContextOptions ? ['contextWindow'] : []),
       ];
       if (names.length) this.options.onReset(names);

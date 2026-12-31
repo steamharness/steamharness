@@ -1598,6 +1598,11 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         for (const [name, patch] of Object.entries(resolved.params ?? {})) {
           if (patch.value === null) { delete params[name]; } else if (patch.value !== undefined) { params[name] = patch.value; }
         }
+        if (!parameters.fields.some(field => field.name === 'contextWindow') && params.contextWindow !== undefined) {
+          const context = modelContextWindowState(parameters.fields, params);
+          if (context.explicitWindow !== undefined) params.contextWindow = String(context.explicitWindow);
+          else delete params.contextWindow;
+        }
         validateProjectValues(parameters.fields, params, states);
         const attachments = command ? [] : await readAttachments(message.attachments ?? [], current.id);
         if (revision !== authRevision) { throw new Error('Workflow login changed. Send the message again.'); }
@@ -2399,8 +2404,18 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       const snapshot = () => {
         check();
         const current = state(clientId, id);
+        const fixHostPermissions = <T extends { fields: Project['fields'] }>(entry: T): T => ({
+          ...entry,
+          fields: entry.fields.map(field => field.userSetting?.key === 'agent.permissionPolicy'
+            ? { ...field, userSetting: { ...field.userSetting, mode: 'fixed' as const } }
+            : field),
+        });
+        const embeddedProject = {
+          ...fixHostPermissions(current.project),
+          entrypoints: current.project.entrypoints.map(fixHostPermissions),
+        };
         // Project/account configuration is managed by the enclosing host.
-        return { ...current, aggregate: undefined, configurations: undefined, account: undefined, botMemoryDirectories: undefined, botGit: undefined, botGitFolders: undefined,
+        return { ...current, project: embeddedProject, aggregate: undefined, configurations: undefined, account: undefined, botMemoryDirectories: undefined, botGit: undefined, botGitFolders: undefined,
           sessions: current.sessions.filter((session: ConversationSession) => !isHostConversation(session.id) && (layout === 'workspace' || session.id === id)), activeId: id };
       };
       const botState = () => {

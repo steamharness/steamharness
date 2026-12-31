@@ -30,7 +30,7 @@ async function fixture(options: {
   configurationChanged?: Parameters<typeof startWebServer>[0]['onWebAppConfigurationChanged'];
   restrictedEntry?: string; botSettings?: boolean; botSettingsChildren?: boolean; localHistory?: ConversationSession[];
   folderHistory?: ConversationSession[];
-  recovery?: 'manual' | 'automatic'; durable?: boolean; inputQueue?: boolean; submission?:boolean;
+  recovery?: 'manual' | 'automatic'; durable?: boolean; inputQueue?: boolean; submission?:boolean; permissionDefault?: boolean;
   credentials?: { host: BotCredentialHost; policy?: 'read-only' | 'workspace' | 'auto'; ceiling?: 'read-only' | 'workspace' | 'auto'; legacy?: boolean; previewKey?: string };
 } = {}) {
   const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'aggregate-web-'))); folders.push(directory);
@@ -80,6 +80,11 @@ async function fixture(options: {
   ];
   if (options.botSettings) projects[0].tools = [{ name: 'bot_vars', enabled: true, autoApprove: true }];
   if (options.inputQueue) projects[0].conversation = { inputQueue: { enabled: true } };
+  if (options.permissionDefault) projects[0].fields.push({
+    name: 'permissionPolicy', flag: '--permission-policy', type: 'string', control: 'select', panel: 'quick',
+    userSetting: { key: 'agent.permissionPolicy', mode: 'default' },
+    options: [{ value: 'read-only', label: 'Read only' }, { value: 'workspace', label: 'Workspace' }, { value: 'auto', label: 'Auto approve' }],
+  });
   const storage = temporaryRuntimePersistence(history, 'agent');
   for (const session of options.localHistory ?? options.folderHistory ?? []) {
     const lease = await storage.acquire(session.agentOwnerId ?? session.id);
@@ -1186,4 +1191,28 @@ it.each([true, false])('resolves a shared child from the host selection (child s
   expect(await (await call(child, read)).json()).toMatchObject({ messages: [{ result: { entry: { definition: { value: 'child' } } } }] });
   await select(owner, 3);
   expect(await (await call(owner, read)).json()).toMatchObject({ messages: [{ result: { entry: { definition: { value: 'parent' } } } }] });
+});
+
+it('clamps agent.permissionPolicy to host-fixed mode in embedded Kanban conversation views while keeping default mode in direct views', async () => {
+  const f = await fixture({ permissionDefault: true });
+  await f.app.setHostUserSettings({ agent: { permissionPolicy: 'workspace' } });
+  const direct = await f.state('agent');
+  expect(direct.project.fields.find((field: any) => field.name === 'permissionPolicy')?.userSetting).toEqual({
+    key: 'agent.permissionPolicy', mode: 'default',
+  });
+
+  const board = await f.state('board');
+  const bridge = (operation: string, input: object) => f.call('board', {
+    type: 'kanban-bridge', nonce: board.kanban.preview.nonce,
+    call: { requestId: randomUUID(), operation, input },
+  });
+  const viewId = 'view-fixed-permission';
+  expect((await bridge('conversations.openView', { viewId, entryId: 'agent', conversationId: randomUUID() })).ok).toBe(true);
+  await bridge('conversations.viewMessage', { viewId, message: { type: 'view-mount', mountId: 1, mode: 'conversation', ui: {} } });
+  const ready = await bridge('conversations.viewMessage', { viewId, message: { type: 'ready' } });
+  const snapshot = ready.value.find((message: any) => message.type === 'state');
+  expect(snapshot.project.fields.find((field: any) => field.name === 'permissionPolicy')?.userSetting).toEqual({
+    key: 'agent.permissionPolicy', mode: 'fixed',
+  });
+  await bridge('conversations.closeView', { viewId });
 });

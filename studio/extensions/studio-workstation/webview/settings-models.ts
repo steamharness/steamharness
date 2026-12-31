@@ -416,10 +416,11 @@ export class SettingsModels {
       meta.append(node('code', model.id));
       const badges = modelCapabilities(model.details);
       if (badges.childElementCount) meta.append(badges);
+      const effectiveContextWindow = model.details?.contextWindow ?? model.details?.contextWindowOptions?.[0];
       if (model.details?.contextWindowOptions && model.details.contextWindowOptions.length > 1) {
         meta.append(node('span', t('Context window') + ' ' + model.details.contextWindowOptions.map(formatContextWindowTokens).join(' / ')));
-      } else if (model.details?.contextWindow) {
-        meta.append(node('span', t('Context window') + ' ' + numbers.format(model.details.contextWindow)));
+      } else if (effectiveContextWindow) {
+        meta.append(node('span', t('Context window') + ' ' + numbers.format(effectiveContextWindow)));
       }
       if (model.details?.maxTokens) meta.append(node('span', t('Max output') + ' ' + numbers.format(model.details.maxTokens)));
       if (model.price && !showFactors) meta.append(node('span', t('Price multiplier: {0}×', model.price.multiplier)));
@@ -587,7 +588,8 @@ export class SettingsModels {
           if (this.confirmation === entry.id) { deletion.append(node('span', t('Confirm delete'))); deletion.classList.add('settings-model-confirm'); }
         }
         controls.append(actions); row.append(name, capabilities, source);
-        for (const [index, limit] of [details?.contextWindow, details?.maxTokens].entries()) {
+        const effectiveContextWindow = details?.contextWindow ?? details?.contextWindowOptions?.[0];
+        for (const [index, limit] of [effectiveContextWindow, details?.maxTokens].entries()) {
           const contextLabel = index === 0 && details?.contextWindowOptions && details.contextWindowOptions.length > 1
             ? details.contextWindowOptions.map(formatContextWindowTokens).join(' / ')
             : undefined;

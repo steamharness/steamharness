@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  formatContextWindowOptionInput,
   formatContextWindowTokens,
   MODEL_THINKING_LEVELS,
   offersPersistentReasoning,
@@ -124,5 +125,17 @@ describe("context window options", () => {
     expect(parseContextWindowOptionsInput("272K, 1M")).toEqual([272_000, 1_000_000]);
     expect(parseContextWindowOptionsInput("1000000 / 272k")).toEqual([272_000, 1_000_000]);
     expect(parseContextWindowOptionsInput("272K, invalid")).toBeNull();
+  });
+
+  it("formats editable context window option inputs losslessly for round-trip parsing", () => {
+    expect(formatContextWindowOptionInput(272_000)).toBe("272K");
+    expect(formatContextWindowOptionInput(1_000_000)).toBe("1M");
+    expect(formatContextWindowOptionInput(1_050_000)).toBe("1050K");
+    expect(formatContextWindowOptionInput(131_072)).toBe("131072");
+    expect(formatContextWindowOptionInput(1_048_576)).toBe("1048576");
+    expect(formatContextWindowOptionInput(272_555)).toBe("272555");
+    for (const tokens of [512, 131_072, 272_000, 272_555, 1_000_000, 1_048_576, 1_050_000]) {
+      expect(parseContextWindowSizeInput(formatContextWindowOptionInput(tokens))).toBe(tokens);
+    }
   });
 });
