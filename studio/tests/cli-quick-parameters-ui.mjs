@@ -30,7 +30,7 @@ const script = bundled.outputFiles[0].text + `
   parameters.fields.find(field => field.name === 'model').userModelSources = { long: 'system', short: 'third-party' };
   const openedSettings = [];
   const controls = new ParameterActions(document.querySelector('#parameter-actions'), { current: () => state,
-    hasConversation: () => !!state.hasConversation,
+    conversation: () => state.conversation,
     onOpenUserSetting(key) { openedSettings.push(key); },
     fieldRoot() { throw new Error('Only Quick parameters are expected.'); },
     onChange(name, value) { state.values[name] = value; controls.update(); },
@@ -299,7 +299,7 @@ try {
   await page.keyboard.press('Escape');
   proof.push('Compact model pill pairs effort & context size; hovering unselected rows previews their effort & context, clicking model name selects directly, and clicking the right pill enters effort/context config.');
   assert.deepEqual(inventory.accountAndModels.modelSwitchConfirmation, {
-    requiresConversation: true, repeatSelection: 'sameModel', returnToPrevious: 'direct',
+    requiresConversation: true, repeatSelection: 'sameModel', returnToPrevious: 'direct', afterCompaction: 'directUntilNextMessage',
   });
   for (const language of ['en', 'zh-CN']) {
     for (const theme of ['light', 'dark']) {
@@ -452,7 +452,7 @@ try {
           field.userModelSources = { sonnet: 'system', neon: 'system', sol: 'system' };
           field.userUnavailableModels = [{ model: 'claude-opus-5-6', name: 'Claude Opus 5.6' }];
           field.userModelContextWindows = { sonnet: { defaultWindow: 1_000_000, options: [] } };
-          state.hasConversation = true;
+          state.conversation = { messages: [{ role: 'assistant', content: 'Done', status: 'success' }] };
           state.values.model = '';
           state.states.model = { resolvedOptions: [
             { value: 'sonnet', label: 'Claude Sonnet 5.6', description: 'claude-sonnet-5-6' },
@@ -502,6 +502,31 @@ try {
         assert.equal(await page.evaluate(() => window.quick.state.values.model), 'sonnet');
         assert.equal(await page.locator('#parameter-popover').isHidden(), true);
         proof.push(`${language}/${theme}/${width}px: repeat the same model to switch, or return to the previous model directly.`);
+        await model.click();
+        await neon.click();
+        assert.equal(await notice.isVisible(), true);
+        await page.evaluate(() => {
+          const { state, controls } = window.quick;
+          state.conversation.messages[0].items = [
+            { content: { type: 'compaction', status: 'success', auto: false, summary: 'Saved context' },
+              metadata: { kind: 'agent-part', partType: 'compaction', status: 'success' } },
+            { display: { type: 'ring', placement: 'composer-right' }, content: { value: 20, total: 1000 } },
+          ];
+          controls.update();
+        });
+        assert.equal(await notice.count(), 0);
+        assert.equal(await page.evaluate(() => window.quick.state.values.model), 'sonnet');
+        await neon.click();
+        assert.equal(await page.evaluate(() => window.quick.state.values.model), 'neon');
+        await page.evaluate(() => {
+          const { state, controls } = window.quick;
+          state.conversation.messages.push({ role: 'user', content: 'Continue' });
+          controls.update();
+        });
+        await model.click();
+        await sol.click();
+        assert.match(await notice.innerText(), /GPT-6.2 Sol/);
+        proof.push(`${language}/${theme}/${width}px: a summary dismisses the warning and allows direct switching until the next message.`);
       }
     }
   }

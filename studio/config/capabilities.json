@@ -73,7 +73,12 @@
     "remote-access"
   ],
   "accountAndModels": {
-    "modelSwitchConfirmation": { "requiresConversation": true, "repeatSelection": "sameModel", "returnToPrevious": "direct" },
+    "modelSwitchConfirmation": {
+      "requiresConversation": true,
+      "repeatSelection": "sameModel",
+      "returnToPrevious": "direct",
+      "afterCompaction": "directUntilNextMessage"
+    },
     "singleAccount": true,
     "continueActiveGuestFolder": true,
     "browserSignIn": ["account", "login"],

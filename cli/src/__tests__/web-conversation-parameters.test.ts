@@ -487,6 +487,83 @@ it('opens user model settings directly for an empty list and keeps the draft whe
 
 const modelOption = (id: string) => document.querySelector<HTMLButtonElement>(`#parameter-popover [data-focus-key="option:${id}"]`)!;
 const switchNotice = () => document.querySelector<HTMLElement>('.model-switch-notice');
+const compaction = (status: string, summary?: string, auto = false) => ({
+  id: 'compact', content: { type: 'compaction', auto, status, summary },
+  metadata: { kind: 'agent-part', partType: 'compaction', status },
+});
+
+it('dismisses a pending warning on successful compaction and lets the user pick a model in one click', async () => {
+  const f = await fixture({ dynamic: false });
+  const session = f.sessions[0];
+  session.messages = [{ id: 'answer', role: 'assistant', status: 'success', content: 'Done', items: [compaction('running')] }];
+  f.receive();
+  f.type('Keep this draft');
+  f.action('ai').click();
+  modelOption('beta').click();
+  const stale = switchNotice()!.querySelector<HTMLButtonElement>('.primary')!;
+  session.messages[0].items = [
+    { content: 'Done' }, compaction('success', 'Saved decision'),
+    { id: 'usage', display: { type: 'ring', placement: 'composer-right' }, content: { value: 10, total: 200 } },
+    { metadata: { kind: 'entry-card' }, content: {} },
+  ];
+  f.receive({ sessions: structuredClone(f.sessions) });
+  expect(switchNotice()).toBeNull();
+  expect(modelOption('beta').dataset.pendingSwitch).toBeUndefined();
+  stale.click();
+  expect(f.action('ai').textContent).toContain('Alpha');
+  modelOption('beta').click();
+  expect(switchNotice()).toBeNull();
+  expect(f.action('ai').textContent).toContain('Beta');
+  expect(f.input.value).toBe('Keep this draft');
+});
+
+it('keeps the exemption in the compacted conversation until a queued follow-up starts, preserving direct return', async () => {
+  const f = await fixture({ dynamic: false });
+  f.project.fields[0].options!.push({ value: 'gamma', label: 'Gamma' });
+  const [first, second] = f.sessions;
+  first.messages = [{ id: 'answer', role: 'assistant', content: 'Done', items: [compaction('success', 'Summary')] }];
+  first.queuedInputs = [{ id: 'next', text: 'Continue', params: {}, attachments: [], createdAt: 1 }];
+  second.messages = [{ id: 'other', role: 'assistant', content: 'Other' }];
+  f.receive({ activeId: 'second' });
+  f.action('ai').click();
+  modelOption('beta').click();
+  expect(switchNotice()).not.toBeNull();
+  f.receive({ activeId: 'first' });
+  f.action('ai').click();
+  modelOption('beta').click();
+  expect(f.action('ai').textContent).toContain('Beta');
+  first.queuedInputs = [];
+  first.messages.push({ id: 'next', role: 'user', content: 'Continue' }, { id: 'reply', role: 'assistant', content: '', status: 'running' });
+  f.receive();
+  f.action('ai').click();
+  modelOption('gamma').click();
+  expect(switchNotice()?.textContent).toContain('Switch to Gamma?');
+  modelOption('alpha').click();
+  expect(switchNotice()).toBeNull();
+  expect(f.action('ai').textContent).toContain('Alpha');
+});
+
+it('requires a real summary as the last model activity, including for automatic compaction', async () => {
+  const f = await fixture({ dynamic: false });
+  const compacted = compaction('success', 'Saved context', true);
+  for (const items of [
+    [compaction('failed')], [compaction('aborted')], [compaction('success', '  ')],
+    [compacted, { content: 'Answer after automatic compaction' }],
+  ]) {
+    f.sessions[0].messages = [{ id: 'reply', role: 'assistant', content: '', status: 'success', items }];
+    f.receive();
+    f.action('ai').click();
+    modelOption('beta').click();
+    expect(switchNotice()?.textContent).toContain('Switch to Beta?');
+    modelOption('alpha').click();
+  }
+  f.sessions[0].messages[0].items = [compacted];
+  f.receive();
+  f.action('ai').click();
+  modelOption('beta').click();
+  expect(switchNotice()).toBeNull();
+  expect(f.action('ai').textContent).toContain('Beta');
+});
 
 it('holds a model switch until confirmation, even across a streaming update, without affecting the draft', async () => {
   const f = await fixture({ dynamic: false });

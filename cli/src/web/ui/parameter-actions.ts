@@ -1,8 +1,8 @@
 import { modelIconClass } from '@steamharness/model-icons';
 import { formatContextWindowTokens, longContextTokenRates, type AgentModelCost, type AgentModelTokenRates } from '@steamharness/project-configuration';
 import { locale, t } from '../localization';
-import { modelContextWindowState, projectParamEffectiveValue, projectParamOptions } from '../workflow-types';
-import type { Field, ParamLayout, Parameters, ParamState, ParamValues, ParamValue } from '../workflow-types';
+import { hasFreshCompaction, modelContextWindowState, projectParamEffectiveValue, projectParamOptions } from '../workflow-types';
+import type { ConversationSession, Field, ParamLayout, Parameters, ParamState, ParamValues, ParamValue } from '../workflow-types';
 
 type Action = ParamLayout['actions'][number];
 type GroupAction = Extract<Action, { kind: 'quick' | 'auxiliary' }>;
@@ -23,7 +23,7 @@ interface ParameterActionOptions {
   onChange(name: string, value: ParamValue): void;
   onReset(names: string[]): void;
   onConfigureModel?(): void;
-  hasConversation?(): boolean;
+  conversation?(): ConversationSession | undefined;
   projectModel?(id: string): { name: string; model: string } | undefined;
   onOpenUserSetting?(key: string): void;
 }
@@ -573,6 +573,10 @@ export class ParameterActions {
     }
     this.scheduleLayout();
     if (this.active) {
+      if (this.switchNotice) {
+        const session = this.options.conversation?.();
+        if (!session?.messages.length || hasFreshCompaction(session)) this.dismissSwitchNotice(true);
+      }
       const managesModels = this.active.action.kind === 'quick' && this.groupFields(this.active.action).some(field => field.userSetting?.key === 'agent.model');
       if (this.active.compactModel && this.modelView === 'config' && (!this.compactModelConfigInfo(this.active).hasConfig || disabled)) {
         if (managesModels && !this.active.button.hidden && this.active.button.dataset.configureModel !== 'true') {
@@ -686,10 +690,11 @@ export class ParameterActions {
 
   private requestModelSwitch(field: Field, target: ParamValue, trigger: HTMLElement, apply: () => void): void {
     const { values } = this.options.current();
+    const session = this.options.conversation?.();
     const selected = projectParamEffectiveValue(field, values[field.name]);
     const pending = this.switchNotice;
     this.dismissSwitchNotice();
-    if (!this.options.hasConversation?.() || typeof selected !== 'string' || !selected ||
+    if (!session?.messages.length || typeof selected !== 'string' || !selected ||
         typeof target !== 'string' || !target || selected === target) {
       apply();
       return;
@@ -702,7 +707,7 @@ export class ParameterActions {
     };
     const last = this.lastModelSwitch.get(values);
     const returning = last?.field === field.name && last.to === selected && last.from === target;
-    if (returning || (pending?.field === field.name && pending.target === target)) {
+    if (returning || hasFreshCompaction(session) || (pending?.field === field.name && pending.target === target)) {
       commit();
       return;
     }

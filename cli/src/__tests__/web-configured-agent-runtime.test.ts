@@ -12,6 +12,7 @@ import path from 'node:path';
 import { AGENT_MODELS_CONFIGURATION_KEY, type ProjectConfigurationState } from '@steamharness/project-configuration';
 import { startEntryWebServer as startWebServer } from '../web/server';
 import { WEB_HOST_ENV } from '../web/runtime';
+import { hasFreshCompaction } from '../web/workflow-types';
 import { projectDataDirectory } from '../web/project-data-directory';
 import { resolveHarnessRoot, resolveHarnessVersion } from './harness-source';
 
@@ -289,7 +290,7 @@ it('runs queued compaction in the real Agent worker before giving the next messa
     }
     let raw = ''; for await (const chunk of request) raw += chunk;
     const call = transcripts.push(JSON.stringify(JSON.parse(raw).messages));
-    const text = ['Old answer. '.repeat(180), 'Current answer', 'Saved decision: use blue', 'Final answer'][call - 1];
+    const text = ['Old answer. '.repeat(180), 'Current answer', 'Saved decision: use blue', 'Final answer', 'Updated summary'][call - 1];
     const event = (delta: object, finish_reason: string | null) =>
       `data: ${JSON.stringify({ id: 'chunk', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
     response.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -337,6 +338,7 @@ it('runs queued compaction in the real Agent worker before giving the next messa
     releases.get(2)!();
     await expect.poll(() => releases.has(3)).toBe(true);
     await expect.poll(() => session.agent?.tasks.some(task => task.kind === 'pi.compaction')).toBe(true);
+    expect(hasFreshCompaction(session)).toBe(false);
     expect(session.queuedInputs?.map(input => input.text)).toEqual(['Use the saved decision']);
     expect(transcripts).toHaveLength(3);
     releases.get(3)!();
@@ -346,6 +348,9 @@ it('runs queued compaction in the real Agent worker before giving the next messa
     expect(transcripts[3]).toContain('Use the saved decision');
     expect(transcripts[3]).not.toContain('Old answer.');
     expect(session.queuedInputs).toEqual([]);
+    expect(hasFreshCompaction(session)).toBe(false);
+    await post({ type: 'command', command: 'compact' });
+    await expect.poll(() => hasFreshCompaction(session)).toBe(true);
   } finally {
     for (const release of releases.values()) release();
     await app?.close();

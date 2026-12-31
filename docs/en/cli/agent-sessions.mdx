@@ -15,9 +15,13 @@ Studio can inject user permission snapshots and updates into CLI Web, using a ca
 
 Quick menus bound to user models show model choices first and keep **Add model** available while loading or running work. Choices that cannot currently change remain disabled. With no available models, the control shows **Configure model** with setup guidance and opens model settings directly; adding a model restores the selection list. A model parameter named `inherit` is an ordinary model ID, not a permission inheritance marker; reset the model parameter to follow the user default.
 
-In a new conversation, select a model to use it immediately. Once the conversation has messages, a prompt warns that switching models clears the context cache. Click **Switch** or select the same model again to confirm. Choosing a different model updates the prompt. Click **Close** or press Esc to cancel. You can switch back to the previous model in this conversation without confirmation.
+You can select a model in a new conversation or switch back to the previous model in this conversation without confirmation. Once the conversation has messages, switching models clears the context cache but keeps your chat history.
 
-Switching models keeps your chat history. To compact first, dismiss the prompt and close the list, then send `/compact` if your Bot supports it. You can queue compaction during a reply. Wait for the summary before switching models.
+When you see the cache warning, click **Switch** or select the same model again to confirm. Choosing a different model updates the prompt. Click **Close** or press Esc to cancel.
+
+To compact the context first, dismiss the prompt and close the model list, then send `/compact` if your Bot supports it. If the Bot is replying, the command joins the queue.
+
+**Once the summary is ready, you can switch models without confirmation.** Any open warning closes automatically and your current model stays selected. The usual confirmation rules apply again when the Bot starts processing the next message, including a queued message, or resumes its reply.
 
 With GPT-6.3 Astra on an OpenAI Responses endpoint that supports a hosted `clock` or Codex compatibility, choose **Persistent** in **Effort** or pass `--effort persistent` on the command line. All tool calls in one task share a 24-hour deadline. After switching to an unsupported model, choose a fixed effort. See [Persistent reasoning](/en/core-api/agent/models#persistent).
 
