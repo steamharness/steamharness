@@ -657,3 +657,57 @@ test('background requests require a second grant and never open prompts',async t
   await f.grants.allows(target,'background',true,f.signal);
   assert.equal((await call()).status,200);assert.equal(f.prompts,2);
 });
+
+test('no-cache catalog reads and updated system model settings refresh a warm snapshot immediately', async t => {
+  const f = fixture(t);
+  f.select('Always allow');
+  const protocol = 'google-generative-ai';
+  const base = {
+    id: 'model:gpt-6.2-sol', name: 'GPT-6.2 Sol', platform: 'System AI', providerType: 'openai-responses',
+    models: ['gpt-6.2-sol'], proxyPath: '/api/auth/sub2api/llm-proxy/v1',
+    credentialToken: 'sol-token', expiresAt: new Date(Date.now() + 3600_000).toISOString(), revalidateOnUse: true,
+  };
+  const neon = {
+    id: 'model:gemini-4-neon', name: 'Gemini 4 Neon', platform: 'System AI', providerType: protocol,
+    protocols: [protocol], models: ['gemini-4-neon'], proxyPath: '/api/auth/sub2api/llm-proxy/v1beta',
+    credentialToken: 'neon-token', expiresAt: new Date(Date.now() + 3600_000).toISOString(), revalidateOnUse: true,
+  };
+  const carbon = {
+    id: 'model:gemini-4-carbon', name: 'Gemini 4 Carbon', platform: 'System AI', providerType: protocol,
+    protocols: [protocol], models: ['gemini-4-carbon'], proxyPath: '/api/auth/sub2api/llm-proxy/v1beta',
+    credentialToken: 'carbon-token', expiresAt: new Date(Date.now() + 3600_000).toISOString(), revalidateOnUse: true,
+  };
+  let stage = 0;
+  let reads = 0;
+  const relay = await projectAccess({ ...f, target, trustedBuiltin: true, current: async () => true, fetcher: async (url) => {
+    if (url.pathname === '/api/ai/catalog') {
+      reads++;
+      const credentials = stage === 0 ? [base] : stage === 1 ? [base, neon] : [base, neon, carbon];
+      return Response.json({ errCode: 0, data: { credentials } });
+    }
+    return new Response('ok');
+  } });
+  const [, ai] = relay.auth(undefined, connection);
+  const read = (headers = {}) => request(ai.serverUrl + '/api/ai/catalog', ai.accessToken, undefined, {
+    'x-steamharness-ai-protocol': protocol, ...headers,
+  }).then(res => res.json());
+
+  // 1. Prime snapshot with only GPT-6.2 Sol.
+  assert.deepEqual((await read()).data.credentials.map(c => c.id), ['model:gpt-6.2-sol']);
+  assert.equal(reads, 1);
+
+  // 2. Enabling gemini-4-neon upstream: a no-cache read bypasses the warm snapshot immediately.
+  stage = 1;
+  assert.deepEqual((await read()).data.credentials.map(c => c.id), ['model:gpt-6.2-sol']);
+  assert.equal(reads, 1);
+  assert.deepEqual((await read({ 'cache-control': 'no-cache' })).data.credentials.map(c => c.id), ['model:gpt-6.2-sol', 'model:gemini-4-neon']);
+  assert.equal(reads, 2);
+
+  // 3. Pushing updated user settings that include gemini-4-carbon invalidates the warm snapshot on the next normal read.
+  stage = 2;
+  relay.settings({ agent: { models: [
+    { id: 'sys-carbon', name: 'Gemini 4 Carbon', source: 'system', credentialId: 'model:gemini-4-carbon', model: 'gemini-4-carbon' },
+  ] } });
+  assert.deepEqual((await read()).data.credentials.map(c => c.id), ['model:gpt-6.2-sol', 'model:gemini-4-neon', 'model:gemini-4-carbon']);
+  assert.equal(reads, 3);
+});

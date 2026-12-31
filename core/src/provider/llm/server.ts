@@ -180,6 +180,7 @@ class ServerLLMCredentialManager {
     result: Promise<ServerLLMCredentialCatalog>;
     unavailable: Promise<void>;
     waiters: number;
+    fresh: boolean;
   };
   private fetchedAt = 0;
 
@@ -193,7 +194,7 @@ class ServerLLMCredentialManager {
     const cached = this.catalog;
     const catalog = !fresh && cached && this.now() - this.fetchedAt < CATALOG_CACHE_TTL_MS &&
       cached.credentials.every(record => readExpiry(record.expiresAt) - this.now() > CREDENTIAL_REFRESH_WINDOW_MS)
-      ? cached : await this.refresh(signal, fresh ? undefined : cached);
+      ? cached : await this.refresh(signal, fresh ? undefined : cached, undefined, fresh);
     if (catalog.credentials.length === 0) {
       throw new HarnessError({
         type: "input_validation",
@@ -417,16 +418,16 @@ class ServerLLMCredentialManager {
     return this.catalog?.credentials.find((credential) => credential.id === id);
   }
 
-  private async refresh(signal?: AbortSignal, fallback?: ServerLLMCredentialCatalog, credentialId?: string): Promise<ServerLLMCredentialCatalog> {
+  private async refresh(signal?: AbortSignal, fallback?: ServerLLMCredentialCatalog, credentialId?: string, fresh = false): Promise<ServerLLMCredentialCatalog> {
     signal?.throwIfAborted();
-    if (!this.reading) {
+    if (!this.reading || (fresh && !this.reading.fresh)) {
       const controller = new AbortController();
       let notifyUnavailable!: () => void;
       const unavailable = new Promise<void>(resolve => { notifyUnavailable = resolve; });
-      const result = this.fetchCatalog(controller.signal, notifyUnavailable).finally(() => {
+      const result = this.fetchCatalog(controller.signal, notifyUnavailable, fresh).finally(() => {
         if (this.reading?.controller === controller) this.reading = undefined;
       });
-      this.reading = { controller, result, unavailable, waiters: 0 };
+      this.reading = { controller, result, unavailable, waiters: 0, fresh };
     }
     const read = this.reading;
     read.waiters++;
@@ -447,7 +448,7 @@ class ServerLLMCredentialManager {
     }
   }
 
-  private async fetchCatalog(signal: AbortSignal, unavailable: () => void): Promise<ServerLLMCredentialCatalog> {
+  private async fetchCatalog(signal: AbortSignal, unavailable: () => void, fresh = false): Promise<ServerLLMCredentialCatalog> {
     // Retry the read-only catalogue request, never the model call or the Bot turn.
     const deadline = performance.now() + CATALOG_REFRESH_TIMEOUT_MS;
     const url = joinServerUrl(this.connection.serverUrl, "/api/ai/catalog");
@@ -463,6 +464,7 @@ class ServerLLMCredentialManager {
             Accept: "application/json",
             Authorization: `Bearer ${this.connection.token}`,
             "X-SteamHarness-AI-Protocol": "google-generative-ai",
+            ...(fresh && { "Cache-Control": "no-cache" }),
           },
           signal: attemptSignal,
         });

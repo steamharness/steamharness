@@ -297,6 +297,55 @@ test("both Bot runtimes use Gemini streamGenerateContent with the selected model
   assert.equal(requests[2]!.body.contents[2].parts[0].functionResponse.id, 'lookup-1');
 });
 
+test("newly enabled system models trigger a fresh no-cache catalog read instead of failing on a warm cache", async t => {
+  const protocol = 'google-generative-ai';
+  const baseRecord = {
+    id: 'model:gpt-6.2-sol', name: 'GPT-6.2 Sol', platform: 'System AI', providerType: 'openai-responses',
+    protocols: ['openai-responses'], models: ['gpt-6.2-sol'], credentialToken: 'grant-sol',
+    proxyPath: '/api/auth/sub2api/llm-proxy/v1', expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+  };
+  const neonRecord = {
+    id: 'model:gemini-4-neon', name: 'Gemini 4 Neon', platform: 'System AI', providerType: protocol,
+    protocols: [protocol], models: ['gemini-4-neon'], credentialToken: 'grant-neon',
+    proxyPath: '/api/auth/sub2api/llm-proxy/v1beta', expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+  };
+  let unlocked = false;
+  const cacheHeaders: Array<string | undefined> = [];
+  const server = createServer((request, response) => {
+    if (request.url === '/api/ai/catalog') {
+      cacheHeaders.push(typeof request.headers['cache-control'] === 'string' ? request.headers['cache-control'] : undefined);
+      const credentials = unlocked ? [baseRecord, neonRecord] : [baseRecord];
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ errCode: 0, errMessage: '', data: { credentials, fetchedAt: new Date().toISOString() } }));
+      return;
+    }
+    response.writeHead(404).end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); return new Promise<void>(resolve => server.close(() => resolve())); });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const ai = { serverUrl: `http://127.0.0.1:${address.port}`, accessToken: 'fresh-cache-test' };
+  await withPlatformConnections({ ai }, async () => {
+    // Prime the 30s catalog cache before gemini-4-neon is enabled.
+    const initial = await getServerLLMCredentials();
+    assert.deepEqual(initial.map(item => item.id), ['model:gpt-6.2-sol']);
+    unlocked = true;
+    const configured = { ...system, id: 'sys-neon', model: 'gemini-4-neon', credentialId: 'model:gemini-4-neon' };
+    const resolved = await withProjectConfiguration(snapshot([configured]), () => resolveAgentSystemAIInput({
+      errCode: 0, errMessage: '', prompt: 'Hello', model: configured.id,
+    }, {}, undefined));
+    try {
+      assert.equal(resolved.input.model, 'gemini-4-neon');
+      assert.equal(resolved.input.apiKind, protocol);
+    } finally {
+      await resolved.close();
+    }
+  });
+  assert.deepEqual(cacheHeaders, [undefined, 'no-cache']);
+});
+
 for (const apiKind of ['openai-responses', 'anthropic-messages'] as const) {
   test(`configured ${apiKind} uses its own protocol path and key without duplicating /v1`, async t => {
     const requests: { url?: string; key?: string; model: string }[] = [];

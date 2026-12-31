@@ -73,12 +73,13 @@ export interface AgentSystemLLMSelection {
  */
 export async function readAgentSystemCredentials(
   signal?: AbortSignal,
+  fresh = false,
 ): Promise<ServerLLMCredential[]> {
   if (typeof getServerLLMCredentials !== "function") {
     throw new Error(SYSTEM_AI_UNSUPPORTED_MESSAGE);
   }
 
-  const credentials = await getServerLLMCredentials({ signal });
+  const credentials = await getServerLLMCredentials({ signal, fresh });
   return credentials.filter((credential) => (
     readAgentSystemProtocol(credential.providerType) !== undefined &&
     listAgentSystemModels(credential).length > 0

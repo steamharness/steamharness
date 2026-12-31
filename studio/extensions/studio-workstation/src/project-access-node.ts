@@ -152,7 +152,8 @@ export async function projectAccess(options: AccessOptions) {
   // and billing permissions the server checks again on every dispatch.
   let snapshot: { records: ServerModelGrant[]; refreshAt: number } | undefined;
   let reading: Promise<ServerModelGrant[]> | undefined;
-  const forgetCatalog = () => { snapshot = undefined; reading = undefined; };
+  let catalogStale = false;
+  const forgetCatalog = () => { snapshot = undefined; reading = undefined; catalogStale = false; };
   let project: Connection | undefined, ai: Connection | undefined;
   let projectKey=nonce(), aiKey=nonce(), requests = new AbortController();
   const invalidate = () => { forgetCatalog(); requests.abort(); requests = new AbortController(); };
@@ -199,7 +200,8 @@ export async function projectAccess(options: AccessOptions) {
     }
   }
   function refreshCatalog(connection: Connection) {
-    if (reading) return reading;
+    if (reading && !catalogStale) return reading;
+    catalogStale = false;
     // A worker may abandon its 15 s attempt. Keep a slow upstream read alive
     // across attempts, with room for another read in Core's two-minute budget.
     const deadline = AbortSignal.timeout(55_000);
@@ -229,10 +231,10 @@ export async function projectAccess(options: AccessOptions) {
     reading = pending;
     return pending;
   }
-  async function catalog(connection: Connection, caller: AbortSignal) {
+  async function catalog(connection: Connection, caller: AbortSignal, fresh = false) {
     if (caller.aborted || connection !== ai) return forbidden();
     const cached = snapshot;
-    if (cached && reusableCatalog(cached.records)) {
+    if (!fresh && !catalogStale && cached && reusableCatalog(cached.records)) {
       if (Date.now() >= cached.refreshAt) {
         cached.refreshAt = Date.now()+30_000;
         void refreshCatalog(connection).catch(() => {});
@@ -293,7 +295,9 @@ export async function projectAccess(options: AccessOptions) {
     } else if (token===aiKey && ai && req.method==='GET' && !url.search && ['/api/ai/catalog','/api/ai/usage'].includes(path)) {
       if (!await allowed('system', !background, true) || token!==aiKey || !ai) return forbidden();
       if (path==='/api/ai/catalog') {
-        let records = await catalog(ai,requestSignal);
+        const fresh = typeof req.headers['cache-control'] === 'string' &&
+          /(?:^|,)\s*no-cache(?:\s*=|\s*,|\s*$)/i.test(req.headers['cache-control']);
+        let records = await catalog(ai,requestSignal,fresh);
         const reusable = reusableCatalog(records);
         if (!await current() || requestSignal.aborted || token!==aiKey) return forbidden();
         // A background refresh or denial may have superseded the cached read
@@ -468,6 +472,11 @@ export async function projectAccess(options: AccessOptions) {
     },
     settings(settings:StudioUserSettings): StudioUserSettings {
       const retained=new Set<string>();
+      if (snapshot && settings.agent.models?.some(model =>
+        model.source === 'system' &&
+        !snapshot!.records.some(record => record.id === model.credentialId && record.models.includes(model.model)))) {
+        catalogStale = true;
+      }
       const models=settings.agent.models?.map(model=>{
         if (model.source==='system') return model;
         retained.add(model.id);

@@ -34,8 +34,14 @@ export async function selectConfiguredConversationModel(
     const attributes = fromUser ? getUserSettings().agent.modelAttributes : undefined;
     return { source: selected.source, selected, attributes: attributes && Object.hasOwn(attributes, selected.id) ? attributes[selected.id] : undefined } as const;
   }
-  const credentials = await readAgentSystemCredentials(signal);
-  const credential = credentials.find(credential => credential.id === selected.credentialId);
+  let credentials = await readAgentSystemCredentials(signal);
+  let credential = credentials.find(credential => credential.id === selected.credentialId);
+  if (!credential || !credential.models.includes(selected.model)) {
+    // A user may have just enabled balance or a plan for this built-in model
+    // in Settings while the execution catalogue cache is still warm.
+    credentials = await readAgentSystemCredentials(signal, true);
+    credential = credentials.find(credential => credential.id === selected.credentialId);
+  }
   if (!credential || !credential.models.includes(selected.model)) throw new HarnessError({ type: "input_validation", message: fromUser ? "This system AI model is unavailable. Check your account and model settings." : "This system AI model is unavailable. Check your subscription in Project configurations." });
   return { source: selected.source, selected, credential } as const;
 }
