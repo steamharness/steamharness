@@ -5,25 +5,28 @@ import { join } from 'node:path';
 import { satisfies, valid } from 'semver';
 
 export interface StorePackage {
-  extensionId: string; entryId: string; releaseId: string; version: string;
+  extensionId: string; entryId: string; releaseId: string; version: string; priceCents?: number;
   title: string; titleZh?: string; category: string; formats: string[];
   engine: string; platform: string; web: boolean; size: number; sha256: string; signature: string; capability?: string;
 }
 export const packageId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 export const officialId = /^steamharness\.[a-z][a-z0-9-]{0,80}$/;
+const communityId = /^sh-[a-f0-9]{16}\.[a-z][a-z0-9-]{0,80}$/;
 export function isStorePackage(value: unknown): value is StorePackage {
   if (!value || typeof value !== 'object') return false;
   const p = value as StorePackage;
   const title = (s: unknown) => typeof s === 'string' && s.length > 0 && s.length <= 200 && !/[\x00-\x1f]/.test(s);
   return typeof p.entryId === 'string' && packageId.test(p.entryId) && typeof p.releaseId === 'string' && packageId.test(p.releaseId)
-    && typeof p.extensionId === 'string' && officialId.test(p.extensionId) && typeof p.version === 'string' && valid(p.version) === p.version
+    && typeof p.extensionId === 'string' && (officialId.test(p.extensionId) || (communityId.test(p.extensionId) && !p.capability))
+    && (p.priceCents === undefined || (Number.isSafeInteger(p.priceCents) && p.priceCents >= 0 && (!p.priceCents || communityId.test(p.extensionId))))
+    && typeof p.version === 'string' && valid(p.version) === p.version
     && Number.isSafeInteger(p.size) && p.size > 0 && p.size <= 64 * 1024 * 1024 && typeof p.sha256 === 'string' && /^[a-f0-9]{64}$/.test(p.sha256)
     && Array.isArray(p.formats) && p.formats.length <= 256 && p.formats.every(s => typeof s === 'string' && /^\.[a-z0-9_-]{1,20}$/.test(s))
     && title(p.engine) && title(p.platform) && typeof p.web === 'boolean' && title(p.title) && (p.titleZh === undefined || title(p.titleZh))
     && ['preview', 'language', 'tool', 'theme', 'other'].includes(p.category) && typeof p.signature === 'string' && p.signature.length <= 128;
 }
 export function isBoundPreview(p: StorePackage): boolean {
-  return p.category === 'preview' && p.formats.length > 0 && typeof p.capability === 'string' && /^preview\.[a-z][a-z0-9-]{0,63}$/.test(p.capability);
+  return officialId.test(p.extensionId) && p.category === 'preview' && p.formats.length > 0 && typeof p.capability === 'string' && /^preview\.[a-z][a-z0-9-]{0,63}$/.test(p.capability);
 }
 export function isTrustedPackage(p: StorePackage, key: string): boolean {
   try {
@@ -44,6 +47,10 @@ export async function fetchStoreBytes(url: string, limit: number, signal: AbortS
   const origin = new URL(url);
   if (origin.protocol !== 'https:' && !(origin.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(origin.hostname))) throw new Error('Invalid Store origin');
   const response = await fetch(url, { credentials: 'omit', redirect: 'error', signal });
+  return readStoreBytes(response, limit);
+}
+
+export async function readStoreBytes(response: Response, limit: number): Promise<Buffer> {
   if (!response.ok || !response.body || Number(response.headers.get('content-length')) > limit) {
     await response.body?.cancel(); throw new Error('Store request failed');
   }

@@ -66,7 +66,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     desktop ? server => nodeDeviceIdentity(desktop.devices, server, 'studio', studioAuthChannel) : undefined,
     modelStorage, grantStorage, { migrateLegacyModels: !desktop?.named });
   registerNotifications(context,account);
-  registerStoreExtensions(context, () => account.getState().serverUrl || serverUrl);
+  registerStoreExtensions(context, () => account.getState().serverUrl || serverUrl, account);
   const store: StoreControlServices = {};
   const runtime = createProjectRuntime(context, account, store);
   return activateWorkstation(context, runtime, account, host => activateServices(host, store));

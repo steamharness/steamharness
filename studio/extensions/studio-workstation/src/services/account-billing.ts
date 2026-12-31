@@ -139,7 +139,7 @@ export function accountBillingSections({ catalog, summary, orders, stale, failur
     ? { pending: '待付款', processing: '处理中', completed: '已完成', cancelled: '已取消', expired: '超时关闭', failed: '失败', refunded: '已退款' }
     : { pending: 'Pending', processing: 'Processing', completed: 'Completed', cancelled: 'Cancelled', expired: 'Expired', failed: 'Failed', refunded: 'Refunded' };
   const recentOrders: AccountSection['recentOrders'] = orders?.recent.slice(0, 3).map(order => ({
-    kind: order.kind === 'balance_recharge' || order.kind === 'pack' ? order.kind : 'subscription',
+    kind: order.kind === 'balance_recharge' || order.kind === 'pack' || order.kind === 'project' || order.kind === 'extension' ? order.kind : 'subscription',
     name: order.kind === 'balance_recharge' ? (zh ? '余额充值' : 'Balance top-up') : order.name || unavailable,
     amount: order.currency === 'CNY' && Number.isSafeInteger(order.amountCents) ? yuan.format(order.amountCents / 100) : unavailable,
     status: Object.hasOwn(states, order.status) ? states[order.status]! : unavailable,

@@ -155,15 +155,18 @@ export function isNewerStoreVersion(candidate: unknown, installed: unknown): can
 type Target = { releaseId: string } | { version?: string };
 
 export class StoreDownloadError extends StudioHttpError {
-  readonly code: 'downloadsPaused' | 'integrityFailed';
+  readonly code: 'downloadsPaused' | 'integrityFailed' | 'purchaseRequired';
 
   constructor(code: StoreDownloadError['code']) {
-    super(409);
+    super(code === 'purchaseRequired' ? 402 : 409);
     this.code = code;
     this.message = this.describe(false);
   }
 
   describe(zh: boolean): string {
+    if (this.code === 'purchaseRequired') {
+      return zh ? '请先使用当前账号在商店购买此项目。' : 'Purchase this project in the Store with your current account first.';
+    }
     if (this.code === 'downloadsPaused') {
       return zh ? '发布者已暂停下载。' : 'The publisher has paused downloads.';
     }
@@ -172,6 +175,7 @@ export class StoreDownloadError extends StudioHttpError {
 }
 
 async function readDownloadError(response: Response): Promise<StudioHttpError> {
+  if (response.status === 402) return new StoreDownloadError('purchaseRequired');
   if (response.status === 409 && response.headers.get('content-type')?.split(';')[0] === 'application/json') {
     const body = await response.json().catch(() => undefined) as { data?: { code?: unknown } } | undefined;
     const code = body?.data?.code;
@@ -203,10 +207,11 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
     const root = `/api/store/entries/${entryId}`;
     const [item, technical] = await Promise.all([
       auth.fetch(root).then(responseData<{ id: string; title: string; developerName?: string; version: string; downloadsEnabled?: boolean }>),
-      auth.fetch(root + '/technical').then(responseData<{ releases: StoreRelease[] }>),
+      auth.fetch(root + '/technical').then(responseData<{ releases: StoreRelease[]; access?: string }>),
     ]);
     auth.check();
     if (item.downloadsEnabled === false) throw new StoreDownloadError('downloadsPaused');
+    if (technical.access === 'required') throw new StoreDownloadError('purchaseRequired');
     const release = technical.releases.find(r => 'releaseId' in target ? r.id === target.releaseId : r.version === (target.version ?? item.version));
     if (item.id !== entryId || !release || !storeId.test(release.id) || !versionPattern.test(release.version)) throw new StudioHttpError(404);
     const developerName = storeDeveloperName(item.developerName);

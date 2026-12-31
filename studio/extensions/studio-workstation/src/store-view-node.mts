@@ -61,6 +61,10 @@ function accountDestination(server: string, data: Record<string, unknown>) {
   if (page === 'checkout' && positiveId(planId) && positiveId(revision)) {
     return new URL(`/settings/orders/checkout/${planId}/${revision}`, base).href;
   }
+  if (page === 'store-checkout' && typeof data.entryId === 'string' && storeId.test(data.entryId) && positiveId(revision)) {
+    return new URL(`/settings/orders/checkout/store/${data.entryId}/${revision}`, base).href;
+  }
+  if (page === 'purchases' || page === 'income') return new URL('/settings/' + page, base).href;
   if (page === 'owned') return new URL('/settings/ai#ai-owned', base).href;
   if (page === 'orders' || page === 'payments') return new URL('/settings/' + page, base).href;
 }
@@ -166,26 +170,28 @@ export function registerStoreView({ context, vscode, account, install, getServer
         const isCatalog = target.pathname === "/api/store/entries" || target.pathname === '/api/store/extensions';
         const [prefix, entry, suffix] = target.pathname.slice("/api/store/".length).split("/");
         const technical = prefix === "entries" && suffix === "technical";
+        const extensionAccess = prefix === 'extensions' && suffix === 'access';
+        const accountRead = technical || extensionAccess;
         const isEntry = prefix === "entries" && (suffix === undefined || technical);
         const extension = prefix === 'extensions' && suffix === undefined && [...target.searchParams.keys()].every(key => key === 'page');
         const isImage = prefix === "media" && suffix === undefined;
-        const expectedPath = `/api/store/${prefix}/${entry}${technical ? "/technical" : ""}`;
+        const expectedPath = `/api/store/${prefix}/${entry}${technical ? "/technical" : extensionAccess ? "/access" : ""}`;
         if (target.origin !== server || target.hash || target.username || target.password || !data.path.startsWith("/api/store/")
           || target.pathname + target.search !== data.path
-          || (!isCatalog && !planRead(target) && (!storeId.test(entry ?? "") || target.pathname !== expectedPath || (!extension && (target.search || !(isEntry || isImage)))))) {
+          || (!isCatalog && !planRead(target) && (!storeId.test(entry ?? "") || target.pathname !== expectedPath || (!extension && (target.search || !(isEntry || isImage || extensionAccess)))))) {
           throw new StudioHttpError(403);
         }
-        if (technical && (!connection || new URL(connection.serverUrl).origin !== server)) throw new StudioHttpError(401);
-        const source = prefix === 'extensions' ? developmentExtensionSource(server) : undefined;
+        if (accountRead && (!connection || new URL(connection.serverUrl).origin !== server)) throw new StudioHttpError(401);
+        const source = prefix === 'extensions' && !extensionAccess ? developmentExtensionSource(server) : undefined;
         const endpoint = source ? new URL(target.pathname + target.search, source.server) : target;
         const response = await fetch(endpoint, {
           credentials: "omit", redirect: "error",
-          headers: technical ? { Authorization: `Bearer ${connection!.accessToken}` } : undefined,
+          headers: accountRead ? { Authorization: `Bearer ${connection!.accessToken}` } : undefined,
           signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]),
         });
         const mime = response.headers.get("content-type")?.split(";")[0] ?? "";
         const retryAfter = response.headers.get("retry-after");
-        if (technical && session !== sessionRevision) { await response.body?.cancel(); throw new StudioHttpError(401); }
+        if (accountRead && session !== sessionRevision) { await response.body?.cancel(); throw new StudioHttpError(401); }
         if (!response.ok) {
           await response.body?.cancel();
           post(json(response.status, undefined, retryAfter));
@@ -211,7 +217,7 @@ export function registerStoreView({ context, vscode, account, install, getServer
           post({ status: 200, headers: { "content-type": mime }, encoding: "base64", body: Buffer.concat(chunks, size).toString("base64") });
         } else {
           const body = await response.text();
-          if (technical && session !== sessionRevision) throw new StudioHttpError(401);
+          if (accountRead && session !== sessionRevision) throw new StudioHttpError(401);
           post({ status: response.status, headers: { "content-type": "application/json" }, body });
         }
       } catch (error) {

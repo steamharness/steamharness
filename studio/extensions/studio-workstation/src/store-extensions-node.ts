@@ -1,15 +1,17 @@
 import * as vscode from 'vscode';
+import { accountRequest } from './service-request.mts';
+import type { AccountController } from './workflow-auth';
 import { locale, t } from './localization';
 import { normalizeProjectServerUrl } from './workflow-auth-client';
 import { developmentExtensionSource } from './store-source.mts';
 import { registerFilePreviewOffers } from './file-preview-offers';
-import { compatible, fetchStoreBytes, installVerified, isBoundPreview, isStorePackage, isTrustedPackage, officialId, packageId, type StorePackage } from './store-extension-package';
+import { compatible, fetchStoreBytes, readStoreBytes, installVerified, isBoundPreview, isStorePackage, isTrustedPackage, officialId, packageId, type StorePackage } from './store-extension-package';
 import type { PreviewExtension, PreviewExtensionState } from './settings-types';
 
 declare const __STEAMHARNESS_STORE_VERIFY_KEY__: string;
 const pinnedKey = (typeof __STEAMHARNESS_STORE_VERIFY_KEY__ !== 'undefined' && __STEAMHARNESS_STORE_VERIFY_KEY__) || process.env.STEAMHARNESS_STORE_VERIFY_KEY || '';
 
-export function registerStoreExtensions(context: vscode.ExtensionContext, getServer: () => string): void {
+export function registerStoreExtensions(context: vscode.ExtensionContext, getServer: () => string, account?: Pick<AccountController, 'getConnection'>): void {
   const source = () => {
     const server = normalizeProjectServerUrl(getServer());
     const local = developmentExtensionSource(server);
@@ -82,15 +84,25 @@ export function registerStoreExtensions(context: vscode.ExtensionContext, getSer
       || input.format !== undefined && !p.formats.includes(input.format))) throw new Error();
     const reason = blocked(p, key);
     if (reason) throw new Error(reason);
+    // Only send the session to the selected account Server, after signature
+    // verification. Built-in previews and alternate dev feeds remain anonymous.
+    const auth = p.priceCents ? accountRequest(account) : undefined;
+    if (auth && (auth.origin !== server || new URL(url).origin !== auth.origin)) throw new Error();
     const confirm = t('Install');
     if (await vscode.window.showWarningMessage(t('Install {0} v{1}?', p.extensionId, p.version), {
       modal: true, detail: t('Source: {0}. Extensions can access local files and run code.',origin),
     },confirm) !== confirm || changed()) return false;
-    const bytes = await fetchStoreBytes(url + '/download', p.size, AbortSignal.timeout(120_000));
+    const signal = AbortSignal.timeout(120_000);
+    const bytes = auth
+      ? await readStoreBytes(await auth.fetch(new URL(url).pathname + '/download', { signal }), p.size)
+      : await fetchStoreBytes(url + '/download', p.size, signal);
+    auth?.check();
     const current: StorePackage = await json(url);
+    auth?.check();
     if (changed() || !isTrustedPackage(current,key) || current.signature !== p.signature
       || input.action === 'preview' && (!isBoundPreview(current) || current.capability !== p.capability)) throw new Error();
     await installVerified(p,key,bytes, file => {
+      auth?.check();
       if (changed()) throw new Error();
       return vscode.commands.executeCommand('workbench.extensions.installExtension',vscode.Uri.file(file));
     });

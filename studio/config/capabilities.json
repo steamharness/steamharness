@@ -123,6 +123,7 @@
   "workflowGraph": { "views": ["run", "definition"], "stepDetails": true, "expand": true },
   "workflowBot": { "actions": ["ask", "list", "open", "send", "reconnect", "subscribe", "wait", "stop"], "presentation": "ui.present" },
   "workflowKanban": { "actions": ["call", "instances", "invoke"], "presentation": "ui.present" },
+  "storePurchases": { "checkout": "external", "items": ["project", "extension"], "verifiedExtensionDownloads": true, "anonymousBuiltinPreviews": true },
   "services": [
     "studio.steamAvailable",
     "studio.project.create",

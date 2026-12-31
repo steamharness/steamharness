@@ -28,7 +28,7 @@ async function fixture(t) {
     const base = origin + '/api/store/entries/' + entryId;
     const data = value => Response.json({ errCode: 0, data: value });
     if (url === base) return data({id: entryId, title: 'Notes', version});
-    if (url === base + '/technical') return data({ releases: [release] });
+    if (url === base + '/technical') return data({ access: f.access, releases: [release] });
     assert.equal(url, base + '/releases/' + release.id + '/download');
     f.requests.push(url);
     return new Response(bytes);
@@ -102,6 +102,20 @@ test('Downloads can cancel, retry, confirm and open the same update without stea
   await f.install.control(id, scope, 'dismiss');
   await f.install.control(id, scope, 'open');
   assert.equal(f.opens, 1);
+});
+
+test('an unpaid item cannot be saved or imported even if an old release is known', async t => {
+  const f = await fixture(t);
+  f.access = 'required';
+  for (const action of [f.install.savePackage, f.install]) {
+    await assert.rejects(action(f.entryId, f.release.id), { status: 402, code: 'purchaseRequired' });
+  }
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.confirmations, 0);
+  assert.equal(f.opens, 0);
+  f.access = 'purchased';
+  assert.equal(await f.install.savePackage(f.entryId, f.release.id), true);
+  assert.deepEqual(await readFile(f.saved), f.bytes);
 });
 
 test('saving a package reports real bytes and never offers to open an uninstalled project', async t => {

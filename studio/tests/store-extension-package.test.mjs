@@ -71,14 +71,18 @@ test('host rechecks a preview binding after download and preserves local preview
   const require = createRequire(import.meta.url);
   new Function('module', 'exports', 'require', outputFiles[0].text)(module, module.exports, id => id === 'vscode' ? vscode : require(id));
   const subscriptions = [];
-  module.exports.registerStoreExtensions({ subscriptions }, () => 'https://store.test');
+  let session, switchDuringDownload = false;
+  module.exports.registerStoreExtensions({ subscriptions }, () => 'https://store.test',{ getConnection:()=>session });
   const [run] = subscriptions;
   let binding = { ...p, capability: 'preview.cad' }, removeOnDownload = true, offline = false;
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     assert.equal(init.redirect, 'error'); assert.equal(init.credentials, 'omit');
+    if (url.endsWith('/download') && binding.priceCents) assert.equal(init.headers.Authorization, 'Bearer local-test');
+    else assert.equal(init.headers?.Authorization, undefined);
     if (offline) throw new Error('offline');
     if (url.endsWith('/download')) {
       if (removeOnDownload) binding = p;
+      if (switchDuringDownload) session = undefined;
       return new Response(bytes);
     }
     return Response.json({ errCode: 0, data: url.endsWith('/bindings') ? { items: [binding] } : binding });
@@ -90,9 +94,33 @@ test('host rechecks a preview binding after download and preserves local preview
   assert.deepEqual(calls, []);
   binding = { ...p, capability: 'preview.cad' }; removeOnDownload = false;
   assert.equal(await run(request), true);
+  binding={ ...p, priceCents:1500, extensionId:'sh-0123456789abcdef.cad' };
+  binding.signature = sign(null, Buffer.from(JSON.stringify(['steamharness.vsix.v1',binding.entryId,binding.releaseId,binding.extensionId,binding.version,binding.engine,binding.platform,binding.web,binding.category,binding.formats,binding.size,binding.sha256])),privateKey).toString('base64');
+  const install={action:'install',entryId:p.entryId,releaseId:p.releaseId};
+  await assert.rejects(run(install));
+  session={serverUrl:'https://other.test',accessToken:'unrelated'};
+  await assert.rejects(run(install));
+  session={serverUrl:'https://store.test',accessToken:'local-test'};
+  switchDuringDownload = true;
+  await assert.rejects(run(install));
+  switchDuringDownload = false;
+  session = { serverUrl: 'https://store.test', accessToken: 'local-test' };
+  assert.equal(await run(install),true);
   offline = true;
   const local = await run({ action: 'list' });
   assert.ok(local.error); assert.deepEqual(local.items[0].formats, ['.vsdx']);
   assert.equal(await run({ ...local.items[0], action: 'uninstall' }), true);
-  assert.deepEqual(calls, ['workbench.extensions.installExtension', 'workbench.extensions.uninstallExtension']);
+  assert.deepEqual(calls, ['workbench.extensions.installExtension','workbench.extensions.installExtension', 'workbench.extensions.uninstallExtension']);
+});
+
+test('community packages require a verified namespace and can never become automatic previews', () => {
+  const example = { ...p, priceCents: 1500, extensionId:'sh-0123456789abcdef.cad' };
+  assert.ok(isStorePackage(example));
+  assert.ok(!isTrustedPackage(example,key));
+  assert.ok(!isBoundPreview({...example, capability:'preview.cad'}));
+  assert.ok(!isStorePackage({...example, capability:'preview.cad'}));
+  assert.ok(!isStorePackage({...p,priceCents:1}));
+  for(const extensionId of ['vscode.cad','steamharness-dev.cad','sh-other.cad','sh-0123456789abcdef.other.cad']){
+    assert.ok(!isStorePackage({...example,extensionId}));
+  }
 });

@@ -12,7 +12,7 @@ export interface AccountSection {
   description?: string;
   summary?: string;
   plan?: { kind: 'pack' | 'subscription'; label: string; expiry: string; status: string };
-  recentOrders?: { name: string; amount: string; status: string; createdAt: string; kind: 'pack' | 'subscription' | 'balance_recharge' }[];
+  recentOrders?: { name: string; amount: string; status: string; createdAt: string; kind: 'pack' | 'subscription' | 'balance_recharge' | 'project' | 'extension' }[];
   message?: string;
   warning?: boolean;
   metrics?: { label: string; value: string; detail?: string }[];

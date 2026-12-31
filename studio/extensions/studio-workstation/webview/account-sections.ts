@@ -176,7 +176,9 @@ function renderSection(section: DisplaySection, billing: boolean, onAction: (id:
     list.setAttribute('aria-label', section.title);
     for (const order of section.recentOrders) {
       const item = element('li');
-      const glyph = order.kind === 'balance_recharge' ? 'credit-card' : order.kind === 'pack' ? 'package' : 'calendar';
+      const glyph = {
+        balance_recharge: 'credit-card', pack: 'package', subscription: 'calendar', project: 'project', extension: 'extensions',
+      }[order.kind];
       const icon = element('span', 'codicon codicon-' + glyph);
       icon.setAttribute('aria-hidden', 'true');
       const detail = element('div', 'order-description');
