@@ -220,7 +220,7 @@ html:has(#app[data-conversation-presentation=composer]),body:has(#app[data-conve
 .katex .katex-mathml { user-select: none; }
 .user .message-bubble { min-width: 0; background: var(--hover); border-radius: 8px; padding: 12px 16px; }
 .user .message-content { white-space: pre-wrap; }
-.user .message-bubble > .attachments { gap: 6px; margin: 0; }
+.user .message-bubble > .attachments { gap: 8px; margin: 0; }
 .user .message-bubble > .attachments:not([hidden]) + .message-content:not(:empty) { margin-top: 8px; }
 .message-content > :first-child { margin-top: 0; }
 .message-content > :last-child { margin-bottom: 0; }
@@ -440,9 +440,61 @@ main.file-drop-active .composer { outline: 2px solid var(--vscode-focusBorder); 
 .attachment-preview img { width: 100%; height: 100%; object-fit: cover; }
 .attachment-image { position: relative; padding: 0; border: 0; background: transparent; }
 .attachment-image .attachment-preview { width: 88px; height: 88px; background: transparent; }
-.message .attachment-image .attachment-preview { width: 120px; height: 120px; }
 .attachment-image .attachment-preview img { object-fit: contain; }
 .attachment-image > .icon-button { position: absolute; top: 0; right: 0; background: var(--vscode-editor-background); }
+.message .attachments { --message-attachment-height: 64px; align-items: center; gap: 8px; }
+.message .attachment {
+  height: var(--message-attachment-height);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--vscode-editor-background);
+  overflow: hidden;
+  transition: border-color .15s ease, background-color .15s ease;
+}
+.message .attachment:is(:hover, :focus-within) { border-color: var(--muted); }
+.message .attachment:has(:focus-visible),
+.message .attachment-file:has(.path-reference-open:focus-visible) { outline: 2px solid var(--vscode-focusBorder); outline-offset: 1px; }
+.message .attachment-image {
+  flex: 0 0 var(--message-attachment-height);
+  width: var(--message-attachment-height);
+}
+.message .attachment-image .attachment-preview {
+  width: 100%; height: 100%;
+  border-radius: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.message .attachment-image .attachment-preview:focus-visible { outline: none; }
+.message .attachment-image .attachment-preview img {
+  width: 100%; height: 100%;
+  object-fit: cover; object-position: center;
+}
+.message .attachment-file {
+  min-width: min(136px, 100%);
+  max-width: min(248px, 100%);
+  border-radius: 8px;
+}
+.message .attachment-file:has(.path-reference-open:hover) {
+  background: color-mix(in srgb, var(--vscode-editor-background) 88%, var(--hover));
+}
+.message .attachment-file .path-reference-open {
+  width: 100%; height: 100%;
+  gap: 10px; padding: 0 12px 0 10px;
+  border-radius: 0;
+}
+.message .attachment-file .path-reference-icon {
+  flex: 0 0 36px; width: 36px; height: 36px;
+  border-radius: 7px;
+  background: var(--subtle);
+  font-size: 18px;
+}
+.message .attachment-file .path-reference-icon .codicon { font-size: 18px; }
+.message .attachment-file .path-reference-icon > img,
+.message .attachment-file .path-reference-icon .file-theme-mask { width: 18px; height: 18px; }
+.message .attachment-file .attachment-file-label { gap: 2px; }
+.message .attachment-file .path-reference-name { font-size: 12.5px; font-weight: 500; line-height: 17px; }
+.message .attachment-file .attachment-file-metadata { font-size: 11px; line-height: 15px; }
 #draft-attachments {
   --tile: clamp(72px, 11vh, 88px);
   display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 8px; min-width: 0;
