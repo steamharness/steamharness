@@ -91,6 +91,7 @@ function initialize(): void {
   const entryConversation = viewQuery.get('entryConversation');
   let waitingForLinkedConversation = linkedConversation && linkedConversation === initialConversation && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(linkedConversation) ? linkedConversation : undefined;
   const createInitialConversation = viewQuery.get('createConversation') === '1';
+  const resumeConversation = conversationView && createInitialConversation ? viewQuery.get('resumeConversation') : undefined;
   let avoidOccupiedOnOpen = !embeddedConversation && !linkedConversation && !createInitialConversation;
   app.dataset.initialized = 'true';
   app.innerHTML = `
@@ -1347,8 +1348,9 @@ function initialize(): void {
         }
         saved.navigation = undefined;
       } else if (initialConversation && !waitingForLinkedConversation) {
-        preferredSessionId = initialConversation;
-        if (createInitialConversation && !next.sessions.some(session => session.id === initialConversation)) {
+        const remembered = resumeConversation && next.sessions.find(session => session.id === resumeConversation);
+        preferredSessionId = remembered ? remembered.id : initialConversation;
+        if (createInitialConversation && !remembered && !next.sessions.some(session => session.id === initialConversation)) {
           const session = blankSession(initialConversation);
           localSessions.set(session.id, session);
           draftUpdates.set(session.id, { id: session.id, create: true, draft: session.draft! });
@@ -1619,6 +1621,14 @@ function initialize(): void {
       retry.classList.add('retry-message'); exportButton.classList.add('export-message'); actions.append(retry, exportButton);
     }
     return view;
+  }
+
+  function finishMessageExport(messageId: string): void {
+    const button = messages.get(messageId)?.root.querySelector<HTMLButtonElement>('.export-message');
+    if (button) {
+      button.disabled = false;
+      button.innerHTML = icon('export');
+    }
   }
 
   function updateMessageMetadata(view: MessageView): void {
@@ -2729,8 +2739,13 @@ function initialize(): void {
       renderDraftAttachments(); updateControls(); textarea.focus();
     } else if (message.type === 'usage' && message.sessionId === state?.activeId) { dialogs.usageResult(message.requestId, message.usage); }
     else if (message.type === 'exported' && message.sessionId === state?.activeId) {
-      const button = messages.get(message.messageId)?.root.querySelector<HTMLButtonElement>('.export-message'); if (button) { button.disabled = false; button.innerHTML = icon('export'); }
+      finishMessageExport(message.messageId);
     } else if (message.type === 'error' && (!message.sessionId || message.sessionId === state?.activeId)) {
+      if (message.requestType === 'export-message') {
+        finishMessageExport(message.messageId);
+        if (!message.silent) showError(message.message);
+        return;
+      }
       if (message.requestType === 'bot-credential-input') {
         const prompt = messages.get(message.messageId)?.prompt;
         if (prompt && prompt.request.requestId === message.requestId) prompt.credentialFailed(message.message);

@@ -23,11 +23,13 @@ For an ordinary Agent, wait for the current `run()` to finish before calling aga
 
 | Situation | Handling |
 | --- | --- |
-| Network error before the model produces output | Exponential backoff with a maximum of eight seconds per wait |
+| Connection failure or temporary outage while loading the System AI model list | Callers share one lookup with up to two minutes for retries. Each read has a 15-second timeout. Backoff grows from 0.5 to 8 seconds. An unexpired grant remains usable until access is explicitly denied or the grant expires |
+| Connection loss or temporary upstream outage before the model produces output | Exponential backoff with a maximum of 20 seconds per wait on later retries. The request limit stays the same |
 | HTTP 429 while generating a response | Wait at least until the time or delay in `Retry-After`, up to 120 seconds. Without a valid delay, waits start at about two seconds by default and increase to at most 60 seconds each |
 | HTTP 429 reports an exhausted daily, weekly, or monthly quota, or returns `USAGE_LIMIT_EXCEEDED`, `insufficient_quota`, or `billing_hard_limit_reached` | Stop automatic retries. Check your plan or balance and try again after the quota resets. Switching to another model that shares the quota won't help |
-| System AI returns `AI_ADMISSION_BUSY` or `AI_CREDENTIAL_LOOKUP_FAILED` | Stop automatic retries and report a busy queue or a credential lookup failure. Continue in the same conversation after resolving the issue |
+| System AI returns `AI_ADMISSION_BUSY` or `AI_CREDENTIAL_LOOKUP_FAILED` | The queue or catalog lookup has finished. The Agent does not restart that wait. Continue in the same conversation after resolving the issue |
 | System AI returns `AI_GATEWAY_AUTH_REJECTED` | Stop automatic retries. CLI Web displays “Model reply interrupted”. Review any changes already made, then send “continue” in the same conversation |
+| System AI rejects a request with HTTP 400 | Do not resend the same request. If `AI_MODEL_HISTORY_REJECTED` arrives before any output and the previous step produced a tool result, the durable Agent keeps that result and attempts one continuation. A second rejection stops the attempt |
 | HTTP 429 requests a wait over 120 seconds | Stop automatic retries. Try again after the time the service specified |
 | Studio explicitly reports cancelled or denied project authorization | Stop automatic retries for this request. Review project permissions before sending again. HTTP 403 alone does not indicate a user decision |
 | Provider identifies a rejected request parameter in an HTTP 400 response | Keep the original error without resending the same request. Context overflow and search parameter compatibility are handled separately |

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { LLMProviderType } from "./factory";
 
 const LOOPBACK_HOST = "127.0.0.1";
 const MAX_REQUEST_BODY_BYTES = 50 * 1024 * 1024;
@@ -18,6 +19,7 @@ const STRIPPED_REQUEST_HEADERS = new Set([
   "transfer-encoding",
   "upgrade",
   "x-api-key",
+  "x-goog-api-key",
 ]);
 const STRIPPED_RESPONSE_HEADERS = new Set([
   "connection",
@@ -39,9 +41,11 @@ export interface ServerOpenAIProxyBridge {
   close(): Promise<void>;
 }
 
-export type ServerLLMProxyProtocol = "openai-responses" | "openai-completion" | "anthropic";
-
-export function modelEndpoint(protocol: ServerLLMProxyProtocol) {
+export function modelEndpoint(protocol: LLMProviderType, model?: string) {
+  if (protocol === "google-generative-ai") {
+    if (!model || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,149}$/u.test(model)) throw new Error("Invalid Gemini model ID.");
+    return `models/${model}:streamGenerateContent`;
+  }
   return protocol === 'anthropic' ? 'messages' : protocol === 'openai-completion' ? 'chat/completions' : 'responses';
 }
 export type ServerLLMProxyBridge = ServerOpenAIProxyBridge;
@@ -53,7 +57,8 @@ interface StartOpenAIProxyBridgeOptions {
 }
 
 interface StartLLMProxyBridgeOptions extends StartOpenAIProxyBridgeOptions {
-  protocol: ServerLLMProxyProtocol;
+  protocol: LLMProviderType;
+  model?: string;
 }
 
 export async function startOpenAIProxyBridge(
@@ -66,8 +71,9 @@ export async function startLLMProxyBridge(
   options: StartLLMProxyBridgeOptions,
 ): Promise<ServerLLMProxyBridge> {
   options.signal?.throwIfAborted();
-  const endpoint = modelEndpoint(options.protocol);
-  const endpointPath = `/${randomBytes(24).toString("hex")}/v1/${endpoint}`;
+  const version = options.protocol === "google-generative-ai" ? "v1beta" : "v1";
+  const basePath = `/${randomBytes(24).toString("hex")}/${version}`;
+  const endpointPath = `${basePath}/${modelEndpoint(options.protocol, options.model)}`;
   const activeRequests = new Set<AbortController>();
   const server = createServer((request, response) => {
     void handleRequest(request, response, {
@@ -110,7 +116,7 @@ export async function startLLMProxyBridge(
   }
 
   return Object.freeze({
-    baseUrl: `http://${LOOPBACK_HOST}:${address.port}${endpointPath.slice(0, -(endpoint.length + 1))}`,
+    baseUrl: `http://${LOOPBACK_HOST}:${address.port}${basePath}`,
     apiKey: PLACEHOLDER_API_KEY,
     close,
   });

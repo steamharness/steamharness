@@ -53,7 +53,8 @@ export function parseAgentModelCatalog(value: unknown): AgentModelCatalogEntry[]
   return (value as { credentials: unknown[] }).credentials.flatMap(item => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return [];
     const entry = item as Record<string, unknown>;
-    if (entry.providerType !== "anthropic" && entry.providerType !== "openai-responses" || typeof entry.id !== "string" || !entry.id.trim() || seen.has(entry.id) || typeof entry.name !== "string" || !Array.isArray(entry.models)) return [];
+    if (entry.providerType !== "anthropic" && entry.providerType !== "openai-responses" && entry.providerType !== "google-generative-ai" ||
+      typeof entry.id !== "string" || !entry.id.trim() || seen.has(entry.id) || typeof entry.name !== "string" || !Array.isArray(entry.models)) return [];
     seen.add(entry.id);
     const models = [...new Set(entry.models.filter((id): id is string => typeof id === "string" && !!id.trim()))];
     return models.length ? [{ id: entry.id, name: entry.name, models: models.map(id => ({ id, name: id })) }] : [];

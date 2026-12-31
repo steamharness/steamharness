@@ -40,15 +40,18 @@ export function modelNotice(raw: string, options?: { failed?: boolean }): ModelN
     t('Review any changes already made, then send “continue” in this conversation.'));
   if (status === 409 && system) return notice(t('Conflicting model requests'),
     t('Wait for a running request to finish, then retry in this conversation.'));
-  if (text === 'System AI credential lookup timed out.' || api && status === 504 && has('AI_CREDENTIAL_LOOKUP_FAILED')) {
-    return notice(t('System AI credential request timed out'), t('Retry in this conversation. If it happens again, check the Studio connection to SteamHarness Server.'));
+  if (text === 'System AI credential lookup timed out.' || text === 'Model service connection timed out.' ||
+    api && status === 504 && has('AI_CREDENTIAL_LOOKUP_FAILED')) {
+    return notice(t('Model service connection timed out'), t('Send “continue” in this conversation. If the problem persists, check the connection between Studio and the server.'));
   }
+  if (api && status === 400 && has('AI_MODEL_HISTORY_REJECTED')) return notice(t('Model reply interrupted'),
+    t('Review any changes already made, then send “continue” in this conversation.'));
   if (api && status === 503 && has('AI_CREDENTIAL_LOOKUP_FAILED') ||
     /^(?:Could not connect to the private AI service to load credentials|无法连接内部 AI 服务获取凭据).*https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/?$/i.test(text)) {
-    return notice(t('Cannot load System AI credentials'), t('Retry in this conversation. If it happens again, check the Studio connection to SteamHarness Server.'));
+    return notice(t('Cannot load System AI models'), t('Send “continue” in this conversation. If the problem persists, check the connection between Studio and the server.'));
   }
   if (api && [401, 403].includes(status) && has('AI_CREDENTIAL_LOOKUP_FAILED')) {
-    return notice(t('System AI credentials unavailable'), t('Sign in to SteamHarness again, then refresh the model list.'));
+    return notice(t('System AI access unavailable'), t('Sign in to SteamHarness again, then refresh the model list.'));
   }
   const persistent = api ? persistentRejection(status, error) : undefined;
   if (persistent === 'PERSISTENT_CLOCK_UNSUPPORTED') {
@@ -85,13 +88,13 @@ export function modelNotice(raw: string, options?: { failed?: boolean }): ModelN
   }
   if (/^This project only allows system AI\./.test(text)) return notice(t('This project requires System AI'), t('Select a system model instead of a custom model.'));
   if (/^(?:Could not connect to the private AI service to load credentials|无法连接内部 AI 服务获取凭据)/.test(text)) {
-    return notice(t('Cannot load System AI credentials'), t('Check your network and sign in to SteamHarness again if needed.'));
+    return notice(t('Cannot load System AI models'), t('Check your network and sign in to SteamHarness again if needed.'));
   }
   if (/^(?:The selected server AI credential is no longer valid|The server AI credential expired|System AI requires a Server connection|所选服务器 AI 凭据已失效|服务器 AI 凭据已过期)/.test(text)) {
-    return notice(t('System AI credentials unavailable'), t('Sign in to SteamHarness again, then refresh the model list.'));
+    return notice(t('System AI access unavailable'), t('Sign in to SteamHarness again, then refresh the model list.'));
   }
   if (/^(?:The private AI service returned an invalid AI credential catalog|内部 AI 服务返回了无效的 AI 凭据目录)/.test(text)) {
-    return notice(t('Cannot load System AI credentials'), t('Refresh the model list. If the problem persists, check the server configuration.'));
+    return notice(t('Cannot load System AI models'), t('Refresh the model list. If the problem persists, check the server configuration.'));
   }
   if (server && /invalid response|无效响应/.test(text)) return notice(t('Unexpected server response'), t('Check your network and sign in to SteamHarness again if needed.'));
   // The same alert also reports attachment, file and workspace operations.
@@ -149,6 +152,15 @@ export function modelNotice(raw: string, options?: { failed?: boolean }): ModelN
 export function diagnosticText(raw: string): string {
   const limit = 16_000;
   let value = raw.slice(0, limit);
+  if (value.trim() === 'System AI credential lookup timed out.' || value.trim() === 'Model service connection timed out.') {
+    return 'AI_CATALOG_TIMEOUT';
+  }
+  if (/AI_CREDENTIAL_LOOKUP_FAILED/i.test(value)) {
+    const { api, status, has } = failureEnvelope(value);
+    if (api && [401, 403, 503, 504].includes(status) && has('AI_CREDENTIAL_LOOKUP_FAILED')) {
+      return `HTTP ${status} · AI_CATALOG_${status === 504 ? 'TIMEOUT' : status === 503 ? 'UNAVAILABLE' : 'DENIED'}`;
+    }
+  }
   // Saved failures can contain implementation details from older relays.
   // Keep the provider, status and code without rewriting the stored message.
   if (/AI_GATEWAY_AUTH_REJECTED/i.test(value)) {

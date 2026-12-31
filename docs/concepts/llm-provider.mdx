@@ -7,11 +7,13 @@ description: "在 workflow 中声明自有 LLM provider、项目配置和节点�
 
 LLM Provider 把模型调用接入工作流。项目可以配置自己的服务地址、模型与 API Key，Server 不保存或代理这些第三方凭据。
 
-内置 Provider 使用 pi-ai，支持 OpenAI Responses、Chat Completions 和 Anthropic Messages。即使使用一次性返回完整结果的 `createLLMNode`，端点也必须支持 SSE。配置过原生联网搜索的 Workflow 可以继续使用它；[LLM Bot](/core-api/define-bot) 不启用搜索。
+内置 Provider 使用 pi-ai，支持 OpenAI Responses、Chat Completions、Anthropic Messages 和 Google Gemini 原生 API。即使使用一次性返回完整结果的 `createLLMNode`，端点也必须支持 SSE。Workflow 可通过 OpenAI Responses 或 Anthropic Messages 使用原生联网搜索。
 
 ## 系统 AI 目录
 
-在目录中按模型 ID 选择模型，不需要为同一模型的不同套餐分别创建 Provider。`credential.protocols` 列出可用协议。调用 `credential.createProvider({ model, protocol })` 或 `credential.startLLMProxyBridge({ protocol })` 时可指定 `openai-responses`、`openai-completion`（Chat Completions）或 `anthropic`（Messages）。省略 `protocol` 时使用 `credential.providerType`。切换协议不会切换模型或重置额度。
+在目录中按模型 ID 选择模型。同一模型的不同套餐共用该模型的配置。`credential.protocols` 列出可用协议，包括 `openai-responses`、`openai-completion`、`anthropic` 和 `google-generative-ai`。`credential.createProvider({ model, protocol })` 和 `credential.startLLMProxyBridge({ model, protocol })` 省略 `protocol` 时使用 `credential.providerType`。
+
+Gemini 的代理桥绑定到 `model` 指定的模型，通过 `/v1beta/models/{model}:streamGenerateContent` 返回流式结果。启动代理桥后，将它返回的 `baseUrl` 交给 SDK。
 
 通过 `getServerLLMCredentials({ signal })` 取得当前账号可用目录。目录按服务地址和账号在进程内复用 30 秒，并合并并发刷新。
 
@@ -82,6 +84,8 @@ const llmStreamNode = steamharness.createLLMStreamNode<Input>({
 - `LLM_MODEL`
 
 运行时使用该次执行的冻结快照，不回退读取 `.env` 或进程变量。`LLM_BASE_URL` 必须为 HTTP(S) 地址，不能含用户名、密码、查询参数或片段。
+
+使用 Gemini 原生 API 时，将 `LLM_TYPE` 设为 `google-generative-ai`，并填写 `LLM_MODEL`。自定义 `LLM_BASE_URL` 须包含版本路径，例如 `https://generativelanguage.googleapis.com/v1beta`。
 
 项目业务值来自[项目配置](/concepts/project-configuration)，不加载项目 env，也不回退读取进程变量。宿主部署和通信配置由宿主单独管理。
 

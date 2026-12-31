@@ -112,10 +112,19 @@ test('closing a view cancels queued exports and prevents late writes and notific
 test('rejects malformed messages and filenames without opening a save dialog', async () => {
   const f = fixture();
   for (const message of [undefined, {}, { ...request(), version: 2 }, { ...request(), requestId: '' }, { ...request(), requestId: 'x'.repeat(129) }, { ...request(), content: {} },
-    ...['', '.', '..', '../export.json', 'folder/export.json', 'folder\\export.json', 'C:export.json', 'a\0b', 'a\nb', 'a?b'].map(name => ({ ...request(), name }))]) {
+    ...['', '.', '..', '../export.json', 'folder/export.json', 'folder\\export.json', 'C:export.json', 'run-session:8:../file.json', 'a\0b', 'a\nb', 'a?b'].map(name => ({ ...request(), name }))]) {
     assert.equal(f.binding.receive(message), false);
   }
   await tick(); assert.deepEqual(f.dialogs, []); assert.deepEqual(f.writes, []);
   assert.equal(f.binding.receive(request('empty', '空对话.json', '')), true); await tick();
   assert.equal(f.writes[0].data.length, 0); assert.equal(f.information.length, 1);
+});
+
+test('legacy durable reply names from a running CLI still reach the save dialog', async () => {
+  const f = fixture();
+  const message = request('legacy', 'run-session:8:run-id:resume.json');
+  assert.equal(f.binding.receive(message), true);
+  await tick();
+  assert.equal(f.dialogs[0].defaultUri.fsPath, join(f.defaultUri.fsPath, 'run-session-8-run-id-resume.json'));
+  assert.equal(new TextDecoder().decode(f.writes[0].data), message.content);
 });

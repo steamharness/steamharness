@@ -15,7 +15,8 @@ export async function loadAgentModelCatalog(connection?: Pick<WebConnection, 'ai
   const { aiServerUrl, aiAccessToken } = connection;
   const value = await catalogCache.read(identity!, async () => {
     const response = await fetch(`${aiServerUrl.replace(/\/+$/, '')}/api/ai/catalog`, {
-      headers: { Authorization: `Bearer ${aiAccessToken}` }, signal: AbortSignal.timeout(15_000), redirect: 'error',
+      headers: { Authorization: `Bearer ${aiAccessToken}`, 'X-SteamHarness-AI-Protocol': 'google-generative-ai' },
+      signal: AbortSignal.timeout(15_000), redirect: 'error',
     });
     const result = await response.json();
     if (!response.ok || result.errCode !== 0) throw new Error(result.errMessage || 'Cannot load system AI models.');

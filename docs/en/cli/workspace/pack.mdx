@@ -27,5 +27,6 @@ Install dependencies, build static entries, and run `steamharness check .` first
 | Kanban artifacts | Included when required by registered entries |
 | Credentials, host runtime data, Git, `node_modules` | Excluded |
 | Caches, reports, temporary files, and archive output directories | Excluded |
+| macOS extended attributes on files and directories | Excluded |
 
 The default output is a `.tgz` under the project root's `dist/steamharness/release/`. Packing cleans only its own temporary directory and preserves other entry artifacts. See [runtime and file storage](/en/concepts/data-storage).

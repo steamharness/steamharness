@@ -319,7 +319,7 @@ for (const apiKind of ["openai-responses", "openai-completions", "anthropic-mess
   test(`${apiKind} stops at explicit System AI admission, gateway and credential failures`, async () => {
     const runtime = await createPiRuntime({ provider: "workflow-system-test", model: "test-model",
       baseUrl: "http://127.0.0.1:9/v1", apiKey: "test-key", apiKind });
-    for (const [status, code] of [[429,"AI_ADMISSION_BUSY"], [502,"AI_GATEWAY_AUTH_REJECTED"], [504,"AI_CREDENTIAL_LOOKUP_FAILED"]] as const) {
+    for (const [status, code] of [[400,"AI_MODEL_HISTORY_REJECTED"], [429,"AI_ADMISSION_BUSY"], [502,"AI_GATEWAY_AUTH_REJECTED"], [504,"AI_CREDENTIAL_LOOKUP_FAILED"]] as const) {
       let requests = 0;
       const stream = await runtime.streamFn(runtime.model, CONTEXT, { maxRetries: 1, fetch: async () => {
         requests++;

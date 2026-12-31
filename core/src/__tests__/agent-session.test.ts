@@ -302,6 +302,28 @@ test("durable generation respects the provider cooldown and shares the retry bud
   assert.doesNotMatch(JSON.stringify(records), /secret-header/);
 });
 
+for (const repeated of [false, true]) test(`a rejected reasoning history starts one fresh turn after tools (repeated=${repeated})`, async t => {
+  const f = session({ compaction: { enabled: false } });
+  t.after(() => f.instance.close()); f.lease.resolve();
+  let writes = 0;
+  f.instance.state.tools = [{name:"stamp",label:"Stamp",description:"Test",parameters:ai.Type.Object({}),
+    execute: async () => { writes++; return { content:[ai.fauxText("stamp receipt")], details:{} }; }}];
+  const rejection = () => ai.fauxAssistantMessage([], {stopReason:"error",
+    errorMessage:'workflow-system-test API error (400): {"code":"AI_MODEL_HISTORY_REJECTED"}'});
+  let resumed = "";
+  f.faux.setResponses([
+    ai.fauxAssistantMessage([ai.fauxToolCall("stamp",{})], {stopReason:"toolUse"}),
+    rejection(), request => { resumed=JSON.stringify(request.messages); return repeated ? rejection() : ai.fauxAssistantMessage("Finished"); },
+    ai.fauxAssistantMessage("Unexpected"),
+  ]);
+  await f.instance.prompt("Stamp once");
+  assert.match(resumed,/Stamp once.*stamp receipt.*do not repeat completed actions/);
+  assert.equal(writes,1);
+  assert.equal(f.faux.state.callCount,3);
+  assert.equal(f.snapshot().turns.length,1);
+  assert.equal(f.snapshot().turns[0]?.status,repeated ? "unanswered" : "done");
+});
+
 test("a durable structured quota rejection does not spend ten model retries", async t => {
   const f = session({ compaction: { enabled: false } }); t.after(() => f.instance.close()); f.lease.resolve();
   f.faux.setResponses([ai.fauxAssistantMessage([], { stopReason: "error",

@@ -4,7 +4,7 @@ import { currentPlatformConnections, type PlatformConnection } from "../../platf
 import { HarnessError } from "../../workflow/errors";
 import { toAgentModelAttributes } from "./model-attributes";
 import { readRetryAfterMs } from "./retry-after";
-import { createLLMProvider } from "./factory";
+import { createLLMProvider, LLM_PROVIDER_TYPES, type LLMProviderType } from "./factory";
 import {
   startLLMProxyBridge,
   modelEndpoint,
@@ -13,7 +13,6 @@ import {
   type ServerOpenAIProxyBridge,
 } from "./openai-proxy-bridge";
 import type { LLMCallSettings, LLMProvider } from "./types";
-import type { LLMProviderType } from "./factory";
 
 export type {
   ServerLLMProxyBridge,
@@ -22,13 +21,12 @@ export type {
 
 const CREDENTIAL_REFRESH_WINDOW_MS = 60_000;
 const CATALOG_CACHE_TTL_MS = 30_000;
-const CATALOG_REFRESH_TIMEOUT_MS = 30_000;
+const CATALOG_REFRESH_TIMEOUT_MS = 120_000;
 const CATALOG_ATTEMPT_TIMEOUT_MS = 15_000;
-const CATALOG_RETRY_DELAYS_MS = [500, 1_000] as const;
 const RETRYABLE_CATALOG_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 type ServerLLMSupportedProviderType = Extract<
   LLMProviderType,
-  "openai-responses" | "anthropic"
+  "openai-responses" | "anthropic" | "google-generative-ai"
 >;
 
 export interface ServerLLMCredential {
@@ -54,6 +52,7 @@ export interface ServerLLMCredential {
   startLLMProxyBridge(options?: {
     signal?: AbortSignal;
     protocol?: LLMProviderType;
+    model?: string;
   }): Promise<ServerLLMProxyBridge>;
 }
 
@@ -176,7 +175,12 @@ export async function getServerLLMCredentials(
 
 class ServerLLMCredentialManager {
   private catalog?: ServerLLMCredentialCatalog;
-  private refreshPromise?: Promise<ServerLLMCredentialCatalog>;
+  private reading?: {
+    controller: AbortController;
+    result: Promise<ServerLLMCredentialCatalog>;
+    unavailable: Promise<void>;
+    waiters: number;
+  };
   private fetchedAt = 0;
 
   constructor(
@@ -189,7 +193,7 @@ class ServerLLMCredentialManager {
     const cached = this.catalog;
     const catalog = !fresh && cached && this.now() - this.fetchedAt < CATALOG_CACHE_TTL_MS &&
       cached.credentials.every(record => readExpiry(record.expiresAt) - this.now() > CREDENTIAL_REFRESH_WINDOW_MS)
-      ? cached : await this.refresh(signal);
+      ? cached : await this.refresh(signal, fresh ? undefined : cached);
     if (catalog.credentials.length === 0) {
       throw new HarnessError({
         type: "input_validation",
@@ -222,6 +226,7 @@ class ServerLLMCredentialManager {
       if (!protocols.includes(protocol)) throw new HarnessError({ type: 'input_validation', message: `Unsupported system AI protocol: ${protocol}` });
       return protocol;
     };
+    const proxyBase = joinServerUrl(this.connection.serverUrl, record.proxyPath).replace(/\/+$/, "");
     return Object.freeze({
       id: record.id,
       name: record.name,
@@ -272,14 +277,14 @@ class ServerLLMCredentialManager {
         return createLLMProvider({
           type: protocol,
           apiKey: "steamharness-server-proxy",
-          baseURL: joinServerUrl(this.connection.serverUrl, record.proxyPath),
+          baseURL: proxyBase,
           model,
           system: options.system,
           defaults: options.defaults,
           webSearch: options.webSearch,
           modelAttributes,
-          fetch: this.createCredentialFetch(record.id, protocol,
-            joinServerUrl(this.connection.serverUrl, `${record.proxyPath.replace(/\/+$/, "")}/${modelEndpoint(protocol)}`)),
+          fetch: this.createCredentialFetch(record.id, protocol, protocol === 'google-generative-ai' ? undefined
+            : `${proxyBase}/${modelEndpoint(protocol)}`),
         });
       },
       startOpenAIProxyBridge: async (options: { signal?: AbortSignal } = {}) => {
@@ -305,16 +310,18 @@ class ServerLLMCredentialManager {
           signal: options.signal,
         });
       },
-      startLLMProxyBridge: async (options: { signal?: AbortSignal; protocol?: LLMProviderType } = {}) => {
+      startLLMProxyBridge: async (options: { signal?: AbortSignal; protocol?: LLMProviderType; model?: string } = {}) => {
         const protocol = selectProtocol(options.protocol);
-        const endpoint = modelEndpoint(protocol);
+        const model = options.model ?? defaultModelId ?? models[0];
+        if (protocol === 'google-generative-ai' && (model === undefined || !models.includes(model))) {
+          throw new HarnessError({ type: 'input_validation', message: `Select a model from AI configuration "${record.name}".` });
+        }
+        const endpoint = modelEndpoint(protocol, model);
         return startLLMProxyBridge({
-          targetUrl: joinServerUrl(
-            this.connection.serverUrl,
-            `${record.proxyPath.replace(/\/+$/, "")}/${endpoint}`,
-          ),
+          targetUrl: `${proxyBase}/${endpoint}${protocol === 'google-generative-ai' ? '?alt=sse' : ''}`,
           fetchImpl: this.createCredentialFetch(record.id, protocol),
           protocol,
+          model,
           signal: options.signal,
         });
       },
@@ -342,21 +349,30 @@ class ServerLLMCredentialManager {
         return Response.json({ error: {
           code: "AI_CREDENTIAL_LOOKUP_FAILED",
           message: denied ? "System AI credential access was denied." : timeout
-            ? "System AI credential lookup timed out." : "System AI credentials are unavailable.",
+            ? "Model service connection timed out." : "System AI credentials are unavailable.",
         } }, { status: denied ? status : timeout ? 504 : 503 });
       }
       const headers = new Headers(input instanceof Request ? input.headers : undefined);
       new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
       headers.delete("authorization");
       headers.delete("x-api-key");
+      headers.delete("x-goog-api-key");
       if (providerType === "anthropic") {
         headers.set("x-api-key", token);
+      } else if (providerType === "google-generative-ai") {
+        headers.set("x-goog-api-key", token);
       } else {
         headers.set("authorization", `Bearer ${token}`);
       }
       const target = targetUrl === undefined ? input : input instanceof Request ? new Request(targetUrl, input) : targetUrl;
       const response = await this.fetchImpl(target, { ...init, headers });
-      if (response.status === 401 || response.status === 403) this.catalog = undefined;
+      if ((response.status === 401 || response.status === 403) && this.findCredential(credentialId)?.credentialToken === token) {
+        this.catalog = undefined;
+        this.reading?.controller.abort(new HarnessError({
+          type: "provider_call", message: "System AI access denied.", metadata: { status: response.status },
+        }));
+        this.reading = undefined;
+      }
       return response;
     };
   }
@@ -370,16 +386,8 @@ class ServerLLMCredentialManager {
       return current.credentialToken;
     }
 
-    try {
-      await this.refresh(signal ?? undefined);
-    } catch (error) {
-      const status = error instanceof HarnessError ? error.metadata?.status : undefined;
-      signal?.throwIfAborted();
-      if (current && current === this.findCredential(credentialId) && readExpiry(current.expiresAt) > this.now() && status !== 401 && status !== 403 && status !== 404) {
-        return current.credentialToken;
-      }
-      throw error;
-    }
+    await this.refresh(signal ?? undefined, this.catalog, credentialId);
+    signal?.throwIfAborted();
 
     const refreshed = this.findCredential(credentialId);
     if (!refreshed) {
@@ -409,23 +417,44 @@ class ServerLLMCredentialManager {
     return this.catalog?.credentials.find((credential) => credential.id === id);
   }
 
-  private refresh(signal?: AbortSignal): Promise<ServerLLMCredentialCatalog> {
-    if (this.refreshPromise) return waitForCatalog(this.refreshPromise, signal);
-    // Each caller can cancel its wait without cancelling another run's shared refresh.
-    const request = this.fetchCatalog().finally(() => {
-      if (this.refreshPromise === request) this.refreshPromise = undefined;
-    });
-    this.refreshPromise = request;
-    return waitForCatalog(request, signal);
+  private async refresh(signal?: AbortSignal, fallback?: ServerLLMCredentialCatalog, credentialId?: string): Promise<ServerLLMCredentialCatalog> {
+    signal?.throwIfAborted();
+    if (!this.reading) {
+      const controller = new AbortController();
+      let notifyUnavailable!: () => void;
+      const unavailable = new Promise<void>(resolve => { notifyUnavailable = resolve; });
+      const result = this.fetchCatalog(controller.signal, notifyUnavailable).finally(() => {
+        if (this.reading?.controller === controller) this.reading = undefined;
+      });
+      this.reading = { controller, result, unavailable, waiters: 0 };
+    }
+    const read = this.reading;
+    read.waiters++;
+    try {
+      // A normal caller may use its existing grant on a transient outage. An
+      // explicit refresh or a caller without a valid grant keeps waiting.
+      const result = !fallback ? read.result : Promise.race([read.result, read.unavailable.then(() => {
+        const records = credentialId ? fallback.credentials.filter(r => r.id === credentialId) : fallback.credentials;
+        return this.catalog === fallback && records.length && records.every(r => readExpiry(r.expiresAt) > this.now())
+          ? fallback : read.result;
+      })]);
+      return await waitForCatalog(result, signal);
+    } finally {
+      if (--read.waiters === 0 && this.reading === read) {
+        this.reading = undefined;
+        read.controller.abort();
+      }
+    }
   }
 
-  private async fetchCatalog(): Promise<ServerLLMCredentialCatalog> {
+  private async fetchCatalog(signal: AbortSignal, unavailable: () => void): Promise<ServerLLMCredentialCatalog> {
     // Retry the read-only catalogue request, never the model call or the Bot turn.
     const deadline = performance.now() + CATALOG_REFRESH_TIMEOUT_MS;
     const url = joinServerUrl(this.connection.serverUrl, "/api/ai/catalog");
     for (let attempt = 0; ; attempt++) {
       const timeout = Math.min(CATALOG_ATTEMPT_TIMEOUT_MS, Math.ceil(deadline - performance.now()));
-      const attemptSignal = AbortSignal.timeout(Math.max(1, timeout));
+      signal.throwIfAborted();
+      const attemptSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, timeout))]);
       let response: Response;
       let payload: ApiResponse<ServerLLMCredentialCatalog> | undefined;
       try {
@@ -433,17 +462,20 @@ class ServerLLMCredentialManager {
           headers: {
             Accept: "application/json",
             Authorization: `Bearer ${this.connection.token}`,
+            "X-SteamHarness-AI-Protocol": "google-generative-ai",
           },
           signal: attemptSignal,
         });
         payload = await readApiResponse<ServerLLMCredentialCatalog>(response);
       } catch (error) {
-        if (await waitForCatalogRetry(attempt, deadline)) continue;
+        signal.throwIfAborted();
+        unavailable();
+        if (await waitForCatalogRetry(attempt, deadline, signal)) continue;
         const timedOut = attemptSignal.aborted || error instanceof Error && error.name === "TimeoutError";
         throw new HarnessError({
           type: "provider_call",
           message: timedOut
-            ? "System AI credential lookup timed out."
+            ? "Model service connection timed out."
             : `Could not connect to the private AI service to load credentials: ${this.connection.serverUrl}`,
           metadata: {
             timedOut,
@@ -454,12 +486,15 @@ class ServerLLMCredentialManager {
           },
         });
       }
+      signal.throwIfAborted();
       // Older relays returned an empty 403 even for a dropped connection. Never
       // reuse a cached token after a denial, including during the retry window.
       if (response.status === 401 || response.status === 403 || response.status === 404) this.catalog = undefined;
-      const opaqueForbidden = response.status === 403 && !payload && !response.headers.has("www-authenticate");
+      const opaqueForbidden = response.status === 403 && !payload && attempt < 2 &&
+        !response.headers.has("www-authenticate") && !response.headers.has("retry-after");
+      if (RETRYABLE_CATALOG_STATUSES.has(response.status) && response.status !== 429) unavailable();
       if ((opaqueForbidden || RETRYABLE_CATALOG_STATUSES.has(response.status)) && await waitForCatalogRetry(
-        attempt, deadline, readRetryAfterMs(response.headers.get("retry-after"), this.now()),
+        attempt, deadline, signal, readRetryAfterMs(response.headers.get("retry-after"), this.now()),
       )) continue;
       return this.acceptCatalogResponse(response, payload ?? invalidApiResponse(response.status));
     }
@@ -504,12 +539,10 @@ class ServerLLMCredentialManager {
   }
 }
 
-async function waitForCatalogRetry(attempt: number, deadline: number, retryAfterMs = 0): Promise<boolean> {
-  const backoff = CATALOG_RETRY_DELAYS_MS.at(attempt);
-  if (backoff === undefined) return false;
-  const delay = Math.max(backoff, retryAfterMs);
+async function waitForCatalogRetry(attempt: number, deadline: number, signal: AbortSignal, retryAfterMs = 0): Promise<boolean> {
+  const delay = Math.max(Math.min(500 * 2 ** attempt, 8_000), retryAfterMs);
   if (delay >= deadline - performance.now()) return false;
-  await sleep(delay);
+  await sleep(delay, undefined, {signal});
   return performance.now() < deadline;
 }
 
@@ -618,9 +651,9 @@ function validateCredentialRecord(value: unknown): ServerLLMCredentialRecord {
     typeof value.id !== "string" ||
     typeof value.name !== "string" ||
     typeof value.platform !== "string" ||
-    (value.providerType !== "anthropic" && value.providerType !== "openai-responses") ||
+    (value.providerType !== "anthropic" && value.providerType !== "openai-responses" && value.providerType !== "google-generative-ai") ||
     (value.protocols !== undefined && (!Array.isArray(value.protocols) || !value.protocols.includes(value.providerType) ||
-      !value.protocols.every(p => ['anthropic', 'openai-responses', 'openai-completion'].includes(p)))) ||
+      !value.protocols.every(p => LLM_PROVIDER_TYPES.includes(p)))) ||
     !Array.isArray(value.models) || !value.models.every((model) => typeof model === "string" && model.trim() !== "") ||
     typeof value.proxyPath !== "string" || !value.proxyPath.startsWith("/") ||
     typeof value.credentialToken !== "string" || value.credentialToken.trim() === "" ||

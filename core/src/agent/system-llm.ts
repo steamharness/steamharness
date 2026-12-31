@@ -17,10 +17,9 @@ import { agentConfiguredModels } from "./model-settings";
  *
  * The credential service never hands out the upstream key. It hands out a
  * loopback bridge that forwards to the Server, and the bridge speaks exactly
- * one protocol — `anthropic` or `openai-responses` — so the agent has to be
- * told which one rather than guessing from the provider id.
+ * the selected credential's protocol.
  */
-export type AgentSystemLLMProtocol = "anthropic" | "openai-responses";
+export type AgentSystemLLMProtocol = "anthropic" | "openai-responses" | "google-generative-ai";
 
 export const DEFAULT_AGENT_ANTHROPIC_MODEL = "claude-sonnet-5";
 export const DEFAULT_AGENT_OPENAI_MODEL = "gpt-5.6-terra";
@@ -89,6 +88,7 @@ export async function readAgentSystemCredentials(
 export function readAgentSystemProtocol(value: unknown): AgentSystemLLMProtocol | undefined {
   if (value === "anthropic") return "anthropic";
   if (value === "openai-responses") return "openai-responses";
+  if (value === "google-generative-ai") return "google-generative-ai";
   return undefined;
 }
 
@@ -156,6 +156,7 @@ function readPreferredModel(
   protocol: AgentSystemLLMProtocol,
   models: readonly string[],
 ): string | undefined {
+  if (protocol === "google-generative-ai") return models[0];
   const preferred = protocol === "anthropic"
     ? DEFAULT_AGENT_ANTHROPIC_MODEL
     : DEFAULT_AGENT_OPENAI_MODEL;
@@ -185,7 +186,7 @@ export async function startAgentSystemLLMRuntime(options: {
     throw new Error(SYSTEM_AI_UNSUPPORTED_MESSAGE);
   }
 
-  const bridge = await selection.credential.startLLMProxyBridge({ signal: options.signal });
+  const bridge = await selection.credential.startLLMProxyBridge({ signal: options.signal, model: selection.model });
 
   const details = selection.credential.modelDetails.find((entry) => entry.id === selection.model);
   const modelAttributes = toAgentModelAttributes(details, selection.model);

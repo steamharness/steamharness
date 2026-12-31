@@ -10,6 +10,7 @@ export interface ToolInstanceOptions {
   viewColumn?: vscode.ViewColumn;
   projectUri?: string;
   workbench?: true;
+  assistantEntry?: string;
   folderPath?: string;
   folderName?: string;
 }
@@ -50,6 +51,17 @@ export class ToolInstances implements vscode.Disposable {
     }
   }
 
+  async openTrace(projectUri: string): Promise<void> {
+    for (const [panel, entry] of this.panels) {
+      if (panel.viewType === 'studio.tool.trace' && entry.preferred === projectUri) {
+        // The workbench routes an implicit reveal to the active tool area.
+        panel.reveal(vscode.ViewColumn.Active);
+        return;
+      }
+    }
+    await this.open('trace', { projectUri });
+  }
+
   async open(kind: string, options?: ToolInstanceOptions): Promise<void> {
     if (!Object.hasOwn(toolTitles, kind) || kind === 'versions' && !this.platform) { return; }
     const tool = kind as InstanceTool;
@@ -83,7 +95,7 @@ export class ToolInstances implements vscode.Disposable {
       description: undefined, badge: undefined,
       get visible() { return panel.visible; }, onDidDispose: panel.onDidDispose,
       onDidChangeVisibility: listener => panel.onDidChangeViewState(() => listener()),
-      show: preserveFocus => panel.reveal(panel.viewColumn, preserveFocus),
+      show: preserveFocus => panel.reveal(kind === 'assistant' ? vscode.ViewColumn.Active : panel.viewColumn, preserveFocus),
     };
     try {
       await controller.update(this.projects, target);

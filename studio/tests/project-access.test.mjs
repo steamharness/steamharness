@@ -158,6 +158,160 @@ test('session-bound model credentials skip catalog reads while rechecking each l
   assert.equal(posts,4);
 });
 
+test('the system relay pins Gemini native streaming to the granted path model', async t => {
+  const f = fixture(t);
+  f.select('Always allow');
+  const protocol = 'google-generative-ai', model = 'gemini-4-carbon';
+  const proxyPath = '/api/auth/sub2api/llm-proxy/v1beta';
+  const suffix = `/models/${model}:streamGenerateContent?alt=sse`;
+  const body = { contents: [{ role: 'user', parts: [{ text: 'hello' }] }] };
+  let posts = 0;
+  const relay = await projectAccess({ ...f, target, current: async () => true, fetcher: async (url, init) => {
+    const headers = new Headers(init.headers);
+    if (url.pathname === '/api/ai/catalog') {
+      assert.equal(headers.get('x-steamharness-ai-protocol'), protocol);
+      return Response.json({ errCode: 0, data: { credentials: [{ id: 'carbon', providerType: protocol, models: [model],
+        proxyPath, credentialToken: 'server-scoped-key', expiresAt: new Date(Date.now() + 3600_000).toISOString(), revalidateOnUse: true }] } });
+    }
+    posts++;
+    assert.equal(url.pathname + url.search, proxyPath + suffix);
+    assert.equal(headers.get('x-goog-api-key'), 'server-scoped-key');
+    assert.deepEqual(JSON.parse(init.body), body);
+    return new Response('data: fixture\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  } });
+  const [, ai] = relay.auth(undefined, connection);
+  const read = headers => request(ai.serverUrl + '/api/ai/catalog', ai.accessToken, undefined, headers).then(res => res.json());
+  assert.deepEqual((await read()).data.credentials, []);
+  const { data } = await read({ 'x-steamharness-ai-protocol': protocol });
+  assert.doesNotMatch(JSON.stringify(data), /server-scoped-key|studio-account-original/);
+  const [record] = data.credentials;
+  const post = (path, input = body) => fetch(ai.serverUrl + record.proxyPath + path, { method: 'POST',
+    headers: { 'x-goog-api-key': record.credentialToken, 'content-type': 'application/json' }, body: JSON.stringify(input) });
+  assert.equal((await post(suffix.replace(model, 'gemini-4-neon'))).status, 403);
+  assert.equal((await post(suffix, { ...body, model: 'gemini-4-neon' })).status, 403);
+  assert.equal((await post(suffix.replace('?alt=sse', '?alt=json'))).status, 403);
+  assert.equal(await (await post(suffix)).text(), 'data: fixture\n\n');
+  await f.grants.revoke((await f.grants.list())[0].id);
+  assert.equal((await post(suffix)).status, 403);
+  assert.equal(posts, 1);
+});
+
+test('new workers share an active catalog while a single refresh is slow, with hard expiry and logout',async t=>{
+  const f=fixture(t), started=Promise.withResolvers(), slow=Promise.withResolvers();
+  let reads=0, now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  const relay=await projectAccess({...f,target,trustedBuiltin:true,current:async()=>true,fetcher:async()=>{
+    if (++reads===2) { started.resolve(); await slow.promise; }
+    return Response.json({errCode:0,data:{credentials:[{
+      id:'one',providerType:'openai-responses',models:['one'],proxyPath:'/api/ai/proxy/v1',
+      revalidateOnUse:true,expiresAt:new Date(now+3600000).toISOString(),credentialToken:'secret-'+reads,
+    }]}});
+  }});
+  const [,ai]=relay.auth(undefined,connection);
+  const read=()=>request(ai.serverUrl+'/api/ai/catalog',ai.accessToken);
+  const first=await (await read()).json();
+  assert.equal((await read()).status,200);
+  assert.equal(reads,1);
+  now+=31_000;
+  try {
+    const warm=read();
+    await started.promise;
+    assert.deepEqual((await (await warm).json()).data.credentials,first.data.credentials);
+    assert.deepEqual((await (await read()).json()).data.credentials,first.data.credentials);
+    assert.equal(reads,2);
+  } finally { slow.resolve(); }
+  await new Promise(resolve=>setImmediate(resolve));
+  now+=3600000;
+  assert.equal((await read()).status,200);
+  assert.equal(reads,3);
+  relay.auth();
+  assert.equal((await read()).status,403);
+  assert.doesNotMatch(JSON.stringify(first),/secret-|revalidateOnUse/);
+});
+
+test('a failed refresh in the final minute keeps an active grant only until expiration',async t=>{
+  const f=fixture(t);
+  let reads=0, posts=0, now=Date.now();
+  const expiry=now+45000;
+  t.mock.method(Date,'now',()=>now);
+  const relay=await projectAccess({...f,target,trustedBuiltin:true,current:async()=>true,fetcher:async (_url,init)=>{
+    if(init.method==='POST'){
+      posts++;
+      if(posts===1) throw new TypeError('fetch failed');
+      return new Response('done');
+    }
+    if(++reads>1) return new Response(null,{status:503});
+    return Response.json({errCode:0,data:{credentials:[{
+      id:'model',providerType:'openai-responses',models:['one'],proxyPath:'/api/ai/proxy/v1',
+      revalidateOnUse:true,expiresAt:new Date(expiry).toISOString(),credentialToken:'private',
+    }]}});
+  }});
+  const [,ai]=relay.auth(undefined,connection);
+  const read=()=>request(ai.serverUrl+'/api/ai/catalog',ai.accessToken);
+  const [item]=(await (await read()).json()).data.credentials;
+  const post=()=>request(ai.serverUrl+item.proxyPath+'/responses',item.credentialToken,'one');
+  assert.equal((await post()).status,502);
+  assert.equal(posts,1);
+  now+=31000;
+  assert.equal((await read()).status,200);
+  assert.equal((await post()).status,200);
+  assert.equal(reads,2);
+  now=expiry;
+  assert.equal((await post()).status,503);
+  assert.equal(posts,2);
+});
+
+test('a fast refresh during project validation publishes the newer model scope',async t=>{
+  const f=fixture(t);
+  let now=Date.now(), reads=0;
+  t.mock.method(Date,'now',()=>now);
+  const relay=await projectAccess({...f,target,trustedBuiltin:true,current:async()=>{
+    await new Promise(resolve=>setImmediate(resolve)); return true;
+  },fetcher:async()=>Response.json({errCode:0,data:{credentials:[{
+    id:'one',providerType:'openai-responses',models:['revision-'+(++reads)],proxyPath:'/api/ai/proxy/v1',
+    revalidateOnUse:true,expiresAt:new Date(now+3600000).toISOString(),credentialToken:'secret',
+  }]}})});
+  const [,ai]=relay.auth(undefined,connection);
+  const read=async()=> (await (await request(ai.serverUrl+'/api/ai/catalog',ai.accessToken)).json()).data.credentials[0];
+  const one=await read();
+  now+=31_000;
+  const two=await read();
+  assert.deepEqual(two.models,['revision-2']);
+  assert.equal((await request(ai.serverUrl+one.proxyPath+'/responses',one.credentialToken,'revision-1')).status,403);
+});
+
+test('a cancelled catalog waiter leaves its replacement connected to the original read',async t=>{
+  const f=fixture(t), started=Promise.withResolvers(), release=Promise.withResolvers();
+  let reads=0;
+  const relay=await projectAccess({...f,target,trustedBuiltin:true,current:async()=>true,fetcher:async(_url,init)=>{
+    reads++; started.resolve(init.signal); await release.promise;
+    return Response.json({errCode:0,data:{credentials:[]}});
+  }});
+  const [,ai]=relay.auth(undefined,connection);
+  const url=ai.serverUrl+'/api/ai/catalog', caller=new AbortController();
+  const first=fetch(url,{headers:{authorization:'Bearer '+ai.accessToken},signal:caller.signal});
+  const signal=await started.promise;
+  caller.abort(); await assert.rejects(first);
+  const second=request(url,ai.accessToken);
+  await new Promise(resolve=>setTimeout(resolve,30));
+  assert.equal(signal.aborted,false);release.resolve();
+  assert.equal((await second).status,200);
+  assert.equal(reads,1);
+});
+
+test('history rejections retain only the recovery code and never expose provider details',async t=>{
+  const f=fixture(t);
+  const relay=await projectAccess({...f,target,trustedBuiltin:true,current:async()=>true,fetcher:async url=>
+    url.pathname==='/api/ai/catalog' ? Response.json({errCode:0,data:{credentials:[{
+      id:'one',providerType:'openai-responses',models:['one'],proxyPath:'/api/ai/proxy/v1',credentialToken:'private',
+    }]}}) : Response.json({error:{message:'The `reasoning_text` in the thinking mode must be passed back to the API. (request_id: secret)'}},{status:400})});
+  const [,ai]=relay.auth(undefined,connection);
+  const [entry]=(await (await request(ai.serverUrl+'/api/ai/catalog',ai.accessToken)).json()).data.credentials;
+  const result=await request(ai.serverUrl+entry.proxyPath+'/responses',entry.credentialToken,'one');
+  assert.equal(result.status,400);
+  assert.deepEqual((await result.json()).error,{code:'AI_MODEL_HISTORY_REJECTED',message:'The model reply was interrupted.'});
+});
+
 test('only recognized system model failures preserve their codes across the relay',async t=>{
   const f=fixture(t);
   let status=502, code='AI_GATEWAY_AUTH_REJECTED';

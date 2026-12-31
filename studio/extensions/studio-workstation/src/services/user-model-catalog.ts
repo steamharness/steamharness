@@ -78,7 +78,7 @@ export function createUserModelCatalogProvider(account: InternalAccount, languag
       const seen = new Set<string>();
       const entries = credentials.flatMap(value => {
         const entry = asRecord(value);
-        if (!entry || !["anthropic", "openai-responses"].includes(String(entry.providerType)) || !isValidModelText(entry.id) || seen.has(entry.id) || typeof entry.name !== "string" || !Array.isArray(entry.models)) return [];
+        if (!entry || !["anthropic", "openai-responses", "google-generative-ai"].includes(String(entry.providerType)) || !isValidModelText(entry.id) || seen.has(entry.id) || typeof entry.name !== "string" || !Array.isArray(entry.models)) return [];
         const models = [...new Set(entry.models.filter(isValidModelText))];
         if (!models.length) return [];
         seen.add(entry.id);

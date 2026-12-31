@@ -57,12 +57,14 @@ export class AuthError extends Error {
   constructor(message: string, readonly status?: number) { super(message); }
 }
 
+class ConnectionError extends AuthError {}
+
 export function serverConnectionError(serverUrl: string, error: unknown): AuthError {
   if (error instanceof Error && error.name === 'TimeoutError') {
-    return new AuthError(t('The account server took too long to respond. Try again.'));
+    return new ConnectionError(t('The account server took too long to respond. Try again.'));
   }
   const server = new URL(serverUrl);
-  return new AuthError(server.hostname === '127.0.0.1'
+  return new ConnectionError(server.hostname === '127.0.0.1'
     ? t('Cannot connect to SteamHarness Server at {0}. Check that the local service is running, then try again.', server.host)
     : t('Cannot connect to SteamHarness Server. Check the server address and network.'));
 }
@@ -128,7 +130,10 @@ export class ServerClient {
     options.headersReceived?.(response.headers);
     let payload: ApiEnvelope<T>;
     try { payload = await response.json() as ApiEnvelope<T>; }
-    catch { throw new AuthError(t("The server returned an invalid response."), response.status); }
+    catch (error) {
+      if (response.ok && !(error instanceof SyntaxError)) throw serverConnectionError(this.serverUrl, error);
+      throw new AuthError(t("The server returned an invalid response."), response.status);
+    }
     if (!response.ok || payload.errCode !== 0 || payload.data === undefined) {
       const message = response.status === 401
         ? (path === '/api/auth/login' ? t("Incorrect email or password.") : t("Sign-in expired. Sign in again."))
@@ -216,6 +221,11 @@ interface SecretStore {
   delete(): PromiseLike<void>;
 }
 
+// Browser timers are numeric. A reconnect must not keep a Node host running.
+function unrefTimer(timer: unknown): void {
+  if (timer && typeof timer === 'object' && 'unref' in timer && typeof timer.unref === 'function') timer.unref();
+}
+
 export class Account {
   private session?: LoginSession;
   private verified = false;
@@ -224,6 +234,7 @@ export class Account {
   private epoch = 0;
   private writes = Promise.resolve();
   private verification?: { epoch: number; promise: Promise<void> };
+  private reconnect?: ReturnType<typeof setTimeout>;
   private state: AccountState;
 
   constructor(
@@ -235,7 +246,10 @@ export class Account {
   }
 
   getState(): AccountState { return { ...this.state, user: this.state.user && { ...this.state.user } }; }
-  getSession(): LoginSession | undefined { return this.verified ? this.session : undefined; }
+  getSession(): LoginSession | undefined {
+    const session = this.verified ? this.session : undefined;
+    return session?.expiresAt !== undefined && !(Date.parse(session.expiresAt) > Date.now()) ? undefined : session;
+  }
   /** Selects local files only. Network callers use getSession()/getConnection(). */
   getLocalWorkspaceIdentity(): { serverUrl: string; user: { userId: string } } | undefined {
     const session = this.session;
@@ -295,7 +309,7 @@ export class Account {
     }
     this.initialized = true;
     this.stored = encoded;
-    const epoch = ++this.epoch;
+    const epoch = this.beginChange();
     const previous = this.getSession();
     this.session = undefined;
     this.verified = false;
@@ -328,7 +342,7 @@ export class Account {
 
   async login(serverUrl: string, authorize: () => Promise<LoginSession>, signal?: AbortSignal): Promise<void> {
     const url = normalizeProjectServerUrl(serverUrl);
-    const epoch = ++this.epoch;
+    const epoch = this.beginChange();
     this.update('checking');
     try {
       const session = await authorize();
@@ -360,11 +374,20 @@ export class Account {
     if (this.verified && this.state.status !== 'checking') { await this.verifySession(true, true); }
   }
 
-  private async verifySession(persist: boolean, background = false): Promise<void> {
+  private beginChange(): number {
+    clearTimeout(this.reconnect);
+    this.reconnect = undefined;
+    return ++this.epoch;
+  }
+
+  dispose(): void { this.beginChange(); }
+
+  private async verifySession(persist: boolean, background = false, deadline = Date.now() + 120_000, delay = 1_000): Promise<void> {
     if (this.verification?.epoch === this.epoch) { return this.verification.promise; }
     const session = this.session;
     if (!session) { this.update('signed-out'); return; }
-    const epoch = ++this.epoch;
+    const epoch = this.beginChange();
+    if (session.expiresAt !== undefined) deadline = Math.min(deadline, Date.parse(session.expiresAt));
     if (!background) { this.update('checking'); }
     const promise = (async () => {
       try {
@@ -383,7 +406,24 @@ export class Account {
           this.verified = false;
           await this.save(undefined, epoch);
           if (epoch === this.epoch) { this.update('expired', error.message); }
-        } else if (!background) { this.update('error', error instanceof Error ? error.message : t("Account verification failed.")); }
+        } else {
+          const transient = error instanceof ConnectionError ||
+            (error instanceof AuthError && [408,500,502,503,504].includes(error.status ?? 0));
+          // Retry only the read-only session check. A saved login on a cold
+          // start is still unusable until the server has verified it.
+          if (transient && Date.now() + delay < deadline) {
+            this.reconnect = setTimeout(() => {
+              if (epoch === this.epoch && Date.now() < deadline) {
+                void this.verifySession(persist, true, deadline, Math.min(delay * 2, 20_000)).catch(() => undefined);
+              }
+            }, delay);
+            unrefTimer(this.reconnect);
+          }
+          if (!background) {
+            if (transient && this.getSession()) this.update('authenticated');
+            else this.update('error', error instanceof Error ? error.message : t("Account verification failed."));
+          }
+        }
       }
     })();
     this.verification = { epoch, promise };
@@ -393,7 +433,7 @@ export class Account {
 
   async invalidate(connection: Connection): Promise<void> {
     if (this.session?.accessToken !== connection.accessToken || this.session.serverUrl !== connection.serverUrl) { return; }
-    const epoch = ++this.epoch;
+    const epoch = this.beginChange();
     this.session = undefined;
     this.verified = false;
     await this.save(undefined, epoch);
@@ -402,7 +442,7 @@ export class Account {
 
   async logout(revoke = true): Promise<void> {
     const session = this.session;
-    const epoch = ++this.epoch;
+    const epoch = this.beginChange();
     this.session = undefined;
     this.verified = false;
     await this.save(undefined, epoch);

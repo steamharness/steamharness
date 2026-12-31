@@ -101,13 +101,11 @@ it.each([
   ['SteamHarness Server returned an invalid response (HTTP 403).', '响应异常', '登录'],
   ['Could not connect to the private AI service to load credentials: https://example.invalid', '系统 AI', '网络'],
   ['Could not connect to the private AI service to load credentials: http://127.0.0.1:54000', '系统 AI', 'Studio'],
-  ['System AI credential lookup timed out.', '凭据超时', '本对话'],
   ['workflow-system-example:9 API error (409): 409 status code (no body)', '请求冲突', '运行'],
   ['API error (429): {"code":"AI_ADMISSION_BUSY"}', '队列繁忙', '本对话'],
   ['API error (502): {"code":"AI_GATEWAY_AUTH_REJECTED"}', '回复中断', '继续'],
-  ['API error (504): {"code":"AI_CREDENTIAL_LOOKUP_FAILED"}', '凭据超时', 'Studio'],
-  ['API error (401): {"code":"AI_CREDENTIAL_LOOKUP_FAILED"}', '凭据不可用', '登录'],
-  ['The server AI credential expired and could not be refreshed.', '凭据不可用', '登录'],
+  ['API error (400): {"code":"AI_MODEL_HISTORY_REJECTED"}', '回复中断', '继续'],
+  ['The server AI credential expired and could not be refreshed.', '访问不可用', '登录'],
   ['The private AI service returned an invalid AI credential catalog.', '系统 AI', '服务端配置'],
   ['This system AI model is unavailable. Check your account and model settings.', '模型不可用', '套餐'],
   ['API error (400): {"error":{"code":"context_length_exceeded"}}', '上下文', '新对话'],
@@ -126,6 +124,21 @@ it.each([
   expect(root.querySelector('.request-error-hint')?.textContent).toContain(hint);
   expect(root.querySelector('details')?.open).toBe(false);
   expect(root.querySelector('pre')?.textContent).toBe(raw);
+});
+
+it.each(['en', 'zh-CN'] as const)('keeps model lookup timeouts distinct from sign-in failures in %s', language => {
+  initI18n({preference:language});
+  const root = document.createElement('div');
+  for (const error of ['System AI credential lookup timed out.', 'Model service connection timed out.',
+    'API error (504): {"code":"AI_CREDENTIAL_LOOKUP_FAILED","message":"credential lookup timed out"}']) {
+    renderRequestError(root, error);
+    expect(root.textContent).toContain(language === 'zh-CN' ? '继续' : 'continue');
+    expect(root.textContent).not.toMatch(/凭据|凭证|credential|登录|sign in/i);
+    expect(root.querySelector('pre')?.textContent).toContain('AI_CATALOG_TIMEOUT');
+  }
+  renderRequestError(root,'API error (401): {"code":"AI_CREDENTIAL_LOOKUP_FAILED"}');
+  expect(root.textContent).toContain(language === 'zh-CN' ? '登录' : 'Sign in');
+  expect(root.querySelector('pre')?.textContent).toBe('HTTP 401 · AI_CATALOG_DENIED');
 });
 
 it.each(['en', 'zh-CN'] as const)('keeps only safe diagnostics for interrupted replies in %s, including saved errors', language => {

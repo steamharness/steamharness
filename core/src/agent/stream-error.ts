@@ -18,7 +18,8 @@ export function systemModelFailure(message: AssistantMessage) {
   const error = providerHttpError(message);
   if (!error) return;
   const code = providerErrorDetail(error)?.code;
-  if ((error.status === 429 && code === "AI_ADMISSION_BUSY") ||
+  if ((error.status === 400 && code === "AI_MODEL_HISTORY_REJECTED") ||
+    (error.status === 429 && code === "AI_ADMISSION_BUSY") ||
     (error.status === 502 && code === "AI_GATEWAY_AUTH_REJECTED") ||
     ([401, 403, 503, 504].includes(error.status) && code === "AI_CREDENTIAL_LOOKUP_FAILED")) {
     return { status: error.status, code };
@@ -56,6 +57,20 @@ function providerHttpError(message: AssistantMessage): { status: number; detail:
   if (prefix) return { status: Number(prefix[1] ?? prefix[2]), detail: text.slice(prefix[0].length) };
   const status = /; HTTP ([45]\d{2})(?=;|$)/.exec(text);
   if (status) return { status: Number(status[1]), detail: text };
+  if (message.api === "google-generative-ai") {
+    // The Google SDK can leave only the JSON error message. Preserve the
+    // terminal quota and admission decisions returned by the system AI relay.
+    try {
+      const body = JSON.parse(text);
+      const code = body?.error?.code;
+      const numeric = typeof code === "number" ? code : body?.errCode;
+      if (Number.isInteger(numeric) && numeric >= 400 && numeric <= 599) return { status: numeric, detail: text };
+      if (typeof code === "string" && (QUOTA_CODES.has(code.toUpperCase()) || code === "AI_ADMISSION_BUSY")) {
+        return { status: 429, detail: text };
+      }
+      if (code === "AI_GATEWAY_AUTH_REJECTED") return { status: 502, detail: text };
+    } catch { /* Preserve the adapter's normal classification for non-JSON errors. */ }
+  }
 }
 
 function providerErrorDetail(error: { status: number; detail: string }): Record<string, unknown> | undefined {
@@ -63,6 +78,14 @@ function providerErrorDetail(error: { status: number; detail: string }): Record<
     const body = JSON.parse(error.detail.replace(/^[45]\d\d\s+/, ""));
     return body?.error ?? (body?.errCode === error.status ? body.data : undefined) ?? body;
   } catch { /* Opaque gateway responses retain the normal retry policy. */ }
+}
+
+/** Use a longer cooldown only for connection failures and temporary upstream errors. */
+export function providerConnectionFailure(message: AssistantMessage): boolean {
+  const error = providerHttpError(message);
+  if (error) return [408, 500, 502, 503, 504].includes(error.status);
+  return message.stopReason === "error" &&
+    /\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|UND_ERR_[A-Z_]+|TimeoutError|fetch failed|socket hang up|connection (?:error|lost|reset)|request timed out|stream (?:was interrupted|ended without))\b|^terminated$/i.test(message.errorMessage ?? "");
 }
 
 export function persistentRequestError(message: AssistantMessage) {
@@ -87,6 +110,10 @@ export function isTerminalModelRequest(message: AssistantMessage): boolean {
   if (message.rawStopReason === "incomplete.reasoning_deadline_exceeded" ||
     message.errorMessage?.includes("reasoning_deadline_exceeded")) return true;
   const error = providerHttpError(message);
+  // An older host suppresses the response body. Repeating the same System AI
+  // request cannot fix a rejected payload. Keep provider-specific recovery.
+  if (error?.status === 400 && /^workflow-system-/i.test(message.errorMessage ?? "") &&
+    !isContextOverflow(message)) return true;
   // A gateway that rejects the experimental mode or clock will not accept
   // ten identical retries. Do not silently lower the requested effort.
   if ("projectPersistent" in message && (error?.status === 400 || error?.status === 403 || error?.status === 422) && !isContextOverflow(message)) return true;

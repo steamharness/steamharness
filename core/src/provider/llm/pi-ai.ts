@@ -8,6 +8,8 @@ import { ASTRA_63_THINKING_LEVELS, isAstra63 } from "@steamharness/project-confi
 import { persistentFailure, PersistentResponse, supportsPersistentModel, unsupportedPersistent, type PersistentTurn } from "../../agent/persistent-reasoning";
 import type { AgentThinkingLevel } from "../../agent/effort";
 import type { CreateLLMProviderOptions } from "./factory";
+import { geminiApi } from "./gemini";
+import { modelEndpoint, startLLMProxyBridge, type ServerLLMProxyBridge } from "./openai-proxy-bridge";
 import { modelRequestGeneration, readModelRequestObserver, snapshotLLMBotModelRequest, type LLMBotModelRequestSnapshot } from "./request-trace";
 import type { LLMChatInput, LLMChatOutput, LLMProvider, LLMStreamChunk, LLMUsage } from "./types";
 
@@ -15,6 +17,7 @@ const APIS = {
   "openai-completion": { create: openAICompletionsApi, api: "openai-completions", baseUrl: "https://api.openai.com/v1" },
   "openai-responses": { create: openAIResponsesApi, api: "openai-responses", baseUrl: "https://api.openai.com/v1" },
   anthropic: { create: anthropicMessagesApi, api: "anthropic-messages", baseUrl: "https://api.anthropic.com" },
+  "google-generative-ai": { create: geminiApi, api: "google-generative-ai", baseUrl: "https://generativelanguage.googleapis.com/v1beta" },
 } as const;
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const ZERO_USAGE: Usage = { ...ZERO_COST, totalTokens: 0, cost: { ...ZERO_COST, total: 0 } };
@@ -44,7 +47,7 @@ export class PiAiLLMProvider implements LLMProvider {
       // Like Agent, send explicit strict: false for ordinary Responses tools.
       ...(adapter.api === "openai-responses" && { compat: { supportsStrictMode: true } }),
       input: attributes?.input ? [...attributes.input] : ["text", "image"],
-      reasoning: attributes?.reasoning ?? false,
+      reasoning: attributes?.reasoning ?? options.type === "google-generative-ai",
       thinkingLevelMap: attributes?.thinkingLevelMap,
       contextWindow: attributes?.contextWindow ?? attributes?.contextWindowOptions?.[0] ?? 128_000, maxTokens: attributes?.maxTokens ?? 4_096,
       cost: attributes?.cost ?? ZERO_COST,
@@ -57,11 +60,15 @@ export class PiAiLLMProvider implements LLMProvider {
 
   async chat(input: LLMChatInput): Promise<LLMChatOutput> {
     const call = this.prepare(input);
+    let bridge: ServerLLMProxyBridge | undefined;
     try {
-      const message = await this.models.completeSimple(this.model, call.context, call.options);
+      bridge = await this.startGeminiBridge(call);
+      const message = await this.dispatch(call, bridge).result();
       return this.finish(message, call);
     } catch {
       throw this.failure(call);
+    } finally {
+      await bridge?.close();
     }
   }
 
@@ -73,8 +80,10 @@ export class PiAiLLMProvider implements LLMProvider {
 
   async *streamTurn(input: LLMChatInput, round?: LLMBotToolRound) {
     const call = this.prepare(input, round);
+    let bridge: ServerLLMProxyBridge | undefined;
     try {
-      const stream = this.models.streamSimple(call.model, call.context, call.options);
+      bridge = await this.startGeminiBridge(call);
+      const stream = this.dispatch(call, bridge);
       for await (const event of stream) {
         call.options.signal?.throwIfAborted();
         if (event.type === "text_delta") yield { type: "text-delta" as const, text: event.delta };
@@ -86,7 +95,34 @@ export class PiAiLLMProvider implements LLMProvider {
       yield { type: "finish" as const, finishReason, usage, message };
     } catch {
       throw this.failure(call);
+    } finally {
+      await bridge?.close();
     }
+  }
+
+  private startGeminiBridge(call: ReturnType<PiAiLLMProvider["prepare"]>) {
+    if (this.options.type !== "google-generative-ai" || !this.options.fetch) return undefined;
+    // The Google SDK owns fetch. Route callers' custom transports, including
+    // the system AI credential relay, through the same scoped loopback bridge.
+    return startLLMProxyBridge({
+      protocol: this.options.type,
+      model: call.model.id,
+      targetUrl: `${call.model.baseUrl}/${modelEndpoint(this.options.type, call.model.id)}?alt=sse`,
+      fetchImpl: (resource, init) => {
+        const headers = new Headers(init?.headers);
+        headers.set("x-goog-api-key", this.options.apiKey);
+        return call.options.fetch!(resource, { ...init, headers });
+      },
+      signal: call.options.signal,
+    });
+  }
+
+  private dispatch(call: ReturnType<PiAiLLMProvider["prepare"]>, bridge: ServerLLMProxyBridge | undefined) {
+    const model = bridge ? { ...call.model, baseUrl: bridge.baseUrl } : call.model;
+    const options = this.options.type === "google-generative-ai" ? {
+      ...call.options, fetch: undefined, ...(bridge && { apiKey: bridge.apiKey }),
+    } : call.options;
+    return this.models.streamSimple(model, call.context, options);
   }
 
   private prepare(input: LLMChatInput, round?: LLMBotToolRound) {
@@ -107,6 +143,16 @@ export class PiAiLLMProvider implements LLMProvider {
     const observer = readModelRequestObserver(input);
     let recorded = false;
     let generation: LLMBotModelRequestSnapshot["generation"] = {};
+    const recordRequest = () => {
+      if (!observer || recorded || settings.abortSignal?.aborted) return;
+      recorded = true;
+      try {
+        const snapshot = snapshotLLMBotModelRequest(input, {
+          provider: observer.provider, model: this.model.id, api: this.model.api, systemPrompt: context.systemPrompt, generation,
+        }, this.options.apiKey, round);
+        void Promise.resolve(observer.publish(snapshot)).catch(() => undefined);
+      } catch { /* A diagnostic must not change the model call. */ }
+    };
     // Tool rounds replay the same input before the existing assistant messages.
     const timestamp = round?.transcript[0]?.timestamp ?? Date.now();
     const context: Context = { systemPrompt: input.system ?? this.options.system, messages: [] };
@@ -136,15 +182,7 @@ export class PiAiLLMProvider implements LLMProvider {
         state.status = undefined;
         try {
           const pending = (this.options.fetch ?? fetch)(resource, init);
-          if (observer && !recorded && !settings.abortSignal?.aborted) {
-            recorded = true;
-            try {
-              const snapshot = snapshotLLMBotModelRequest(input, {
-                provider: observer.provider, model: this.model.id, api: this.model.api, systemPrompt: context.systemPrompt, generation,
-              }, this.options.apiKey, round);
-              void Promise.resolve(observer.publish(snapshot)).catch(() => undefined);
-            } catch { /* A diagnostic must not change the model call. */ }
-          }
+          recordRequest();
           const response = await pending;
           state.status = response.status;
           return response;
@@ -163,7 +201,12 @@ export class PiAiLLMProvider implements LLMProvider {
       },
       onPayload: async payload => {
         const body = { ...(payload as Record<string, unknown>) };
-        if (settings.topP !== undefined && this.options.type !== "openai-responses") body.top_p = settings.topP;
+        if (this.options.type === "google-generative-ai") {
+          body.config = { ...body.config as object,
+            ...(settings.topP !== undefined && { topP: settings.topP }),
+            ...(settings.stopSequences?.length && { stopSequences: settings.stopSequences }),
+          };
+        } else if (settings.topP !== undefined && this.options.type !== "openai-responses") body.top_p = settings.topP;
         if (settings.stopSequences?.length && this.options.type === "anthropic") body.stop_sequences = settings.stopSequences;
         if (this.options.type === "openai-completion") {
           if (settings.stopSequences?.length) body.stop = settings.stopSequences;
@@ -177,6 +220,7 @@ export class PiAiLLMProvider implements LLMProvider {
         }
         if (persistent) await persistent.apply(body, context, model);
         if (observer) generation = modelRequestGeneration(body);
+        if (this.options.type === "google-generative-ai" && !this.options.fetch) recordRequest();
         return body;
       },
     };

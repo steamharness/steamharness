@@ -8,6 +8,7 @@ export const LLM_PROVIDER_TYPES = [
   "openai-completion",
   "openai-responses",
   "anthropic",
+  "google-generative-ai",
 ] as const;
 
 export type LLMProviderType = (typeof LLM_PROVIDER_TYPES)[number];
@@ -28,6 +29,7 @@ export const DEFAULT_LLM_MODELS = {
   "openai-completion": "gpt-4.1-mini",
   "openai-responses": "gpt-4.1-mini",
   anthropic: "claude-3-haiku-20240307",
+  "google-generative-ai": "gemini-4-carbon",
 } satisfies Record<LLMProviderType, string>;
 
 export function createLLMProvider(
@@ -35,6 +37,9 @@ export function createLLMProvider(
 ): LLMProvider {
   if (options.type === "openai-completion" && options.webSearch) {
     throw new HarnessError({ type: "input_validation", message: "Web search requires the OpenAI Responses or Anthropic provider." });
+  }
+  if (options.type === "google-generative-ai" && options.webSearch) {
+    throw new HarnessError({ type: "input_validation", message: "Web search is unavailable for this provider." });
   }
   return new PiAiLLMProvider({ ...options, model: options.model ?? DEFAULT_LLM_MODELS[options.type] });
 }
@@ -93,6 +98,10 @@ export function parseLLMProviderType(value: string): LLMProviderType {
     case "anthropic":
     case "claude":
       return "anthropic";
+
+    case "google-generative-ai":
+    case "gemini":
+      return "google-generative-ai";
 
     default:
       throw new HarnessError({

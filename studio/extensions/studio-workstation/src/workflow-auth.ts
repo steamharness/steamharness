@@ -1222,6 +1222,7 @@ export class AccountController implements vscode.Disposable {
 
   dispose(): void {
     this.lifetime.abort();
+    this.account.dispose();
     this.cancelLogin();
     clearTimeout(this.settingsTimer);
     clearTimeout(this.billingFocusTimer);

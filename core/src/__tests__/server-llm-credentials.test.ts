@@ -483,6 +483,91 @@ test("server AI shares retries after a connection failure and a temporary HTTP f
   assert.equal(reads, 3);
 });
 
+test("catalog recovery outlasts the former three attempts and thirty-second deadline", async t => {
+  const connection = { serverUrl: "https://extended.example.test", accessToken: "account-token" };
+  let now = 0, reads = 0;
+  t.mock.method(performance, "now", () => now);
+  t.mock.method(globalThis, "fetch", async () => {
+    now += 12_000;
+    if (++reads <= 3) throw new TypeError("fetch failed");
+    return createCatalogResponse();
+  });
+  assert.equal((await getServerLLMCredentials({ connection })).length, 1);
+  assert.equal(reads, 4);
+});
+
+test("a long disconnection cannot extend the shared two-minute deadline", async t => {
+  const connection = { serverUrl: "https://deadline.example.test", accessToken: "account-token" };
+  let now = 0, reads = 0;
+  t.mock.method(performance, "now", () => now);
+  t.mock.method(globalThis, "fetch", async () => {
+    reads++;
+    now = 119_700;
+    throw new DOMException("Timeout", "TimeoutError");
+  });
+  await assert.rejects(getServerLLMCredentials({connection}), /timed out/);
+  assert.equal(reads, 1);
+});
+
+test("the last cancelled waiter interrupts backoff and the next caller gets a new read", async t => {
+  const connection = { serverUrl: "https://stop.example.test", accessToken: "first" };
+  const controller = new AbortController();
+  let reads = 0;
+  let first: AbortSignal | undefined;
+  t.mock.method(globalThis, "fetch", async (_url: RequestInfo | URL, init?: RequestInit) => {
+    if (++reads === 1) {
+      first = init!.signal!;
+      return new Response(null, { status:503, headers: { "retry-after":"60" } });
+    }
+    return createCatalogResponse();
+  });
+  const read = getServerLLMCredentials({connection,signal:controller.signal});
+  await new Promise(resolve => setImmediate(resolve));
+  controller.abort(new Error("Stopped"));
+  await assert.rejects(read, /Stopped/);
+  assert.equal(first?.aborted, true);
+  assert.equal((await getServerLLMCredentials({connection})).length,1);
+  assert.equal(reads,2);
+});
+
+test("stale model metadata survives a transient outage while an explicit refresh keeps waiting", async t => {
+  const connection = { serverUrl: "https://warm.example.test", accessToken: "first" };
+  let now = Date.now(), reads = 0;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "fetch", async () => {
+    if (++reads === 2) return new Response(null, { status: 503 });
+    return createCatalogResponse();
+  });
+  await getServerLLMCredentials({connection});
+  now += 35_000;
+  const refresh = getServerLLMCredentials({connection, fresh:true});
+  assert.equal((await getServerLLMCredentials({connection})).length, 1);
+  assert.equal(reads,2);
+  assert.equal((await refresh).length,1);
+  assert.equal(reads,3);
+});
+
+test("a disconnect never extends the lifetime of an expired grant", async t => {
+  const connection = {serverUrl:"https://expired.example.test",accessToken:"account"};
+  let now = Date.now(), reads = 0, posts = 0;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+    if (String(url).endsWith("/catalog")) {
+      if (++reads === 1) return createCatalogResponse({ expiresAt: new Date(now + 10_000).toISOString(), credentialToken:"old" });
+      if (reads === 2) throw new TypeError("fetch failed");
+      return createCatalogResponse({ expiresAt: new Date(now + 90_000).toISOString(), credentialToken:"new" });
+    }
+    posts++;
+    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer new");
+    return llmSSE("openai-responses");
+  });
+  const [credential] = await getServerLLMCredentials({connection});
+  now += 11_000;
+  await credential!.createProvider({model:"gpt-test"}).chat({prompt:"hello"});
+  assert.equal(reads,3);
+  assert.equal(posts,1);
+});
+
 test("server AI shares the catalogue retry budget for an empty relay 403 and a gateway failure", async t => {
   const connection = { serverUrl: "http://127.0.0.1:12345", accessToken: "scoped-account" };
   let reads = 0;
@@ -504,7 +589,7 @@ test("an ambiguous 403 clears the cached token even if the final catalogue attem
     if (!String(url).endsWith("/api/ai/catalog")) { posts++; return llmSSE("openai-responses"); }
     if (++reads === 1) return createCatalogResponse({ expiresAt: new Date(Date.now() + 30_000).toISOString() });
     if (reads === 2) return new Response("<html>gateway</html>", { status: 403 });
-    return new Response(null, { status: 503 });
+    return new Response(null, { status: 503, headers: reads === 4 ? {"Retry-After":"121"} : undefined });
   });
   const [credential] = await getServerLLMCredentials({ connection });
   await assert.rejects(credential!.createProvider({ model: 'gpt-test' }).chat({ prompt: 'hello' }));
@@ -537,7 +622,7 @@ test("server AI does not retry denial, invalid catalogue data, or a rate limit b
     [new Response(null, { status: 403, headers: { "Retry-After": "30" } }), /HTTP 403/],
     [new Response(null, { status: 403, headers: { "WWW-Authenticate": "Bearer" } }), /HTTP 403/],
     [new Response("Not JSON"), /invalid response/],
-    [Response.json({ errCode: 429, errMessage: "Slow down" }, { status: 429, headers: { "Retry-After": "30" } }), /Slow down/],
+    [Response.json({ errCode: 429, errMessage: "Slow down" }, { status: 429, headers: { "Retry-After": "121" } }), /Slow down/],
   ] as const) {
     const fetch = t.mock.method(globalThis, "fetch", async () => response.clone());
     try {
@@ -623,7 +708,7 @@ test("server LLM provider keeps a still-valid token when refresh fails", async (
     const [credential] = await getServerLLMCredentials();
     const result = await credential!.createProvider({ model: "gpt-test" }).chat({ prompt: "hi" });
     assert.equal(result.text, "hello");
-    assert.equal(catalogReads, 4);
+    assert.equal(catalogReads, 2);
     assert.equal(proxyAuthorization, "Bearer still-valid-token");
   } finally {
     globalThis.fetch = previousFetch;

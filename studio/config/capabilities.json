@@ -34,7 +34,7 @@
     "workbenchActions": ["refresh", "fetch", "pull", "push", "sync", "publish"], "nativeConfirmation": true, "fastForwardOnly": true
   },
   "conversationWorkingFolders": { "transcriptNotice": true, "historyButton": true, "recentProjectIcon": true, "workbenchTitlebar": true },
-  "workbenchAssistant": { "besideAssistant": true, "automaticFolder": ["folder", "source", "folderBot"] },
+  "workbenchAssistant": { "besideAssistant": true, "automaticFolder": ["folder", "source", "folderBot"], "resumeLastConversation": true },
   "markdownContextMenu": ["open", "copy", "openLink", "copyLink", "copyLinkText", "copyPath", "copyCode", "copyFormula", "copyMarkdown", "selectAll"],
   "projectWindowActions": [
     "studio.library.open",
@@ -80,7 +80,8 @@
     "usageHover": ["launchpadAccount", "projectAvatar", "balance", "monthlyLimits", "creditPacks"],
     "account": ["balance", "recharge", "plans", "recentOrders", "payments", "usage"],
     "models": ["configuredModels", "effectiveTokenPrices", "longContextPricing", "billingSource", "planOffers", "browsePlans", "balance", "balanceFallback", "planPriority", "accountDefaultModel", "recharge"],
-    "displayOnlyCatalog": true
+    "displayOnlyCatalog": true,
+    "systemAiProtocols": ["openai-responses", "openai-completion", "anthropic", "google-generative-ai"]
   },
   "builtins": [
     "developer-assistant/project",

@@ -7,6 +7,10 @@ import path from "node:path";
 import os from "node:os";
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { withPlatformConnections } from "../platform-connections";
+import { getServerLLMCredentials } from "../provider/llm/server";
+import { llmFrames } from "./fixtures/llm-sse";
 import { createPiRuntime } from "../agent/pi";
 import { } from "../agent/project";
 import { AGENT_MODELS_CONFIGURATION_FIELD, AGENT_MODELS_CONFIGURATION_KEY as key, configurationTemplatePath, cacheVerifiedConfigurationTemplate, createConfigurationState, createPublicationDraft, freezeConfigurationTemplate, createLocalProjectConfigurationStore, readProjectConfigurationDefinition, withProjectConfiguration } from "../configuration";
@@ -209,6 +213,88 @@ test("a system model cannot fall back to another subscription or a removed model
     try {assert.equal(resolved.input.model,system.model);assert.equal(resolved.input.apiKind,'openai-responses');assert.ok(resolved.input.baseUrl?.startsWith('http://127.0.0.1:'));}
     finally {await resolved.close();}
   } finally { globalThis.fetch = previousFetch; names.forEach((name, index) => { if (previous[index] === undefined) delete process.env[name]; else process.env[name] = previous[index]; }); }
+});
+
+test("both Bot runtimes use Gemini streamGenerateContent with the selected model grant", async t => {
+  const protocol = 'google-generative-ai';
+  const proxyPath = '/api/auth/sub2api/llm-proxy/v1beta';
+  const models = ['gemini-4-neon', 'gemini-4-carbon'];
+  const records = models.map(model => ({ id: `model:${model}`, name: model, platform: 'System AI', providerType: protocol,
+    protocols: [protocol], models: [model], credentialToken: `grant-${model}`, proxyPath,
+    expiresAt: new Date(Date.now() + 3600_000).toISOString() }));
+  const requests: { url: string; key: unknown; body: any }[] = [];
+  let carbonCalls = 0;
+  let outOfQuota = false;
+  const server = createServer(async (request, response) => {
+    if (request.url === '/api/ai/catalog') {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      const credentials = request.headers['x-steamharness-ai-protocol'] === protocol ? records : [];
+      response.end(JSON.stringify({ errCode: 0, errMessage: '', data: { credentials, fetchedAt: new Date().toISOString() } }));
+      return;
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk);
+    requests.push({ url: request.url!, key: request.headers['x-goog-api-key'], body: JSON.parse(Buffer.concat(chunks).toString()) });
+    if (outOfQuota) {
+      response.writeHead(429, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ error: { code: 'insufficient_quota', message: 'No available quota.' } }));
+      return;
+    }
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    if (request.url?.includes('gemini-4-carbon') && ++carbonCalls === 1) {
+      response.end('data: ' + JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { role: 'model', parts: [{
+        functionCall: { id: 'lookup-1', name: 'look_up', args: {} }, thoughtSignature: 'YXNkZg==',
+      }] } }] }) + '\n\n');
+      return;
+    }
+    response.end(llmFrames(protocol, 'Gemini reply').join(''));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); return new Promise<void>(resolve => server.close(() => resolve())); });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const ai = { serverUrl: `http://127.0.0.1:${address.port}`, accessToken: 'account-test' };
+  await withPlatformConnections({ ai }, async () => {
+    const [neon] = await getServerLLMCredentials();
+    assert.equal((await neon!.createProvider({ model: models[0]! }).chat({ prompt: 'Hi' })).text, 'Gemini reply');
+    const configured = { ...system, model: models[1], credentialId: records[1]!.id };
+    const resolved = await withProjectConfiguration(snapshot([configured]), () => resolveAgentSystemAIInput({
+      errCode: 0, errMessage: '', prompt: 'Hello', model: configured.id,
+    }, {}, undefined));
+    try {
+      assert.equal(resolved.input.apiKind, protocol);
+      const pi = await createPiRuntime(resolved.input);
+      const context: Parameters<typeof pi.streamFn>[1] = { messages: [{ role: 'user', content: 'Hello', timestamp: 0 }],
+        tools: [{ name: 'look_up', description: 'Look up a record', parameters: { type: 'object', properties: {} } as never }] };
+      const run = async (maxRetries = 0) => (await pi.streamFn(pi.model, context, { reasoning: 'medium', maxRetries })).result();
+      const toolReply = await run();
+      assert.equal(toolReply.stopReason, 'toolUse', toolReply.errorMessage);
+      context.messages.push(toolReply, { role: 'toolResult', toolCallId: 'lookup-1', toolName: 'look_up', isError: false,
+        content: [{ type: 'text', text: 'Found it' }], timestamp: 1 });
+      const reply = await run();
+      assert.equal(reply.stopReason, 'stop', reply.errorMessage);
+      assert.deepEqual(reply.content.map(part => part.type === 'text' && part.text), ['Gemini reply']);
+      const wrongModel = await fetch(`${resolved.input.baseUrl}/models/${models[0]}:streamGenerateContent?alt=sse`, { method: 'POST' });
+      assert.equal(wrongModel.status, 404);
+      outOfQuota = true;
+      const count = requests.length;
+      const rejected = await run(1);
+      assert.equal(rejected.stopReason, 'error');
+      assert.match(rejected.errorMessage ?? '', /insufficient_quota/);
+      assert.equal(requests.length, count + 1);
+    } finally {
+      await resolved.close();
+    }
+  });
+  assert.deepEqual(requests.map(({ url, key }) => [url, key]), [models[0], models[1], models[1], models[1]].map(model => [
+    `${proxyPath}/models/${model}:streamGenerateContent?alt=sse`, `grant-${model}`,
+  ]));
+  assert.equal(requests[0]!.body.model, undefined);
+  assert.deepEqual(requests[1]!.body.generationConfig.thinkingConfig, { includeThoughts: true, thinkingLevel: 'MEDIUM' });
+  assert.equal(requests[1]!.body.tools[0].functionDeclarations[0].name, 'look_up');
+  assert.equal(requests[2]!.body.contents[1].parts[0].thoughtSignature, 'YXNkZg==');
+  assert.equal(requests[2]!.body.contents[2].parts[0].functionResponse.id, 'lookup-1');
 });
 
 for (const apiKind of ['openai-responses', 'anthropic-messages'] as const) {

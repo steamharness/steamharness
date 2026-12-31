@@ -15,8 +15,11 @@ const forbidden = () => { throw new Error('Access denied'); };
 const systemRoutes = new Map([
   ['/system/v1/responses', 'openai-responses'], ['/system/v1/chat/completions', 'openai-completion'], ['/system/v1/messages', 'anthropic'],
 ]);
+const geminiProtocol = 'google-generative-ai';
+const geminiSystemPath = /^\/system\/v1beta\/models\/([A-Za-z0-9][A-Za-z0-9._-]{0,149}):streamGenerateContent$/u;
+const systemProtocols = new Set([...systemRoutes.values(), geminiProtocol]);
 function allowedProtocols(record: { providerType: string; protocols?: string[] }) {
-  return (Array.isArray(record.protocols) ? record.protocols : [record.providerType]).filter(p => [...systemRoutes.values()].includes(p));
+  return (Array.isArray(record.protocols) ? record.protocols : [record.providerType]).filter(p => systemProtocols.has(p));
 }
 class ModelServiceError extends Error {
   constructor(readonly status: number, readonly retryAfter?: string | null) {
@@ -123,6 +126,10 @@ interface ServerModelGrant {
   revalidateOnUse?: boolean;
 }
 
+function reusableCatalog(records: ServerModelGrant[]) {
+  return records.length > 0 && records.every(r => r.revalidateOnUse === true && Date.parse(r.expiresAt) > Date.now());
+}
+
 async function readBody(req: IncomingMessage) {
   const chunks: Buffer[] = [];
   let size=0;
@@ -141,9 +148,14 @@ export async function projectAccess(options: AccessOptions) {
   const fetcher = options.fetcher ?? fetch;
   const custom = new Map<string,{model:Custom; key:string}>();
   const system = new Map<string,{key:string;id:string;models:string[];protocols:string[];grant?:ServerModelGrant}>();
+  // The relay outlives individual CLI workers. Keep only grants whose login
+  // and billing permissions the server checks again on every dispatch.
+  let snapshot: { records: ServerModelGrant[]; refreshAt: number } | undefined;
+  let reading: Promise<ServerModelGrant[]> | undefined;
+  const forgetCatalog = () => { snapshot = undefined; reading = undefined; };
   let project: Connection | undefined, ai: Connection | undefined;
   let projectKey=nonce(), aiKey=nonce(), requests = new AbortController();
-  const invalidate = () => { requests.abort(); requests = new AbortController(); };
+  const invalidate = () => { forgetCatalog(); requests.abort(); requests = new AbortController(); };
   let retired = false;
   const scopedAuth = (): [Connection | undefined, Connection | undefined] => [
     project && { serverUrl: origin, accessToken: projectKey }, ai && { serverUrl: origin, accessToken: aiKey },
@@ -186,19 +198,52 @@ export async function projectAccess(options: AccessOptions) {
       throw new ModelServiceError(error instanceof Error && error.name === 'TimeoutError' ? 504 : 502);
     }
   }
-  async function catalog(connection: Connection, signal: AbortSignal) {
-    const deadline = AbortSignal.timeout(15_000);
-    const abort = AbortSignal.any([signal, deadline]);
-    try {
-      return await fetchCatalog(connection, abort);
-    } catch (error) {
-      if (!signal.aborted && deadline.aborted) throw new ModelServiceError(504);
+  function refreshCatalog(connection: Connection) {
+    if (reading) return reading;
+    // A worker may abandon its 15 s attempt. Keep a slow upstream read alive
+    // across attempts, with room for another read in Core's two-minute budget.
+    const deadline = AbortSignal.timeout(55_000);
+    const abort = AbortSignal.any([requests.signal, signal, deadline]);
+    const pending = fetchCatalog(connection, abort).then(records => {
+      if (abort.aborted || reading !== pending) return forbidden();
+      snapshot = reusableCatalog(records) ? {records,refreshAt:Date.now()+30_000} : undefined;
+      // A refresh can finish after a worker has already received a catalog.
+      // Narrow its existing scopes immediately. Only a new GET can expand them.
+      const available = new Map(records.map(r => [r.id,r]));
+      for (const [id, scoped] of system) {
+        const next = available.get(id);
+        if (!next) { system.delete(id); continue; }
+        scoped.models = scoped.models.filter(model => next.models.includes(model));
+        scoped.protocols = scoped.protocols.filter(protocol => allowedProtocols(next).includes(protocol));
+        scoped.grant = next.revalidateOnUse === true ? next : undefined;
+      }
+      return records;
+    }).catch(error => {
+      if (reading === pending && error instanceof ModelServiceError && [401,403,404].includes(error.status)) {
+        snapshot = undefined;
+        system.clear();
+      }
+      if (deadline.aborted) throw new ModelServiceError(504);
       throw error;
+    }).finally(() => { if (reading === pending) reading = undefined; });
+    reading = pending;
+    return pending;
+  }
+  async function catalog(connection: Connection, caller: AbortSignal) {
+    if (caller.aborted || connection !== ai) return forbidden();
+    const cached = snapshot;
+    if (cached && reusableCatalog(cached.records)) {
+      if (Date.now() >= cached.refreshAt) {
+        cached.refreshAt = Date.now()+30_000;
+        void refreshCatalog(connection).catch(() => {});
+      }
+      return cached.records;
     }
+    return refreshCatalog(connection);
   }
   async function fetchCatalog(connection: Connection, abort: AbortSignal) {
     const response = await modelFetch(endpoint(connection.serverUrl,'/api/ai/catalog'), {redirect:'error',credentials:'omit',signal:abort,
-      headers:{Authorization:`Bearer ${connection.accessToken}`}});
+      headers:{Authorization:`Bearer ${connection.accessToken}`,'X-SteamHarness-AI-Protocol':geminiProtocol}});
     if (!response.ok) {
       await response.body?.cancel().catch(()=>{});
       if (abort.aborted) return forbidden();
@@ -208,7 +253,7 @@ export async function projectAccess(options: AccessOptions) {
       if (abort.aborted) return forbidden();
       throw new ModelServiceError(502);
     }) as {errCode:number;data:{credentials:ServerModelGrant[]}};
-    if (payload?.errCode!==0) return forbidden();
+    if (payload?.errCode!==0) throw new ModelServiceError(403);
     if (!Array.isArray(payload.data?.credentials)) throw new ModelServiceError(502);
     return payload.data.credentials;
   }
@@ -216,7 +261,7 @@ export async function projectAccess(options: AccessOptions) {
     if (retired || req.headers.host!==address || req.headers.origin !== undefined || req.headers.cookie !== undefined || !req.url?.startsWith('/') || req.url.includes('\\')) return forbidden();
     const url = new URL(req.url,origin);
     if (url.origin!==origin || url.hash || url.pathname+url.search!==req.url) return forbidden();
-    const token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/i)?.[1] ?? req.headers['x-api-key'];
+    const token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/i)?.[1] ?? req.headers['x-api-key'] ?? req.headers['x-goog-api-key'];
     const path=url.pathname;
     const json=(data:unknown)=>{res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({errCode:0,errMessage:'',data}));};
     const closed = new AbortController();
@@ -248,25 +293,37 @@ export async function projectAccess(options: AccessOptions) {
     } else if (token===aiKey && ai && req.method==='GET' && !url.search && ['/api/ai/catalog','/api/ai/usage'].includes(path)) {
       if (!await allowed('system', !background, true) || token!==aiKey || !ai) return forbidden();
       if (path==='/api/ai/catalog') {
-        const records = await catalog(ai,requestSignal);
+        let records = await catalog(ai,requestSignal);
+        const reusable = reusableCatalog(records);
         if (!await current() || requestSignal.aborted || token!==aiKey) return forbidden();
+        // A background refresh or denial may have superseded the cached read
+        // while checking the project. Never restore a withdrawn grant.
+        if (reusable) {
+          if (!snapshot) return forbidden();
+          records = snapshot.records;
+        }
         const available = new Set(records.map(record => record.id));
         for (const id of system.keys()) if (!available.has(id)) system.delete(id);
-        const credentials = records.map(item=>{
+        const nativeGemini = req.headers['x-steamharness-ai-protocol'] === geminiProtocol;
+        const credentials = records.filter(item => nativeGemini || item.providerType !== geminiProtocol).map(item=>{
           const {id,name,models,modelDetails,platform,providerType,defaultModelId,expiresAt}=item;
           const protocols=allowedProtocols(item);
           const key = system.get(id)?.key ?? nonce();
           // Only the host retains the server credential. Reuse is opt-in:
           // the server must check the originating login on every model POST.
           system.set(id,{key,id,models,protocols,grant:item.revalidateOnUse === true ? item : undefined});
-          return {id,name,models,modelDetails,platform,providerType,protocols,defaultModelId,expiresAt,proxyPath:'/system/v1',credentialToken:key};
+          return {id,name,models,modelDetails,platform,providerType,protocols,defaultModelId,expiresAt,
+            proxyPath:providerType===geminiProtocol ? '/system/v1beta' : '/system/v1',credentialToken:key};
         });
         return json({credentials,fetchedAt:new Date().toISOString(),warnings:[]});
       }
       response=await fetcher(endpoint(ai.serverUrl,path),{redirect:'error',credentials:'omit',signal:requestSignal,headers:{Authorization:`Bearer ${ai.accessToken}`}});
     } else {
-      if (req.method!=='POST'||url.search||!/^application\/json(?:;|$)/i.test(req.headers['content-type']??'')) return forbidden();
-      const input=JSON.parse((await readBody(req)).toString()), model=input.model;
+      const geminiModel = geminiSystemPath.exec(path)?.[1];
+      if (req.method!=='POST'||(geminiModel ? url.search!=='?alt=sse' : url.search)||!/^application\/json(?:;|$)/i.test(req.headers['content-type']??'')) return forbidden();
+      const input = JSON.parse((await readBody(req)).toString());
+      if (!input || typeof input !== 'object' || Array.isArray(input) || geminiModel && Object.hasOwn(input, 'model')) return forbidden();
+      const model = geminiModel ?? input.model;
       if (typeof model!=='string' || !model) return forbidden();
       let targetUrl: URL, key: string, anthropic: boolean, systemId: string | undefined;
       const entry = Array.from(custom.values()).find(item=>item.key===token);
@@ -279,7 +336,7 @@ export async function projectAccess(options: AccessOptions) {
         key=item.apiKey;
       } else {
         const record=Array.from(system.values()).find(item=>item.key===token);
-        const protocol = systemRoutes.get(path);
+        const protocol = geminiModel ? geminiProtocol : systemRoutes.get(path);
         if (!record || !ai || !record.models.includes(model) || !protocol || !record.protocols.includes(protocol)) return forbidden();
         // Concurrent catalog reads replace the record object while retaining
         // its scoped key. Recheck the grant itself after each asynchronous step.
@@ -289,7 +346,8 @@ export async function projectAccess(options: AccessOptions) {
         };
         if (!await allowed('system', !background, true) || requestSignal.aborted || !stillGranted()) return forbidden();
         anthropic=protocol==='anthropic';
-        const suffix=path.slice('/system/v1'.length);
+        const suffix = geminiModel ? path.slice('/system/v1beta'.length) + '?alt=sse' : path.slice('/system/v1'.length);
+        const proxyPath = geminiModel ? /^\/api\/[a-z0-9/-]+\/v1beta$/ : /^\/api\/[a-z0-9/-]+\/v1$/;
         const connection=ai;
         systemId = record.id;
         const cached = system.get(record.id)?.grant;
@@ -297,18 +355,23 @@ export async function projectAccess(options: AccessOptions) {
           : (await catalog(connection,requestSignal)).find(item=>item.id===record.id);
         if (!live || !allowedProtocols(live).includes(protocol) || !live.models.includes(model) ||
           !await current() || requestSignal.aborted || connection!==ai || !stillGranted() ||
-          !/^\/api\/[a-z0-9/-]+\/v1$/.test(live.proxyPath)) return forbidden();
+          (live.revalidateOnUse === true && !(Date.parse(live.expiresAt) > Date.now())) ||
+          !proxyPath.test(live.proxyPath)) return forbidden();
         targetUrl=endpoint(connection.serverUrl,live.proxyPath+suffix);
         key=live.credentialToken;
       }
       const headers:Record<string,string>={'Content-Type':'application/json'};
       if (anthropic) { headers['x-api-key']=key; headers['anthropic-version']='2023-06-01'; }
+      else if (geminiModel) headers['x-goog-api-key']=key;
       else headers.Authorization=`Bearer ${key}`;
       if (requestSignal.aborted) return forbidden();
       response=await modelFetch(targetUrl,{method:'POST',body:JSON.stringify(input),headers,redirect:'error',credentials:'omit',signal:requestSignal});
       if (systemId && (response.status === 401 || response.status === 403)) {
         const scoped = system.get(systemId);
-        if (scoped?.grant?.credentialToken === key) scoped.grant = undefined;
+        if (scoped?.grant?.credentialToken === key) {
+          forgetCatalog();
+          for (const item of system.values()) item.grant = undefined;
+        }
       }
       if (systemId && response.status === 502) {
         const detail = await readModelError(response, requestSignal);
@@ -321,10 +384,17 @@ export async function projectAccess(options: AccessOptions) {
         }
         return;
       }
-      if ([400,403,422].includes(response.status) &&
-        (input.reasoning?.experimental?.persistent || input.reasoning?.effort === 'disabled')) {
-        const code = persistentRejection(response.status, await readModelError(response, requestSignal));
+      const persistent = input.reasoning?.experimental?.persistent || input.reasoning?.effort === 'disabled';
+      if ((systemId && response.status===400) || (persistent && [400,403,422].includes(response.status))) {
+        const detail = await readModelError(response, requestSignal);
         if (requestSignal.aborted) return forbidden();
+        if (systemId && response.status===400 && (detail?.code === 'AI_MODEL_HISTORY_REJECTED' ||
+          (typeof detail?.message === 'string' && /^The `reasoning_text` in the thinking mode must be passed back to the API\./.test(detail.message)))) {
+          res.writeHead(400,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+          res.end(JSON.stringify({error:{code:'AI_MODEL_HISTORY_REJECTED',message:t('The model reply was interrupted.')}}));
+          return;
+        }
+        const code = persistent && persistentRejection(response.status, detail);
         if (code) {
           const message = code === 'PERSISTENT_CLOCK_UNSUPPORTED'
             ? t('This endpoint does not support the hosted clock required by Persistent.')
@@ -385,7 +455,7 @@ export async function projectAccess(options: AccessOptions) {
   if (!socket || typeof socket==='string') throw new Error('Unavailable loopback');
   const address=`127.0.0.1:${socket.port}`, origin=`http://${address}`;
   const unwatch = grants?.watch(rotate,target,background ? 'background' : signal);
-  const dispose=()=>{ unwatch?.();server.close();server.closeAllConnections();requests.abort();custom.clear();system.clear(); };
+  const dispose=()=>{ unwatch?.();server.close();server.closeAllConnections();forgetCatalog();requests.abort();custom.clear();system.clear(); };
   if (signal.aborted) {dispose();signal.throwIfAborted();}
   signal.addEventListener('abort',dispose,{once:true});
   const same=(a?:Connection,b?:Connection)=>a?.accessToken===b?.accessToken && a?.serverUrl===b?.serverUrl;

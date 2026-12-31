@@ -55,6 +55,44 @@ async function fixture(access?: { readOnly: boolean; reason?: 'opened' | 'runnin
   return { project, sessions, state, emit, request, dialog, navigations, sent };
 }
 
+it('lets the reply be exported again after a failed request', async () => {
+  const f = await fixture({ readOnly: false });
+  const button = document.querySelector<HTMLButtonElement>('.export-message')!;
+  button.click();
+  expect(button.disabled).toBe(true);
+  expect(f.sent().at(-1)).toMatchObject({ type: 'export-message', sessionId: 'source', messageId: 'answer' });
+  f.emit({ type: 'error', requestType: 'export-message', sessionId: 'fork', messageId: 'answer', message: 'Different conversation' });
+  expect(button.disabled).toBe(true);
+  f.emit({ type: 'error', requestType: 'export-message', sessionId: 'source', messageId: 'answer', message: 'Export unavailable' });
+  expect(button.disabled).toBe(false);
+  button.click();
+  f.emit({ type: 'exported', sessionId: 'source', messageId: 'answer' });
+  expect(button.disabled).toBe(false);
+});
+
+it('resumes the remembered conversation even when another window owns it', async () => {
+  const fallback = crypto.randomUUID();
+  try {
+    const f = await fixture({ readOnly: false }, `?projectView=${fallback}&conversationId=${fallback}&createConversation=1&resumeConversation=fork`);
+    const selection = f.navigations().at(-1);
+    expect(selection).toMatchObject({ id: 'fork', updates: [] });
+    const owned = { readOnly: true, reason: 'opened' };
+    f.emit({ type: 'navigated', requestId: selection.requestId, activeId: 'fork',
+      serverInstanceId: f.state.serverInstanceId, stateRevision: 2, conversationAccess: owned });
+    f.emit({ ...f.state, activeId: 'fork', stateRevision: 2, conversationAccess: owned });
+    expect(f.navigations()).toHaveLength(1);
+    expect(document.querySelector('#session-list [data-session-id="fork"].active')).not.toBeNull();
+  } finally { history.replaceState(null, '', '/'); }
+});
+
+it('creates a different conversation if the remembered one was deleted', async () => {
+  const fallback = crypto.randomUUID(), missing = crypto.randomUUID();
+  try {
+    const f = await fixture({ readOnly: false }, `?projectView=${fallback}&conversationId=${fallback}&createConversation=1&resumeConversation=${missing}`);
+    expect(f.navigations().at(-1)).toMatchObject({ id: fallback, updates: [{ id: fallback, create: true }] });
+  } finally { history.replaceState(null, '', '/'); }
+});
+
 it('keeps launchpad navigation external, follows another writer and flushes through the original conversation page', async () => {
   const parent = { postMessage: vi.fn() };
   vi.stubGlobal('parent', parent);

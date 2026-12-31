@@ -121,10 +121,12 @@ it('offers a single full-width picker and follows the selected model credential'
 });
 
 it('uses the independent AI identity and returns only model display metadata', async () => {
-  const fetcher = vi.fn(async () => Response.json({ errCode: 0, data: { credentials: [{ id: 'subscription', name: 'Plan', providerType: 'anthropic', models: ['model'], credentialToken: 'must-not-leak', apiKey: 'must-not-leak' }] } })); vi.stubGlobal('fetch', fetcher);
+  const fetcher = vi.fn(async () => Response.json({ errCode: 0, data: { credentials: [{ id: 'subscription', name: 'Plan', providerType: 'google-generative-ai', models: ['gemini-4-neon'], credentialToken: 'must-not-leak', apiKey: 'must-not-leak' }] } })); vi.stubGlobal('fetch', fetcher);
   const result = await loadAgentModelCatalog({ serverUrl: 'https://project.example', accessToken: 'project-token', aiServerUrl: 'https://ai.example', aiAccessToken: 'ai-token' } as any);
-  expect(fetcher).toHaveBeenCalledWith('https://ai.example/api/ai/catalog', expect.objectContaining({ headers: { Authorization: 'Bearer ai-token' }, redirect: 'error' }));
-  expect(JSON.stringify(result)).not.toContain('must-not-leak'); expect(result.entries[0]?.models[0]?.id).toBe('model');
+  expect(fetcher).toHaveBeenCalledWith('https://ai.example/api/ai/catalog', expect.objectContaining({
+    headers: { Authorization: 'Bearer ai-token', 'X-SteamHarness-AI-Protocol': 'google-generative-ai' }, redirect: 'error',
+  }));
+  expect(JSON.stringify(result)).not.toContain('must-not-leak'); expect(result.entries[0]?.models[0]?.id).toBe('gemini-4-neon');
   fetcher.mockClear(); expect((await loadAgentModelCatalog()).unavailable).toBe(true); expect(fetcher).not.toHaveBeenCalled();
 });
 

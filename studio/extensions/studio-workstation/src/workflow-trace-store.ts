@@ -4,6 +4,7 @@ import type { TraceAgentAction } from './workflow-agent-types';
 
 interface Source {
   project: Project; token: number; ready: boolean; send?: (message: unknown) => void;
+  reveal?: () => void;
   opened?: TraceTarget;
   readModelRequest?: (target: TraceModelRequestTarget) => Promise<unknown>;
   snapshot?: TraceSnapshot; runs: Map<string, TraceRun>; requested: Set<string>; failed: Set<string>; status: string; error?: string;
@@ -70,7 +71,7 @@ export class TraceStore {
     this.selection = { projectUri: uri, ...target }; ++this.generation;
     const source = this.sources.get(uri ?? ''); if (source) { source.error = undefined; }
   }
-  bind(project: Project, version: number | undefined, send: (message: unknown) => void, readModelRequest?: Source['readModelRequest']) {
+  bind(project: Project, version: number | undefined, send: (message: unknown) => void, readModelRequest?: Source['readModelRequest'], reveal?: Source['reveal']) {
     const token = ++this.shared.token;
     const key = projectWindowKey(project);
     const previous = this.sources.get(key);
@@ -96,7 +97,7 @@ export class TraceStore {
         },
       };
     }
-    const source: Source = { project, token, ready: false, send, readModelRequest,
+    const source: Source = { project, token, ready: false, send, readModelRequest, reveal,
       snapshot: sameProject ? previous.snapshot : undefined, runs: sameProject ? previous.runs : new Map(), pending: new Map(), actionErrors: new Map(),
       requested: new Set(), failed: new Set(), status: version === 1 ? 'connecting' : 'unsupported' };
     this.sources.set(projectWindowKey(project), source);
@@ -147,7 +148,7 @@ export class TraceStore {
       },
       dispose: () => {
         if (this.sources.get(projectWindowKey(project))?.token !== token) { return; }
-        source.opened = undefined; source.send = undefined; source.readModelRequest = undefined; source.status = 'closed';
+        source.opened = undefined; source.send = undefined; source.readModelRequest = undefined; source.reveal = undefined; source.status = 'closed';
         source.pending.clear();
         source.requested.clear();
         if (source.snapshot) {
@@ -198,6 +199,12 @@ export class TraceStore {
   hasConnection(uri: string): boolean {
     const source = this.sources.get(uri);
     return !!source?.send || source?.status === 'snapshot';
+  }
+  revealSource(uri: string): boolean {
+    const reveal = this.sources.get(uri)?.reveal;
+    if (!reveal) return false;
+    reveal();
+    return true;
   }
   state(): TracePanelState {
     // A workbench tool may be created after the request, or reused on the next

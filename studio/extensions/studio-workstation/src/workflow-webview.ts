@@ -1,7 +1,7 @@
 import type { WindowAppearance } from './project-window-appearance';
 import { markdownMenuActions } from './webview-context-menu-types.ts';
 export interface ProjectWindowChrome { active: boolean; projectUri?: string; height: number; left: number; right: number; revision: number; railHeight?: number; footerHeight?: number; toolsOnly?: boolean }
-interface ConversationSelection { id: string; revision: string; linked?: boolean; entry?: boolean }
+export interface ConversationSelection { id: string; revision: string; linked?: boolean; entry?: boolean; resume?: true }
 interface ProjectFrameDetails { version: 1; revision: string; localUsage: boolean; webCredentials?: boolean }
 const projectConversationPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 export const projectConversationId = (value: unknown): value is string => typeof value === 'string' && projectConversationPattern.test(value);
@@ -21,7 +21,7 @@ export function projectOpeningHtml(label: string, language: string, nonce: strin
     <body>${openingLabel(label)}</body></html>`;
 }
 
-export function projectFrameHtml(url: string, title: string, projectUri: string, theme: 'light' | 'dark', nonce: string, language = 'en', windowChrome?: ProjectWindowChrome, conversationView?: 'new' | 'restore', projectSetup = false, platform = false, nativeDownload = true, selection?: ConversationSelection, features?: { contextMenuId?: string; botChats?: boolean; workflowWorkbench?: boolean; kanbanLaunch?: boolean | 'legacy'; showScheduledRun?: string; projectDetails?: ProjectFrameDetails; projectAppearance?: WindowAppearance; isolateLegacyAppearance?: boolean; localFilePaths?: boolean; attachmentPreview?: boolean; loadingLabel?: string }): string {
+export function projectFrameHtml(url: string, title: string, projectUri: string, theme: 'light' | 'dark', nonce: string, language = 'en', windowChrome?: ProjectWindowChrome, conversationView?: 'new' | 'restore', projectSetup = false, platform = false, nativeDownload = true, selection?: ConversationSelection, features?: { contextMenuId?: string; botChats?: boolean; workflowWorkbench?: boolean; kanbanLaunch?: boolean | 'legacy'; showScheduledRun?: string; projectDetails?: ProjectFrameDetails; projectAppearance?: WindowAppearance; isolateLegacyAppearance?: boolean; localFilePaths?: boolean; attachmentPreview?: boolean; loadingLabel?: string; rememberConversation?: boolean }): string {
   const address = new URL(url);
   if (address.protocol !== 'http:' && address.protocol !== 'https:') { throw new Error('Invalid SteamHarness Web URL.'); }
   const locale = language.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
@@ -140,10 +140,14 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
       ${features?.botChats ? "address.searchParams.set('studioBotChats','1');" : ''}
       ${features?.workflowWorkbench ? "address.searchParams.set('studioProjectWorkbench','1');" : ''}
       ${tracksConversation ? `
-      const previous=select?{id:selection.id,linked:selection.linked!==false,entry:selection.entry}:state.conversationView?.conversation;
+      const previous=select?(selection.resume===true?{id:selection.id,resume:true}:{id:selection.id,linked:selection.linked!==false,entry:selection.entry}):state.conversationView?.conversation;
       state.conversationView={id:viewId,conversation:validId(previous?.id)?previous:${conversationView === 'new' ? '{id:viewId,create:true}' : 'undefined'}};
       const target=state.conversationView.conversation;
-      if(target){
+      if(target?.resume===true){
+        address.searchParams.set('resumeConversation',target.id);
+        address.searchParams.set('conversationId',viewId);
+        address.searchParams.set('createConversation','1');
+      }else if(target){
         address.searchParams.set('conversationId',target.id);
         if(target.entry===true)address.searchParams.set('entryConversation',target.id);
         if(target.linked===true)address.searchParams.set('studioConversation',target.id);
@@ -225,6 +229,8 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
           if(message?.type==='workflow-navigation'&&message.version===1&&validId(message.id)&&typeof message.create==='boolean'){
             const linked=state.conversationView.conversation?.linked===true&&state.conversationView.conversation.id===message.id;
             state.conversationView.conversation={id:message.id,create:message.create,...(linked?{linked:true}:{})};vscode.setState(state);
+            ${features?.rememberConversation ? "if(!message.create)vscode.postMessage({type:'workflow-navigation',version:1,id:message.id,create:false});" : ''}
+            return;
           }` : ''}
           if(message?.type==='workflow-window-drag'&&message.version===1&&windowChrome?.active===true&&windowChrome?.toolsOnly!==true){
             const {width,height,regions}=message;

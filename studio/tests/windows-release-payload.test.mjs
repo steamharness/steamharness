@@ -163,6 +163,7 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
   const welcome = 'lp-home-gift studio.internalClaimWelcomePack';
   const assistant = 'studio.createToolInstance studio.tool.assistant';
   assert.equal(capabilities.workbenchAssistant.besideAssistant, true);
+  assert.equal(capabilities.workbenchAssistant.resumeLastConversation, true);
   const ipc = 'vscode:studioTray:preview vscode:studioTray:open vscode:studioTray:center vscode:studioTray:readAll';
   assert.equal(capabilities.notifications.trayLinks, true);
   assert.equal(capabilities.notifications.trayCenter, true);

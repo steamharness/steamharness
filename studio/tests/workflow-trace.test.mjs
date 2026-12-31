@@ -177,15 +177,16 @@ test('the right-hand tool receives repeat direct Bot opens but a detached trace 
 });
 
 test('assistant frames create independent conversations and restore the last selection across new service ports', () => {
-  const render = (mode, saved, port = 3000) => {
+  const render = (mode, saved, port = 3000, selection, rememberConversation = false) => {
     const listeners = {}, child = { postMessage() {} }, frame = { contentWindow: child, addEventListener() {} };
-    let state;
-    const html = projectFrameHtml(`http://127.0.0.1:${port}/#session=token`, 'Assistant', 'file:///project', 'dark', 'nonce', 'en', undefined, mode);
+    let state; const posted = [];
+    const html = projectFrameHtml(`http://127.0.0.1:${port}/#session=token`, 'Assistant', 'file:///project', 'dark', 'nonce', 'en', undefined, mode,
+      false, false, true, selection, { rememberConversation });
     runInNewContext(html.match(/<script nonce="nonce">([\s\S]*?)<\/script>/)[1], {
-      URL, acquireVsCodeApi: () => ({ getState: () => saved, setState: value => { state = JSON.parse(JSON.stringify(value)); }, postMessage() {} }),
+      URL, acquireVsCodeApi: () => ({ getState: () => saved, setState: value => { state = JSON.parse(JSON.stringify(value)); }, postMessage: value => posted.push(value) }),
       document: { getElementById: () => frame }, addEventListener: (type, listener) => { listeners[type] = listener; },
     });
-    return { url: new URL(frame.src), state: () => state, select: (id, create, extra = {}) => listeners.message({
+    return { url: new URL(frame.src), posted, state: () => state, select: (id, create, extra = {}) => listeners.message({
       source: child, origin: `http://127.0.0.1:${port}`, data: { type: 'workflow-navigation', version: 1, id, create }, ...extra,
     }) };
   };
@@ -212,6 +213,17 @@ test('assistant frames create independent conversations and restore the last sel
   assert.equal(legacy.url.searchParams.has('conversationId'), false);
   const changed = render('new', { ...first.state(), projectUri: 'file:///other' });
   assert.notEqual(changed.url.searchParams.get('conversationId'), selected);
+  assert.deepEqual(first.posted, []);
+  const resumed = render('new', undefined, 5000, { id: selected, revision: crypto.randomUUID(), resume: true }, true);
+  assert.equal(resumed.url.searchParams.get('resumeConversation'), selected);
+  assert.equal(resumed.url.searchParams.has('studioConversation'), false);
+  assert.notEqual(resumed.url.searchParams.get('conversationId'), selected);
+  assert.equal(resumed.url.searchParams.get('createConversation'), '1');
+  resumed.select(selected, false, { origin: 'http://foreign' });
+  resumed.select(selected, true);
+  assert.deepEqual(resumed.posted, []);
+  resumed.select(selected, false);
+  assert.deepEqual(structuredClone(resumed.posted), [{ type: 'workflow-navigation', version: 1, id: selected, create: false }]);
 });
 test('Kanban and a background assistant do not add a trace tab to an ordinary workspace', () => {
   const store = new TraceStore(), assistant = { ...project('assistant'), assistant: { standalone: true } };
