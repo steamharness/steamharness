@@ -5,7 +5,7 @@ import { iconHtml } from './ui';
 type Worktree = NonNullable<ConversationSession['gitWorktree']>;
 
 function worktreeId(tree: Worktree) {
-  return tree.branch.replace(/^steamharness\//, '');
+  return 'id' in tree ? tree.id : tree.branch.replace(/^steamharness\//, '');
 }
 
 export function worktreeFolderName(tree: Worktree) {
@@ -40,7 +40,8 @@ export class ConversationFolderNotice {
         field(t('Working folder'), directory);
         field(t('Original folder'), tree.source);
         if (tree.baseRef) field(t('Starting branch'), tree.baseRef.replace(/^refs\/(heads|remotes)\//, ''));
-        field(t('Worktree branch'), tree.branch);
+        if ('id' in tree) field(t('Initial state'), t('Detached HEAD (no branch created)'));
+        else field(t('Worktree branch'), tree.branch);
         field(t('Worktree ID'), worktreeId(tree));
         if (tree.baseCommit) field(t('Starting commit'), tree.baseCommit);
         this.element.append(list);

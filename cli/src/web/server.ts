@@ -1654,7 +1654,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
               throw new Error(t('Connection changed.'));
             }
           });
-          current.gitWorktree = { branch: checkout.branch, source, baseRef: checkout.baseRef, baseCommit: checkout.baseCommit };
+          current.gitWorktree = { id: checkout.id, source, baseRef: checkout.baseRef, baseCommit: checkout.baseCommit };
           current.workdir = executionDirectory = checkout.workdir;
         }
         await controller.send({ text, params, states, entrypointId, attachments, configurationSelection, ...(executionDirectory && { workdir: executionDirectory }), ...(allowDelivery && { allowBotArtifactPublish: true }),

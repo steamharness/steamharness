@@ -251,8 +251,8 @@ export class ConversationGit {
     this.branch.querySelector('strong')!.textContent = name;
     this.branch.disabled = fixed;
     this.hint.textContent = !repo.head ? t('Create a commit before starting a new worktree.')
-      : choice?.local ? t('Copy local changes to a new worktree on first send.')
-        : choice ? t('Start from the selected commit in a new worktree on first send.')
+      : choice?.local ? t('On first send, copy local changes to a new worktree without creating a branch.')
+        : choice ? t('On first send, create a worktree at the selected commit without creating a branch.')
           : t('Selecting a branch switches to it in the current folder.');
     if (!fixed) this.renderChoices(preserveSelection);
     else this.position();

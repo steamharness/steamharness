@@ -183,13 +183,14 @@ it('uses only indexed refs, ignores non-repositories, handles detached HEAD and 
   expect(detached?.head).toBe(state.head);
 });
 
-it('forks at the exact selected commit with or without local state and never switches the source branch', async () => {
+it('starts detached at the selected commit with or without local state and never adds a branch', async () => {
   const { root, base, repo, put } = await fixture();
   await repo('branch', 'dev');
   await put('hello.ts', 'staged\n'); await repo('add', 'hello.ts');
   await put('hello.ts', 'working tree\n'); await put('new file', 'untracked\n'); await put('ignored/temp', 'excluded');
   await rm(path.join(root, 'src/测试 1.txt'));
   const prior = await repo('status', '--porcelain');
+  const branches = await repo('show-ref', '--heads');
   const state = (await gitRepository(root))!;
   const start = { repository: state.id, ref: 'refs/heads/dev', commit: state.head! };
   await expect(createGitWorktree(root, base, { ...start, ref: '--help' })).rejects.toThrow();
@@ -198,8 +199,13 @@ it('forks at the exact selected commit with or without local state and never swi
   const clean = await createGitWorktree(root, base, start);
   expect(clean).toMatchObject({ baseRef: start.ref, baseCommit: start.commit });
   expect(await readFile(path.join(clean.workdir, 'hello.ts'), 'utf8')).toContain('original');
-  expect(await git(clean.workdir, 'branch', '--show-current')).toBe(clean.branch);
+  expect(clean.id).toBe(path.basename(clean.workdir));
+  expect(await git(clean.workdir, 'branch', '--show-current')).toBe('');
+  expect(await git(clean.workdir, 'rev-parse', 'HEAD')).toBe(start.commit);
   const copy = await createGitWorktree(root, base, { ...start, ref: 'HEAD', local: true });
+  expect(await git(copy.workdir, 'branch', '--show-current')).toBe('');
+  expect(await git(copy.workdir, 'rev-parse', 'HEAD')).toBe(start.commit);
+  expect(await repo('show-ref', '--heads')).toBe(branches);
   expect(await readFile(path.join(copy.workdir, 'hello.ts'), 'utf8')).toBe('working tree\n');
   expect(await readFile(path.join(copy.workdir, 'new file'), 'utf8')).toBe('untracked\n');
   await expect(readFile(path.join(copy.workdir, 'src/测试 1.txt'))).rejects.toThrow();
@@ -210,7 +216,28 @@ it('forks at the exact selected commit with or without local state and never swi
   const registered = await repo('worktree', 'list');
   await expect(createGitWorktree(root, base, { ...start, ref: 'HEAD', local: true })).rejects.toThrow();
   expect(await repo('worktree', 'list')).toBe(registered);
+  expect(await repo('show-ref', '--heads')).toBe(branches);
 }, 20_000);
+
+it('starts a remote worktree at its exact commit and allows a team-named branch later', async () => {
+  const { root, base, repo, put } = await fixture();
+  const ref = 'refs/remotes/origin/feature/new-ui';
+  const commit = await repo('rev-parse', 'HEAD');
+  await repo('update-ref', ref, commit);
+  await put('hello.ts', 'on main');
+  await repo('commit', '-qam', 'main ahead');
+  const source = (await gitRepository(root))!;
+  const tree = await createGitWorktree(root, base, { repository: source.id, ref, commit });
+  expect(tree).toMatchObject({ baseRef: ref, baseCommit: commit });
+  const detached = (await gitRepository(tree.workdir))!;
+  expect(detached.head).toBe(commit);
+  expect(detached.branch).toBeUndefined();
+  expect(await repo('branch', '--format=%(refname:short)')).toBe('main');
+  await git(tree.workdir, 'switch', '-c', 'team/ABC-42');
+  expect((await gitRepository(tree.workdir))?.branch).toBe('team/ABC-42');
+  expect((await gitRepository(root))?.branch).toBe('main');
+  expect((await gitRepository(root))?.head).toBe(source.head);
+});
 
 it('reviews actual bytes per turn, including a commit, with no pre-existing edits, private text or ignored files', async () => {
   const { root, repo, put } = await fixture();
@@ -432,7 +459,8 @@ it('uses the authenticated session workdir, binds checkout at first send and all
     await post('send', { ...send, gitStart }, false);
     await post('send', send); await app.controller!.idle();
     expect(runs[1].workdir).toBe(runs[0].workdir);
-    const tree = { source: root, branch: 'steamharness/' + path.basename(runs[0].workdir!), baseRef: 'refs/heads/main', baseCommit: state.head };
+    expect(await git(runs[0].workdir!, 'branch', '--show-current')).toBe('');
+    const tree = { source: root, id: path.basename(runs[0].workdir!), baseRef: 'refs/heads/main', baseCommit: state.head };
     expect(app.controller!.current.gitWorktree).toEqual(tree);
     expect(decodeSession(encodeSession(app.controller!.current, 5)).gitWorktree).toEqual(tree);
     const reopened = (await post('ready'))[0].sessions.find((item: ConversationSession) => item.id === sessionId);

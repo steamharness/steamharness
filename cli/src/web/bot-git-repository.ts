@@ -215,12 +215,12 @@ export async function createGitWorktree(directory: string, storage: string, star
   if (!root || inside(root, await realpath(storage))) throw new Error(t('Choose a working folder outside the Git worktree storage location.'));
   check?.();
   const id = randomUUID().slice(0, 12);
-  const branch = 'steamharness/' + id;
   const target = path.join(await realpath(storage), id);
   const workdir = path.join(target, path.relative(root, source));
   let created = false;
   try {
-    await gitBytes(root, ['worktree', 'add', '--quiet', '--no-track', '-b', branch, '--', target, start.commit], 1024 * 1024, 45_000);
+    // Pin the selected commit without reserving a branch name or locking the source branch.
+    await gitBytes(root, ['worktree', 'add', '--quiet', '--detach', '--', target, start.commit], 1024 * 1024, 45_000);
     created = true;
     const resolved = await realpath(workdir);
     if (resolved !== workdir || !(await lstat(resolved)).isDirectory()) throw new Error('Missing folder');
@@ -230,12 +230,11 @@ export async function createGitWorktree(directory: string, storage: string, star
     }
     check?.();
     const baseRef = start.ref === 'HEAD' && repo.branch ? 'refs/heads/' + repo.branch : start.ref;
-    return { workdir: resolved, branch, baseRef, baseCommit: start.commit };
+    return { workdir: resolved, id, baseRef, baseCommit: start.commit };
   } catch {
     // Only roll back the newly allocated, never-admitted worktree.
     if (created) {
-      await gitText(root, ['worktree', 'remove', '--force', '--', target])
-        .then(() => gitText(root, ['update-ref', '-d', 'refs/heads/' + branch, start.commit])).catch(() => undefined);
+      await gitText(root, ['worktree', 'remove', '--force', '--', target]).catch(() => undefined);
     }
     throw new Error(start.local
       ? t('Could not copy local changes safely. Choose a committed branch or keep using the current folder.')
