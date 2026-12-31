@@ -74,6 +74,8 @@ steamharness.createLLMNode<Input, Output>(
 
 ## `LLMChatInput`
 
+通过 Anthropic Messages 调用 Claude Sonnet 5.6 或 Claude Opus 5.6 时，Core 会略过 `temperature` 和 `topP`。这两个型号不接受这两项采样参数。
+
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `prompt` | `string` | 单条 prompt；与 `messages` 二选一。 |

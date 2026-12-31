@@ -26,6 +26,18 @@ export function isAstra63(model: string): boolean {
   return /(?:^|\/)gpt-6\.3-astra(?:-\d{4}-\d{2}-\d{2})?$/i.test(model.trim());
 }
 
+/** Exact Messages model IDs only. Custom aliases keep their own capabilities. */
+export function claude56Defaults(model: string) {
+  const id = model.trim().toLowerCase();
+  if (id !== "claude-sonnet-5-6" && id !== "claude-opus-5-6") return undefined;
+  return {
+    name: id === "claude-sonnet-5-6" ? "Claude Sonnet 5.6" : "Claude Opus 5.6",
+    contextWindow: 1_000_000,
+    maxTokens: 128_000,
+    thinkingLevelMap: { off: null, minimal: null, xhigh: "xhigh", max: "max" },
+  } as const satisfies AgentModelAttributes;
+}
+
 /** A host can explicitly declare an Astra alias, or disable the mode for a gateway. */
 export function supportsPersistentReasoning(api: string, model: string, attributes?: Pick<AgentModelAttributes, "reasoning" | "thinkingLevelMap">): boolean {
   const target = attributes?.thinkingLevelMap?.persistent;

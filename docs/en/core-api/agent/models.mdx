@@ -87,6 +87,8 @@ Fixed effort levels are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and 
 
 An empty string selects `off`. The model's supported levels and mappings determine how OpenAI and Anthropic handle this setting. Omit `effort` to keep the runtime or project default.
 
+With Anthropic Messages, the Agent uses adaptive thinking for Claude Sonnet 5.6 (`claude-sonnet-5-6`) and Claude Opus 5.6 (`claude-opus-5-6`). Set `effort` to `low`, `medium`, `high`, `xhigh`, or `max`. If you use System AI, first check that your account lists the model.
+
 ### Persistent
 
 To work on one goal across multiple tool calls, select `gpt-6.3-astra` on an OpenAI Responses endpoint that supports Persistent and set `effort: "persistent"`. The Bot can finish early. Long tasks may use more credits.

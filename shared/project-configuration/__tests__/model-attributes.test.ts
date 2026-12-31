@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  claude56Defaults,
   formatContextWindowOptionInput,
   formatContextWindowTokens,
   MODEL_THINKING_LEVELS,
@@ -12,6 +13,17 @@ import {
   resolveModelContextWindowOptions,
   supportsPersistentReasoning,
 } from "../index";
+
+it("recognizes only the two Claude 5.6 Messages IDs", () => {
+  for (const family of ["Sonnet", "Opus"]) {
+    const defaults = claude56Defaults(`claude-${family.toLowerCase()}-5-6`);
+    expect(defaults?.name).toBe(`Claude ${family} 5.6`);
+    expect(parseModelAttributes(defaults)).toEqual(defaults);
+  }
+  for (const id of ["claude-sonnet-5-5", "claude-opus-5-60", "other/claude-opus-5-6", "claude-haiku-5-6"]) {
+    expect(claude56Defaults(id)).toBeUndefined();
+  }
+});
 
 describe("persistent reasoning", () => {
   const responses = "openai-responses";

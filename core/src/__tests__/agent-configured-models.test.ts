@@ -215,6 +215,64 @@ test("a system model cannot fall back to another subscription or a removed model
   } finally { globalThis.fetch = previousFetch; names.forEach((name, index) => { if (previous[index] === undefined) delete process.env[name]; else process.env[name] = previous[index]; }); }
 });
 
+test("both Bot runtimes use scoped Claude 5.6 grants with adaptive Messages requests", async t => {
+  const models = ["claude-sonnet-5-6", "claude-opus-5-6"];
+  const proxyPath = "/api/auth/sub2api/llm-proxy/v1";
+  const records = models.map(model => ({
+    id: `model:${model}`, name: model, platform: "System AI", providerType: "anthropic", models: [model],
+    protocols: ["openai-responses", "openai-completion", "anthropic"], proxyPath, credentialToken: `grant-${model}`,
+    expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+  }));
+  const requests: { path?: string; key: unknown; body: Record<string, any> }[] = [];
+  const server = createServer(async (request, response) => {
+    if (request.url === "/api/ai/catalog") {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ errCode: 0, errMessage: "", data: { credentials: records, fetchedAt: new Date().toISOString() } }));
+      return;
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk);
+    requests.push({ path: request.url, key: request.headers["x-api-key"], body: JSON.parse(Buffer.concat(chunks).toString()) });
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end(llmFrames("anthropic", "Claude reply").join(""));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const ai = { serverUrl: `http://127.0.0.1:${address.port}`, accessToken: "test-account" };
+  await withPlatformConnections({ ai }, async () => {
+    for (const credential of await getServerLLMCredentials()) {
+      const model = credential.models[0]!;
+      const provider = credential.createProvider({ model });
+      assert.equal((await provider.chat({ prompt: "Hi", temperature: 0.2, topP: 0.5 })).text, "Claude reply");
+      const configured = { ...system, model, credentialId: credential.id };
+      const resolved = await withProjectConfiguration(snapshot([configured]), () => resolveAgentSystemAIInput({
+        errCode: 0, errMessage: "", prompt: "Hi", model: configured.id,
+      }, {}, undefined));
+      try {
+        assert.equal(resolved.input.apiKind, "anthropic-messages");
+        const runtime = await createPiRuntime(resolved.input);
+        assert.deepEqual(runtime.supportedThinkingLevels, ["low", "medium", "high", "xhigh", "max"]);
+        const answer = await (await runtime.streamFn(runtime.model, {
+          messages: [{ role: "user", content: "Hi", timestamp: 0 }],
+        }, { reasoning: "max", maxRetries: 0 })).result();
+        assert.equal(answer.stopReason, "stop", answer.errorMessage);
+      } finally { await resolved.close(); }
+    }
+  });
+  assert.deepEqual(requests.map(({ path, key, body }) => [path, key, body.model]), models.flatMap(model =>
+    Array(2).fill([`${proxyPath}/messages`, `grant-${model}`, model])));
+  for (const [index, { body }] of requests.entries()) {
+    assert.equal(body.temperature, undefined);
+    assert.equal(body.top_p, undefined);
+    assert.equal(body.thinking?.budget_tokens, undefined);
+    assert.equal(body.thinking?.type, index % 2 ? "adaptive" : undefined);
+    assert.equal(body.output_config?.effort, index % 2 ? "max" : undefined);
+  }
+});
+
 test("both Bot runtimes use Gemini streamGenerateContent with the selected model grant", async t => {
   const protocol = 'google-generative-ai';
   const proxyPath = '/api/auth/sub2api/llm-proxy/v1beta';
@@ -359,14 +417,15 @@ test("a slower non-fresh catalog read finishing after a concurrent fresh read ne
     proxyPath: '/api/auth/sub2api/llm-proxy/v1beta', expiresAt: new Date(Date.now() + 3600_000).toISOString(),
   };
   let calls = 0;
-  const firstStarted = Promise.withResolvers<void>();
-  const releaseFirst = Promise.withResolvers<void>();
+  let markStarted!: () => void, releaseFirst!: () => void;
+  const firstStarted = new Promise<void>(resolve => { markStarted = resolve; });
+  const released = new Promise<void>(resolve => { releaseFirst = resolve; });
   const server = createServer((request, response) => {
     if (request.url === '/api/ai/catalog') {
       const n = ++calls;
       if (n === 1) {
-        firstStarted.resolve();
-        void releaseFirst.promise.then(() => {
+        markStarted();
+        void released.then(() => {
           response.writeHead(200, { 'content-type': 'application/json' });
           response.end(JSON.stringify({ errCode: 0, errMessage: '', data: { credentials: [baseRecord], fetchedAt: new Date().toISOString() } }));
         });
@@ -386,10 +445,10 @@ test("a slower non-fresh catalog read finishing after a concurrent fresh read ne
   const ai = { serverUrl: `http://127.0.0.1:${address.port}`, accessToken: 'fresh-order-test' };
   await withPlatformConnections({ ai }, async () => {
     const first = getServerLLMCredentials();
-    await firstStarted.promise;
+    await firstStarted;
     const second = await getServerLLMCredentials({ fresh: true });
     assert.deepEqual(second.map(item => item.id), ['model:gpt-6.2-sol', 'model:gemini-4-neon']);
-    releaseFirst.resolve();
+    releaseFirst();
     const firstResult = await first;
     assert.deepEqual(firstResult.map(item => item.id), ['model:gpt-6.2-sol', 'model:gemini-4-neon']);
     const cached = await getServerLLMCredentials();

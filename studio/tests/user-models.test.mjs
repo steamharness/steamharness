@@ -203,6 +203,34 @@ test('all built-in models load without saving and only the default reference is 
   f.store.dispose(); other.dispose();
 });
 
+test('Studio exposes Claude 5.6 models only from the active account catalogue', async t => {
+  const ids = inventory.botReasoning.anthropicAdaptiveThinking;
+  assert.deepEqual(ids, ['claude-sonnet-5-6', 'claude-opus-5-6']);
+  const f = fixture();
+  t.after(() => f.store.dispose());
+  const connection = { serverUrl: 'https://example.test', accessToken: 'account-token' };
+  const credentials = ids.map((id, index) => {
+    const name = index === 0 ? 'Claude Sonnet 5.6' : 'Claude Opus 5.6';
+    return { id: 'model:' + id, name, providerType: 'anthropic', models: [id], credentialToken: 'private-grant',
+      modelDetails: [{ id, name, contextWindow: 1_000_000, maxTokens: 128_000,
+        capabilities: { vision: true, reasoning: true, toolCalling: true, webSearch: false } }] };
+  });
+  f.store.registerCatalogProvider(createUserModelCatalogProvider({ getAiConnection: () => connection }, 'en',
+    async () => Response.json({ errCode: 0, data: { credentials } })));
+  await f.store.refreshCatalog();
+  for (const { id, name, models } of credentials) {
+    const entry = f.store.models().find(model => model.credentialId === id);
+    assert.equal(entry.model, models[0]);
+    assert.equal(entry.name, name);
+    assert.equal(f.store.state().modelDetails[entry.id].contextWindow, 1_000_000);
+    assert.equal(f.store.state().modelDetails[entry.id].capabilities.toolCalling, true);
+  }
+  assert.doesNotMatch(JSON.stringify(f.store.state()), /account-token|private-grant/);
+  credentials.length = 0;
+  await f.store.refreshCatalog();
+  assert.deepEqual(f.store.models(), []);
+});
+
 test('Windows and macOS workbench verification requires the Persistent option without changing the default', () => {
   const field = { name: 'effort', flag: '--effort', defaultValue: 'high', options: ['max', 'persistent'].map(value => ({ value })) };
   verifyAssistantReasoning(inventory, { params: [field] });

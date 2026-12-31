@@ -9,6 +9,7 @@ import { persistentFailure, PersistentResponse, supportsPersistentModel, unsuppo
 import type { AgentThinkingLevel } from "../../agent/effort";
 import type { CreateLLMProviderOptions } from "./factory";
 import { geminiApi } from "./gemini";
+import { claude56Messages } from "./model-attributes";
 import { modelEndpoint, startLLMProxyBridge, type ServerLLMProxyBridge } from "./openai-proxy-bridge";
 import { modelRequestGeneration, readModelRequestObserver, snapshotLLMBotModelRequest, type LLMBotModelRequestSnapshot } from "./request-trace";
 import type { LLMChatInput, LLMChatOutput, LLMProvider, LLMStreamChunk, LLMUsage } from "./types";
@@ -33,23 +34,28 @@ export class PiAiLLMProvider implements LLMProvider {
   readonly name: string;
   private readonly models = createModels();
   private readonly model: Model<Api>;
+  private readonly supportsTopP: boolean;
 
   constructor(private readonly options: CreateLLMProviderOptions & { model: string }) {
     this.name = options.type;
     const adapter = APIS[options.type];
     const attributes = options.modelAttributes;
+    const claude = claude56Messages(adapter.api, options.model);
+    this.supportsTopP = options.type !== "openai-responses" && !claude;
     let baseUrl = options.baseURL?.trim().replace(/\/+$/u, "") || adapter.baseUrl;
     // The Anthropic client itself adds /v1/messages.
     if (options.type === "anthropic") baseUrl = baseUrl.replace(/\/v1$/u, "");
     this.model = {
-      id: options.model, name: attributes?.name ?? options.model,
+      id: options.model, name: attributes?.name ?? claude?.name ?? options.model,
       provider: "steamharness-llm", api: adapter.api, baseUrl,
       // Like Agent, send explicit strict: false for ordinary Responses tools.
       ...(adapter.api === "openai-responses" && { compat: { supportsStrictMode: true } }),
+      ...(claude && { compat: claude.compat }),
       input: attributes?.input ? [...attributes.input] : ["text", "image"],
-      reasoning: attributes?.reasoning ?? options.type === "google-generative-ai",
-      thinkingLevelMap: attributes?.thinkingLevelMap,
-      contextWindow: options.contextWindow ?? resolveModelContextWindowOptions(attributes).defaultWindow ?? 128_000, maxTokens: attributes?.maxTokens ?? 4_096,
+      reasoning: attributes?.reasoning ?? (!!claude || options.type === "google-generative-ai"),
+      thinkingLevelMap: claude ? { ...claude.thinkingLevelMap, ...attributes?.thinkingLevelMap } : attributes?.thinkingLevelMap,
+      contextWindow: options.contextWindow ?? resolveModelContextWindowOptions(attributes).defaultWindow ?? claude?.contextWindow ?? 128_000,
+      maxTokens: attributes?.maxTokens ?? claude?.maxTokens ?? 4_096,
       cost: attributes?.cost ?? ZERO_COST,
     };
     this.models.setProvider(createProvider({
@@ -206,7 +212,7 @@ export class PiAiLLMProvider implements LLMProvider {
             ...(settings.topP !== undefined && { topP: settings.topP }),
             ...(settings.stopSequences?.length && { stopSequences: settings.stopSequences }),
           };
-        } else if (settings.topP !== undefined && this.options.type !== "openai-responses") body.top_p = settings.topP;
+        } else if (settings.topP !== undefined && this.supportsTopP) body.top_p = settings.topP;
         if (settings.stopSequences?.length && this.options.type === "anthropic") body.stop_sequences = settings.stopSequences;
         if (this.options.type === "openai-completion") {
           if (settings.stopSequences?.length) body.stop = settings.stopSequences;

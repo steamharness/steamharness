@@ -87,6 +87,8 @@ try {
 
 传入空字符串时，Core 将它解析为 `off`。OpenAI 和 Anthropic 对关闭推理的处理取决于模型支持的档位和映射。省略 `effort` 则沿用运行时或项目的默认值。
 
+用 Anthropic Messages 调用 Claude Sonnet 5.6（`claude-sonnet-5-6`）或 Claude Opus 5.6（`claude-opus-5-6`）时，Agent 使用自适应推理。`effort` 可选 `low`、`medium`、`high`、`xhigh` 或 `max`。使用系统 AI 时，请先确认账号的模型列表里有对应型号。
+
 ### Persistent
 
 要让 Bot 在多次工具调用间持续处理同一目标，选择支持持续推理的 `gpt-6.3-astra` 和 OpenAI Responses 接口，传入 `effort: "persistent"`。任务可以提前结束。长任务可能消耗更多额度。

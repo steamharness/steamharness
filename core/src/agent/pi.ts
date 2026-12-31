@@ -14,6 +14,7 @@ import type { AgentThinkingLevel } from "./effort";
 import type { AgentModelAttributes } from "./types";
 import type { TypeboxLike } from "./tools";
 import { HarnessError } from "../workflow/errors";
+import { claude56Messages } from "../provider/llm/model-attributes";
 import { withAgentProviderTools, resolveAgentWebSearch } from "./web-search";
 import { createAssistantErrorMessage, normalizeAssistantError, observeProviderThrottle } from "./stream-error";
 import { AGENT_PROVIDER_MAX_RETRIES, providerRetryDelay, waitBeforeRetry } from "./provider-retry";
@@ -199,11 +200,14 @@ export async function createPiRuntime(options: PiRuntimeOptions): Promise<PiRunt
         metadata: { provider: providerId },
       });
     }
-    // The bundled pi catalogue predates Astra 6.3. Only the built-in OpenAI
-    // provider may supply a default endpoint for this exact model.
+    // Only use a built-in endpoint for known IDs missing from the bundled catalogue.
     if (!options.models && options.baseUrl === undefined && providerId === "openai" && !modelId.includes("/") && isAstra63(modelId)
       && (!options.apiKind || options.apiKind === "openai-responses")) {
       options = { ...options, baseUrl: catalog.getProvider(providerId)?.baseUrl, apiKind: "openai-responses" };
+    }
+    if (!options.models && options.baseUrl === undefined && providerId === "anthropic" &&
+      claude56Messages(options.apiKind ?? "anthropic-messages", modelId)) {
+      options = { ...options, baseUrl: catalog.getProvider(providerId)?.baseUrl, apiKind: "anthropic-messages" };
     }
     if (options.baseUrl === undefined) {
       // A model the catalog does not know and no endpoint to reach it on is a
@@ -394,7 +398,8 @@ function createCustomModel(
 ): Model<Api> {
   const attributes = options.modelAttributes;
   const astra = options.apiKind === "openai-responses" && isAstra63(modelId);
-  const thinkingLevelMap = { ...(astra && ASTRA_63_THINKING_LEVELS), ...attributes?.thinkingLevelMap };
+  const claude = claude56Messages(options.apiKind ?? (providerId === "anthropic" ? "anthropic-messages" : "openai-completions"), modelId);
+  const thinkingLevelMap = { ...(astra && ASTRA_63_THINKING_LEVELS), ...claude?.thinkingLevelMap, ...attributes?.thinkingLevelMap };
   for (const [level, target] of Object.entries(thinkingLevelMap)) {
     if (level !== "persistent" && target !== undefined && !validThinkingLevelTarget(level, target)) {
       throw new HarnessError({ type: "input_validation", message: "Choose Persistent directly instead of mapping a fixed effort to it." });
@@ -408,18 +413,19 @@ function createCustomModel(
 
   return {
     id: modelId,
-    name: attributes?.name ?? modelId,
+    name: attributes?.name ?? claude?.name ?? modelId,
     api: options.apiKind === "google-generative-ai" ? options.apiKind : CUSTOM_API_ID,
     provider: providerId,
     baseUrl: options.baseUrl ?? "",
     // Have pi send strict: false for ordinary functions. Omitting strict lets
     // Responses make optional fields (including mutually exclusive ones) required.
     ...(options.apiKind === "openai-responses" && { compat: { supportsStrictMode: true } }),
+    ...(claude && { compat: claude.compat }),
     reasoning: attributes?.reasoning ?? true,
     input: modalities.length ? modalities : ["text"],
     cost: attributes?.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: options.contextWindow ?? resolveModelContextWindowOptions(attributes).defaultWindow ?? resolveAgentModelContextWindow(modelId),
-    maxTokens: options.maxTokens ?? attributes?.maxTokens ?? (astra ? 128_000 : DEFAULT_AGENT_MAX_TOKENS),
+    contextWindow: options.contextWindow ?? resolveModelContextWindowOptions(attributes).defaultWindow ?? claude?.contextWindow ?? resolveAgentModelContextWindow(modelId),
+    maxTokens: options.maxTokens ?? attributes?.maxTokens ?? claude?.maxTokens ?? (astra ? 128_000 : DEFAULT_AGENT_MAX_TOKENS),
     ...(Object.keys(thinkingLevelMap).length > 0 && { thinkingLevelMap }),
   };
 }

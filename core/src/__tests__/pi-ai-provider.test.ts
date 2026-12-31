@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createPiRuntime } from "../agent/pi";
 import { createLLMProvider, LLM_PROVIDER_TYPES, type LLMChatInput } from "../provider/llm/index";
+import { PiAiLLMProvider } from "../provider/llm/pi-ai";
 import { llmSSE } from "./fixtures/llm-sse";
 
 const input: LLMChatInput = { system: "System instructions", messages: [
@@ -63,6 +65,39 @@ for (const type of LLM_PROVIDER_TYPES) {
     assert.ok(!seen.includes("finish"));
   });
 }
+
+test("Claude 5.6 supports adaptive effort in LLM Bot turns and direct Anthropic Agent selection", async () => {
+  for (const model of ["claude-sonnet-5-6", "claude-opus-5-6"]) {
+    const agent = await createPiRuntime({ provider: "anthropic", model });
+    assert.equal(agent.model.contextWindow, 1_000_000);
+    assert.equal(agent.model.maxTokens, 128_000);
+    assert.equal(agent.clampThinkingLevel("off"), "low");
+    const provider = new PiAiLLMProvider({ type: "anthropic", model, apiKey: "fixture",
+      async fetch(_url, init) {
+        const payload = JSON.parse(String(init?.body));
+        assert.equal(payload.model, model);
+        assert.equal(payload.thinking.type, "adaptive");
+        assert.equal(payload.thinking.budget_tokens, undefined);
+        assert.equal(payload.output_config.effort, "xhigh");
+        assert.equal(payload.max_tokens, 128);
+        return llmSSE("anthropic");
+      },
+    });
+    const chunks = [];
+    for await (const chunk of provider.streamTurn(input, { effort: "xhigh", tools: [], transcript: [] })) chunks.push(chunk);
+    assert.equal(chunks.at(-1)?.type, "finish");
+  }
+  await assert.rejects(createPiRuntime({ provider: "anthropic", model: "claude-opus-5-60" }), /unknown/);
+  const other = createLLMProvider({ type: "anthropic", model: "test-model", apiKey: "fixture",
+    async fetch(_url, init) {
+      const payload = JSON.parse(String(init?.body));
+      assert.equal(payload.temperature, 0.2);
+      assert.equal(payload.top_p, 0.5);
+      return llmSSE("anthropic");
+    },
+  });
+  assert.equal((await other.chat({ ...input, temperature: 0.2, topP: 0.5 })).text, "hello");
+});
 
 test("native search is explicit and remains server-side", async () => {
   for (const type of ["openai-responses", "anthropic"] as const) {

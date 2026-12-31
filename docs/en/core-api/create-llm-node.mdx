@@ -74,6 +74,8 @@ steamharness.createLLMNode<Input, Output>(
 
 ## `LLMChatInput`
 
+Core omits `temperature` and `topP` when calling Claude Sonnet 5.6 or Claude Opus 5.6 through Anthropic Messages. Neither model accepts these sampling parameters.
+
 |Field|Type|Description|
 | --- | --- | --- |
 | `prompt` | `string` |Single prompt; and `messages` two-choice 1.|

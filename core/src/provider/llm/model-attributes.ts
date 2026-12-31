@@ -1,6 +1,12 @@
-import { isAstra63 } from "@steamharness/project-configuration";
+import { claude56Defaults, isAstra63 } from "@steamharness/project-configuration";
 import type { AgentModelAttributes } from "../../agent/types";
 import type { ServerLLMModelDetails } from "./server";
+
+/** Pi needs explicit adaptive thinking for Messages models outside its catalogue. */
+export function claude56Messages(api: string, model: string) {
+  const defaults = api === "anthropic-messages" ? claude56Defaults(model) : undefined;
+  return defaults && { ...defaults, compat: { forceAdaptiveThinking: true, supportsTemperature: false } };
+}
 
 export function toAgentModelAttributes(details: ServerLLMModelDetails | undefined, model = details?.id): AgentModelAttributes | undefined {
   // The default for a direct Astra connection must not enable a system
