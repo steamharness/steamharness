@@ -1,0 +1,20 @@
+---
+title: "Studio v0.1.23"
+---
+
+# Studio v0.1.23
+
+#### 新增
+
+- 在 Bot 对话中切换模型时，可以直接确认切换，也可以先点 **压缩**，让当前模型生成摘要。草稿会保留，生成摘要不会自动切换模型。 {/* note: studio-switch-or-compact */}
+- Bot 回复期间，可以把 `/compact` 加入队列。查看[待发消息](/cli/agent-sessions)时，可以核对每条消息的模型和推理强度。 {/* note: studio-model-queue-details */}
+
+#### 变更
+
+- 新对话、切回上一个模型，以及压缩完成后到下一条消息开始前，都可以直接切换模型。 {/* note: studio-direct-switch-context */}
+- 输入框上方的工作文件夹不再显示额外的清除按钮。打开文件夹菜单，选择 **不在项目中工作** 即可取消选择。 {/* note: studio-bot-workdir-picker */}
+- 安装包随附 [Core v0.2.26](/guides/releases/core/v0.2.26/) 和 [CLI v0.2.26](/guides/releases/cli/v0.2.26/)。 {/* note: studio-runtime-0-2-26 */}
+
+#### 修复
+
+- 重新连接对话时，Bot 会使用更新后的上下文窗口、推理强度和工具权限。 {/* note: studio-reattach-controls */}

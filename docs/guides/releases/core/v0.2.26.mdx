@@ -1,0 +1,13 @@
+---
+title: "Core v0.2.26"
+---
+
+# Core v0.2.26
+
+#### 修复
+
+- Bot 重新连接时会核对推理强度、上下文窗口和工具权限。改用只读模式后，已准备好的输入不能恢复写入权限。 {/* note: core-bot-reattach-runtime */}
+
+#### 变更
+
+- 切换模型、推理强度或上下文窗口后，Core 可能用同一个 `requestId` 再次调用 [`prepareInput`](/core-api/define-bot)。如果钩子会写入数据或启动任务，请按这个编号去重。 {/* note: core-bot-prepare-on-selection */}

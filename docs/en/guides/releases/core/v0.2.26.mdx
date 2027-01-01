@@ -1,0 +1,13 @@
+---
+title: "Core v0.2.26"
+---
+
+# Core v0.2.26
+
+#### Fixed
+
+- When a Bot reconnects, it checks the selected effort, context window and tool permissions. Reusing prepared input after switching to read-only cannot restore write access. {/* note: core-bot-reattach-runtime */}
+
+#### Changed
+
+- After a change to the model, effort or context window, Core may call [`prepareInput`](/en/core-api/define-bot) again with the same `requestId`. Use this ID to avoid duplicate writes or tasks. {/* note: core-bot-prepare-on-selection */}

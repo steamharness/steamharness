@@ -1,0 +1,19 @@
+---
+title: "CLI v0.2.26"
+---
+
+# CLI v0.2.26
+
+#### Added
+
+- When you change models in an ongoing conversation, CLI Web warns that switching will clear the context cache. Click **Switch** or select the same model again to confirm. Chat history stays intact. {/* note: cli-bot-model-confirmation */}
+- Bots that support input queues and manual compaction can queue `/compact` after pending messages. Later messages wait for the summary. If compaction stops or fails, review the result before resuming the queue. {/* note: cli-bot-queue-compact */}
+- Queued messages show the model and effort. Compaction tasks show the model that will produce the summary. Editing a message restores its settings. {/* note: cli-queue-display-model */}
+
+#### Changed
+
+- The working folder now has a single button. Open its menu and choose **Don’t work in a project** to clear the selection. {/* note: cli-folder-menu-only */}
+
+#### Fixed
+
+- Editing, reordering or retrying the queue preserves compaction order without repeating completed requests. {/* note: cli-compaction-order */}

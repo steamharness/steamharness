@@ -1,0 +1,20 @@
+---
+title: "Studio v0.1.23"
+---
+
+# Studio v0.1.23
+
+#### Added
+
+- When switching models in a Bot conversation, confirm the change or click **Compact** to summarize with the current model. Compaction preserves your draft and does not switch models for you. {/* note: studio-switch-or-compact */}
+- Queue `/compact` while a Bot is responding. Review the model and effort on each [pending message](/en/cli/agent-sessions). {/* note: studio-model-queue-details */}
+
+#### Changed
+
+- Switch directly in a new conversation, when returning to the previous model, or after compaction until the next message starts. {/* note: studio-direct-switch-context */}
+- The working folder above the composer no longer has a separate clear button. Choose **Don’t work in a project** from the folder menu to clear it. {/* note: studio-bot-workdir-picker */}
+- The installer bundles [Core v0.2.26](/en/guides/releases/core/v0.2.26/) and [CLI v0.2.26](/en/guides/releases/cli/v0.2.26/). {/* note: studio-runtime-0-2-26 */}
+
+#### Fixed
+
+- After reconnecting, the Bot uses the updated context window, effort and tool permissions. {/* note: studio-reattach-controls */}
