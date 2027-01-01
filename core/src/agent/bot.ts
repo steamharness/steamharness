@@ -22,7 +22,7 @@ import { assertConversationUserInput } from "../executor/conversation-input";
 import { assertConversationFolderSelection } from "../executor/folder-selection";
 import { assertConversationPresentation } from "../executor/conversation-presentation";
 import { readOpenAIConversationHostInput } from "../executor/openai";
-import { readAgentToolDefinitions } from "./permission";
+import { readAgentToolDefinitions, resolveAgentPermissionPolicySetting } from "./permission";
 import { defineProject, runStreamNode } from "../workflow/index";
 import { createOutputNode, createOutputPayload } from "../node/output/index";
 import { HarnessError } from "../workflow/errors";
@@ -216,7 +216,17 @@ export function defineBot<Input extends AgentInput = AgentInput>(options: BotDef
     // Older records have only the mode returned by the hook.
     if (expected && ((selection ?? botModelSelection(input)) !== botModelSelection(expected)
       || (mode ?? input.agent ?? agent.mode ?? "build") !== (expected.agent ?? agent.mode ?? "build"))) return;
-    return applyFolderAgentInput(applyAgentProjectFixedValues(input, params) as Input, context, lockedModel);
+    const restored = applyAgentProjectFixedValues(input, params) as Input;
+    // Reusing a prepared prompt must not revive broader tools after a host
+    // policy change. Keep stricter project restrictions and avoid replaying hooks.
+    if (expected?.permissionPolicy !== undefined) {
+      const currentPolicy = resolveAgentPermissionPolicySetting(expected.permissionPolicy);
+      const savedPolicy = resolveAgentPermissionPolicySetting(restored.permissionPolicy ?? agent.permissionPolicy);
+      if (currentPolicy === "read-only" || (currentPolicy === "workspace" && savedPolicy === "auto")) {
+        restored.permissionPolicy = currentPolicy;
+      }
+    }
+    return applyFolderAgentInput(restored, context, lockedModel);
   }
   async function prepare(input: AgentInput, context: NodeContext, workdir: string, executor: ExecutorContext | undefined, reuse: boolean): Promise<Input> {
     const requestId = input.requestId ?? String(context.metadata?.runId ?? randomUUID());

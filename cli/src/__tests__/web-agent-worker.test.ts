@@ -106,7 +106,12 @@ prepareInput(input, { args, paramValues, runtimeInfo }) {
     await done(3);
     expect(await preparations()).toEqual([...beforeRestore, ['new-owner', 'read-only']]);
     expect(snapshot!.turns.at(-1)!.items.map(item => item.content).join('')).toContain('Observed read-only');
-    expect(toolSets.slice(before).every(tools => !tools.includes('write') && !tools.includes('bash') && tools.includes('read'))).toBe(true);
+    expect(toolSets.length).toBeGreaterThan(before);
+    for (const tools of toolSets.slice(before)) {
+      expect(tools).toContain('read');
+      expect(tools).not.toContain('write');
+      expect(tools).not.toContain('bash');
+    }
     expect(snapshot!.turns.filter(turn => turn.requestId === 'new-owner')).toHaveLength(1);
     expect((await runtime.agentControl!('settings-run', command, 'settings-session')).submissionId).toBe(receipt.submissionId);
     runtime.cancel('settings-run'); await run; run = undefined;

@@ -312,6 +312,33 @@ test("switching off Plan re-prepares a legacy durable owner on the same model wi
   assert.equal(fake.calls(), 1);
 });
 
+for (const [saved, current, expected] of [
+  ["auto", "read-only", "read-only"],
+  ["auto", "workspace", "workspace"],
+  ["read-only", "auto", "read-only"],
+  ["workspace", "auto", "workspace"],
+] as const) test(`reconnecting with ${current} never broadens a prepared ${saved} input`, { timeout: 10_000 }, async () => {
+  const fake = await model(), run = context();
+  const input: AgentInput = { errCode: 0, errMessage: "", prompt: "Review", requestId: "owner", permissionPolicy: current };
+  await run.conversation.setValue("steamharness.bot.input:owner", { ...input, permissionPolicy: saved });
+  const policies: unknown[] = [];
+  const bot = defineBot<AgentInput>({ engine: "agent", agent: {
+    models: fake.models, resolvedModel: fake.resolvedModel,
+    createSession(_context, prepared) { policies.push(prepared.permissionPolicy); return {}; },
+  }, prepareInput() { return assert.fail("A reconnect must reuse the prompt"); } });
+  let markReady!: () => void;
+  const ready = new Promise<void>(resolve => { markReady = resolve; });
+  run.nodeHooks = { onNodeChunk({ chunk }) {
+    if ((chunk as { item?: { metadata?: { kind?: string } } }).item?.metadata?.kind === "agent-session") markReady();
+  } };
+  const host = createAgentSessionHost(run.conversation.conversationId!, { resume: true });
+  const running = Promise.resolve(bot.workflow.run(input, run));
+  try { await Promise.race([ready, running]); }
+  finally { host.close(); await running; }
+  assert.deepEqual(policies, [expected]);
+  assert.equal(fake.calls(), 0);
+});
+
 for (const legacy of [false, true]) test(`reconnect reuses the ${legacy ? "legacy" : "current"} prepared input when retrying a completion notification`, { timeout: 10_000 }, async () => {
   const fake = await model(), run = context(), scope = run.conversation.conversationId!;
   let visible = false, notified = false;
