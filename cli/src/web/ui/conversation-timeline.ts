@@ -1,6 +1,6 @@
 import type { AgentSessionTurn } from 'steamharness/agent';
 import { t } from '../localization';
-import { conversationMessageRequestId, conversationModelName, outputText, projectParameters, type ConversationMessage, type ConversationQueuedInput, type ConversationSession, type OutputItem, type Project, type ResolvedInput } from '../workflow-types';
+import { compactionInput, conversationMessageRequestId, conversationModelName, outputText, projectParameters, type ConversationMessage, type ConversationQueuedInput, type ConversationSession, type OutputItem, type Project, type ResolvedInput } from '../workflow-types';
 
 export interface ConversationTimelineRow {
   id: string;
@@ -29,7 +29,7 @@ export class ConversationTimeline {
     if (this.scope !== scope) { this.scope = scope; this.cuts.clear(); }
     const promotionRequests = new Set(promoted.map(input => input.requestId ?? input.id));
     const confirmed = promotionRequests.size ? new Set(session.messages.map(conversationMessageRequestId)) : undefined;
-    const awaitingPromotion = promoted.filter(input => !confirmed?.has(input.requestId ?? input.id));
+    const awaitingPromotion = promoted.filter(input => !compactionInput(input) && !confirmed?.has(input.requestId ?? input.id));
     const pendingPromotions = new Set(awaitingPromotion.map(input => input.requestId ?? input.id));
     const turns = session.agent?.turns.filter(turn => turn.conversationId === (session.agentConversationId ?? session.agent?.conversationId)) ?? [];
     const boundaries = new Map<string, Boundary>();

@@ -281,6 +281,47 @@ test('a durable Bot reports only the approved Build result and initializes its h
   assert.deepEqual(receipts, [['task', 'build', 'Plan changes', 'Work completed']]);
 });
 
+test("reattaching a prepared Bot applies changed effort, context size and policy without replaying its prompt", { timeout: 10_000 }, async () => {
+  const fake = await model(), run = context();
+  const input: AgentInput = { errCode: 0, errMessage: "", prompt: "First", requestId: "owner", agent: "build",
+    effort: "high", contextWindow: 4096, permissionPolicy: "auto" };
+  const observed: unknown[] = [];
+  let preparations = 0;
+  const bot = defineBot({ engine: "agent", agent: { models: fake.models, resolvedModel: fake.resolvedModel, tools: [],
+    createTools(_context, prepared) {
+      observed.push([prepared.effort, prepared.contextWindow, prepared.permissionPolicy]);
+      return [];
+    } },
+    prepareInput(value) {
+      preparations++;
+      return { ...value, effort: value.effort === "high" ? "medium" : value.effort };
+    },
+  });
+  await bot.workflow.run(input, run);
+  const resume = async (settings: Partial<AgentInput>) => {
+    const host = createAgentSessionHost(run.conversation.conversationId!, { resume: true });
+    const ready = new Promise<void>(resolve => {
+      run.nodeHooks = { onNodeChunk({ chunk }) {
+        if ((chunk as { item?: { metadata?: { kind?: string } } }).item?.metadata?.kind === "agent-session") resolve();
+      } };
+    });
+    const running = Promise.resolve(bot.workflow.run({ ...input, ...settings }, run));
+    try { await Promise.race([ready, running]); } finally { host.close(); await running; }
+  };
+  await resume({ permissionPolicy: "read-only" });
+  assert.equal(preparations, 1);
+  await resume({ effort: "low", contextWindow: 2048, permissionPolicy: "read-only" });
+  await resume({ effort: "low", contextWindow: undefined, permissionPolicy: "read-only" });
+  const beforeRelaxing = preparations;
+  await resume({ effort: "low", contextWindow: undefined, permissionPolicy: "workspace" });
+  assert.equal(preparations, beforeRelaxing + 1);
+  assert.deepEqual(observed, [
+    ["medium", 4096, "auto"], ["medium", 4096, "read-only"], ["low", 2048, "read-only"], ["low", undefined, "read-only"],
+    ["low", undefined, "workspace"],
+  ]);
+  assert.equal(fake.calls(), 1);
+});
+
 test("switching off Plan re-prepares a legacy durable owner on the same model without replaying its prompt", { timeout: 10_000 }, async () => {
   const fake = await model();
   const run = context();

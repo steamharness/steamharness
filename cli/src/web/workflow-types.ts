@@ -339,7 +339,11 @@ export interface ConversationMessage {
 }
 
 interface BotOrigin { caller: import('steamharness').EntryCallSource; chain: string[] }
-export interface ConversationQueuedInput { botOrigin?: BotOrigin; entrySubmission?: { params: ParamValues; fileKeys?: string[] }; configurationSelection?: Run['configurationSelection']; configurationPending?: boolean; hostQueued?: boolean; allowBotArtifactPublish?: true; allowBotCredentialInput?: true; id: string; requestId?: string; text: string; params: ParamValues; states?: Record<string, ParamState>; entrypointId?: string; attachments: Attachment[]; references?: PathReference[]; workdir?: string; createdAt: number }
+export interface ConversationQueuedInput {
+  /** Trace commands target the existing owner without submitting new project parameters. */
+  compactControl?: { instructions?: string };
+  botOrigin?: BotOrigin; entrySubmission?: { params: ParamValues; fileKeys?: string[] }; configurationSelection?: Run['configurationSelection']; configurationPending?: boolean; hostQueued?: boolean; allowBotArtifactPublish?: true; allowBotCredentialInput?: true; id: string; requestId?: string; text: string; params: ParamValues; states?: Record<string, ParamState>; entrypointId?: string; attachments: Attachment[]; references?: PathReference[]; workdir?: string; createdAt: number;
+}
 
 export interface ConversationSession {
   dependencyBinding?: string;
@@ -404,6 +408,32 @@ export function conversationMessageRequestId(message: ConversationMessage): stri
 
 export function compactionInput(input: Pick<ConversationQueuedInput, 'text' | 'attachments' | 'references'>): boolean {
   return !input.references?.length && !input.attachments.length && (input.text === '/compact' || input.text === '/summarize');
+}
+
+export function compactionCommand(command: ConversationCommandDefinition): boolean {
+  return command.action.kind === 'prompt' && compactionInput({ text: command.action.text, attachments: [] });
+}
+
+export function compactionRunning(session: ConversationSession): boolean {
+  const id = session.agentConversationId ?? session.agent?.conversationId;
+  return !!session.agent?.tasks.some(task => task.kind === 'pi.compaction' && task.conversationId === id);
+}
+
+// Idle compaction appends its summary to the last answer. The controller puts
+// display widgets and entry cards after the turn, regardless of creation order.
+export function hasFreshCompaction(session: ConversationSession): boolean {
+  const last = session.messages.at(-1);
+  if (last?.role !== 'assistant' || compactionRunning(session)) return false;
+  const items = last.items ?? last.report?.output?.items ?? [];
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index];
+    if (item.display || item.metadata?.kind === 'entry-card') continue;
+    if (item.metadata?.kind !== 'agent-part' || item.metadata.partType !== 'compaction') return false;
+    const content = item.content as { status?: unknown; summary?: unknown } | undefined;
+    return (item.metadata.status ?? content?.status) === 'success'
+      && typeof content?.summary === 'string' && content.summary.trim().length > 0;
+  }
+  return false;
 }
 
 // Compaction creates a task, not a user message and assistant reply.

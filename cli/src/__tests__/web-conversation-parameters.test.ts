@@ -86,6 +86,33 @@ function refreshOption() {
   return document.querySelector<HTMLButtonElement>('#slash-menu [data-command="refresh"]');
 }
 
+it('offers compaction during a reply, keeps other commands disabled and preserves the surrounding draft', async () => {
+  const f = await fixture({ dynamic: false, running: true });
+  f.project.conversation!.commands = [
+    { command: 'compact', label: 'Compact', action: { kind: 'prompt', text: '/compact' } },
+    { command: 'brief', label: 'Shorten', action: { kind: 'prompt', text: '/summarize' } },
+    { command: 'export', label: 'Export', action: { kind: 'export' } },
+    { command: 'summarize', label: 'Other', action: { kind: 'prompt', text: 'Summarize a file' } },
+  ];
+  f.receive();
+  f.input.focus(); f.type('Keep this /');
+  const action = (id: string) => document.querySelector<HTMLButtonElement>(`#slash-menu [data-command="${id}"]`)!;
+  expect(action('compact').disabled).toBe(false);
+  expect(action('brief').disabled).toBe(false);
+  expect(action('summarize').disabled).toBe(true);
+  expect(action('export').disabled).toBe(true);
+  action('compact').click();
+  const sent = host.postMessage.mock.calls.map(([msg]) => msg).find(msg => msg.type === 'command');
+  expect(sent).toMatchObject({ command: 'compact', requestId: expect.any(String), sessionId: 'first' });
+  expect(f.input.value).toBe('Keep this ');
+  f.sessions[0].queuedInputs = [{ id: sent.requestId, text: '/compact', params: {}, attachments: [], createdAt: 1 }];
+  f.receive();
+  f.emit({ ...sent, type: 'command-executed' });
+  expect(document.querySelector('#input-queue .queued-input-label')?.textContent).toContain('Compact context');
+  expect(f.input.value).toBe('Keep this ');
+  expect(host.postMessage.mock.calls.some(([msg]) => msg.type === 'stop')).toBe(false);
+});
+
 it('renders static parameters without a worker or loading state while typing and receiving run updates', async () => {
   const f = await fixture({ dynamic: false });
   expect(f.requests()).toHaveLength(0); expect(f.loading()).toBe(false);
@@ -456,6 +483,347 @@ it('opens user model settings directly for an empty list and keeps the draft whe
   expect(document.querySelector('[role=option]')?.textContent).toContain('Saved user model');
   expect(host.postMessage.mock.calls.filter(([message]) => message.type === 'open-user-setting')).toHaveLength(1);
   expect(f.input.value).toBe('Keep my model setup draft');
+});
+
+const modelOption = (id: string) => document.querySelector<HTMLButtonElement>(`#parameter-popover [data-focus-key="option:${id}"]`)!;
+const switchNotice = () => document.querySelector<HTMLElement>('.model-switch-notice');
+const compaction = (status: string, summary?: string, auto = false) => ({
+  id: 'compact', content: { type: 'compaction', auto, status, summary },
+  metadata: { kind: 'agent-part', partType: 'compaction', status },
+});
+
+it.each([false, true])('compacts once from the switch prompt with the current selection and preserves the draft (running=%s)', async running => {
+  const f = await fixture({ dynamic: false });
+  f.project.conversation!.commands = [
+    { command: 'compact', label: 'Unrelated', action: { kind: 'prompt', text: 'Shorten a file' } },
+    { command: 'brief', label: 'Summarize', action: { kind: 'prompt', text: '/summarize' } },
+  ];
+  f.project.fields.push({ name: 'effort', type: 'string', control: 'select', options: [{ value: 'high' }], defaultValue: 'high' });
+  f.sessions[0].messages = [{ id: 'answer', role: 'assistant', content: 'Done', status: 'success' }];
+  f.receive({ running });
+  f.type('Keep this draft');
+  f.action('ai').click();
+  modelOption('beta').click();
+  const compact = switchNotice()!.querySelector<HTMLButtonElement>('.model-switch-compact')!;
+  expect(compact.hidden || compact.disabled).toBe(false);
+  expect(compact.title).toBe(running ? 'Queue context compaction before later messages.' : 'Compact context');
+  const confirm = switchNotice()!.querySelector<HTMLButtonElement>('.primary')!;
+  compact.click(); compact.click(); confirm.click();
+  expect(switchNotice()).toBeNull();
+  expect(document.querySelector<HTMLElement>('#parameter-popover')!.hidden).toBe(true);
+  const commands = host.postMessage.mock.calls.map(([message]) => message).filter(message => message.type === 'command');
+  expect(commands).toEqual([expect.objectContaining({ command: 'brief', sessionId: 'first', requestId: expect.any(String),
+    params: expect.objectContaining({ model: 'alpha', effort: 'high' }) })]);
+  expect(host.postMessage.mock.calls.some(([message]) => ['stop', 'send'].includes(message.type))).toBe(false);
+  expect(f.action('ai').textContent).toContain('Alpha');
+  expect(f.input.value).toBe('Keep this draft');
+  if (running) {
+    f.sessions[0].queuedInputs = [{ id: commands[0].requestId, text: '/summarize', params: commands[0].params, attachments: [], createdAt: 1 }];
+    f.receive();
+  }
+  f.emit({ ...commands[0], type: 'command-executed' });
+  if (running) {
+    f.action('ai').click();
+    modelOption('beta').click();
+    expect(switchNotice()).not.toBeNull();
+    modelOption('beta').click();
+    expect(f.action('ai').textContent).toContain('Beta');
+    expect(document.querySelector('.queued-input-model')?.textContent).toBe('Alpha');
+    expect(document.querySelector<HTMLElement>('.queued-input-effort')?.hidden).toBe(true);
+  }
+  expect(f.input.value).toBe('Keep this draft');
+});
+
+it.each(['click', 'enter'])('saves an edited compaction in place via %s, using its queued settings', async via => {
+  const f = await fixture({ dynamic: false });
+  f.project.conversation!.commands = [{ command: 'compact', label: 'Summarize', action: { kind: 'prompt', text: '/compact' } }];
+  f.receive({ running: true });
+  f.action('ai').click();
+  modelOption('beta').click(); modelOption('beta').click();
+  const session = f.sessions[0];
+  session.queuedInputs = [{ id: 'summary', text: '/compact', params: { model: 'alpha' }, attachments: [], createdAt: 1, hostQueued: true }];
+  session.draft = { text: '/compact', attachments: [], editingQueueId: 'summary' };
+  session.parameterValues = { '': { model: 'alpha' } };
+  f.receive({ sessions: structuredClone(f.sessions) });
+  expect(f.input.value).toBe('/compact');
+  if (via === 'enter') {
+    f.input.focus(); f.input.setSelectionRange(8, 8);
+    f.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  } else document.querySelector<HTMLButtonElement>('#send')!.click();
+  const requests = host.postMessage.mock.calls.map(([message]) => message).filter(message => ['command', 'send', 'stop'].includes(message.type));
+  expect(requests).toEqual([expect.objectContaining({ type: 'send', text: '/compact', editingQueueId: 'summary',
+    params: expect.objectContaining({ model: 'alpha' }) })]);
+});
+
+it('does not treat a custom command named compact as a summary action', async () => {
+  const f = await fixture({ dynamic: false });
+  f.project.conversation!.commands = [{ command: 'compact', label: 'Other', action: { kind: 'prompt', text: 'Shorten a file' } }];
+  f.sessions[0].messages = [{ role: 'assistant', content: 'Finished' }];
+  f.receive();
+  f.action('ai').click(); modelOption('beta').click();
+  const button = switchNotice()!.querySelector<HTMLButtonElement>('.model-switch-compact')!;
+  expect(button.hidden).toBe(true);
+  button.click();
+  expect(host.postMessage.mock.calls.some(([message]) => message.type === 'command')).toBe(false);
+});
+
+it('uses the current durable conversation for native compaction when no slash command is declared', async () => {
+  const f = await fixture({ dynamic: false });
+  f.project.conversation!.durable = { enabled: true };
+  const session = f.sessions[0];
+  session.agentConversationId = 2;
+  session.agent = { version: 1, ownerId: 'owner', revision: 1, conversationId: 1, foreground: false, backgroundCount: 0, epoch: 0,
+    configuration: { version: 0, provider: 'fixture', model: 'alpha', effort: 'high' }, prompt: { hash: 'prompt', version: 1 }, plan: { version: 0, items: [] },
+    conversations: [{ id: 1, title: 'Main', background: false }, { id: 2, parentId: 1, title: 'Child', background: false }], contexts: [],
+    tasks: [], history: [], turns: [], receipts: [], records: [], usage: [] };
+  session.messages = [{ role: 'assistant', content: 'Done', status: 'success' }];
+  f.receive();
+  f.action('ai').click(); modelOption('beta').click();
+  const compact = switchNotice()!.querySelector<HTMLButtonElement>('.model-switch-compact')!;
+  expect(compact.hidden).toBe(false);
+  compact.click(); compact.click();
+  const requests = host.postMessage.mock.calls.map(([msg]) => msg).filter(msg => msg.type === 'agent-command');
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({ sessionId: 'first', agentOwner: 'owner',
+    command: { type: 'compact', targetId: 2, requestId: requests[0].requestId } });
+  expect(f.action('ai').textContent).toContain('Alpha');
+});
+
+it('dismisses a pending warning on successful compaction and lets the user pick a model in one click', async () => {
+  const f = await fixture({ dynamic: false });
+  const session = f.sessions[0];
+  session.messages = [{ id: 'answer', role: 'assistant', status: 'success', content: 'Done', items: [compaction('running')] }];
+  f.receive();
+  f.type('Keep this draft');
+  f.action('ai').click();
+  modelOption('beta').click();
+  const stale = switchNotice()!.querySelector<HTMLButtonElement>('.primary')!;
+  session.messages[0].items = [
+    { content: 'Done' }, compaction('success', 'Saved decision'),
+    { id: 'usage', display: { type: 'ring', placement: 'composer-right' }, content: { value: 10, total: 200 } },
+    { metadata: { kind: 'entry-card' }, content: {} },
+  ];
+  f.receive({ sessions: structuredClone(f.sessions) });
+  expect(switchNotice()).toBeNull();
+  expect(modelOption('beta').dataset.pendingSwitch).toBeUndefined();
+  stale.click();
+  expect(f.action('ai').textContent).toContain('Alpha');
+  modelOption('beta').click();
+  expect(switchNotice()).toBeNull();
+  expect(f.action('ai').textContent).toContain('Beta');
+  expect(f.input.value).toBe('Keep this draft');
+});
+
+it('keeps the exemption in the compacted conversation until a queued follow-up starts, preserving direct return', async () => {
+  const f = await fixture({ dynamic: false });
+  f.project.fields[0].options!.push({ value: 'gamma', label: 'Gamma' });
+  const [first, second] = f.sessions;
+  first.messages = [{ id: 'answer', role: 'assistant', content: 'Done', items: [compaction('success', 'Summary')] }];
+  first.queuedInputs = [{ id: 'next', text: 'Continue', params: {}, attachments: [], createdAt: 1 }];
+  second.messages = [{ id: 'other', role: 'assistant', content: 'Other' }];
+  f.receive({ activeId: 'second' });
+  f.action('ai').click();
+  modelOption('beta').click();
+  expect(switchNotice()).not.toBeNull();
+  f.receive({ activeId: 'first' });
+  f.action('ai').click();
+  modelOption('beta').click();
+  expect(f.action('ai').textContent).toContain('Beta');
+  first.queuedInputs = [];
+  first.messages.push({ id: 'next', role: 'user', content: 'Continue' }, { id: 'reply', role: 'assistant', content: '', status: 'running' });
+  f.receive();
+  f.action('ai').click();
+  modelOption('gamma').click();
+  expect(switchNotice()?.textContent).toContain('Switch to Gamma?');
+  modelOption('alpha').click();
+  expect(switchNotice()).toBeNull();
+  expect(f.action('ai').textContent).toContain('Alpha');
+});
+
+it('requires a real summary as the last model activity, including for automatic compaction', async () => {
+  const f = await fixture({ dynamic: false });
+  const compacted = compaction('success', 'Saved context', true);
+  for (const items of [
+    [compaction('failed')], [compaction('aborted')], [compaction('success', '  ')],
+    [compacted, { content: 'Answer after automatic compaction' }],
+  ]) {
+    f.sessions[0].messages = [{ id: 'reply', role: 'assistant', content: '', status: 'success', items }];
+    f.receive();
+    f.action('ai').click();
+    modelOption('beta').click();
+    expect(switchNotice()?.textContent).toContain('Switch to Beta?');
+    modelOption('alpha').click();
+  }
+  f.sessions[0].messages[0].items = [compacted];
+  f.receive();
+  f.action('ai').click();
+  modelOption('beta').click();
+  expect(switchNotice()).toBeNull();
+  expect(f.action('ai').textContent).toContain('Beta');
+});
+
+it('holds a model switch until confirmation, even across a streaming update, without affecting the draft', async () => {
+  const f = await fixture({ dynamic: false });
+  f.receive({ running: true });
+  f.type('Keep this draft');
+  f.action('ai').click();
+  const beta = modelOption('beta');
+  beta.click();
+  expect(switchNotice()?.textContent).toContain('Switch to Beta?');
+  expect(switchNotice()?.textContent).toContain('context cache');
+  expect(modelOption('alpha').getAttribute('aria-selected')).toBe('true');
+  expect(f.action('ai').textContent).toContain('Alpha');
+  f.receive({ sessions: structuredClone(f.sessions) });
+  expect(modelOption('beta')).toBe(beta);
+  switchNotice()!.querySelector<HTMLButtonElement>('.primary')!.click();
+  expect(switchNotice()).toBeNull();
+  expect(document.querySelector<HTMLElement>('#parameter-popover')!.hidden).toBe(true);
+  expect(f.action('ai').textContent).toContain('Beta');
+  expect(f.input.value).toBe('Keep this draft');
+  expect(host.postMessage.mock.calls.some(([message]) => message.type === 'command')).toBe(false);
+  f.action('ai').click();
+  modelOption('alpha').click();
+  expect(switchNotice()).toBeNull();
+  expect(f.action('ai').textContent).toContain('Alpha');
+});
+
+it('only a repeated click on the pending model switches, and only the previous selection can switch back directly', async () => {
+  const f = await fixture({ dynamic: false });
+  f.sessions[0].messages = [{ id: 'answer', role: 'assistant', content: 'Finished', status: 'success' }];
+  const project: Project = { ...f.project, fields: f.project.fields.map(field => field.name === 'model' ? {
+    ...field, userSetting: { key: 'agent.model', mode: 'default' }, userSettingValue: 'alpha', defaultValue: '',
+    options: [...field.options!, { value: 'gamma', label: 'Gamma' }],
+    userModelSources: { alpha: 'system', beta: 'system', gamma: 'third-party' },
+  } : field) };
+  f.receive({ project });
+  f.action('ai').click();
+  modelOption('beta').click();
+  const confirm = switchNotice()!.querySelector<HTMLButtonElement>('.primary')!;
+  modelOption('gamma').click();
+  confirm.click();
+  expect(switchNotice()?.textContent).toContain('Switch to Gamma?');
+  expect(document.querySelectorAll('.model-switch-notice')).toHaveLength(1);
+  expect(modelOption('beta').dataset.pendingSwitch).toBeUndefined();
+  expect(modelOption('gamma').dataset.pendingSwitch).toBe('true');
+  expect(f.action('ai').textContent).toContain('Alpha');
+  modelOption('gamma').click();
+  expect(f.action('ai').textContent).toContain('Gamma');
+  expect(switchNotice()).toBeNull();
+  f.action('ai').click();
+  modelOption('beta').click();
+  expect(switchNotice()?.textContent).toContain('Switch to Beta?');
+  expect(f.action('ai').textContent).toContain('Gamma');
+  modelOption('alpha').click();
+  expect(switchNotice()).toBeNull();
+  expect(f.action('ai').textContent).toContain('Alpha');
+});
+
+it('Close cancels a pending model, even when the next click is on the same model', async () => {
+  const f = await fixture({ dynamic: false });
+  f.sessions[0].messages = [{ id: 'answer', role: 'assistant', content: 'Done' }];
+  f.receive();
+  f.action('ai').click();
+  modelOption('beta').click();
+  switchNotice()!.querySelector<HTMLButtonElement>('button:not(.primary)')!.click();
+  expect(switchNotice()).toBeNull();
+  expect(document.activeElement).toBe(modelOption('beta'));
+  modelOption('beta').click();
+  expect(switchNotice()?.textContent).toContain('Switch to Beta?');
+  expect(f.action('ai').textContent).toContain('Alpha');
+});
+
+it('keeps the previous model scoped to its conversation across navigation', async () => {
+  const f = await fixture({ dynamic: false });
+  for (const session of f.sessions) session.messages = [{ id: 'answer', role: 'assistant', content: 'Done' }];
+  f.sessions[1].parameterValues = { '': { model: 'beta' } };
+  f.receive();
+  f.action('ai').click();
+  modelOption('beta').click();
+  modelOption('beta').click();
+  f.receive({ activeId: 'second' });
+  expect(f.action('ai').textContent).toContain('Beta');
+  f.action('ai').click();
+  modelOption('alpha').click();
+  expect(switchNotice()?.textContent).toContain('Switch to Alpha?');
+  f.receive({ activeId: 'first' });
+  f.action('ai').click();
+  modelOption('alpha').click();
+  expect(switchNotice()).toBeNull();
+  expect(f.action('ai').textContent).toContain('Alpha');
+});
+
+it('never carries a pending switch into another conversation or warns for a draft alone', async () => {
+  const f = await fixture({ dynamic: false });
+  f.sessions[0].messages = [{ id: 'message', role: 'user', content: 'First' }];
+  f.receive();
+  f.action('ai').click();
+  modelOption('alpha').click();
+  expect(switchNotice()).toBeNull();
+  f.action('ai').click();
+  modelOption('beta').click();
+  const stale = switchNotice()!.querySelector<HTMLButtonElement>('.primary')!;
+  f.receive({ activeId: 'second' });
+  stale.click();
+  expect(f.action('ai').textContent).toContain('Alpha');
+  f.type('Unsent draft');
+  f.action('ai').click();
+  modelOption('beta').click();
+  expect(switchNotice()).toBeNull();
+  expect(f.action('ai').textContent).toContain('Beta');
+});
+
+it('warns before switching via a model configuration shortcut, and Escape dismisses only the warning', async () => {
+  const f = await fixture({ dynamic: false });
+  f.sessions[0].messages = [{ id: 'answer', role: 'assistant', content: 'Finished', status: 'success' }];
+  f.project.fields.push({ name: 'effort', type: 'string', control: 'select', options: [{ value: 'high' }], defaultValue: 'high' });
+  f.project.paramLayout!.actions.push({ kind: 'quick', id: 'effort', label: 'Effort', params: ['effort'], summary: ['effort'] });
+  f.receive();
+  f.action('ai').click();
+  const beta = modelOption('beta');
+  beta.focus();
+  beta.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  expect(switchNotice()).not.toBeNull();
+  expect(f.action('ai').textContent).toContain('Alpha');
+  document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  expect(switchNotice()).toBeNull();
+  expect(document.activeElement).toBe(beta);
+  document.querySelector<HTMLButtonElement>('[data-model-config="beta"]')!.click();
+  expect(f.action('ai').textContent).toContain('Alpha');
+  expect(switchNotice()).not.toBeNull();
+  document.querySelector<HTMLButtonElement>('[data-model-config="beta"]')!.click();
+  expect(f.action('ai').textContent).toContain('Beta');
+  expect(document.querySelector('.quick-model-config-title')?.textContent).toContain('Beta');
+});
+
+it('confirms a reset that changes the model and lets the user return to the previous model', async () => {
+  const f = await fixture({ dynamic: false });
+  f.action('ai').click();
+  modelOption('beta').click();
+  f.sessions[0].messages = [{ id: 'answer', role: 'assistant', content: 'Finished', status: 'success' }];
+  f.receive();
+  f.action('ai').click();
+  document.querySelector<HTMLButtonElement>('#parameter-popover [data-focus-key="reset"]')!.click();
+  expect(f.action('ai').textContent).toContain('Beta');
+  expect(switchNotice()?.textContent).toContain('Alpha');
+  switchNotice()!.querySelector<HTMLButtonElement>('.primary')!.click();
+  expect(f.action('ai').textContent).toContain('Alpha');
+  modelOption('beta').click();
+  expect(switchNotice()).toBeNull();
+  expect(f.action('ai').textContent).toContain('Beta');
+});
+
+it('cancels stale confirmations on a list refresh', async () => {
+  const f = await fixture({ dynamic: false });
+  f.sessions[0].messages = [{ id: 'answer', role: 'assistant', content: 'Finished', status: 'success' }];
+  f.receive();
+  f.action('ai').click();
+  modelOption('beta').click();
+  const stale = switchNotice()!.querySelector<HTMLButtonElement>('.primary')!;
+  f.receive({ project: { ...f.project, fields: f.project.fields.map(field => field.name === 'model'
+    ? { ...field, options: [{ value: 'alpha', label: 'Alpha' }] } : field) } });
+  stale.click();
+  expect(switchNotice()).toBeNull();
+  expect(f.action('ai').textContent).toContain('Alpha');
 });
 
 it('keeps an open model picker mounted across unrelated conversation updates', async () => {
@@ -913,7 +1281,10 @@ it('persists model context window selection, emits --context-window, and clears 
   f.action('ai').click();
   expect(document.querySelector('#parameter-popover [data-focus-key="config:sol"] .quick-model-meta-text')?.textContent).toBe('High · 1M');
   expect(document.querySelector('#parameter-popover [data-focus-key="config:other"] .quick-model-meta-text')?.textContent).toBe('High · 128K');
-  document.querySelector<HTMLButtonElement>('#parameter-popover [data-focus-key="option:other"]')!.click();
+  modelOption('other').click();
+  expect(f.action('effort').textContent).toBe('High · 1M');
+  expect(modelOption('astra').getAttribute('aria-selected')).toBe('true');
+  modelOption('other').click();
   expect(f.action('effort').textContent).toBe('High · 128K');
   expect(host.setState.mock.calls.at(-1)![0].params['file:///parameters:first:'].contextWindow).toBe('');
 });

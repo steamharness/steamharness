@@ -12,6 +12,7 @@ import path from 'node:path';
 import { AGENT_MODELS_CONFIGURATION_KEY, type ProjectConfigurationState } from '@steamharness/project-configuration';
 import { startEntryWebServer as startWebServer } from '../web/server';
 import { WEB_HOST_ENV } from '../web/runtime';
+import { hasFreshCompaction } from '../web/workflow-types';
 import { projectDataDirectory } from '../web/project-data-directory';
 import { resolveHarnessRoot, resolveHarnessVersion } from './harness-source';
 
@@ -270,6 +271,95 @@ it.each(['agent', 'llm'] as const)('%s Bot uses Studio host user models without 
     await rm(directory, { recursive: true, force: true });
     const key = createHash('sha256').update(`${applicationId}:main`).digest('hex');
     for (const suffix of ['.json', '.json.lock.sqlite']) await rm(path.join(os.homedir(), '.steamharness', 'configurations', `${key}${suffix}`), { force: true });
+  }
+}, 60_000);
+
+it.each(['one', 'two'])('runs queued compaction on model %s before giving the next message its summarized context', async model => {
+  vi.stubEnv(WEB_HOST_ENV, 'studio');
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'agent-compact-queue-'));
+  const storage = runtimeStorageService();
+  const transcripts: string[] = [];
+  const models: string[] = [];
+  const releases = new Map<number, () => void>();
+  let app: Awaited<ReturnType<typeof startWebServer>> | undefined;
+  const upstream = createServer(async (request, response) => {
+    if (await storage.handle(request, response)) return;
+    if (request.method === 'GET') {
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ errCode: 0, data: { profile: { userId: 'fixture-user', displayName: 'Fixture' } } }));
+      return;
+    }
+    let raw = ''; for await (const chunk of request) raw += chunk;
+    const body = JSON.parse(raw);
+    models.push(body.model);
+    const call = transcripts.push(JSON.stringify(body.messages));
+    const text = ['Old answer. '.repeat(180), 'Current answer', 'Saved decision: use blue', 'Final answer', 'Updated summary'][call - 1];
+    const event = (delta: object, finish_reason: string | null) =>
+      `data: ${JSON.stringify({ id: 'chunk', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.write(event({ role: 'assistant', content: text }, null));
+    const finish = () => {
+      releases.delete(call);
+      response.end(event({}, 'stop') + 'data: [DONE]\n\n');
+    };
+    if (call === 2 || call === 3) releases.set(call, finish);
+    else finish();
+  });
+  try {
+    upstream.listen(0, '127.0.0.1'); await once(upstream, 'listening');
+    const origin = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`;
+    await mkdir(path.join(directory, 'node_modules'));
+    await symlink(await resolveHarnessRoot(), path.join(directory, 'node_modules/steamharness'), process.platform === 'win32' ? 'junction' : 'dir');
+    await writeProjectFixture(path.join(directory, 'package.json'), JSON.stringify({ type: 'module', id: crypto.randomUUID(),
+      name: 'compact-queue', version: '1.0.0', devDependencies: { steamharness: await resolveHarnessVersion() }, defaultEntry: 'main',
+      entries: [{ entryId: 'main', name: 'Main', type: 'bot', root: '.', entry: 'index.ts' }] }));
+    await writeFile(path.join(directory, 'index.ts'), `export const executor = steamharness.defineBot({
+      engine: 'agent', agent: { modelSource: 'user-settings', tools: [], session: { compaction: { keepRecentTokens: 10 } } },
+      conversation: { commands: [{ command: 'compact', label: 'Compact', action: { kind: 'prompt', text: '/compact' } }] },
+    });`);
+    app = await startWebServer({ projectDir: directory, dataDir: testDataDirectory(directory), host: { surface: 'editor',
+      userSettings: { agent: { permissionPolicy: 'auto', models: ['one', 'two'].map(id => ({ id, name: id, model: 'fixture-' + id,
+        source: 'third-party' as const, apiKind: 'openai-completions' as const, baseUrl: origin + '/v1', apiKey: 'offline' })) } },
+      connection: { serverUrl: origin, accessToken: 'fixture' } } });
+    const clientId = crypto.randomUUID();
+    const post = async (message: object) => {
+      const response = await fetch(app!.origin + '/api/message', { method: 'POST', headers: {
+        Authorization: 'Bearer ' + new URL(app!.url).hash.slice('#session='.length), 'Content-Type': 'application/json',
+      }, body: JSON.stringify({ clientId, requestId: crypto.randomUUID(), params: {}, ...message }) });
+      if (!response.ok) throw new Error(await response.text());
+      await response.arrayBuffer();
+    };
+    await post({ type: 'send', text: 'Old question' });
+    const session = app.controller.current;
+    await expect.poll(() => session.messages.at(-1)?.status).toBe('success');
+    await post({ type: 'send', text: 'Current question' });
+    await expect.poll(() => releases.has(2)).toBe(true);
+    await post({ type: 'command', command: 'compact', params: { model } });
+    await post({ type: 'send', text: 'Use the saved decision', params: { model: 'one' } });
+    expect(session.queuedInputs?.map(input => input.text)).toEqual(['/compact', 'Use the saved decision']);
+    expect(transcripts).toHaveLength(2);
+    releases.get(2)!();
+    await expect.poll(() => releases.has(3)).toBe(true);
+    await expect.poll(() => session.agent?.tasks.some(task => task.kind === 'pi.compaction')).toBe(true);
+    expect(hasFreshCompaction(session)).toBe(false);
+    expect(session.queuedInputs?.map(input => input.text)).toEqual(['Use the saved decision']);
+    expect(transcripts).toHaveLength(3);
+    releases.get(3)!();
+    await expect.poll(() => session.messages.at(-1)?.content).toBe('Final answer');
+    expect(transcripts).toHaveLength(4);
+    expect(models).toEqual(['fixture-one', 'fixture-one', 'fixture-' + model, 'fixture-one']);
+    expect(transcripts[3]).toContain('Saved decision: use blue');
+    expect(transcripts[3]).toContain('Use the saved decision');
+    expect(transcripts[3]).not.toContain('Old answer.');
+    expect(session.queuedInputs).toEqual([]);
+    expect(hasFreshCompaction(session)).toBe(false);
+    await post({ type: 'command', command: 'compact' });
+    await expect.poll(() => hasFreshCompaction(session)).toBe(true);
+  } finally {
+    for (const release of releases.values()) release();
+    await app?.close();
+    await new Promise<void>(resolve => { upstream.close(() => resolve()); upstream.closeAllConnections(); });
+    await rm(directory, { recursive: true, force: true });
   }
 }, 60_000);
 

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
+import inventory from '../config/capabilities.json' with { type: 'json' };
 
 const studio = fileURLToPath(new URL('../', import.meta.url));
 const workspace = path.dirname(studio);
@@ -29,6 +30,8 @@ const script = bundled.outputFiles[0].text + `
   parameters.fields.find(field => field.name === 'model').userModelSources = { long: 'system', short: 'third-party' };
   const openedSettings = [];
   const controls = new ParameterActions(document.querySelector('#parameter-actions'), { current: () => state,
+    conversation: () => state.conversation,
+    compaction: () => ({ disabled: state.disabled, queued: false, run() { state.compactions = (state.compactions ?? 0) + 1; } }),
     onOpenUserSetting(key) { openedSettings.push(key); },
     fieldRoot() { throw new Error('Only Quick parameters are expected.'); },
     onChange(name, value) { state.values[name] = value; controls.update(); },
@@ -53,7 +56,7 @@ const server = createServer(async (request, response) => {
     if (pathname === '/quick-ui.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(script); return; }
     const file = path.resolve(web, '.' + pathname);
     if (!file.startsWith(web + path.sep)) { response.writeHead(404); response.end(); return; }
-    response.setHeader('Content-Type', file.endsWith('.css') ? 'text/css' : 'font/ttf');
+    response.setHeader('Content-Type', file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : 'font/ttf');
     response.end(await fs.readFile(file));
   } catch { response.writeHead(404); response.end(); }
 });
@@ -296,6 +299,10 @@ try {
   await page.screenshot({ path: path.join(proofDir, 'model-config-single-context-en.png') });
   await page.keyboard.press('Escape');
   proof.push('Compact model pill pairs effort & context size; hovering unselected rows previews their effort & context, clicking model name selects directly, and clicking the right pill enters effort/context config.');
+  assert.deepEqual(inventory.accountAndModels.modelSwitchConfirmation, {
+    requiresConversation: true, repeatSelection: 'sameModel', returnToPrevious: 'direct', compactAction: 'runOrQueue',
+    afterCompaction: 'directUntilNextMessage',
+  });
   for (const language of ['en', 'zh-CN']) {
     for (const theme of ['light', 'dark']) {
       for (const width of [1280, 640, 360, 280]) {
@@ -440,9 +447,185 @@ try {
         }
         proof.push(`${language}/${theme}/${width}px: grouped model list scrolls with a fixed add-model action; effort and context open in the model config panel.`);
 
+        await page.evaluate(() => {
+          const { state, controls, parameters } = window.quick;
+          const field = parameters.fields.find(field => field.name === 'model');
+          field.userSettingValue = 'sonnet';
+          field.userModelSources = { sonnet: 'system', neon: 'system', sol: 'system' };
+          field.userUnavailableModels = [{ model: 'claude-opus-5-6', name: 'Claude Opus 5.6' }];
+          field.userModelContextWindows = { sonnet: { defaultWindow: 1_000_000, options: [] } };
+          state.conversation = { messages: [{ role: 'assistant', content: 'Done', status: 'success' }] };
+          state.values.model = '';
+          state.states.model = { resolvedOptions: [
+            { value: 'sonnet', label: 'Claude Sonnet 5.6', description: 'claude-sonnet-5-6' },
+            { value: 'neon', label: 'Gemini 4 Neon', description: 'gemini-4-neon' },
+            { value: 'sol', label: 'GPT-6.2 Sol', description: 'gpt-6.2-sol' },
+          ] };
+          controls.render(parameters);
+        });
+        const notice = page.locator('.model-switch-notice');
+        const neon = page.locator('[data-option-value=neon]');
+        const sol = page.locator('[data-option-value=sol]');
+        await model.click();
+        await neon.click();
+        assert.match(await notice.innerText(), language === 'en' ? /context cache/ : /上下文缓存/);
+        assert.equal(await page.locator('[data-option-value=sonnet]').getAttribute('aria-selected'), 'true');
+        const list = await page.locator('.quick-model-panel').boundingBox();
+        const box = await notice.boundingBox();
+        assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= 700);
+        assert.ok(width >= 640 ? box.x >= list.x + list.width : box.y + box.height <= list.y);
+        const switchButton = notice.locator('.primary');
+        await switchButton.hover();
+        assert.ok(await switchButton.evaluate(button => {
+          const sample = document.createElement('span');
+          sample.style.backgroundColor = 'var(--primary-hover)';
+          button.append(sample);
+          const matches = getComputedStyle(button).backgroundColor === getComputedStyle(sample).backgroundColor;
+          sample.remove();
+          return matches;
+        }), 'The Switch button must retain the primary hover contrast.');
+        await page.screenshot({ path: path.join(proofDir, `model-switch-${language}-${theme}-${width}.png`) });
+        await sol.click();
+        assert.match(await notice.innerText(), /GPT-6.2 Sol/);
+        assert.equal(await page.locator('[data-option-value=sonnet]').getAttribute('aria-selected'), 'true');
+        assert.equal(await neon.getAttribute('data-pending-switch'), null);
+        assert.equal(await sol.getAttribute('data-pending-switch'), 'true');
+        await sol.click();
+        assert.equal(await page.evaluate(() => window.quick.state.values.model), 'sol');
+        assert.equal(await notice.count(), 0);
+        await model.click();
+        await neon.click();
+        await notice.getByRole('button', { name: language === 'en' ? 'Close' : '关闭' }).click();
+        assert.equal(await page.evaluate(() => window.quick.state.values.model), 'sol');
+        assert.equal(await neon.isVisible(), true);
+        await neon.press('Enter');
+        assert.match(await notice.innerText(), /Gemini 4 Neon/);
+        await notice.getByRole('button', { name: language === 'en' ? 'Switch' : '切换', exact: true }).click();
+        assert.equal(await page.evaluate(() => window.quick.state.values.model), 'neon');
+        assert.equal(await page.locator('#parameter-popover').isHidden(), true);
+        await model.click();
+        await page.locator('[data-option-value=sonnet]').click();
+        assert.match(await notice.innerText(), /Claude Sonnet 5.6/);
+        await sol.click();
+        assert.equal(await notice.count(), 0);
+        assert.equal(await page.evaluate(() => window.quick.state.values.model), 'sol');
+        await model.click();
+        await page.locator('[data-option-value=sonnet]').dblclick();
+        assert.equal(await page.evaluate(() => window.quick.state.values.model), 'sonnet');
+        assert.equal(await page.locator('#parameter-popover').isHidden(), true);
+        proof.push(`${language}/${theme}/${width}px: repeat the same model to switch, or return to the previous model directly.`);
+        await model.click();
+        await neon.click();
+        assert.equal(await notice.isVisible(), true);
+        await page.evaluate(() => {
+          const { state, controls } = window.quick;
+          state.conversation.messages[0].items = [
+            { content: { type: 'compaction', status: 'success', auto: false, summary: 'Saved context' },
+              metadata: { kind: 'agent-part', partType: 'compaction', status: 'success' } },
+            { display: { type: 'ring', placement: 'composer-right' }, content: { value: 20, total: 1000 } },
+          ];
+          controls.update();
+        });
+        assert.equal(await notice.count(), 0);
+        assert.equal(await page.evaluate(() => window.quick.state.values.model), 'sonnet');
+        await neon.click();
+        assert.equal(await page.evaluate(() => window.quick.state.values.model), 'neon');
+        await page.evaluate(() => {
+          const { state, controls } = window.quick;
+          state.conversation.messages.push({ role: 'user', content: 'Continue' });
+          controls.update();
+        });
+        await model.click();
+        await sol.click();
+        assert.match(await notice.innerText(), /GPT-6.2 Sol/);
+        await notice.getByRole('button', { name: language === 'en' ? 'Compact' : '压缩', exact: true }).click();
+        assert.deepEqual(await page.evaluate(() => [window.quick.state.compactions, window.quick.state.values.model]), [1, 'neon']);
+        assert.equal(await page.locator('#parameter-popover').isHidden(), true);
+        proof.push(`${language}/${theme}/${width}px: a summary dismisses the warning and allows direct switching until the next message.`);
       }
     }
   }
+  assert.equal(inventory.conversationQueue.manualCompaction && inventory.conversationQueue.waitForCompaction, true);
+  assert.deepEqual(inventory.conversationQueue.messageDetails, ['model', 'effort']);
+  assert.deepEqual(inventory.conversationQueue.compactionDetails, ['model']);
+  assert.equal(report.conversation.inputQueue.enabled, true);
+  const queuePage = await browser.newPage({ viewport: { width: 620, height: 440 } });
+  queuePage.on('pageerror', error => errors.push(error.message));
+  queuePage.setDefaultTimeout(6000);
+  await queuePage.route('**/queue?*', route => route.fulfill({ contentType: 'text/html; charset=utf-8',
+    body: '<!doctype html><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/codicons/codicon.css">'
+      + '<link rel="stylesheet" href="/workflow-ui.css"><body><div id="app"></div><script src="/workflow-ui.js"></script></body>' }));
+  await queuePage.addInitScript(({ commands, inputQueue }) => {
+    const project = { id: 'app', uri: 'file:///app', name: 'Bot', folderPath: '/app', projectType: 'bot', entrypoints: [],
+      fields: [
+        { name: 'model', type: 'string', control: 'select', panel: 'auxiliary', defaultValue: 'sonnet',
+          options: [{ value: 'sonnet', label: 'Claude Sonnet 5.6' }, { value: 'opus', label: 'Claude Opus 5.6' }] },
+        { name: 'effort', flag: '--effort', type: 'string', control: 'select', panel: 'auxiliary', defaultValue: 'high',
+          options: [{ value: 'high' }, { value: 'xhigh' }] },
+      ],
+      paramLayout: { actions: ['model', 'effort'].map(name => ({ kind: 'quick', id: name, label: name, params: [name], summary: [name] })) },
+      entries: [{ entryId: 'main', name: 'Bot', type: 'bot', root: '.', entry: 'index.ts' }], entryId: 'main', defaultEntry: 'main',
+      conversation: { commands, inputQueue } };
+    const queuedInputs = new URLSearchParams(location.search).has('switch')
+      ? [{ id: 'prior', text: 'Check the latest changes', hostQueued: true, params: { model: 'opus', effort: 'xhigh' }, attachments: [], createdAt: 1 }] : [];
+    const session = { id: 'current', title: 'Bot', activeRunId: 'run', queuedInputs, messages: [
+      { id: 'reply', role: 'assistant', content: '', status: 'running', runId: 'run' },
+    ] };
+    const state = { type: 'state', project, sessions: [session], activeId: session.id, serverInstanceId: 'server', running: true };
+    const emit = data => requestAnimationFrame(() => dispatchEvent(new MessageEvent('message', { data: structuredClone(data) })));
+    window.acquireVsCodeApi = () => ({ getState() {}, setState() {}, postMessage(message) {
+      if (message.type === 'ready') emit(state);
+      if (message.type === 'command' && message.command === 'compact') {
+        queuedInputs.push({ id: message.requestId, text: '/compact', hostQueued: true, params: message.params, attachments: [], createdAt: Date.now() });
+        emit(state);
+        emit({ type: 'command-executed', sessionId: session.id, command: 'compact', requestId: message.requestId });
+      }
+    } });
+  }, report.conversation);
+  for (const locale of ['zh-CN', 'en']) {
+    await queuePage.goto(`http://127.0.0.1:${server.address().port}/queue?projectLocale=${locale}`);
+    const draft = locale === 'en' ? 'Next question' : '下一条问题';
+    const input = queuePage.locator('#message');
+    await input.fill(draft + ' /');
+    const compact = queuePage.locator('#slash-menu [data-command=compact]');
+    await compact.waitFor();
+    assert.equal(await compact.isEnabled(), true);
+    assert.equal(await queuePage.locator('#slash-menu [data-command=export]').isDisabled(), true);
+    await compact.click();
+    const row = queuePage.locator('#input-queue .queued-input');
+    assert.match(await row.innerText(), locale === 'en' ? /Compact context/ : /压缩上下文/);
+    assert.equal(await row.locator('.queue-send').isDisabled(), true);
+    assert.equal(await row.locator('.queue-remove').isEnabled(), true);
+    assert.equal(await input.inputValue(), draft + ' ');
+    await queuePage.screenshot({ path: path.join(proofDir, `queued-compaction-${locale}.png`) });
+    await queuePage.goto(`http://127.0.0.1:${server.address().port}/queue?switch&projectLocale=${locale}`);
+    await input.fill(draft);
+    const model = queuePage.locator('[data-action-id=model]');
+    await model.click();
+    await queuePage.locator('[data-option-value=opus]').click();
+    await queuePage.locator('.model-switch-compact').click();
+    await row.nth(1).waitFor();
+    assert.equal(await row.count(), 2);
+    assert.equal(await row.first().locator('.queued-input-model').innerText(), 'Claude Opus 5.6');
+    assert.equal(await row.first().locator('.queued-input-effort').innerText(), locale === 'en' ? 'Extra high' : '极高');
+    assert.equal(await row.last().locator('.queued-input-model').innerText(), 'Claude Sonnet 5.6');
+    assert.equal(await row.last().locator('.queued-input-effort').isHidden(), true);
+    assert.equal(await row.last().locator('.queue-send').isDisabled(), true);
+    assert.ok((await model.getAttribute('aria-label')).includes('Claude Sonnet 5.6'));
+    assert.equal(await input.inputValue(), draft);
+    for (const width of [720, 360, 280]) {
+      await queuePage.setViewportSize({ width, height: 610 });
+      assert.equal(await row.evaluateAll(rows => rows.every(row => {
+        const metadata = row.querySelector('.queued-input-metadata').getBoundingClientRect();
+        const actions = row.querySelector('.queued-input-actions').getBoundingClientRect();
+        return row.scrollWidth <= row.clientWidth && metadata.width > 0 &&
+          (metadata.right <= actions.left || metadata.top >= actions.bottom);
+      })), true);
+      await queuePage.screenshot({ path: path.join(proofDir, `switch-queue-${locale}-${width}.png`) });
+    }
+    proof.push(`${locale}: Compact queues one summary using the current model and keeps the earlier message's model and effort.`);
+  }
+  await queuePage.close();
   assert.deepEqual(errors, []);
   await fs.writeFile(path.join(proofDir, 'proof.json'), JSON.stringify({ proof, errors }, null, 2));
   console.log(JSON.stringify({ proof, errors, proofDir }));

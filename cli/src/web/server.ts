@@ -29,6 +29,7 @@ import { readOnlineConnection } from '../online';
 import type { PlatformConnections } from 'steamharness';
 import { remoteWorkbenchTasks } from './remote-workbench';
 import { ConversationController, sessionRunning } from './conversation-controller';
+import { compactionCommand } from './workflow-types';
 import { Controller } from './workflow-controller';
 import { KanbanController } from './kanban-controller';
 import { createProjectActions } from './workflow-actions';
@@ -1592,7 +1593,10 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         const command = message.type === 'command' ? project.conversation?.commands?.find(entry => entry.command === message.command) : undefined;
         if (message.type === 'command') {
           if (project.projectType !== 'bot' || !command) { throw new Error(t("Unknown conversation command.")); }
-          if (sessionRunning(current) || current.messages.some(answer => answer.pendingInput) || current.queuedInputs?.length || current.draft?.editingQueueId) { throw new Error(t("The current session is running.")); }
+          const queueable = project.conversation?.inputQueue?.enabled && compactionCommand(command);
+          if (current.messages.some(answer => answer.pendingInput) || current.draft?.editingQueueId || message.editingQueueId
+            || (message.mode !== undefined && message.mode !== 'followUp')
+            || !queueable && (sessionRunning(current) || current.queuedInputs?.length)) { throw new Error(t("The current session is running.")); }
           if (command.action.kind === 'export') {
             const name = `conversation-${current.id}.json`;
             const count = current.messages.length + 2;

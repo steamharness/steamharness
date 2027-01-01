@@ -1776,9 +1776,41 @@ describe('steamharness web', () => {
     expect(runtime.run).toHaveBeenLastCalledWith(expect.objectContaining({ args: ['--message', 'Review the current project.'] }), expect.any(Function));
   });
 
-  it('does not queue or start a context command while another turn is running or awaiting approval', async () => {
+  it('queues only declared compaction prompts in submission order and preserves the draft', async () => {
     const { app, runtime, post } = await fixture();
-    app.project.conversation = { inputQueue: { enabled: true }, commands: [{ command: 'compact', label: 'Summarize', action: { kind: 'prompt', text: '/compact' } }] };
+    app.project.conversation = { inputQueue: { enabled: true }, commands: [
+      { command: 'compact', label: 'Summarize', action: { kind: 'prompt', text: '/compact' } },
+      { command: 'brief', label: 'Brief', action: { kind: 'prompt', text: '/summarize' } },
+      { command: 'summarize', label: 'Other', action: { kind: 'prompt', text: 'Custom instruction' } },
+      { command: 'export', label: 'Export', action: { kind: 'export' } },
+    ] };
+    let finish!: (report: Report) => void;
+    vi.mocked(runtime.run).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const send = (text: string) => post({ type: 'send', text, params: {}, attachments: [] });
+    await send('Working');
+    await vi.waitFor(() => expect(runtime.run).toHaveBeenCalledOnce());
+    await send('Before');
+    await post({ type: 'draft', text: 'Unsent draft', attachments: [] });
+    const requestId = randomUUID();
+    const command = { type: 'command', command: 'compact', params: {}, requestId, text: 'Do not run this text' };
+    expect((await post(command)).status).toBe(200);
+    expect((await post(command)).status).toBe(200);
+    expect(app.controller!.current.draft?.text).toBe('Unsent draft');
+    for (const name of ['export', 'summarize']) expect((await post({ ...command, command: name, requestId: randomUUID() })).status).toBe(400);
+    expect((await post({ ...command, mode: 'steer' })).status).toBe(400);
+    await send('After');
+    expect(app.controller!.current.queuedInputs?.map(input => input.text)).toEqual(['Before', '/compact', 'After']);
+    expect(runtime.run).toHaveBeenCalledOnce();
+    finish({ status: 'success' });
+    await vi.waitFor(() => expect(runtime.run).toHaveBeenCalledTimes(4));
+    await app.controller!.idle();
+    expect(vi.mocked(runtime.run).mock.calls.map(([request]) => request.args.at(-1))).toEqual(['Working', 'Before', '/compact', 'After']);
+    expect(app.controller!.current.queuedInputs).toEqual([]);
+  });
+
+  it('does not start a context command without a queue or while awaiting approval', async () => {
+    const { app, runtime, post } = await fixture();
+    app.project.conversation = { commands: [{ command: 'compact', label: 'Summarize', action: { kind: 'prompt', text: '/compact' } }] };
     let finish!: (report: Report) => void;
     vi.mocked(runtime.run).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     await post({ type: 'send', text: 'Working', params: {} });
@@ -1787,6 +1819,7 @@ describe('steamharness web', () => {
     expect(app.controller!.current.queuedInputs).toEqual([]);
     finish({ status: 'waiting_for_input', pendingUserInput: { requestId: 'approval', nodeName: 'approve', title: 'Approve', params: [] } });
     await app.controller!.idle();
+    app.project.conversation.inputQueue = { enabled: true };
     expect((await post({ type: 'command', command: 'compact', params: {} })).status).toBe(400);
     expect(runtime.run).toHaveBeenCalledOnce();
   });

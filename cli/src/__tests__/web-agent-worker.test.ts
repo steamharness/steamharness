@@ -110,6 +110,7 @@ prepareInput(input, { args, paramValues, runtimeInfo }) {
     for (const tools of toolSets.slice(before)) {
       expect(tools).toContain('read');
       expect(tools).not.toContain('write');
+      expect(tools).not.toContain('edit');
       expect(tools).not.toContain('bash');
     }
     expect(snapshot!.turns.filter(turn => turn.requestId === 'new-owner')).toHaveLength(1);

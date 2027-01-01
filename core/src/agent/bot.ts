@@ -50,9 +50,14 @@ async function initialBotWorkdir(context: NodeContext, base?: string, selected?:
 
 const BOT_INPUT_MODEL_KEY = "steamharness.bot.model-selection";
 const BOT_INPUT_MODE_KEY = "steamharness.bot.mode-selection";
+const BOT_INPUT_SETTINGS_KEY = "steamharness.bot.runtime-selection";
 
 function botModelSelection({ provider, model }: AgentInput): string {
   return JSON.stringify([provider, model]);
+}
+
+function botRuntimeSelection({ effort, contextWindow, permissionPolicy }: AgentInput) {
+  return { effort, contextWindow, permissionPolicy: resolveAgentPermissionPolicySetting(permissionPolicy) };
 }
 
 export interface BotInputContext extends NodeContext {
@@ -210,20 +215,28 @@ export function defineBot<Input extends AgentInput = AgentInput>(options: BotDef
   const completionKey = (requestId: string, context: NodeContext) => `steamharness.bot.completion:${JSON.stringify([context.projectId, context.entryId, context.actor?.userId, context.conversation.conversationId, requestId])}`;
   async function readPreparedInput(requestId: string, context: NodeContext, expected?: AgentInput): Promise<Input | undefined> {
     const saved = (await context.conversation.getValue()).values[`steamharness.bot.input:${requestId}`] as
-      (Input & { [BOT_INPUT_MODEL_KEY]?: string; [BOT_INPUT_MODE_KEY]?: AgentInput["agent"] }) | undefined;
+      (Input & { [BOT_INPUT_MODEL_KEY]?: string; [BOT_INPUT_MODE_KEY]?: AgentInput["agent"];
+        [BOT_INPUT_SETTINGS_KEY]?: ReturnType<typeof botRuntimeSelection> }) | undefined;
     if (!saved) return;
-    const { [BOT_INPUT_MODEL_KEY]: selection, [BOT_INPUT_MODE_KEY]: mode, ...input } = saved;
+    const { [BOT_INPUT_MODEL_KEY]: selection, [BOT_INPUT_MODE_KEY]: mode, [BOT_INPUT_SETTINGS_KEY]: settings, ...input } = saved;
     // Older records have only the mode returned by the hook.
     if (expected && ((selection ?? botModelSelection(input)) !== botModelSelection(expected)
       || (mode ?? input.agent ?? agent.mode ?? "build") !== (expected.agent ?? agent.mode ?? "build"))) return;
     const restored = applyAgentProjectFixedValues(input, params) as Input;
-    // Reusing a prepared prompt must not revive broader tools after a host
-    // policy change. Keep stricter project restrictions and avoid replaying hooks.
-    if (expected?.permissionPolicy !== undefined) {
-      const currentPolicy = resolveAgentPermissionPolicySetting(expected.permissionPolicy);
-      const savedPolicy = resolveAgentPermissionPolicySetting(restored.permissionPolicy ?? agent.permissionPolicy);
-      if (currentPolicy === "read-only" || (currentPolicy === "workspace" && savedPolicy === "auto")) {
-        restored.permissionPolicy = currentPolicy;
+    if (expected) {
+      const previous = settings ?? botRuntimeSelection(input);
+      const next = botRuntimeSelection(expected);
+      if (previous.effort !== next.effort || previous.contextWindow !== next.contextWindow) return;
+      // The hook may have narrowed the original selection. Old records only
+      // store its result, so never infer permission to broaden a legacy input.
+      const prepared = resolveAgentPermissionPolicySetting(restored.permissionPolicy ?? agent.permissionPolicy);
+      const changed = settings !== undefined && previous.permissionPolicy !== next.permissionPolicy;
+      if (next.permissionPolicy === "read-only" ||
+          (next.permissionPolicy === "workspace" && prepared === "auto" && (changed || expected.permissionPolicy !== undefined))) {
+        restored.permissionPolicy = next.permissionPolicy;
+      } else if (changed && prepared !== next.permissionPolicy) {
+        // An explicit change to a less restrictive mode must go through the hook.
+        return;
       }
     }
     return applyFolderAgentInput(restored, context, lockedModel);
@@ -247,6 +260,7 @@ export function defineBot<Input extends AgentInput = AgentInput>(options: BotDef
       workdir: path.resolve(workdir, prepared.workdir?.trim() || '.') } as Input, context, lockedModel);
     if (selection !== undefined) await context.conversation.setValue(key, {
       ...result, [BOT_INPUT_MODEL_KEY]: botModelSelection(selection), [BOT_INPUT_MODE_KEY]: selection.agent ?? agent.mode ?? "build",
+      [BOT_INPUT_SETTINGS_KEY]: botRuntimeSelection(selection),
     });
     return result;
   }

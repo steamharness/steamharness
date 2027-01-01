@@ -15,6 +15,16 @@ Studio can inject user permission snapshots and updates into CLI Web, using a ca
 
 Quick menus bound to user models show model choices first and keep **Add model** available while loading or running work. Choices that cannot currently change remain disabled. With no available models, the control shows **Configure model** with setup guidance and opens model settings directly; adding a model restores the selection list. A model parameter named `inherit` is an ordinary model ID, not a permission inheritance marker; reset the model parameter to follow the user default.
 
+You can select a model in a new conversation or switch back to the previous model in this conversation without confirmation. Once the conversation has messages, switching models clears the context cache but keeps your chat history.
+
+When you see the cache warning, click **Switch** or select the same model again to confirm. Choosing a different model updates the prompt. Click **Close** or press Esc to cancel.
+
+If your Bot supports manual compaction, click **Compact** in the prompt to summarize the conversation with the current model. Your draft and model selection stay unchanged.
+
+Compaction starts immediately when the Bot is idle and the queue is empty. With input queuing enabled, the task goes to the end of the queue if the Bot is replying or messages are already waiting.
+
+**Once the summary is ready, you can switch models without confirmation.** Any open warning closes automatically and your current model stays selected. The usual confirmation rules apply again when the Bot starts processing the next message, including a queued message, or resumes its reply.
+
 With GPT-6.3 Astra on an OpenAI Responses endpoint that supports a hosted `clock` or Codex compatibility, choose **Persistent** in **Effort** or pass `--effort persistent` on the command line. All tool calls in one task share a 24-hour deadline. After switching to an unsupported model, choose a fixed effort. See [Persistent reasoning](/en/core-api/agent/models#persistent).
 
 Model and effort use separate Quick controls in the default Agent and steamharness assistant. Model choices group built-ins above custom models, with Add model fixed at the bottom. Custom project parameter groups remain supported.
@@ -101,7 +111,17 @@ Reopening unfinished business work does not rerun its batch automatically: expli
 
 With input queuing enabled, send consecutive messages without waiting for earlier delivery confirmations. New input after failure or Stop submits directly. Unconsumed background reports alone do not block an idle conversation. Older queued messages still wait for a successful user turn; background reports do not release them.
 
-Queued messages appear above the composer. Open **…** at the end of a row and choose **Edit queued message**. When all messages are still in the local queue, drag the handle on the left to reorder them or choose **Move up** or **Move down** from the menu.
+Queued messages appear above the composer. Each message shows its model and effort level. A compaction task shows the model that will generate the summary.
+
+To edit a message, open **…** at the end of its row and choose **Edit queued message**. The composer restores that message’s model and effort level. When editing `/compact`, press Enter or click **Save queued message** to update the original row.
+
+When all messages are still in the local queue, drag the handle on the left to reorder them or choose **Move up** or **Move down** from the menu.
+
+If your Bot supports input queuing and manual compaction, type `/compact` during a reply or choose **Summarize context** from the slash menu. **Compact context** appears after messages already in the queue. You can add more questions or withdraw the command before it starts.
+
+When compaction reaches the front of the queue, the Agent waits for the current reply and background tasks to finish before summarizing. The queue continues automatically after compaction. If compaction fails or stops, the original context stays intact and later messages remain queued. Review the result and choose **Resume queue** to continue.
+
+If the Bot cannot confirm the compaction request, the queue pauses. Choose **Resume queue** to retry with the same request ID and avoid duplicate summaries. Withdrawing the row cancels further retries. Any compaction already in progress will continue.
 
 Choose **Send now** to send a message or click the trash icon to withdraw it. The row disappears immediately. If the action fails, the original message returns with a retry button. A message withdrawn while a new conversation is being created stays withdrawn after creation finishes.
 

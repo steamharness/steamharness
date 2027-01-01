@@ -1,8 +1,8 @@
 import { modelIconClass } from '@steamharness/model-icons';
 import { formatContextWindowTokens, longContextTokenRates, type AgentModelCost, type AgentModelTokenRates } from '@steamharness/project-configuration';
 import { locale, t } from '../localization';
-import { modelContextWindowState, projectParamEffectiveValue, projectParamOptions } from '../workflow-types';
-import type { Field, ParamLayout, Parameters, ParamState, ParamValues, ParamValue } from '../workflow-types';
+import { hasFreshCompaction, modelContextWindowState, projectParamEffectiveValue, projectParamOptions } from '../workflow-types';
+import type { ConversationSession, Field, ParamLayout, Parameters, ParamState, ParamValues, ParamValue } from '../workflow-types';
 
 type Action = ParamLayout['actions'][number];
 type GroupAction = Extract<Action, { kind: 'quick' | 'auxiliary' }>;
@@ -23,6 +23,8 @@ interface ParameterActionOptions {
   onChange(name: string, value: ParamValue): void;
   onReset(names: string[]): void;
   onConfigureModel?(): void;
+  conversation?(): ConversationSession | undefined;
+  compaction?(): { disabled: boolean; queued: boolean; run(): void } | undefined;
   projectModel?(id: string): { name: string; model: string } | undefined;
   onOpenUserSetting?(key: string): void;
 }
@@ -169,8 +171,12 @@ export function localizeParameterLabel(label: string | undefined, fallback: stri
   return text;
 }
 
+export function effortLabel(value: string, label?: string): string {
+  return matchKnownText(label, EFFORT_LABELS[value]) || value;
+}
+
 export function localizeParameterOptionLabel(field: Field, option: { value: string; label?: string }): string {
-  if (isEffortField(field)) return matchKnownText(option.label, EFFORT_LABELS[option.value]) || option.value;
+  if (isEffortField(field)) return effortLabel(option.value, option.label);
   if (isPermissionPolicyField(field)) return matchKnownText(option.label, PERMISSION_LABELS[option.value]) || option.value;
   return option.label || option.value;
 }
@@ -202,6 +208,9 @@ export class ParameterActions {
   private activeTrigger?: HTMLButtonElement;
   private activeParam?: string;
   private modelView: 'list' | 'config' = 'list';
+  private switchNotice?: { panel: HTMLElement; trigger: HTMLElement; field: string; target: string; compact: HTMLButtonElement };
+  // The composer owns one values object per project, conversation and entrypoint.
+  private readonly lastModelSwitch = new WeakMap<ParamValues, { field: string; from: string; to: string }>();
   private pricingExpanded = true;
   private quickSignature?: string;
   private layoutFrame?: number;
@@ -223,7 +232,12 @@ export class ParameterActions {
     });
     this.popup.addEventListener('keydown', (event) => {
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) { return; }
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); this.close(true); return; }
+      if (event.key === 'Escape') {
+        event.preventDefault(); event.stopPropagation();
+        if (this.switchNotice) this.dismissSwitchNotice(true);
+        else this.close(true);
+        return;
+      }
       if (this.active?.compactModel) {
         const focused = document.activeElement as HTMLElement | null;
         if (this.modelView === 'list' && event.key === 'ArrowRight' && focused?.dataset.configurable === 'true') {
@@ -231,7 +245,7 @@ export class ParameterActions {
           const modelField = this.groupFields(this.active.action).find(item => item.userSetting?.key === 'agent.model' || isProjectModel(item, this.active!.action));
           const optionValue = focused.dataset.optionValue;
           if (modelField && optionValue !== undefined) {
-            this.openModelConfig(this.active, modelField, optionValue, focused.getAttribute('aria-selected') === 'true');
+            this.openModelConfig(modelField, optionValue, focused);
           } else {
             this.switchModelView('config');
           }
@@ -564,6 +578,11 @@ export class ParameterActions {
     }
     this.scheduleLayout();
     if (this.active) {
+      if (this.switchNotice) {
+        const session = this.options.conversation?.();
+        if (!session?.messages.length || hasFreshCompaction(session)) this.dismissSwitchNotice(true);
+        else this.updateCompactButton(this.switchNotice.compact);
+      }
       const managesModels = this.active.action.kind === 'quick' && this.groupFields(this.active.action).some(field => field.userSetting?.key === 'agent.model');
       if (this.active.compactModel && this.modelView === 'config' && (!this.compactModelConfigInfo(this.active).hasConfig || disabled)) {
         if (managesModels && !this.active.button.hidden && this.active.button.dataset.configureModel !== 'true') {
@@ -650,11 +669,12 @@ export class ParameterActions {
     }
   }
 
-  private switchModelView(next: 'list' | 'config'): void {
+  private switchModelView(next: 'list' | 'config', selection?: { name: string; value: string }): void {
     if (!this.active?.compactModel || this.modelView === next) return;
     this.modelView = next;
     this.quickSignature = undefined;
     this.syncExpanded(this.active);
+    if (selection) this.options.onChange(selection.name, selection.value);
     this.renderQuick();
     this.position();
     const target = this.popup.querySelector<HTMLButtonElement>('[role=option][aria-selected=true]:not(:disabled)')
@@ -662,20 +682,104 @@ export class ParameterActions {
     target?.focus();
   }
 
-  private openModelConfig(view: ActionView & { action: GroupAction }, field: Field, value: string, alreadySelected: boolean): void {
-    if (alreadySelected) {
+  private dismissSwitchNotice(restoreFocus = false): void {
+    const notice = this.switchNotice;
+    if (!notice) return;
+    this.switchNotice = undefined;
+    notice.panel.remove();
+    delete notice.trigger.dataset.pendingSwitch;
+    if (restoreFocus) {
+      this.position();
+      notice.trigger.focus({ preventScroll: true });
+    }
+  }
+
+  private updateCompactButton(button: HTMLButtonElement): void {
+    const action = this.options.compaction?.();
+    button.hidden = !action;
+    button.disabled = !action || action.disabled;
+    button.title = action?.queued ? t('Queue context compaction before later messages.') : t('Compact context');
+  }
+
+  private requestModelSwitch(field: Field, target: ParamValue, trigger: HTMLElement, apply: () => void): void {
+    const { values } = this.options.current();
+    const session = this.options.conversation?.();
+    const selected = projectParamEffectiveValue(field, values[field.name]);
+    const pending = this.switchNotice;
+    this.dismissSwitchNotice();
+    if (!session?.messages.length || typeof selected !== 'string' || !selected ||
+        typeof target !== 'string' || !target || selected === target) {
+      apply();
+      return;
+    }
+    const commit = () => {
+      apply();
+      if (projectParamEffectiveValue(field, values[field.name]) === target) {
+        this.lastModelSwitch.set(values, { field: field.name, from: selected, to: target });
+      }
+    };
+    const last = this.lastModelSwitch.get(values);
+    const returning = last?.field === field.name && last.to === selected && last.from === target;
+    if (returning || hasFreshCompaction(session) || (pending?.field === field.name && pending.target === target)) {
+      commit();
+      return;
+    }
+    const panel = document.createElement('div');
+    panel.className = 'quick-panel model-switch-notice';
+    panel.setAttribute('role', 'dialog');
+    const title = document.createElement('strong');
+    title.id = 'model-switch-title';
+    const label = this.visibleOptions(field).find(option => option.value === target)?.label;
+    title.textContent = t('Switch to {0}?', label || target);
+    const message = document.createElement('p');
+    message.id = 'model-switch-message';
+    message.textContent = t('Switching models clears the context cache. We recommend compacting the conversation first.');
+    panel.setAttribute('aria-labelledby', title.id);
+    panel.setAttribute('aria-describedby', message.id);
+    const actions = document.createElement('div');
+    actions.className = 'model-switch-actions';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = t('Close');
+    cancel.addEventListener('click', () => {
+      if (this.switchNotice?.panel === panel) this.dismissSwitchNotice(true);
+    });
+    const compact = document.createElement('button');
+    compact.type = 'button';
+    compact.className = 'model-switch-compact';
+    compact.textContent = t('Compact');
+    this.updateCompactButton(compact);
+    compact.addEventListener('click', () => {
+      if (this.switchNotice?.panel !== panel) return;
+      const action = this.options.compaction?.();
+      if (!action || action.disabled) return;
+      this.close(true);
+      action.run();
+    });
+    const confirm = document.createElement('button');
+    confirm.type = 'button';
+    confirm.className = 'primary';
+    confirm.textContent = t('Switch');
+    confirm.addEventListener('click', () => {
+      if (this.switchNotice?.panel !== panel) return;
+      this.dismissSwitchNotice();
+      commit();
+    });
+    actions.append(cancel, compact, confirm);
+    panel.append(title, message, actions);
+    this.switchNotice = { panel, trigger, field: field.name, target, compact };
+    trigger.dataset.pendingSwitch = 'true';
+    this.popup.append(panel);
+    this.position();
+    confirm.focus({ preventScroll: true });
+  }
+
+  private openModelConfig(field: Field, value: string, trigger: HTMLElement): void {
+    if (projectParamEffectiveValue(field, this.options.current().values[field.name]) === value) {
       this.switchModelView('config');
       return;
     }
-    this.modelView = 'config';
-    this.quickSignature = undefined;
-    this.syncExpanded(view);
-    this.options.onChange(field.name, value);
-    this.renderQuick();
-    this.position();
-    const target = this.popup.querySelector<HTMLButtonElement>('[role=option][aria-selected=true]:not(:disabled)')
-      ?? this.popup.querySelector<HTMLButtonElement>('[role=option]:not(:disabled), [role=menuitem]:not(:disabled), button:not(:disabled)');
-    target?.focus();
+    this.requestModelSwitch(field, value, trigger, () => this.switchModelView('config', { name: field.name, value }));
   }
 
   private open(view: ActionView & { action: GroupAction }, name?: string, modelView: 'list' | 'config' = 'list'): void {
@@ -716,6 +820,7 @@ export class ParameterActions {
   }
 
   close(restoreFocus = false): void {
+    this.dismissSwitchNotice();
     const active = this.active;
     const trigger = this.activeTrigger ?? active?.button;
     active?.button.setAttribute('aria-expanded', 'false');
@@ -751,6 +856,7 @@ export class ParameterActions {
         field.userUnavailableModels];
     })]);
     if (signature === this.quickSignature) return;
+    this.dismissSwitchNotice();
     this.quickSignature = signature;
     const focused = this.popup.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focusKey : undefined;
     const previousScroll = this.popup.querySelector<HTMLElement>('.quick-options-list')?.scrollTop ?? 0;
@@ -820,7 +926,13 @@ export class ParameterActions {
     reset.type = 'button'; reset.className = 'quick-reset'; reset.setAttribute('role', 'menuitem');
     reset.dataset.focusKey = 'reset'; reset.disabled = disabled || loading || fields.every(field => field.userSetting?.mode === 'fixed');
     reset.textContent = single && fields[0].userSetting ? t('Reset to user settings') : t("Reset options"); reset.append(icon('discard'));
-    reset.addEventListener('click', () => { this.activeParam = undefined; this.options.onReset(fields.filter(field => field.userSetting?.mode !== 'fixed').map((field) => field.name)); });
+    reset.addEventListener('click', () => {
+      const editable = fields.filter(field => field.userSetting?.mode !== 'fixed');
+      const model = editable.find(field => field.userSetting?.key === 'agent.model' || isProjectModel(field, action));
+      const apply = () => { this.activeParam = undefined; this.options.onReset(editable.map(field => field.name)); };
+      if (model) this.requestModelSwitch(model, projectParamEffectiveValue(model), reset, apply);
+      else apply();
+    });
     const panels: HTMLElement[] = [menu];
     if (field) {
       const detail = single ? menu : document.createElement('div');
@@ -887,7 +999,7 @@ export class ParameterActions {
           button.append(modelIcon(option.description || option.label || option.value, groupedModels && source === 'third-party' ? 'plug' : 'sparkle'));
         }
         button.append(copy, check);
-        button.addEventListener('click', () => {
+        const choose = () => {
           const current = this.options.current().values[field.name];
           const next = multiple ? selected ? (Array.isArray(current) ? current : []).filter((value) => value !== option.value)
             : [...(Array.isArray(current) ? current : []), option.value] : option.value;
@@ -896,6 +1008,11 @@ export class ParameterActions {
           if (!multiple && !single) {
             this.popup.querySelectorAll<HTMLButtonElement>('[data-param]').forEach((row) => { if (row.dataset.param === field.name) { row.focus(); } });
           }
+        };
+        button.addEventListener('click', () => {
+          if (!multiple && (field.userSetting?.key === 'agent.model' || isProjectModel(field, action))) {
+            this.requestModelSwitch(field, option.value, button, choose);
+          } else choose();
         });
         list.append(button);
       };
@@ -970,6 +1087,7 @@ export class ParameterActions {
       this.pricingExpanded,
     ]);
     if (signature === this.quickSignature) return;
+    this.dismissSwitchNotice();
     this.quickSignature = signature;
 
     const focused = this.popup.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focusKey : undefined;
@@ -1038,12 +1156,12 @@ export class ParameterActions {
         if (selected) { check.append(icon('check')); }
         button.append(check);
       }
-      button.addEventListener('click', () => {
+      button.addEventListener('click', () => this.requestModelSwitch(field, option.value, button, () => {
         this.close(true);
         if (!selected) {
           this.options.onChange(field.name, option.value);
         }
-      });
+      }));
       item.append(button);
 
       if (rowHasConfig) {
@@ -1070,7 +1188,7 @@ export class ParameterActions {
         }
         configTrigger.addEventListener('click', (event) => {
           event.stopPropagation();
-          this.openModelConfig(view, field, option.value, selected);
+          this.openModelConfig(field, option.value, button);
         });
         item.append(configTrigger);
       }
@@ -1101,6 +1219,8 @@ export class ParameterActions {
 
     const footer = document.createElement('div');
     footer.className = 'quick-model-footer';
+    const resetModel = (button: HTMLButtonElement) => this.requestModelSwitch(field, projectParamEffectiveValue(field), button,
+      () => this.options.onReset([field.name, ...(field.userModelContextWindows ? ['contextWindow'] : [])]));
     if (field.userSetting?.key === 'agent.model') {
       const manage = document.createElement('button');
       manage.type = 'button';
@@ -1120,9 +1240,7 @@ export class ParameterActions {
         reset.disabled = disabled || loading || visibleModels.length === 0;
         reset.title = reset.ariaLabel = t('Reset to user settings');
         reset.append(icon('discard'));
-        reset.addEventListener('click', () => {
-          this.options.onReset([field.name, ...(field.userModelContextWindows ? ['contextWindow'] : [])]);
-        });
+        reset.addEventListener('click', () => resetModel(reset));
         footer.append(reset);
       }
     } else {
@@ -1134,9 +1252,7 @@ export class ParameterActions {
       reset.disabled = disabled || loading;
       reset.textContent = t('Reset options');
       reset.append(icon('discard'));
-      reset.addEventListener('click', () => {
-        this.options.onReset([field.name, ...(field.userModelContextWindows ? ['contextWindow'] : [])]);
-      });
+      reset.addEventListener('click', () => resetModel(reset));
       footer.append(reset);
     }
     panel.append(footer);
@@ -1434,11 +1550,32 @@ export class ParameterActions {
     // Workflow controls can sit near the top; the Bot composer normally opens upwards.
     const above = anchor.top - 20, below = window.innerHeight - anchor.bottom - 20;
     const down = below > above;
+    const room = Math.max(above, below);
+    const notice = this.switchNotice;
+    const sideWidth = Math.min(276, available - total - 8);
+    const adjacent = sideWidth >= 220;
+    let maxHeight = Math.min(modelMenu || permissionMenu ? 500 : 380, room);
+    if (notice) {
+      const { panel } = notice;
+      panel.style.width = `${adjacent ? sideWidth : total}px`;
+      panel.style.maxHeight = `${Math.max(64, adjacent ? window.innerHeight - 24 : room - 120)}px`;
+      if (adjacent) left = Math.min(left, rightEdge - total - 8 - sideWidth);
+      else maxHeight = Math.min(maxHeight, room - panel.offsetHeight - 8);
+      panel.style.left = `${adjacent ? left + total + 8 : left}px`;
+    }
     this.popup.style.left = `${left}px`;
     this.popup.style.top = down ? `${anchor.bottom + 8}px` : '';
     this.popup.style.bottom = down ? '' : `${window.innerHeight - anchor.top + 8}px`;
     this.popup.style.alignItems = quick && down ? 'start' : '';
     this.popup.style.width = `${total}px`;
-    this.popup.style.maxHeight = `${Math.max(40, Math.min(modelMenu || permissionMenu ? 500 : 380, Math.max(above, below)))}px`;
+    this.popup.style.maxHeight = `${Math.max(40, maxHeight)}px`;
+    if (notice) {
+      const { panel, trigger } = notice;
+      const row = trigger.getBoundingClientRect();
+      const list = this.popup.getBoundingClientRect();
+      const top = adjacent ? row.top + (row.height - panel.offsetHeight) / 2
+        : down ? list.bottom + 8 : list.top - panel.offsetHeight - 8;
+      panel.style.top = `${Math.max(12, Math.min(top, window.innerHeight - panel.offsetHeight - 12))}px`;
+    }
   }
 }
