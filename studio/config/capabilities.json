@@ -13,7 +13,7 @@
     "desktop": true, "tray": true, "trayLinks": true, "trayCenter": true, "live": true, "runProtocol": 1
   },
   "launchpadCollaboration": { "inlineChat": true, "imWindow": true, "search": ["users", "groups", "history", "favorites"], "scopedHistory": true, "modalActions": true, "resizableList": true, "restoreLastChat": true, "cachedStartup": true, "reuseChatView": true, "messageContextMenu": true, "contactInfo": true, "groupInfo": true, "favoritePreview": true },
-  "systemModelProtocols": ["openai-responses", "openai-completion", "anthropic"],
+  "systemModelProtocols": ["openai-responses", "openai-completion", "anthropic", "google-generative-ai"],
   "botReasoning": { "default": "high", "modes": ["max", "persistent"], "persistentProtocols": ["persistent", "codex"], "anthropicAdaptiveThinking": ["claude-sonnet-5-6", "claude-opus-5-6"] },
   "launchpadLibrary": {
     "layouts": ["cards", "list"], "fullPathsInList": true, "groupJoinedOnce": true, "sidebarUpdateAction": true, "updateFilter": true, "updateAll": true,

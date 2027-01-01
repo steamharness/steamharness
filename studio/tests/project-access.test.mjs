@@ -9,6 +9,12 @@ import chinese from '../extensions/studio-workstation/l10n/bundle.l10n.zh-cn.jso
 import test from 'node:test';
 import { build } from 'esbuild';
 import { backgroundModels } from '../extensions/studio-workstation/src/services/background-models.ts';
+import capabilities from '../config/capabilities.json' with { type: 'json' };
+
+test('the packaged protocol inventory matches the account model picker and includes Gemini', () => {
+  assert.deepEqual(capabilities.systemModelProtocols, capabilities.accountAndModels.systemAiProtocols);
+  assert.ok(capabilities.systemModelProtocols.includes('google-generative-ai'));
+});
 
 const bundle = await build({stdin:{contents:`export * from './project-access-node'; export * from './project-grants'; export * from './localization'; export * from './conversation-viewer';`,
   resolveDir: fileURLToPath(new URL('../extensions/studio-workstation/src/', import.meta.url))},
