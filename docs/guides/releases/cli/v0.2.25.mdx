@@ -1,0 +1,23 @@
+---
+title: "CLI v0.2.25"
+---
+
+# CLI v0.2.25
+
+#### 新特性
+
+- 在新对话中可切换 Git 分支，或勾选**新建工作树**后发送首条消息。新工作树从分离 HEAD 开始。要保留提交，请先从当前位置创建分支。 {/* note: cli-conversation-worktree */}
+- Bot 对话可按回复查看改动文件、行数和差异。共享目录中的其他编辑也会计入这一轮。 {/* note: cli-review-turn */}
+- 在输入区选择模型、推理强度、上下文窗口和工具权限。展开价格可查看输入、输出、缓存和长上下文各档单价。 {/* note: cli-model-controls */}
+- Workflow 历史显示提交参数和开始时间。运行图按执行顺序展示节点，点击节点可查看详情。 {/* note: cli-workflow-run-details */}
+- 新版项目主机可向已获授权的远程工作台提供任务摘要，并在连接恢复后继续加载项目资源。 {/* note: cli-remote-workbench */}
+
+#### 变更
+
+- 草稿按会话保存。切换对话时，尚未完成的草稿保存不会阻塞其他对话，输入区会保留附件和引用。 {/* note: cli-draft-history */}
+- Studio 中的看板可独立启动和停止。使用 `steamharness web .` 时，浏览器仍会直接打开看板。 {/* note: cli-harness-kanban */}
+
+#### 修复
+
+- 恢复会话时，CLI Web 会区分连接暂时中断和权限失效。切换执行进程后会重新读取历史，避免把已完成的回复显示为运行中。 {/* note: cli-reconnect-history */}
+- macOS 打包项目时会排除系统扩展属性，避免归档中出现额外的元数据文件。 {/* note: cli-archive-macos */}

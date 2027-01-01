@@ -1,0 +1,21 @@
+---
+title: "Core v0.2.25"
+---
+
+# Core v0.2.25
+
+#### 新增
+
+- Agent 和 Bot 支持 Gemini 原生流式请求。使用 Anthropic Messages 的 Claude Sonnet 5.6 和 Opus 5.6 可按所选强度自适应推理。 {/* note: core-native-model-protocols */}
+- 持续推理支持托管时钟和 Codex 兼容模式。兼容模式在本地计时，同一任务的工具调用、重试和恢复共用截止时间。系统模型以服务端声明的协议为准。 {/* note: core-persistent-clock-modes */}
+- 模型可以提供多个上下文窗口。切换到较小窗口时，如果已有对话超出压缩阈值，Agent 会先压缩历史再继续请求。 {/* note: core-account-context-window */}
+
+#### 变更
+
+- 会话摘要、草稿和压缩后的 Trace 分开保存。读取历史列表时无需反复加载全部消息，旧记录仍可打开。 {/* note: core-history-storage */}
+- 上下文占用优先使用模型报告的完整计数。重试、调用工具和压缩历史后仍保留已配置的输出预算。 {/* note: core-usage-budget */}
+
+#### 修复
+
+- 恢复 Bot 会话时，已保存的输入不能重新启用当前权限禁止的工具。切到只读后，模型不再看到写入、编辑和命令工具。 {/* note: core-policy-on-resume */}
+- Bot 在准备模型前保存用户消息。连接中断后重新打开会话时，未获回复的输入只恢复一次。 {/* note: core-input-recovery */}

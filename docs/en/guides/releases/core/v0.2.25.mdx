@@ -1,0 +1,21 @@
+---
+title: "Core v0.2.25"
+---
+
+# Core v0.2.25
+
+#### Added
+
+- Agents and Bots can stream responses through the native Gemini API. Claude Sonnet 5.6 and Opus 5.6 use adaptive thinking over Anthropic Messages at the selected effort. {/* note: core-native-model-protocols */}
+- Persistent reasoning supports a hosted clock and a Codex-compatible mode. The latter keeps time locally and shares one deadline across tool calls, retries and recovery. System models use the protocol declared by the server. {/* note: core-persistent-clock-modes */}
+- Models can offer several context window sizes. When switching to a smaller window puts the conversation over the compaction threshold, the Agent summarizes older messages before its next request. {/* note: core-account-context-window */}
+
+#### Changed
+
+- Conversation summaries, drafts and compressed traces are stored separately. History lists can refresh without loading every message, and older records remain readable. {/* note: core-history-storage */}
+- Context usage prefers the full count reported by the model. Retries, tool rounds and compaction preserve the configured output budget. {/* note: core-usage-budget */}
+
+#### Fixed
+
+- Restoring a Bot conversation no longer lets saved input re-enable tools excluded by the current permissions. After switching to read-only, the model no longer sees write, edit or shell tools. {/* note: core-policy-on-resume */}
+- Bots save user messages before model setup. Reopening a conversation after a connection failure restores unanswered input once. {/* note: core-input-recovery */}

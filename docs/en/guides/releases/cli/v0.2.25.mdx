@@ -1,0 +1,23 @@
+---
+title: "CLI v0.2.25"
+---
+
+# CLI v0.2.25
+
+#### New Features
+
+- Switch Git branches in place or select **New worktree** before sending the first message. New worktrees start at a detached HEAD. Create a branch at that commit to keep your work. {/* note: cli-conversation-worktree */}
+- Review changed files, line counts and diffs for each Bot reply. Edits made by others in the same directory during that turn also appear. {/* note: cli-review-turn */}
+- Choose the model, effort, context window and tool permissions in the composer. Expand pricing to compare input, output, cache and long-context rates. {/* note: cli-model-controls */}
+- Workflow history shows submitted parameters and start times. The graph follows execution order and lets you inspect individual nodes. {/* note: cli-workflow-run-details */}
+- Updated project hosts provide task summaries to authorized remote Workbench sessions and resume loading project resources after reconnecting. {/* note: cli-remote-workbench */}
+
+#### Changed
+
+- Drafts are saved per conversation. Switching chats no longer waits for another draft to finish saving, and the composer keeps attachments and references. {/* note: cli-draft-history */}
+- Boards in Studio can start and stop independently. Running `steamharness web .` still opens the board directly in a browser. {/* note: cli-harness-kanban */}
+
+#### Fixed
+
+- CLI Web distinguishes a temporary connection failure from revoked access. It refreshes history after a worker handoff so completed replies no longer appear active. {/* note: cli-reconnect-history */}
+- Project archives created on macOS exclude extended attributes that previously added metadata files. {/* note: cli-archive-macos */}
