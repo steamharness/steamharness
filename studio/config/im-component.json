@@ -1,9 +1,9 @@
 {
   "protocol": 1,
-  "version": "1.0.1",
-  "url": "https://github.com/steamharness/studio-components/releases/download/im-v1.0.1/im-1.0.1.json.gz",
-  "size": 390545,
-  "sha256": "532e18bb25659118a1aaa5e4199d6844e36016175c6a5e210d58f7b8122c37b4",
+  "version": "1.0.2",
+  "url": "https://github.com/steamharness/studio-components/releases/download/im-v1.0.2/im-1.0.2.json.gz",
+  "size": 390857,
+  "sha256": "c735b6c7efc2aee67a8719615a0e53ce3c2bae2d1c8c0d3c4c0600645690d734",
   "publicKey": "MCowBQYDK2VwAyEA3nt+w+J+5uuAmIPEAN0Puh2evVa0Gxlx/c+uCFXu4Po=",
-  "signature": "ft4d3ZWLdtYY0nI7JshiyCs+0oeXy12ITU9ikpzodgLpj2BVtNhpRKANF6QIHPAjCg/hhVZgiAVcxNJ9yTDbCA=="
+  "signature": "smDvX14m8kJBWhV08CrnIvMoGY30WOZObOxaO+g+QWADWSuDgu2sz0SISDRPjVoPSYdYo6RRRWD9zPnJMG/lDw=="
 }
