@@ -187,3 +187,5 @@
 `0339-studio-worktree-folders.patch` 在对话列表右侧标出使用 Git 工作树的对话。顶栏显示原文件夹名和工作树 ID，文件浏览器和右侧工具使用对话实际打开的工作树目录。
 
 `0340-studio-workbench-title-priority.patch` 根据窗口控制按钮之间的可用宽度调整工作台顶栏。空间不足时先收起「SteamHarness Studio」和「用 Bot 打开文件夹」的文字，保留两处图标，避免 Git 同步数与变更文件数重叠。
+
+`0341-studio-git-sync-encoding.patch` 在 Git 同步计数的正则表达式中用 Unicode 转义匹配上下箭头。桌面启动脚本保持单字节编码，顶栏仍显示拉取和推送数量。

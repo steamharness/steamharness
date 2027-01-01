@@ -4,7 +4,17 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { transform } from 'esbuild';
 import { prepareDesktopWorkbench } from '../scripts/desktop-workbench.mjs';
+
+test('minified Git sync counters keep the desktop startup bundle within Latin-1', async () => {
+  const scm = new URL('../upstream/vscode/src/vs/workbench/contrib/scm/browser/studioGitSCM.ts', import.meta.url);
+  const { code } = await transform(await readFile(scm, 'utf8'), {
+    loader: 'ts', target: 'es2024', minify: true, tsconfigRaw: { compilerOptions: { experimentalDecorators: true } },
+  });
+  // esbuild escapes string literals by default, but preserves regex literals.
+  assert.doesNotMatch(code, /[^\x00-\xff]/u);
+});
 
 async function fixture(t) {
   const kernel = await mkdtemp(path.join(tmpdir(), 'Studio 调试 '));
