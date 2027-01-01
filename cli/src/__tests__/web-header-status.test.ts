@@ -175,7 +175,6 @@ it.each([
   const composerWithFolderSelection = document.querySelector<HTMLElement>('.composer-with-folder-selection')!;
   const folderSelection = document.querySelector<HTMLElement>('#folder-selection')!;
   const current = document.querySelector<HTMLButtonElement>('#folder-selection-current')!;
-  const clear = document.querySelector<HTMLButtonElement>('#folder-selection-clear')!;
   const popover = document.querySelector<HTMLElement>('#folder-selection-popover')!;
   const search = document.querySelector<HTMLInputElement>('#folder-selection-search')!;
   const list = document.querySelector<HTMLElement>('#folder-selection-list')!;
@@ -192,8 +191,6 @@ it.each([
   expect(composerWithFolderSelection.contains(composer)).toBe(true);
   expect(importProject.textContent).toContain(importLabel);
   expect(current.disabled).toBe(false);
-  expect(clear.hidden).toBe(true);
-  expect(clear.ariaLabel).toBe(language === 'en' ? 'Clear working folder' : '清除工作目录');
   expect(popover.hidden).toBe(true);
   expect(getComputedStyle(composer).overflow).not.toMatch(/hidden|clip/);
 
@@ -222,7 +219,8 @@ it.each([
   expect(popover.hidden).toBe(false);
   search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   expect(folderSelection.hidden).toBe(false);
-  expect(clear.hidden).toBe(false);
+  expect(current.title).toBe('/other');
+  expect(folderSelection.querySelector('#folder-selection-clear')).toBeNull();
   expect(popover.hidden).toBe(true);
   expect(current.getAttribute('aria-expanded')).toBe('false');
 
@@ -375,14 +373,10 @@ it('ranks folder matches, keeps search focus during Arrow navigation, and confir
   expect(reopenedRows[1].dataset.active).toBe('true');
   expect(search.getAttribute('aria-activedescendant')).toBe('folder-selection-option-1');
 
-  // Clicking the trailing clear button resets back to the unselected default state.
-  const clear = document.querySelector<HTMLButtonElement>('#folder-selection-clear')!;
-  expect(clear.hidden).toBe(false);
-  clear.click();
-  expect(clear.hidden).toBe(true);
+  popover.querySelector<HTMLButtonElement>('#folder-selection-no-project')!.click();
   expect(popover.hidden).toBe(true);
   expect(label.textContent).toBe('Bot default working folder');
-  expect(document.activeElement).toBe(current);
+  expect(document.activeElement).toBe(input);
 });
 
 it('remembers the last selected working folder per project across new conversations and clears it on reset', async () => {
@@ -397,7 +391,6 @@ it('remembers the last selected working folder per project across new conversati
   emit();
 
   const current = document.querySelector<HTMLButtonElement>('#folder-selection-current')!;
-  const clear = document.querySelector<HTMLButtonElement>('#folder-selection-clear')!;
   const label = document.querySelector<HTMLElement>('#folder-selection-label')!;
   const list = document.querySelector<HTMLElement>('#folder-selection-list')!;
   const newButton = document.querySelector<HTMLButtonElement>('#new')!;
@@ -405,7 +398,6 @@ it('remembers the last selected working folder per project across new conversati
   // Restores the server-remembered working folder on an empty conversation.
   expect(label.textContent).toBe('Workspace');
   expect(current.title).toBe('/workspace');
-  expect(clear.hidden).toBe(false);
 
   // Selecting another folder notifies the server and carries over into a new conversation in the same project.
   host.postMessage.mockClear();
@@ -414,7 +406,6 @@ it('remembers the last selected working folder per project across new conversati
   expect(list.querySelector('[aria-selected="true"]')).toBe(rows[0]);
   rows[1].click();
   expect(label.textContent).toBe('Other project');
-  expect(clear.hidden).toBe(false);
   const savedCall = host.postMessage.mock.calls.find(([message]) => message.type === 'set-last-workdir')?.[0];
   expect(savedCall).toMatchObject({ type: 'set-last-workdir', workdir: '/other' });
 
@@ -427,7 +418,6 @@ it('remembers the last selected working folder per project across new conversati
   // Starting a new conversation in the same project automatically pre-selects /other.
   newButton.click();
   expect(label.textContent).toBe('Other project');
-  expect(clear.hidden).toBe(false);
 
   // Switching to a different project must not leak the first project's remembered folder.
   const otherProject: Project = {
@@ -441,7 +431,6 @@ it('remembers the last selected working folder per project across new conversati
   const otherSessions: ConversationSession[] = [{ id: 'diff-1', title: 'New conversation', messages: [] }];
   emit({ project: otherProject, sessions: otherSessions, activeId: 'diff-1', running: false });
   expect(label.textContent).toBe('Bot default working folder');
-  expect(clear.hidden).toBe(true);
 
   // Returning to the original project restores /other on an empty conversation, while existing conversations keep their own workdir.
   sessions[0].messages = [{ id: 'm1', role: 'user', content: 'Old message' }];
@@ -451,14 +440,13 @@ it('remembers the last selected working folder per project across new conversati
   sessions[1].workdir = undefined;
   emit({ project, sessions, activeId: 'other', running: false });
   expect(label.textContent).toBe('Other project');
-  expect(clear.hidden).toBe(false);
-  expect(clear.disabled).toBe(false);
+  expect(current.disabled).toBe(false);
 
-  // Clearing via the trailing x resets the remembered folder and prevents new conversations from reviving it.
+  // Resetting from the folder menu also clears the remembered choice for future conversations.
   host.postMessage.mockClear();
-  clear.click();
+  current.click();
+  document.querySelector<HTMLButtonElement>('#folder-selection-no-project')!.click();
   expect(label.textContent).toBe('Bot default working folder');
-  expect(clear.hidden).toBe(true);
   expect(host.postMessage.mock.calls.find(([message]) => message.type === 'set-last-workdir')?.[0]).toMatchObject({
     type: 'set-last-workdir', workdir: null,
   });
@@ -469,7 +457,6 @@ it('remembers the last selected working folder per project across new conversati
   host.postMessage.mockClear();
   newButton.click();
   expect(label.textContent).toBe('Bot default working folder');
-  expect(clear.hidden).toBe(true);
 
   // After clearing, sending in the new conversation omits workdir instead of reusing the cleared folder.
   const navigated = host.postMessage.mock.calls.find(([message]) => message.type === 'navigate')?.[0];
