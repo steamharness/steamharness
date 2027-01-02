@@ -195,3 +195,5 @@
 `0343-studio-builtin-startup-retry.patch` 修复 Studio 更新后首次打开启动台时，助手等内置项目可能不显示的问题。若扩展尚未就绪或读取期间账号信息发生变化，启动台会自动重新读取内置项目。
 
 `0344-studio-bot-tools-file-drop.patch` 修复了桌面工作台中无法将文件或文件夹从右侧工具区拖入 Bot 对话的问题。可一次拖入多项，输入框会保留原有文字并显示引用标签。
+
+`0345-studio-git-config-values.patch` 修复了 Bot 能读取仓库、右侧「源代码管理」却无法打开仓库的问题。桌面扩展宿主启动时会恢复原本为空的 `GIT_CONFIG_VALUE_<序号>`，避免 Git 因缺少配置值而中止。

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { devNull } from 'node:os';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +12,23 @@ import capabilities from '../config/capabilities.json' with { type: 'json' };
 const realRequire = createRequire(import.meta.url);
 const entry = fileURLToPath(new URL('../extensions/studio-workstation/src/workflow-bot-git.ts', import.meta.url));
 const { outputFiles: [bundle] } = await build({ entryPoints: [entry], bundle: true, platform: 'node', format: 'cjs', write: false, external: ['vscode'] });
+
+test('desktop Source Control passes empty and nonempty configuration values to Git in order', async () => {
+  const source = new URL('../upstream/vscode/src/vs/workbench/services/extensions/common/extensionHostEnv.ts', import.meta.url);
+  const { outputFiles: [connection] } = await build({ entryPoints: [fileURLToPath(source)], bundle: true, platform: 'node', format: 'esm', write: false });
+  const { MessagePortExtHostConnection, writeExtHostConnection, readExtHostConnection } =
+    await import('data:text/javascript;base64,' + Buffer.from(connection.contents).toString('base64'));
+  const key = 'credential.https://git.example.invalid.helper';
+  const env = { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: key, GIT_CONFIG_VALUE_0: '', GIT_CONFIG_KEY_1: key, GIT_CONFIG_VALUE_1: 'example' };
+  writeExtHostConnection(new MessagePortExtHostConnection(), env);
+  const child = Object.fromEntries(Object.entries(env).filter(([, value]) => value !== ''));
+  readExtHostConnection(child);
+  const base = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)));
+  const values = execFileSync('git', ['config', '--null', '--get-all', key], {
+    env: { ...base, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull, ...child }, encoding: 'utf8',
+  });
+  assert.equal(values, '\0example\0');
+});
 
 function fixture() {
   let active = true, approved = false;

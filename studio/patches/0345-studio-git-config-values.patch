@@ -1,0 +1,99 @@
+diff --git a/src/vs/workbench/services/extensions/common/extensionHostEnv.ts b/src/vs/workbench/services/extensions/common/extensionHostEnv.ts
+index 29d1688385d8d1a320695df4e78327aad17e3e6c..f56d9dad6d675484b5d8776a5c9fdf942d95ae6b 100644
+--- a/src/vs/workbench/services/extensions/common/extensionHostEnv.ts
++++ b/src/vs/workbench/services/extensions/common/extensionHostEnv.ts
+@@ -41,6 +41,9 @@ export class SocketExtHostConnection {
+ 	}
+ }
+ 
++const emptyGitConfigValuesKey = 'STEAMHARNESS_EMPTY_GIT_CONFIG_VALUES';
++const gitConfigValueName = /^GIT_CONFIG_VALUE_\d+$/i;
++
+ /**
+  * The extension host will receive via nodejs IPC the MessagePort to its renderer.
+  */
+@@ -51,6 +54,14 @@ export class MessagePortExtHostConnection {
+ 
+ 	public serialize(env: IProcessEnvironment): void {
+ 		env[MessagePortExtHostConnection.ENV_KEY] = '1';
++
++		// Electron utility processes can drop empty environment variables. Git
++		// uses empty values to reset lists such as credential.helper, and rejects
++		// the entire config if a numbered value is missing. Pass only the names.
++		const emptyValues = Object.keys(env).filter(key => gitConfigValueName.test(key) && env[key] === '');
++		if (emptyValues.length) {
++			env[emptyGitConfigValuesKey] = emptyValues.join(',');
++		}
+ 	}
+ }
+ 
+@@ -60,6 +71,7 @@ function clean(env: IProcessEnvironment): void {
+ 	delete env[IPCExtHostConnection.ENV_KEY];
+ 	delete env[SocketExtHostConnection.ENV_KEY];
+ 	delete env[MessagePortExtHostConnection.ENV_KEY];
++	delete env[emptyGitConfigValuesKey];
+ }
+ 
+ /**
+@@ -82,6 +94,11 @@ export function readExtHostConnection(env: IProcessEnvironment): ExtHostConnecti
+ 		return cleanAndReturn(env, new SocketExtHostConnection());
+ 	}
+ 	if (env[MessagePortExtHostConnection.ENV_KEY]) {
++		for (const key of env[emptyGitConfigValuesKey]?.split(',') ?? []) {
++			if (gitConfigValueName.test(key)) {
++				env[key] ??= '';
++			}
++		}
+ 		return cleanAndReturn(env, new MessagePortExtHostConnection());
+ 	}
+ 	throw new Error(`No connection information defined in environment!`);
+diff --git a/src/vs/workbench/services/extensions/test/common/extensionHostEnv.test.ts b/src/vs/workbench/services/extensions/test/common/extensionHostEnv.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..c63256a93b52a7eadaa685f28fa21f064ea84b5b
+--- /dev/null
++++ b/src/vs/workbench/services/extensions/test/common/extensionHostEnv.test.ts
+@@ -0,0 +1,44 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import assert from 'assert';
++import { IProcessEnvironment } from '../../../../../base/common/platform.js';
++import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
++import { MessagePortExtHostConnection, readExtHostConnection, SocketExtHostConnection, writeExtHostConnection } from '../../common/extensionHostEnv.js';
++
++suite('Extension host environment', () => {
++	ensureNoDisposablesAreLeakedInTestSuite();
++
++	test('restores only explicitly empty Git config values after the utility process drops empty strings', () => {
++		const config = {
++			GIT_CONFIG_COUNT: '4',
++			GIT_CONFIG_KEY_0: 'credential.helper', GIT_CONFIG_VALUE_0: '',
++			GIT_CONFIG_KEY_1: 'credential.helper', GIT_CONFIG_VALUE_1: 'example',
++			GIT_CONFIG_KEY_2: 'http.extraHeader', GIT_CONFIG_VALUE_2: '',
++			GIT_CONFIG_KEY_3: 'core.editor'
++		};
++		const env: IProcessEnvironment = { ...config, OTHER: '' };
++		writeExtHostConnection(new MessagePortExtHostConnection(), env);
++		const child = Object.fromEntries(Object.entries(env).filter(([, value]) => value !== ''));
++		readExtHostConnection(child);
++		assert.deepStrictEqual(child, config);
++	});
++
++	test('ignores stale metadata, unrelated names and values supplied by the child', () => {
++		const env: IProcessEnvironment = { STEAMHARNESS_EMPTY_GIT_CONFIG_VALUES: 'GIT_CONFIG_VALUE_4', GIT_CONFIG_VALUE_0: '' };
++		writeExtHostConnection(new MessagePortExtHostConnection(), env);
++		env.GIT_CONFIG_VALUE_0 = 'new value';
++		env.STEAMHARNESS_EMPTY_GIT_CONFIG_VALUES += ',PATH,GIT_CONFIG_COUNT,GIT_CONFIG_VALUE_invalid';
++		readExtHostConnection(env);
++		assert.deepStrictEqual(env, { GIT_CONFIG_VALUE_0: 'new value' });
++	});
++
++	test('does not forward desktop metadata to a socket extension host', () => {
++		const env: IProcessEnvironment = { GIT_CONFIG_VALUE_0: '' };
++		writeExtHostConnection(new MessagePortExtHostConnection(), env);
++		writeExtHostConnection(new SocketExtHostConnection(), env);
++		assert.deepStrictEqual(env, { GIT_CONFIG_VALUE_0: '', [SocketExtHostConnection.ENV_KEY]: '1' });
++	});
++});
