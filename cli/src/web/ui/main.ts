@@ -34,6 +34,7 @@ import { projectAccessNotice, renderRequestError, RequestErrorAlert } from './re
 import { isExecutionError } from './execution-error';
 import { ContentSearch } from './content-search';
 import { ConversationOutput } from './conversation-output';
+import { renderMessageMarkdown, type MessageMarkdownOptions } from './message-markdown';
 import { childConversationSubagent, ChildConversationStatus, conversationSubagents, type ConversationSubagentsState } from './conversation-subagents';
 import { collapseIntermediateDefault } from './conversation-presentation';
 import { attachmentSignature } from './attachment-state';
@@ -156,6 +157,7 @@ function initialize(): void {
     root: HTMLElement; content: HTMLDivElement; metadata: HTMLSpanElement; error: HTMLDivElement; feedback: HTMLDivElement;
     avatar: HTMLButtonElement;
     message: ConversationMessage; output?: ConversationOutput;
+    userMarkdown?: { text: string; filesSignature: string; mentionSignature: string };
     attachments: HTMLDivElement; promptRoot: HTMLDivElement; prompt?: InputPrompt;
     extrasSignature?: string;
     configureModel?: HTMLButtonElement;
@@ -1570,6 +1572,15 @@ function initialize(): void {
     setTimeout(() => { button.innerHTML = icon('copy'); button.title = t("Copy"); }, 1600);
   }
 
+  const messageMarkdown: MessageMarkdownOptions = {
+    copy, displayText: text => displayMentions(text),
+    file: id => post({ type: 'open-file', id }),
+    path: target => post({ type: 'open-path', ...target, path: resolveSessionPath(target.path) }),
+    checkPaths: checkSessionOutputPaths,
+    browser: url => post({ type: 'open-url', url }),
+    image: (src, title) => dialogs.image(src, title),
+  };
+
   function createMessage(message: ConversationMessage): MessageView {
     const root = document.createElement('article');
     root.className = `message ${message.role}`;
@@ -1605,19 +1616,17 @@ function initialize(): void {
       view.configureModel.setAttribute('aria-haspopup', 'dialog'); view.configureModel.setAttribute('aria-controls', 'project-information-dialog');
       view.feedback.append(view.configureModel);
       view.output = new ConversationOutput(view.content, {
+        ...messageMarkdown,
         entryLinks: !document.body.dataset.remoteViewer && !hostHistory(),
         project: () => state?.project,
-        displayText: text => displayMentions(text),
         composer: true,
         runningIconOnly: state?.project.projectType === 'bot',
         neutralActivities: state?.project.projectType === 'bot',
         artifact: item => library.card(item, !hostHistory() && !embeddedConversation),
         loadImage: !embeddedConversation && !hostHistory() && state?.project.projectType === 'bot' && !document.body.dataset.remoteViewer ? requestConversationImage : undefined,
-        copy, plan: (text) => dialogs.plan(text), downloadPlan: vscode.downloadPlan, file: (id) => post({ type: 'open-file', id }),
-        path: target => post({ type: 'open-path', ...target, path: resolveSessionPath(target.path) }), checkPaths: checkSessionOutputPaths,
-        browser: url => post({ type: 'open-url', url }),
+        plan: (text) => dialogs.plan(text), downloadPlan: vscode.downloadPlan,
         subagent: (conversationId, ownerId) => post({ type: 'agent-open', conversationId, agentOwner: ownerId, requestId: beginAgentNavigation('open') }),
-        image: (src, title) => dialogs.image(src, title), resource: (card, action, requestId, bridge) => {
+        resource: (card, action, requestId, bridge) => {
           if (card.entryLink) {
             post({ type: action==='inline' || action==='check' ? 'preview-entry-card' : 'open-entry-card',
               messageId:view.message.id,cardId:card.id,requestId:requestId ?? crypto.randomUUID(),check:action==='check',workbench:action==='project',...(bridge && {bridge}) });
@@ -1715,11 +1724,17 @@ function initialize(): void {
     view.root.querySelector<HTMLElement>('.message-actions')!.hidden = message.role === 'assistant' && !messageSettled(message);
     for (const action of view.root.querySelectorAll<HTMLButtonElement>('.trace-message, .export-message')) action.hidden = submissions.local(message) || !!embeddedConversation && action.classList.contains('export-message');
     updateMessageMetadata(view);
-    if (message.role === 'user') {
+    if (message.role === 'user' && state!.project.projectType === 'bot') {
+      const previous = view.userMarkdown;
+      if (!previous || previous.text !== message.content || previous.filesSignature !== filesSignature || previous.mentionSignature !== mentionSignature) {
+        renderMessageMarkdown(view.content, message.role, message.content, files, messageMarkdown);
+        view.userMarkdown = { text: message.content, filesSignature, mentionSignature };
+      }
+    } else if (message.role === 'user') {
+      view.content.classList.add('plain-output');
       const text = displayMentions(message.content);
       if (view.content.textContent !== text) view.content.textContent = text;
-    }
-    else {
+    } else {
       view.output!.setConnected(connectionAvailable);
       view.output!.update(message, state!.project.id, state!.project.entryId, state!.activeId, files, 'local', filesSignature, collapseEnabled, mentionSignature, progress);
     }

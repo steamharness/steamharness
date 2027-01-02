@@ -219,7 +219,6 @@ html:has(#app[data-conversation-presentation=composer]),body:has(#app[data-conve
 .math-source { white-space: pre-wrap; overflow-wrap: anywhere; }
 .katex .katex-mathml { user-select: none; }
 .user .message-bubble { min-width: 0; background: var(--hover); border-radius: 8px; padding: 12px 16px; }
-.user .message-content { white-space: pre-wrap; }
 .user .message-bubble > .attachments { gap: 8px; margin: 0; }
 .user .message-bubble > .attachments:not([hidden]) + .message-content:not(:empty) { margin-top: 8px; }
 .message-content > :first-child { margin-top: 0; }
@@ -412,8 +411,11 @@ html:has(#app[data-conversation-presentation=composer]),body:has(#app[data-conve
 .timer-record[open] summary .codicon { transform: none; }
 .plain-output { white-space: pre-wrap; }
 .preview-image { cursor: zoom-in; }
+.message-bubble .message-content img.preview-image,
 .message-output img.preview-image { border-radius: 8px; vertical-align: middle; }
+.message-bubble .message-content img.preview-image:focus-visible,
 .message-output img.preview-image:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 1px; }
+.message-bubble .message-content img.preview-image,
 .message-output .message-content img.preview-image { width: auto; max-width: 100%; max-height: min(260px, 50vh); object-fit: contain; }
 .image-unavailable { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); overflow-wrap: anywhere; }
 .output-detail audio, .output-detail video { max-width: 100%; width: 100%; margin: 12px 0; }

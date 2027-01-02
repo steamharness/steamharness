@@ -541,23 +541,78 @@ it('anchors project cards to their assistant turn and preserves drafts and histo
   expect(entry.messages.map(message => message.content)).toEqual(['First request', 'First answer', 'Second answer']);
 });
 
+it('renders a submitted Bot prompt as Markdown immediately and sends and copies its source', async () => {
+  const f = await fixture(), entry = session('prompt');
+  f.receive([entry], entry.id);
+  const text = '## Review\n\n- **first**\n- `second`\n\nline one\nline two\n\n```js\nconst x = 1;\n```';
+  f.input.value = text; f.input.dispatchEvent(new Event('input', { bubbles: true }));
+  document.querySelector<HTMLButtonElement>('#send')!.click();
+  expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'send', text }));
+  const bubble = document.querySelector('.message.user .message-bubble')!;
+  expect(bubble.querySelector('h2')?.textContent).toBe('Review');
+  expect(bubble.querySelector('li strong')?.textContent).toBe('first');
+  expect(bubble.querySelector('li code')?.textContent).toBe('second');
+  expect(bubble.querySelector('p br')).not.toBeNull();
+  expect(bubble.querySelector('pre code')?.textContent).toBe('const x = 1;\n');
+  bubble.querySelector<HTMLButtonElement>('.code-toolbar button')!.click();
+  expect(host.postMessage).toHaveBeenCalledWith({ type: 'copy', text: 'const x = 1;\n' });
+  document.querySelector<HTMLButtonElement>('.message.user .copy-message')!.click();
+  expect(host.postMessage).toHaveBeenCalledWith({ type: 'copy', text });
+});
+
+it('keeps sanitized user Markdown stable during streamed replies and updates changed history', async () => {
+  const f = await fixture(), entry = session('history');
+  const text = '**Read** [guide](https://example.org/guide) [bad](javascript:alert(1))\n\n<kbd onclick="bad()">F1</kbd><script>bad()</script>';
+  entry.messages.push({ id: 'prompt', role: 'user', content: text }, { id: 'answer', role: 'assistant', content: 'A', status: 'running' });
+  f.receive([entry], entry.id);
+  const content = document.querySelector('.message.user .message-content')!;
+  const bold = content.querySelector('strong');
+  expect(bold?.textContent).toBe('Read');
+  expect(content.querySelector('script, [onclick]')).toBeNull();
+  expect(content.querySelectorAll('a[href]')).toHaveLength(1);
+  content.querySelector<HTMLAnchorElement>('a[href]')!.click();
+  expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'open-url', url: 'https://example.org/guide' }));
+  entry.messages[1].content += 'B';
+  f.receive([entry], entry.id);
+  expect(content.querySelector('strong')).toBe(bold);
+  entry.messages[0].content = '*Edited*';
+  f.receive([entry], entry.id);
+  expect(content.querySelector('em')?.textContent).toBe('Edited');
+});
+
+it('resolves user Markdown images from shared attachments without fetching arbitrary local images', async () => {
+  const f = await fixture(), entry = session('images');
+  const file = { id: 'plot', path: '/work/plot.png', name: 'plot.png', kind: 'image' as const, storage: 'local' as const,
+    mimeType: 'image/png', size: 10, createdAt: '2026-10-22T00:00:00Z', previewUrl: '/preview/first' };
+  entry.messages.push({ id: 'prompt', role: 'user', content: '![plot](/work/plot.png) ![other](/work/other.png)', attachments: [file] });
+  f.receive([entry], entry.id);
+  const content = document.querySelector('.message.user .message-content')!;
+  expect(content.querySelectorAll('img')).toHaveLength(1);
+  expect(content.querySelector('img.preview-image')?.getAttribute('src')).toBe('/preview/first');
+  expect(content.querySelector('.image-unavailable')?.textContent).toBe('other');
+  file.previewUrl = '/preview/second';
+  f.receive([entry], entry.id);
+  expect(content.querySelector('img')?.getAttribute('src')).toBe('/preview/second');
+});
+
 it('renders current reference labels while preserving raw history, code, links and drafts', async () => {
   const f = await fixture(), entry: ConversationSession = { ...session('labels'), messages: [
-    { id: 'question', role: 'user', content: '@bot:executor 你好，@bot:missing' },
+    { id: 'question', role: 'user', content: '**@bot:executor** 你好，@bot:missing\n\n`@bot:executor`' },
     { id: 'answer', role: 'assistant', content: '已联系 @bot:executor。\n\n`@bot:executor`\n\n[查看 @bot:executor](https://example.com/@bot:executor)', status: 'success' },
   ] };
   const ui = (label: string) => ({ mentions: [{ kind: 'bot', label: 'Bot', items: [{ value: 'executor', label, suggest: false }] }] });
   f.receive([entry], entry.id, { readOnly: false }, ui('执行员'));
   const question = document.querySelector('.message.user .message-content')!;
-  expect(question.textContent).toBe('@执行员 你好，@bot:missing');
+  expect(question.querySelector('p')?.textContent).toBe('@执行员 你好，@bot:missing');
+  expect(question.querySelector('code')?.textContent).toBe('@bot:executor');
   expect(document.querySelector('.message.assistant .message-content p')?.textContent).toBe('已联系 @执行员。');
   expect(document.querySelector('.message.assistant code')?.textContent).toBe('@bot:executor');
   expect(document.querySelector('.message.assistant a')?.getAttribute('href')).toBe('https://example.com/@bot:executor');
   f.input.value = '未发送草稿'; f.input.dispatchEvent(new Event('input', { bubbles: true })); f.input.setSelectionRange(1, 3);
   f.receive([entry], entry.id, { readOnly: false }, ui('执行助手'));
-  expect(question.textContent).toBe('@执行助手 你好，@bot:missing');
+  expect(question.querySelector('strong')?.textContent).toBe('@执行助手');
   expect(f.input.value).toBe('未发送草稿'); expect(f.input.selectionStart).toBe(1); expect(f.input.selectionEnd).toBe(3);
-  expect(entry.messages[0]!.content).toBe('@bot:executor 你好，@bot:missing');
+  expect(entry.messages[0]!.content).toBe('**@bot:executor** 你好，@bot:missing\n\n`@bot:executor`');
 });
 
 it.each([false, true])('does not flash an ownership warning when leaving a populated conversation (readOnly=%s)', async readOnly => {

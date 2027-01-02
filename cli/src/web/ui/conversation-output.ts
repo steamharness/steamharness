@@ -9,30 +9,24 @@ import { agentActivity, activeAgentActivity, activityGroupSummary, activityValue
 import { diagnosticText } from './model-notice';
 import { RingOutput, ringOutputContent } from './output-display';
 import { attachmentSignature } from './attachment-state';
-import { bindOutputFileLinks, type CheckOutputPaths, type FileLinkTarget } from './output-file-links';
+import { bindOutputFileLinks } from './output-file-links';
+import { bindMessageImage, imageFallback, renderMessageMarkdown, type MessageMarkdownOptions } from './message-markdown';
 import { ConversationSubagents, type ConversationSubagentsState } from './conversation-subagents';
 import { ConversationPlan, conversationPlan, type ConversationPlanState } from './conversation-plan';
 import { renderResultCard } from './result-card';
 import { imageKey, ReplyImages, reuseMarkdownImages, type LoadReplyImage } from './reply-images';
 import { extractLocalUrls, stripAnsi } from './process-log';
 
-interface OutputOptions {
+interface OutputOptions extends MessageMarkdownOptions {
   entryLinks?: boolean;
   project?(): Project | undefined;
   composer?: boolean;
   runningIconOnly?: boolean;
   neutralActivities?: boolean;
-  displayText?(text: string): string;
-  copy(text: string, button: HTMLButtonElement): void;
   plan(text: string): void;
   downloadPlan?(text: string): void;
-  file(id: string): void;
   artifact?(item: OutputItem): HTMLElement;
-  path?(target: FileLinkTarget): void;
-  checkPaths?: CheckOutputPaths;
-  browser?(url: string): void;
   subagent?(conversationId: number, ownerId: string): void;
-  image(src: string, title: string): void;
   loadImage?: LoadReplyImage;
   resource(card: ResourceCard, action?: 'open' | 'inline' | 'window' | 'project' | 'check', requestId?: string, bridge?:object): void;
 }
@@ -124,7 +118,7 @@ export class ConversationOutput {
     }
   };
   constructor(private readonly root: HTMLElement, private readonly options: OutputOptions) {
-    this.replyImages = new ReplyImages(options.loadImage, image => this.imageFallback(image));
+    this.replyImages = new ReplyImages(options.loadImage, image => imageFallback(image, options));
     root.className = options.neutralActivities ? 'message-output neutral-activities' : 'message-output';
     window.addEventListener('message', this.resourceReply);
     this.resourceTheme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
@@ -512,7 +506,7 @@ export class ConversationOutput {
     for (const { src, path } of activity.images) {
       const image = document.createElement('img'); image.decoding = 'async';
       image.alt = path?.split(/[\\/]/).at(-1) || t('Image'); image.title = path || image.alt;
-      row.append(image); this.bindImage(image); image.src = src;
+      row.append(image); bindMessageImage(image, this.options); image.src = src;
     }
     const summary = root.querySelector('summary')!;
     summary.title = summary.ariaLabel = `${t('Tool call details')}: ${activity.title}`;
@@ -575,44 +569,9 @@ export class ConversationOutput {
     root.append(details); return root;
   }
 
-  private bindImage(image: HTMLImageElement): void {
-    image.loading = 'lazy'; image.tabIndex = 0; image.classList.add('preview-image'); image.setAttribute('role', 'button');
-    if (image.dataset.workflowImage || image.closest('.viewed-image-entry')) image.addEventListener('error', () => this.imageFallback(image), { once: true });
-    const open = () => { if (image.src) this.options.image(image.src, image.alt); };
-    image.addEventListener('click', open);
-    image.addEventListener('keydown', event => { if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.isComposing && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); open(); } });
-  }
-
-  private imageFallback(image: HTMLImageElement): void {
-    const fallback = document.createElement('span'); fallback.className = 'image-unavailable';
-    const path = image.dataset.workflowImage;
-    const label = document.createElement('a'); label.textContent = image.alt || t('Image');
-    if (path) label.dataset.workflowPath = path;
-    fallback.title = [t('Unable to load image.'), path].filter(Boolean).join(' ');
-    fallback.innerHTML = iconHtml('file-media'); fallback.append(label); image.replaceWith(fallback);
-    if (path) bindOutputFileLinks(fallback, this.options);
-  }
-
   private markdown(text: string, files: Attachment[]): HTMLDivElement {
-    const root = document.createElement('div'); root.className = 'message-content'; root.innerHTML = markdownFor(root, text, files, true);
-    if (this.options.displayText && /@[a-z][a-z0-9_-]*:/.test(text)) {
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-      while (walker.nextNode()) {
-        const node = walker.currentNode as Text;
-        if (node.parentElement?.closest('pre,code,a,kbd,.katex,.math-source')) continue;
-        const value = this.options.displayText(node.data);
-        if (value !== node.data) node.data = value;
-      }
-    }
-    bindOutputFileLinks(root, this.options);
-    for (const image of root.querySelectorAll('img')) this.bindImage(image);
-    for (const pre of Array.from(root.querySelectorAll('pre'))) {
-      const block = document.createElement('div'); block.className = 'code-block';
-      const toolbar = document.createElement('div'); toolbar.className = 'code-toolbar';
-      const language = document.createElement('span'); language.textContent = pre.querySelector('code')?.className.replace('language-', '') || t("Code");
-      const button = iconButton('copy', t("Copy code"), () => this.options.copy(pre.textContent || '', button));
-      toolbar.append(language, button); pre.replaceWith(block); block.append(toolbar, pre);
-    }
+    const root = document.createElement('div'); root.className = 'message-content';
+    renderMessageMarkdown(root, 'assistant', text, files, this.options);
     return root;
   }
 
