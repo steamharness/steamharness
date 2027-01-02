@@ -44,6 +44,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     {key:'instance',uris:[folder.uri],projectId:source.projectId,entryId:'main',sessions:[{id:third,title:'Update documents',status:'waiting',updatedAt:1}]},
     {key:'assistant',uris:[assistant.uri],projectId:assistant.projectId,entryId:'main',sessions:[]}];
   const storage=new InMemoryStorageService();
+  window.savedToolsFilesWidth=()=>storage.getNumber('studio.launchpad.toolsFilesWidth',StorageScope.PROFILE);
   window.typeIcon=studioProjectCardIcon;
   const requests=window.requests=[];
   const workflows=window.workflows=[],workflowRequests=window.workflowRequests=[],workflowPages=window.workflowPages=new Map();
@@ -605,6 +606,60 @@ async function setRecents(page, open) {
   const toggle=page.locator('.lp-chat-tree .lp-index-recent .lp-section-toggle');
   await toggle.waitFor();
   if (await toggle.getAttribute('aria-expanded') !== String(open)) await toggle.click();
+}
+
+async function checkToolsFilesResize(page, tools, lang) {
+  assert.equal(inventory.launchpadWorkbench.resizableFileList, true);
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 1880, height: viewport.height });
+  const toggle = tools.locator('.lp-tools-files');
+  const list = tools.locator('.lp-tools-files-pane');
+  const editor = tools.locator('.lp-tools-editor-slot');
+  const handle = tools.getByRole('separator', { name: lang === 'zh-cn' ? '调整文件列表宽度' : 'Resize file list' });
+  const width = async node => Math.round((await node.boundingBox()).width);
+  const drag = async dx => {
+    const { x, y, height } = await list.boundingBox();
+    await page.mouse.move(x, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + height / 2, { steps: 6 });
+    await page.mouse.up();
+  };
+  await toggle.click();
+  await handle.waitFor();
+  await list.locator('.sf-label').first().waitFor();
+  const before = await width(list), outer = await tools.boundingBox();
+  const reads = await page.evaluate(() => folderReads.length);
+  await drag(-85);
+  const expanded = await width(list);
+  assert.ok(expanded > 280 && Math.abs(expanded - before - 85) <= 1, JSON.stringify({ before, expanded }));
+  assert.deepEqual(await tools.boundingBox(), outer);
+  await page.waitForFunction(() => previewParts[0].size[0] === previewParts[0].host.parentElement.clientWidth);
+  assert.equal(await page.evaluate(() => savedToolsFilesWidth()), expanded);
+  assert.equal(await page.evaluate(() => folderReads.length), reads);
+  await handle.press('ArrowRight');
+  assert.equal(await width(list), expanded - 12);
+  await handle.press('ArrowLeft');
+  assert.equal(await width(list), expanded);
+  await page.setViewportSize(viewport);
+  assert.ok((await width(list)) < expanded && (await width(editor)) >= 190);
+  await handle.click();
+  assert.equal(await page.evaluate(() => savedToolsFilesWidth()), expanded, 'a click in a narrow window must not overwrite the preferred width');
+  await page.setViewportSize({ width: 1880, height: viewport.height });
+  assert.equal(await width(list), expanded);
+  await toggle.click();
+  assert.equal(await handle.count(), 0);
+  await toggle.click();
+  assert.equal(await width(list), expanded);
+  await drag(300);
+  assert.equal(await width(list), 160);
+  await drag(-600);
+  assert.equal(await width(editor), 240);
+  await handle.dblclick();
+  assert.equal(await width(list), before);
+  assert.equal(await page.evaluate(() => savedToolsFilesWidth()), undefined);
+  await toggle.click();
+  await page.setViewportSize(viewport);
+  console.log(lang, 'Tools file list drag, independent width, keyboard, narrow layout, persistence and reset passed');
 }
 
 async function checkHistorySelection(rail, selected, other) {
@@ -1902,6 +1957,7 @@ try {
     await filesToggle.waitFor();
     assert.equal(await filesToggle.getAttribute('aria-pressed'), 'true');
     await toolsPane.locator('.lp-tools-files-pane.lp-tools-files-full .sf-label').first().waitFor();
+    assert.equal(await toolsPane.locator('.lp-tools-files-resize').isVisible(), false);
     if (lang === 'zh-cn' && process.env.STUDIO_TOOLS_EDITOR_SCREENSHOT) await page.screenshot({ path: process.env.STUDIO_TOOLS_EDITOR_SCREENSHOT });
     await filesToggle.click();
     assert.equal(await filesToggle.getAttribute('aria-pressed'), 'false');
@@ -1936,6 +1992,7 @@ try {
     assert.deepEqual(await railLayout(),libraryLayout);
     await page.locator('.lp-chat-tools:visible > .monaco-sash').dblclick();
     assert.equal((await tools.boundingBox()).width,initial.width);
+    await checkToolsFilesResize(page, toolsPane, lang);
     await page.evaluate(() => integratedPreview(original.request));
     assert.deepEqual(await toolsPane.locator('.lp-tools-tab').evaluateAll(tabs => tabs.map(t => t.dataset.tool)), ['editor', 'browser']);
     assert.equal(await toolsPane.locator('.lp-tools-tab.active').getAttribute('data-tool'), 'browser');

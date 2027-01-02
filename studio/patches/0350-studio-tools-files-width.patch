@@ -1,0 +1,214 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+index a1897fbfd3588fad2450120a41da6d045864fe09..98f63a2eb3751c0d5bda2cc5b4dc07d1b874ea13 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
++++ b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+@@ -219,8 +219,15 @@
+ }
+ .lp-tools-empty > .codicon { font-size: 28px; color: var(--lp-muted); }
+ .lp-tools-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
++.lp-tools-files-resize {
++	position: absolute; inset: 0 -4px 0 auto; width: 8px; z-index: 35;
++	--workbench-sash-highlight-start: 0px; --workbench-sash-highlight-end: 0px;
++}
++.lp-tools-files-resize > .monaco-sash.vertical { transform: none !important; }
++.lp-tools-files-resize:focus-visible { background: var(--vscode-sash-hoverBorder,var(--lp-accent)); }
+ .lp-tools-files-pane {
+-	width: clamp(190px,38%,280px); flex: none; min-width: 0; min-height: 0;
++	width: clamp(min(160px, 50%), var(--lp-tools-files-width, clamp(190px, 38%, 280px)), max(55%, 100% - 240px));
++	flex: none; min-width: 0; min-height: 0;
+ 	border-inline-start: 1px solid var(--lp-line); display: flex; flex-direction: column; overflow: hidden;
+ }
+ .lp-tools-files-pane.lp-tools-files-full { width: 100%; border-inline-start: none; }
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts b/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
+index 27418b34791f8703a564ed880de3b6e2fd9eda21..686c15251d635d1939f819a469ff9e37cf20b3d1 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
+@@ -18,6 +18,7 @@ import type { IContextMenuService } from '../../platform/contextview/browser/con
+ import { IFileDialogService } from '../../platform/dialogs/common/dialogs.js';
+ import type { IInstantiationService, ServicesAccessor } from '../../platform/instantiation/common/instantiation.js';
+ import type { INotificationService } from '../../platform/notification/common/notification.js';
++import { IStorageService, StorageScope, StorageTarget } from '../../platform/storage/common/storage.js';
+ import { EditorResourceAccessor, GroupModelChangeKind, IUntypedEditorInput, SideBySideEditor } from '../common/editor.js';
+ import { EditorInput } from '../common/editor/editorInput.js';
+ import { studioBotIcon } from '../common/studioProjectIcons.js';
+@@ -58,6 +59,7 @@ export interface BotChatToolsContext {
+ 	readonly gitDraftFolders?: () => readonly URI[];
+ 	readonly folderTarget: (tool?: LaunchpadToolId) => BotChatToolsFolder | undefined;
+ 	readonly owner: () => string | null;
++	readonly storage: IStorageService;
+ 	readonly instantiation: IInstantiationService;
+ 	readonly contextMenu: IContextMenuService;
+ 	readonly notifications: INotificationService;
+@@ -111,6 +113,9 @@ function editorProvidedViewType(editor: EditorInput | IUntypedEditorInput): stri
+ 	return typeof webview?.providedViewType === 'string' ? webview.providedViewType : undefined;
+ }
+ 
++const filesWidthKey = 'studio.launchpad.toolsFilesWidth';
++const filesWidthProperty = '--lp-tools-files-width';
++
+ /** Full Steam-mode right-hand tools workspace owned by a live Workbench entry. */
+ export class BotChatTools extends Disposable {
+ 	private readonly anchor = element('div', 'lp-chat-tools');
+@@ -125,6 +130,7 @@ export class BotChatTools extends Disposable {
+ 	private readonly empty = element('div', 'lp-tools-empty');
+ 	private readonly stage = element('div', 'lp-tools-stage');
+ 	private readonly editorSlot = element('div', 'lp-tools-editor-slot');
++	private readonly filesResize = element('div', 'lp-tools-files-resize');
+ 	private readonly filesPane = element('div', 'lp-tools-files-pane');
+ 	private readonly parts = new Map<LaunchpadToolId, ToolPart>();
+ 	private readonly tools = new Set<LaunchpadToolId>();
+@@ -197,20 +203,67 @@ export class BotChatTools extends Disposable {
+ 		this.empty.hidden = true;
+ 
+ 		this.filesPane.hidden = true;
++		this.filesPane.id = generateUuid();
++		this.filesResize.hidden = true;
++		this.filesResize.tabIndex = 0;
++		this.filesResize.setAttribute('role', 'separator');
++		this.filesResize.setAttribute('aria-orientation', 'vertical');
++		this.filesResize.setAttribute('aria-controls', this.filesPane.id);
++		this.filesResize.ariaLabel = t('Resize file list', '调整文件列表宽度');
++		this.editorSlot.append(this.filesResize);
+ 		this.stage.append(this.editorSlot, this.filesPane);
+ 		this.stage.hidden = true;
+ 		this.body.append(this.home, this.stage);
+ 		this.anchor.append(this.header, this.body);
+ 		parent.append(this.anchor);
+ 
+-		const sash = this._register(new Sash(this.anchor, { getVerticalSashLeft: () => -3 }, { orientation: Orientation.VERTICAL, size: 6 }));
++		this.bindWidthSash(new Sash(this.anchor, { getVerticalSashLeft: () => -3 }, { orientation: Orientation.VERTICAL, size: 6 }),
++			this.anchor, '--preview-width');
++		this.bindWidthSash(new Sash(this.filesResize, { getVerticalSashLeft: () => 4 }, { orientation: Orientation.VERTICAL, size: 8 }),
++			this.filesPane, filesWidthProperty, () => this.saveFilesWidth());
++		this.filesResize.onkeydown = event => {
++			if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) { return; }
++			if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') { return; }
++			event.preventDefault();
++			event.stopPropagation();
++			const width = this.filesPane.offsetWidth + (event.key === 'ArrowLeft' ? 12 : -12);
++			this.filesPane.style.setProperty(filesWidthProperty, width + 'px');
++			this.saveFilesWidth();
++		};
++
++		const observer = new mainWindow.ResizeObserver(() => {
++			this.resize();
++			if (!this.filesResize.hidden && this.stage.clientWidth) {
++				this.filesResize.setAttribute('aria-valuenow', String(Math.round(100 * this.filesPane.offsetWidth / this.stage.clientWidth)));
++			}
++		});
++		observer.observe(this.editorSlot);
++		observer.observe(this.filesPane);
++		this._register(toDisposable(() => {
++			observer.disconnect();
++			this.disposeFolderBrowser();
++			this.disposeGit();
++			for (const entry of this.parts.values()) { entry.disposables.dispose(); entry.host.remove(); }
++			this.parts.clear();
++			this.anchor.remove();
++		}));
++
++		this._register(registerEditorOpenTarget((editor, preferred) => this.routeEditorTarget(editor, preferred)));
++		this.lastDefaultFolderUri = ctx.folderTarget()?.uri.toString();
++		this.renderHome();
++		this.renderTabs();
++	}
++
++	private bindWidthSash(sash: Sash, pane: HTMLElement, property: string, save?: () => void): void {
++		this._register(sash);
+ 		let width = 0;
++		let moved = false;
+ 		let pendingWidth: number | undefined;
+ 		let sashFrame: number | undefined;
+ 		const applyWidth = () => {
+ 			sashFrame = undefined;
+ 			if (pendingWidth !== undefined) {
+-				this.anchor.style.setProperty('--preview-width', `${pendingWidth}px`);
++				pane.style.setProperty(property, `${pendingWidth}px`);
+ 				pendingWidth = undefined;
+ 			}
+ 		};
+@@ -220,38 +273,41 @@ export class BotChatTools extends Disposable {
+ 				sashFrame = undefined;
+ 			}
+ 		};
+-		this._register(sash.onDidStart(() => width = this.anchor.clientWidth));
++		this._register(toDisposable(cancelSashFrame));
++		this._register(sash.onDidStart(() => {
++			width = pane.offsetWidth;
++			moved = false;
++		}));
+ 		this._register(sash.onDidChange(({ startX, currentX }) => {
++			if (!moved && startX === currentX) { return; }
++			moved = true;
+ 			pendingWidth = width + startX - currentX;
+ 			if (sashFrame === undefined) { sashFrame = mainWindow.requestAnimationFrame(applyWidth); }
+ 		}));
+ 		this._register(sash.onDidEnd(() => {
+ 			cancelSashFrame();
+ 			applyWidth();
++			if (moved) { save?.(); }
+ 		}));
+ 		this._register(sash.onDidReset(() => {
+ 			cancelSashFrame();
+ 			pendingWidth = undefined;
+-			this.anchor.style.removeProperty('--preview-width');
++			pane.style.removeProperty(property);
++			save?.();
+ 		}));
+ 		sash.layout();
++	}
+ 
+-		const observer = new mainWindow.ResizeObserver(() => this.resize());
+-		observer.observe(this.editorSlot);
+-		this._register(toDisposable(() => {
+-			cancelSashFrame();
+-			observer.disconnect();
+-			this.disposeFolderBrowser();
+-			this.disposeGit();
+-			for (const entry of this.parts.values()) { entry.disposables.dispose(); entry.host.remove(); }
+-			this.parts.clear();
+-			this.anchor.remove();
+-		}));
+-
+-		this._register(registerEditorOpenTarget((editor, preferred) => this.routeEditorTarget(editor, preferred)));
+-		this.lastDefaultFolderUri = ctx.folderTarget()?.uri.toString();
+-		this.renderHome();
+-		this.renderTabs();
++	private saveFilesWidth(): void {
++		if (!this.filesPane.style.getPropertyValue(filesWidthProperty)) {
++			this.ctx.storage.remove(filesWidthKey, StorageScope.PROFILE);
++			return;
++		}
++		// Keep the bounded value on release, but let a temporarily narrow window shrink it without saving.
++		const width = this.filesPane.offsetWidth;
++		if (!width || this.filesResize.hidden) { return; }
++		this.filesPane.style.setProperty(filesWidthProperty, width + 'px');
++		this.ctx.storage.store(filesWidthKey, width, StorageScope.PROFILE, StorageTarget.MACHINE);
+ 	}
+ 
+ 	get isOpen(): boolean { return this.paneOpen; }
+@@ -1064,6 +1120,12 @@ export class BotChatTools extends Disposable {
+ 		if (showEmpty && this.empty.parentElement !== this.editorSlot) {
+ 			this.editorSlot.append(this.empty);
+ 		}
++		if (showFiles && hasInput && this.filesResize.hidden) {
++			const saved = this.ctx.storage.getNumber(filesWidthKey, StorageScope.PROFILE);
++			if (saved === undefined) { this.filesPane.style.removeProperty(filesWidthProperty); }
++			else { this.filesPane.style.setProperty(filesWidthProperty, saved + 'px'); }
++		}
++		this.filesResize.hidden = !showFiles || !hasInput;
+ 		this.filesPane.classList.toggle('lp-tools-files-full', showFiles && !hasInput);
+ 		this.updateFilesButton();
+ 		this.syncFileBrowser(showFiles);
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index 5d089b452ea2ee256207db56449ebcbb918b6d2c..b77447c2ef6f90315de0e9ef27c5c0db8de6e029 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -2572,6 +2572,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			folderTarget: tool => this.toolsFolderTarget(target, tool === 'assistant'),
+ 			gitDraftFolders: () => this.gitDraftFolders(target),
+ 			owner: () => this.owner,
++			storage: this.actions.storage,
+ 			instantiation: this.actions.instantiation,
+ 			contextMenu: this.contextMenu,
+ 			notifications: this.notifications,
