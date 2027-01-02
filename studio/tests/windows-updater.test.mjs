@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { compileFunction } from 'node:vm';
 import { build } from 'esbuild';
-import { applyWindowsUpdaterBranding, verifyPackagedWindowsInnoUpdater, WINDOWS_UPDATER_SOURCE } from '../scripts/release/windows-updater.mjs';
+import { applyWindowsUpdaterBranding, applyWindowsUpdaterLockWait, verifyPackagedWindowsInnoUpdater, WINDOWS_UPDATER_SOURCE } from '../scripts/release/windows-updater.mjs';
 
 const brandingInputs = {
   'resources/resources.rc.template': 'CAPTION "Visual Studio Code"\nLTEXT "Updating Visual Studio Code..."\nVALUE "ProductName", "Visual Studio Code"\nVALUE "FileDescription", "VSCode Inno Updater"',
@@ -44,15 +44,42 @@ test('updater branding fails if the pinned dialog resource no longer matches', a
   await assert.rejects(applyWindowsUpdaterBranding(source), /Unexpected Windows updater branding/);
 });
 
-test('Windows packaging rejects a missing updater or one with upstream branding', async t => {
+test('only the legacy replacement scan shares a lock wait and retains native retry handling', async t => {
+  const source = await updaterSourceFixture(t);
+  const main = path.join(source, 'src/main.rs');
+  const scan = `fn delete_existing_version() {
+    let root = PathBuf::from(root_path);
+    for entry_path in files {
+      util::retry(&msg, |attempt| FileHandle::new(&entry_path), Some(16))?;
+    }
+  }`;
+  const other = 'fn move_update() {}\nfn cleanup_dll_files() { FileHandle::new(&entry_path) }';
+  await fs.writeFile(main, `${scan}\n${other}`);
+  await applyWindowsUpdaterLockWait(source);
+  const patched = await fs.readFile(main, 'utf8');
+  assert.match(patched, /mod studio_locks;[\s\S]+let lock_wait = studio_locks::LockWait::default\(\);[\s\S]+for entry_path/u);
+  assert.ok(patched.includes('util::retry(&msg, |attempt| lock_wait.open(log, &entry_path), Some(16))?;'));
+  assert.ok(patched.endsWith(other));
+  assert.equal(await fs.readFile(path.join(source, 'src/studio_locks.rs'), 'utf8'),
+    await fs.readFile(new URL('../scripts/release/windows-updater-locks.rs', import.meta.url), 'utf8'));
+  for (const changed of [scan.replace('FileHandle::new', 'open_file'), `${scan}\n${scan}`]) {
+    await fs.writeFile(main, `${changed}\n${other}`);
+    await assert.rejects(applyWindowsUpdaterLockWait(source), /Unexpected Windows updater file scan/);
+  }
+});
+
+test('Windows packaging rejects missing, unbranded and pre-lock-wait updaters', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-updater-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const file = path.join(root, 'inno_updater.exe');
   await assert.rejects(verifyPackagedWindowsInnoUpdater(file), { code: 'ENOENT' });
   const branded = Buffer.concat([Buffer.from('MZ'), Buffer.from('SteamHarness Studio\0Updating SteamHarness Studio...\0', 'utf16le')]);
   await fs.writeFile(file, branded);
+  await assert.rejects(verifyPackagedWindowsInnoUpdater(file), /missing the file lock wait/);
+  const patched = Buffer.concat([branded, Buffer.from('Waiting for locked Studio files before replacement')]);
+  await fs.writeFile(file, patched);
   assert.deepEqual(await verifyPackagedWindowsInnoUpdater(file), {
-    version: '0.23.0', sourceCommit: WINDOWS_UPDATER_SOURCE.commit, sha256: createHash('sha256').update(branded).digest('hex'),
+    version: '0.23.0', sourceCommit: WINDOWS_UPDATER_SOURCE.commit, sha256: createHash('sha256').update(patched).digest('hex'),
   });
   for (const unbranded of [Buffer.from('MZ'), ...['utf8', 'utf16le'].map(encoding => Buffer.concat([branded, Buffer.from('Visual Studio Code', encoding)]))]) {
     await fs.writeFile(file, unbranded);

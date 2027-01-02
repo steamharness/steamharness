@@ -36,6 +36,25 @@ export async function applyWindowsUpdaterBranding(source) {
   }
 }
 
+// Only the legacy "_" swap needs this. The versioned DLL cleanup and GC also
+// open file handles, but have different failure and retry contracts.
+export async function applyWindowsUpdaterLockWait(source) {
+  const file = path.join(source, 'src/main.rs');
+  const main = await readFile(file, 'utf8');
+  const start = main.indexOf('fn delete_existing_version(');
+  const end = main.indexOf('fn move_update(', start);
+  const scan = main.slice(start, end);
+  const root = 'let root = PathBuf::from(root_path);';
+  const open = 'FileHandle::new(&entry_path)';
+  if (start < 0 || end < 0 || scan.split(root).length !== 2 || scan.split(open).length !== 2) {
+    throw new Error('Unexpected Windows updater file scan. Review the pinned source.');
+  }
+  const patched = scan.replace(root, `let lock_wait = studio_locks::LockWait::default();\n\t${root}`)
+    .replace(open, 'lock_wait.open(log, &entry_path)');
+  await cp(new URL('windows-updater-locks.rs', import.meta.url), path.join(source, 'src/studio_locks.rs'));
+  await writeFile(file, `${main.slice(0, start)}mod studio_locks;\n\n${patched}${main.slice(end)}`);
+}
+
 export async function buildWindowsInnoUpdater(destination) {
   const { commit, repository } = WINDOWS_UPDATER_SOURCE;
   const source = await mkdtemp(path.join(tmpdir(), 'studio-inno-updater-'));
@@ -47,8 +66,11 @@ export async function buildWindowsInnoUpdater(destination) {
     }
     await run('git', ['-c', 'core.autocrlf=false', 'checkout', '--quiet', '--detach', commit], source);
     await applyWindowsUpdaterBranding(source);
+    await applyWindowsUpdaterLockWait(source);
     await run('rustup', ['toolchain', 'install', rustVersion, '--profile', 'minimal', '--target', target, '--no-self-update'], source);
-    await run('rustup', ['run', rustVersion, 'cargo', 'build', '--release', '--locked', '--target', target, '--bin', 'inno_updater', '--target-dir', 'target'], source);
+    const cargoArgs = ['--release', '--locked', '--target', target, '--bin', 'inno_updater', '--target-dir', 'target'];
+    await run('rustup', ['run', rustVersion, 'cargo', 'test', ...cargoArgs, 'studio_locks::tests'], source);
+    await run('rustup', ['run', rustVersion, 'cargo', 'build', ...cargoArgs], source);
     await mkdir(destination, { recursive: true });
     const file = path.join(destination, 'inno_updater.exe');
     const license = path.join(destination, 'inno_updater.LICENSE.txt');
@@ -67,6 +89,9 @@ export async function verifyPackagedWindowsInnoUpdater(file) {
       || !bytes.includes(Buffer.from(`Updating ${studioName}...\0`, 'utf16le'))
       || ['utf8', 'utf16le'].some(encoding => bytes.includes(Buffer.from(upstreamName, encoding)))) {
     throw new Error('The packaged Windows updater does not have SteamHarness Studio branding.');
+  }
+  if (!bytes.includes(Buffer.from('Waiting for locked Studio files before replacement'))) {
+    throw new Error('The packaged Windows updater is missing the file lock wait.');
   }
   return {
     version: WINDOWS_UPDATER_SOURCE.version,
