@@ -205,6 +205,16 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       return { uri:args[1], kind:'folder', path:URI.parse(args[1]).fsPath, name:'Verified folder', artwork:{} };
     }
     if (id === 'studio.internalListBuiltinProjects') {
+      if (window.builtinErrors) {
+        if (++window.builtinScans === 1) throw new Error('Extension host is still activating');
+        if (window.builtinScans === 2) return { projects: [], pending: true };
+        if (!window.hasAccountService && window.builtinScans === 3) {
+          // A late session hint invalidates this request without a workspace change.
+          kernelCommand('SetLibraryPreviewScope', { key: 'e'.repeat(64), owner: 'e'.repeat(64) });
+          kernelCommand('SetLibraryPreviewScope', undefined);
+          return { projects: [] };
+        }
+      }
       if (window.testHome) {
         await window.homeCatalogue;
         return { projects: [{...builtin, uri:builtin.uri+'-copy', projectId:crypto.randomUUID()}, builtin] };
@@ -424,9 +434,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     projectId: builtinProjectId, name: zh ? 'steamharness 助手' : 'steamharness assistant' };
   window.seedBuiltinHistory = () => {
     window.builtinErrors = [];
+    window.builtinScans = 0;
     recent.workspaces.unshift({ folderUri: builtinUri }, { folderUri: URI.joinPath(builtinBuilds, 'b'.repeat(24)) });
     historyChange.fire();
-    return builtin.path;
+    return { path: builtin.path, uriPath: builtinUri.path };
   };
   const startupOrdinary = URI.file('/projects/folder-bots/035a4096-66aa-496b-8ebc-f94288f3bc76.code-workspace');
   let startupBot, startupRemoved;
@@ -1145,7 +1156,7 @@ async function checkBuiltinProjects(page, language, screenshot) {
   const t = (en, zh) => language === 'zh-cn' ? zh : en;
   const name = t('steamharness assistant', 'steamharness 助手');
   const library = page.locator('#lp-page-library');
-  const path = await page.evaluate(() => { const value = window.seedBuiltinHistory(); window.activateProjects(); return value; });
+  const { path, uriPath } = await page.evaluate(() => { const value = window.seedBuiltinHistory(); window.activateProjects(); return value; });
   const index = library.getByRole('region', { name: t('Built-in projects', '内置项目'), exact: true });
   const row = index.getByRole('button', { name, exact: true });
   const cards = library.locator('.lp-builtins');
@@ -1155,6 +1166,7 @@ async function checkBuiltinProjects(page, language, screenshot) {
   assert.equal(await builtinToggle.getAttribute('aria-expanded'), 'false');
   await builtinToggle.click();
   await row.waitFor();
+  assert.ok(await page.evaluate(() => window.builtinScans >= (window.hasAccountService ? 3 : 4)), 'Failed, pending and stale scans recover without reopening the window.');
   await library.locator('.lp-recent').waitFor();
   assert.ok(await index.evaluate(section => section === section.parentElement.lastElementChild));
   assert.equal(await library.locator('.lp-rail .lp-index-row', { hasText: name }).count(), 1);
@@ -1240,7 +1252,7 @@ async function checkBuiltinProjects(page, language, screenshot) {
   const focus = details.getByRole('button', { name: t('Switch to window', '切换到项目窗口'), exact: true });
   await focus.waitFor();
   assert.deepEqual(JSON.parse(await page.evaluate(() => JSON.stringify(window.openRequests))),
-    [{openables:[{kind:'folderUri',path}],forceNewWindow:true,studioProjectEntry:{},noRecentEntry:true}]);
+    [{openables:[{kind:'folderUri',path:uriPath}],forceNewWindow:true,studioProjectEntry:{},noRecentEntry:true}]);
   await focus.click();
   await page.waitForFunction(() => window.actions.some(([id, windowId]) => id === 'focus' && windowId === 60));
   assert.equal(await page.evaluate(() => window.openRequests.length), 1);
@@ -1248,7 +1260,7 @@ async function checkBuiltinProjects(page, language, screenshot) {
   await menu.getByRole('menuitem', { name: t('Open in new window', '在新窗口中打开'), exact: true }).click({ delay: 150 });
   await page.waitForFunction(() => window.openRequests.length === 2);
   assert.deepEqual(await page.evaluate(() => JSON.parse(JSON.stringify(window.openRequests[1]))),
-    { openables: [{ kind: 'folderUri', path }], forceNewWindow: true, studioNewProjectWindow: true, noRecentEntry: true, studioProjectEntry: {} });
+    { openables: [{ kind: 'folderUri', path: uriPath }], forceNewWindow: true, studioNewProjectWindow: true, noRecentEntry: true, studioProjectEntry: {} });
 
   await page.setViewportSize(viewport);
   await page.evaluate(() => window.clearHistory());

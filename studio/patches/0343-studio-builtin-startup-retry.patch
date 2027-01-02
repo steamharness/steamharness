@@ -1,0 +1,292 @@
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index 943258478ab6e624677f94764a44e5ca7081cee9..e347ce60f7800b7dd075e01d973e4679413a6516 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -98,6 +98,7 @@ export class StudioLaunchpad extends Disposable {
+ 	private readonly scopeChange = this._register(new Emitter<void>());
+ 	private readonly previewOpens = new Set<string>();
+ 	private builtinPending = true;
++	private builtinReadFailures = 0;
+ 	private readonly saveLibrary = this._register(new RunOnceScheduler(() => this.rememberLibrary(), 150));
+ 	private latestLibrary?: { scope: LibraryPreviewScope; data: LibrarySnapshot };
+ 	private managedWorkspaceRoots?: URI[];
+@@ -167,11 +168,13 @@ export class StudioLaunchpad extends Disposable {
+ 		if (Array.isArray(saved)) {
+ 			for (const row of saved.slice(0, 50)) {
+ 				if (typeof row?.uri === 'string' && typeof row.label === 'string' && Number.isFinite(row.lastOpened)) {
+-					this.savedProjects.set(row.uri, { name: row.label, lastOpened: row.lastOpened,
++					this.savedProjects.set(row.uri, {
++						name: row.label, lastOpened: row.lastOpened,
+ 						artwork: row.artwork, distribution: row.distribution, projectId: row.projectId, version: row.version, entries: row.entries,
+ 						description: row.description, projectName: row.projectName,
+ 						projectType: ['bot', 'workflow', 'kanban'].includes(row.projectType) ? row.projectType : undefined,
+-						avatarUrl: typeof row.avatarUrl === 'string' && row.avatarUrl.startsWith('data:image/svg+xml,') ? row.avatarUrl : undefined });
++						avatarUrl: typeof row.avatarUrl === 'string' && row.avatarUrl.startsWith('data:image/svg+xml,') ? row.avatarUrl : undefined
++					});
+ 				}
+ 			}
+ 		}
+@@ -182,9 +185,11 @@ export class StudioLaunchpad extends Disposable {
+ 			open: () => run(this.openFolderInWorkbench()),
+ 			workspace: () => run(dialogs.pickWorkspaceAndOpen({ forceNewWindow: true })),
+ 			create: () => run(commands.executeCommand('studio.createProject')),
+-			botChats: { storage, instantiation, webviews, views: webviewViews, keys: contextKeys, localUri: p => p.uri.startsWith('file:') ? p.uri : undefined,
++			botChats: {
++				storage, instantiation, webviews, views: webviewViews, keys: contextKeys, localUri: p => p.uri.startsWith('file:') ? p.uri : undefined,
+ 				openFolder: directory => run(this.openWorkingFolder(directory, opener)),
+-				workspace: (project, entryId, conversationId) => run(this.openChatWorkspace(project, entryId, conversationId)) },
++				workspace: (project, entryId, conversationId) => run(this.openChatWorkspace(project, entryId, conversationId))
++			},
+ 			controlTransfer: (id, scope, action, source) => commands.executeCommand(source === 'server' ? 'studio.internalControlSourceDownload' : 'studio.internalControlProjectTransfer', id, scope, action).catch(error => notifications.error(error)),
+ 			importLink: value => run(commands.executeCommand('studio.importProjectFromLink', value)),
+ 			pickFolders: () => this.pickProjectsToImport(),
+@@ -290,8 +295,12 @@ export class StudioLaunchpad extends Disposable {
+ 				},
+ 				confirmRemoveFriend: async name => {
+ 					const zh = this.language.startsWith('zh');
+-					const { response } = await this.view.message({ type: 'question', message: zh ? `从好友中移除「${name}」？` : `Remove “${name}” from your friends?`,
+-						buttons: zh ? ['移除好友', '取消'] : ['Remove friend', 'Cancel'], cancelId: 1, defaultId: 1, noLink: true });
++					const { response } = await this.view.message({
++						// allow-any-unicode-next-line
++						type: 'question', message: zh ? `从好友中移除「${name}」？` : `Remove “${name}” from your friends?`,
++						// allow-any-unicode-next-line
++						buttons: zh ? ['移除好友', '取消'] : ['Remove friend', 'Cancel'], cancelId: 1, defaultId: 1, noLink: true
++					});
+ 					return response === 0;
+ 				},
+ 			},
+@@ -306,6 +315,7 @@ export class StudioLaunchpad extends Disposable {
+ 			this.view.closePicker();
+ 			this.view.setVisible(false);
+ 			this.start.setVisible('launchpad', false);
++			// allow-any-unicode-next-line
+ 		}, message => { void this.view.message({ type: 'warning', message, buttons: [zh ? '确定' : 'OK'], noLink: true }); }, webviews, webviewViews));
+ 		const repaintNotices = this._register(new RunOnceScheduler(() => this.paint(), 100));
+ 		this._register(Event.debounce(notices.onDidChange, () => undefined, MicrotaskDelay)(() => {
+@@ -484,6 +494,7 @@ export class StudioLaunchpad extends Disposable {
+ 				++this.windowRevision; ++this.libraryCategoryRevision; this.hasProjectSnapshot = false;
+ 				this.recent = []; this.libraryExtras = undefined; this.managedWorkspaceRoots = undefined;
+ 				this.builtinProjects = undefined; this.builtinPending = true; this.missing.clear(); this.savedProjects.clear();
++				this.builtinReadFailures = 0;
+ 				this.refreshProjects.schedule();
+ 				this.refreshBuiltins.schedule();
+ 			}
+@@ -592,6 +603,7 @@ export class StudioLaunchpad extends Disposable {
+ 				await raceTimeout(wait, 30_000, () => wait.cancel());
+ 			}
+ 			if (!current()) { return; }
++			// allow-any-unicode-next-line
+ 			if (!ready()) { throw new Error(this.language.startsWith('zh') ? '暂时无法确认项目所属账号，请稍后重试。' : 'Could not verify the project account. Try again shortly.'); }
+ 			if (card.managed) { await this.openProject(card, { current }); return; }
+ 			if (card.kind === 'workspace') {
+@@ -647,8 +659,11 @@ export class StudioLaunchpad extends Disposable {
+ 	private async openFolderInWorkbench(): Promise<void> {
+ 		if (!this.projectScopeReady()) { return; }
+ 		const owner = this.account?.workspaceOwner;
+-		const [folder] = await this.dialogs.showOpenDialog({ title: this.language.startsWith('zh') ? '打开文件夹' : 'Open folder',
+-			canSelectFolders: true, canSelectFiles: false, canSelectMany: false, availableFileSystems: [Schemas.file] }) ?? [];
++		const [folder] = await this.dialogs.showOpenDialog({
++			// allow-any-unicode-next-line
++			title: this.language.startsWith('zh') ? '打开文件夹' : 'Open folder',
++			canSelectFolders: true, canSelectFiles: false, canSelectMany: false, availableFileSystems: [Schemas.file]
++		}) ?? [];
+ 		if (folder && !this._store.isDisposed && owner === this.account?.workspaceOwner) { await this.importFolders([folder]); }
+ 	}
+ 
+@@ -656,8 +671,11 @@ export class StudioLaunchpad extends Disposable {
+ 		if (!this.projectScopeReady()) { return; }
+ 		const owner = this.account?.workspaceOwner;
+ 		const zh = this.language.startsWith('zh');
+-		const uris = await this.dialogs.showOpenDialog({ title: zh ? '导入项目' : 'Import project', openLabel: zh ? '添加' : 'Add',
+-			canSelectFolders: true, canSelectFiles: false, canSelectMany: true, availableFileSystems: [Schemas.file] });
++		const uris = await this.dialogs.showOpenDialog({
++			// allow-any-unicode-next-line
++			title: zh ? '导入项目' : 'Import project', openLabel: zh ? '添加' : 'Add',
++			canSelectFolders: true, canSelectFiles: false, canSelectMany: true, availableFileSystems: [Schemas.file]
++		});
+ 		if (uris?.length && !this._store.isDisposed && owner === this.account?.workspaceOwner) { return uris; }
+ 		return undefined;
+ 	}
+@@ -683,8 +701,12 @@ export class StudioLaunchpad extends Disposable {
+ 			this.view.addProjects(folders.map(({ folderUri }) => folderUri.toString()), true, 'folderImport');
+ 		} else {
+ 			const zh = this.language.startsWith('zh');
+-			await this.view.message({ type: 'warning', message: zh ? '没有可导入的项目文件夹' : 'No project folders could be imported',
+-				buttons: [zh ? '确定' : 'OK'], noLink: true });
++			await this.view.message({
++				// allow-any-unicode-next-line
++				type: 'warning', message: zh ? '没有可导入的项目文件夹' : 'No project folders could be imported',
++				// allow-any-unicode-next-line
++				buttons: [zh ? '确定' : 'OK'], noLink: true
++			});
+ 		}
+ 	}
+ 
+@@ -708,6 +730,7 @@ export class StudioLaunchpad extends Disposable {
+ 		const stat = await this.files.stat(uri).catch(() => undefined);
+ 		if (this._store.isDisposed || !this.projectScopeReady() || owner !== this.account?.workspaceOwner) { return; }
+ 		if (!stat?.isDirectory || !await opener.open(uri, { openExternal: true })) {
++			// allow-any-unicode-next-line
+ 			throw new Error(this.language.startsWith('zh') ? '无法打开工作文件夹。' : 'Unable to open the working folder.');
+ 		}
+ 	}
+@@ -776,6 +799,7 @@ export class StudioLaunchpad extends Disposable {
+ 			const release = await Promise.all([read('steamharness.json'), read('steamharness.release.json')])
+ 				.then(([declaration, manifest]) => parseStudioReleaseProject(project.uri, declaration, manifest, this.language), () => undefined);
+ 			if (!current() || this._store.isDisposed || owner !== this.account?.workspaceOwner || !this.projectScopeReady()) { return; }
++			// allow-any-unicode-next-line
+ 			if (!release) { throw new Error(this.language.startsWith('zh') ? '内置项目的发行文件不可用，请重新构建或修复 Studio。' : 'The built-in project release is unavailable. Rebuild or repair Studio.'); }
+ 			if (!newWindow && entryId === undefined && await this.native.focusStudioProjectWindow(uri, owner)) { return; }
+ 			if (!current() || this._store.isDisposed || owner !== this.account?.workspaceOwner || !this.projectScopeReady()) { return; }
+@@ -804,9 +828,14 @@ export class StudioLaunchpad extends Disposable {
+ 		if (project.managed) { await this.commands.executeCommand('studio.runFolderBotAction', project.uri, 'remove-folder-bot'); return; }
+ 		const owner = this.account?.workspaceOwner;
+ 		const zh = this.language.startsWith('zh');
+-		const { response } = await this.view.message({ type: 'question', message: zh ? `移除「${project.name}」的打开记录？` : `Remove “${project.name}” from open history?`,
++		const { response } = await this.view.message({
++			// allow-any-unicode-next-line
++			type: 'question', message: zh ? `移除「${project.name}」的打开记录？` : `Remove “${project.name}” from open history?`,
++			// allow-any-unicode-next-line
+ 			detail: zh ? '仅移除记录，不会删除本机文件。' : 'This removes only the history entry, not the files on disk.',
+-			buttons: zh ? ['移除记录', '取消'] : ['Remove record', 'Cancel'], cancelId: 1, defaultId: 1, noLink: true });
++			// allow-any-unicode-next-line
++			buttons: zh ? ['移除记录', '取消'] : ['Remove record', 'Cancel'], cancelId: 1, defaultId: 1, noLink: true
++		});
+ 		if (response === 0 && owner === this.account?.workspaceOwner) { await this.removeHistory(project.uri, owner); }
+ 	}
+ 
+@@ -821,14 +850,22 @@ export class StudioLaunchpad extends Disposable {
+ 		const owner = this.account?.workspaceOwner;
+ 		const zh = this.language.startsWith('zh');
+ 		this.missing.add(project.uri); this.paint();
+-		const { response } = await this.view.message({ type: 'warning', message: zh ? '找不到项目' : 'Project not found', detail: project.path,
+-			buttons: zh ? ['重新定位…', '移除打开记录…', '取消'] : ['Locate…', 'Remove record…', 'Cancel'], cancelId: 2, noLink: true });
++		const { response } = await this.view.message({
++			// allow-any-unicode-next-line
++			type: 'warning', message: zh ? '找不到项目' : 'Project not found', detail: project.path,
++			// allow-any-unicode-next-line
++			buttons: zh ? ['重新定位…', '移除打开记录…', '取消'] : ['Locate…', 'Remove record…', 'Cancel'], cancelId: 2, noLink: true
++		});
+ 		if (!current() || owner !== this.account?.workspaceOwner) { return; }
+ 		if (response === 1) { await this.removeProject(project); return; }
+ 		if (response !== 0) { return; }
+ 		const folder = project.kind === 'folder';
+-		const [uri] = await this.dialogs.showOpenDialog({ title: zh ? '重新定位项目' : 'Locate project', canSelectFolders: folder, canSelectFiles: !folder,
+-			canSelectMany: false, filters: folder ? undefined : [{ name: zh ? '工作区' : 'Workspace', extensions: ['code-workspace'] }] }) ?? [];
++		const [uri] = await this.dialogs.showOpenDialog({
++			// allow-any-unicode-next-line
++			title: zh ? '重新定位项目' : 'Locate project', canSelectFolders: folder, canSelectFiles: !folder,
++			// allow-any-unicode-next-line
++			canSelectMany: false, filters: folder ? undefined : [{ name: zh ? '工作区' : 'Workspace', extensions: ['code-workspace'] }]
++		}) ?? [];
+ 		if (!current() || !uri || owner !== this.account?.workspaceOwner) { return; }
+ 		await this.native.openWindow([folder ? { folderUri: uri } : { workspaceUri: uri }], { forceNewWindow: true, noRecentEntry: !!owner });
+ 		this.missing.delete(project.uri);
+@@ -919,7 +956,21 @@ export class StudioLaunchpad extends Disposable {
+ 		await this.builtinReads.queue(async () => {
+ 			const owner = this.account?.workspaceOwner, epoch = this.previewEpoch;
+ 			const result = await this.commands.executeCommand<BuiltinLibrary | undefined>('studio.internalListBuiltinProjects').catch(() => undefined);
+-			if (!result || this._store.isDisposed || owner !== this.account?.workspaceOwner || epoch !== this.previewEpoch) { return; }
++			if (this._store.isDisposed || owner !== this.account?.workspaceOwner) { return; }
++			// A late preview identity invalidates this read even when the owner
++			// did not change and no new account event will schedule another one.
++			if (epoch !== this.previewEpoch) {
++				if (!mainWindow.document.hidden) { this.refreshBuiltins.schedule(); }
++				return;
++			}
++			if (!result) {
++				// The extension host may still be registering commands after an update.
++				if (mainWindow.document.hidden) { return; }
++				if (++this.builtinReadFailures <= 4) { this.refreshBuiltins.schedule(1500); }
++				else if (this.builtinPending) { this.builtinPending = false; this.paint(); }
++				return;
++			}
++			this.builtinReadFailures = 0;
+ 			const pendingChanged = this.builtinPending !== !!result.pending;
+ 			this.builtinPending = !!result.pending;
+ 			const projects = result.projects.filter(p => p.kind === 'folder' && p.distribution === 'release' && p.uri.startsWith('file:'))
+@@ -962,6 +1013,7 @@ export class StudioLaunchpad extends Disposable {
+ 			if (revision === this.inboxRevision && inbox) { this.inbox = (inbox.connection === 'offline' || inbox.connection === 'connecting') && this.account?.hasAccount && this.inbox?.items.length ? { ...inbox, items: this.inbox.items } : inbox; this.paint(); }
+ 		} catch {
+ 			if (revision === this.inboxRevision) {
++				// allow-any-unicode-next-line
+ 				this.inbox = { connection: 'offline', message: this.language.startsWith('zh') ? '暂时无法读取最近会话。' : 'Recent chats are unavailable.', items: this.account?.hasAccount ? this.inbox?.items ?? [] : [] };
+ 				this.paint();
+ 			}
+@@ -1023,16 +1075,20 @@ export class StudioLaunchpad extends Disposable {
+ 		if (!scope) {
+ 			if (this.blockedOwner && this.blockedOwner === account?.scopeKey) { return { unread: false }; }
+ 			const owner = account?.hasAccount ? account.scopeKey ?? account.workspaceOwner : 'local';
+-			return { key: account?.scopeKey, avatar: account?.hasAccount ? account : undefined,
+-				unread: (!!owner && this.notices.unreadForOwner(owner) === true) };
++			return {
++				key: account?.scopeKey, avatar: account?.hasAccount ? account : undefined,
++				unread: (!!owner && this.notices.unreadForOwner(owner) === true)
++			};
+ 		}
+ 		if (!validPreviewScope(scope)) { return { unread: false }; }
+ 		if (scope.owner === 'local') { return { unread: this.notices.unreadForOwner('local') === true }; }
+ 		if ((account?.scopeKey && account.scopeKey !== scope.owner) || account?.status === 'expired' ||
+ 			(account?.status === 'signed-out' && !this.start.state?.workspaceRestoring)) { return { unread: false }; }
+ 		const live = account?.scopeKey === scope.owner && account.hasAccount ? account : undefined;
+-		return { key: scope.owner, avatar: live?.signedIn ? live : scope.avatar ?? live,
+-			unread: this.notices.unreadForOwner(scope.owner) === true };
++		return {
++			key: scope.owner, avatar: live?.signedIn ? live : scope.avatar ?? live,
++			unread: this.notices.unreadForOwner(scope.owner) === true
++		};
+ 	}
+ 
+ 	private paint(): void {
+@@ -1069,10 +1125,12 @@ export class StudioLaunchpad extends Disposable {
+ 			const saved = this.savedProjects.get(row.uri);
+ 			// Once inspected, an absent field is authoritative (e.g. a plain folder replacing a release).
+ 			const details = info?.artwork ? info : { ...saved, ...info };
+-			return { ...row, pinnedAt: info?.pinnedAt, projectId: details.projectId, projectType: details.projectType, distribution: details.distribution, storeImported: details.storeImported,
++			return {
++				...row, pinnedAt: info?.pinnedAt, projectId: details.projectId, projectType: details.projectType, distribution: details.distribution, storeImported: details.storeImported,
+ 				artwork: details.artwork, entries: details.entries, avatarUrl: details.avatarUrl, version: details.version, description: details.description,
+ 				name: details.projectName || info?.label || saved?.name || row.name, lastOpened: info?.lastOpened ?? saved?.lastOpened,
+-				windowId: row.windowId ?? window?.windowId, dirty: row.dirty ?? window?.dirty, missing: !window && row.windowId === undefined && this.missing.has(row.uri) };
++				windowId: row.windowId ?? window?.windowId, dirty: row.dirty ?? window?.dirty, missing: !window && row.windowId === undefined && this.missing.has(row.uri)
++			};
+ 		};
+ 		const history = new Map(historyRows.filter(visible).map(row => [row.uri, row]));
+ 		for (const row of projects) { if (!history.has(row.uri)) { history.set(row.uri, row); } }
+@@ -1090,27 +1148,31 @@ export class StudioLaunchpad extends Disposable {
+ 			if (!row.projectType && !row.distribution) {
+ 				return { ...previous, pinnedAt: row.pinnedAt, lastOpened: row.lastOpened ?? previous.lastOpened, previewOnly: true as const };
+ 			}
+-			return { ...row, previewProjectId: previous.projectId, avatarUrl: row.avatarUrl ?? previous.avatarUrl, entryTypes: previous.entryTypes,
+-				artwork: row.distribution ? previous.artwork : undefined };
++			return {
++				...row, previewProjectId: previous.projectId, avatarUrl: row.avatarUrl ?? previous.avatarUrl, entryTypes: previous.entryTypes,
++				artwork: row.distribution ? previous.artwork : undefined
++			};
+ 		});
+ 		const preview = loading ? cached : undefined;
+ 		const shownRecent = preview?.recent ?? (loading ? [] : recent);
+ 		const shownBuiltins = preview?.builtins ?? (loading ? [] : builtinProjects);
+ 		this.presentedPreview = new Map([...shownRecent, ...shownBuiltins].filter(p => preview || p.previewOnly).map(p => [p.uri, p]));
+ 		// Slow window, built-in or optional IM scans must not make the whole library read-only.
+-		const complete = this.hasProjectSnapshot && !waitingForMetadata && !this.presentedPreview.size && !this.builtinPending
++		const complete = this.hasProjectSnapshot && !waitingForMetadata && !this.presentedPreview.size && !this.builtinPending && !this.builtinReadFailures
+ 			&& !(state?.platform && !this.libraryExtras && cached?.recent.some(p => p.managed));
+ 		if (scope && !loading && complete) {
+ 			this.latestLibrary = { scope, data: { recent, builtins: builtinProjects } };
+ 			this.saveLibrary.schedule();
+ 		}
+-		this.view.update({ windows: loading ? [] : windows.filter(visible).map(row => enrich(row)), recent: shownRecent, canCreate: !!state?.canCreate && !state.busy,
++		this.view.update({
++			windows: loading ? [] : windows.filter(visible).map(row => enrich(row)), recent: shownRecent, canCreate: !!state?.canCreate && !state.busy,
+ 			workbenchScope: validPreviewScope(scope) && (!this.account?.scopeKey || this.account.scopeKey === scope.owner) ? scope.key : undefined,
+ 			workbenchPending: this.builtinPending || waitingForMetadata || !!this.presentedPreview.size,
+ 			collaborationPending: state ? state.workspaceRestoring : !this.startVisibilitySettled,
+ 			libraryLoading: loading && !preview, libraryPreview: !!preview, libraryAppearance: validPreviewScope(scope) && (!wrongScope || !!preview) ? this.appearance : undefined,
+ 			platform: !!state?.platform, account: this.account, toolbar: this.toolbarState(), inbox: this.inbox, notificationUnread: this.notices.hasUnread(),
+-			libraryCategory: loading ? undefined : this.libraryCategory, builtinProjects: shownBuiltins });
++			libraryCategory: loading ? undefined : this.libraryCategory, builtinProjects: shownBuiltins
++		});
+ 		if (this.startupHandoff.isScheduled() && (this.view.workbenchReadyToShow ||
+ 			!loading && (!this.builtinPending || shownBuiltins.length) &&
+ 			(!state?.platform || this.appearance?.listingsKnown || !shownRecent.some(p => p.projectId)))) { this.revealLaunchpad(); }
