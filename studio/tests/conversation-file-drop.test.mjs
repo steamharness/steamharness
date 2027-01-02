@@ -12,6 +12,7 @@ import { kernelLock } from './helpers/kernel-lock.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const patch = path.join(root, 'patches/0050-studio-conversation-file-drop.patch');
 const localBridgePatch = path.join(root, 'patches/0184-studio-local-file-path-bridge.patch');
+const toolsPatch = path.join(root, 'patches/0344-studio-bot-tools-file-drop.patch');
 const helper = await readFile(path.join(root, 'upstream/vscode/src/vs/workbench/contrib/webview/browser/studioWebviewDrop.ts'), 'utf8');
 
 function fixture() {
@@ -22,24 +23,42 @@ function fixture() {
     dispose() { for (const item of this.items) item.dispose(); }
   }
   const context = {
-    Disposable, EventType: { DRAG_OVER: 'dragover', DROP: 'drop' },
-    addDisposableListener: (_window, type, listener, capture) => { assert.equal(capture, true); listeners.set(type, listener); return { dispose: () => listeners.delete(type) }; },
+    Disposable, EventType: { DRAG_START: 'dragstart', DRAG_OVER: 'dragover', DROP: 'drop' },
+    addDisposableListener: (_window, type, listener, capture) => { assert.equal(capture, type !== 'dragstart'); listeners.set(type, listener); return { dispose: () => listeners.delete(type) }; },
     containsDragType: event => event.supported !== false, extractEditorsDropData: event => event.editors ?? [],
     isAbsolute: path.isAbsolute, getPathForFile: file => file.nativePath,
     URI: { parse: value => ({ scheme: new URL(value).protocol.slice(0, -1), toString: () => value }), file: pathToFileURL },
   };
   runInNewContext(code, context);
   const drop = new context.Drop(message => messages.push(JSON.parse(JSON.stringify(message))));
-  let visible = true;
-  drop.mount({ checkVisibility: () => visible, getBoundingClientRect: () => ({ left: 20, top: 30, right: 220, bottom: 330, width: 200, height: 300 }) }, {});
+  let visible = true, blocked = 0;
+  drop.mount({ closest: () => null, checkVisibility: () => visible,
+    getBoundingClientRect: () => ({ left: 20, top: 30, right: 220, bottom: 330, width: 200, height: 300 }) }, {}, () => blocked++);
   const dispatch = (type = 'drop', extra = {}) => {
     const event = { clientX: 100, clientY: 100, prevented: false, stopped: false,
       preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; },
       dataTransfer: { getData: () => '' }, ...extra };
     listeners.get(type)(event); return event;
   };
-  return { drop, messages, dispatch, listeners, hide: () => { visible = false; } };
+  return { drop, messages, dispatch, listeners, hide: () => { visible = false; }, get blocked() { return blocked; } };
 }
+
+test('only an active, visible conversation lets a file drag from outside the frame pass over its iframe', () => {
+  const f = fixture();
+  f.dispatch('dragstart');
+  f.drop.update('bot:current');
+  f.dispatch('dragstart', { supported: false });
+  f.dispatch('dragstart', { defaultPrevented: true });
+  assert.equal(f.blocked, 0);
+  const start = f.dispatch('dragstart', { clientX: 350 });
+  assert.equal(start.prevented || start.stopped, false);
+  assert.equal(f.blocked, 1);
+  assert.equal(f.dispatch('dragover', { clientX: 350 }).prevented, false);
+  assert.equal(f.dispatch('dragover').dataTransfer.dropEffect, 'copy');
+  f.hide();
+  f.dispatch('dragstart');
+  assert.equal(f.blocked, 1);
+});
 
 test('native VS Code and external file paths reach only the currently enabled project frame', () => {
   const f = fixture();
@@ -80,7 +99,8 @@ test('resolves native-backed Files by path only for the currently advertised con
 test('the integrated drag bridge patch reverses and reapplies against the pinned kernel without modifying the active checkout', async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'studio-drop-patch-')); t.after(() => rm(directory, { recursive: true, force: true }));
   const config = await kernelLock();
-  const files = ['src/vs/workbench/contrib/webview/browser/webviewElement.ts', 'src/vs/workbench/contrib/webview/browser/studioWebviewDrop.ts'];
+  const files = ['src/vs/workbench/contrib/webview/browser/webviewElement.ts', 'src/vs/workbench/contrib/webview/browser/studioWebviewDrop.ts',
+    'src/vs/workbench/browser/studioFolderBrowser.ts', 'src/vs/workbench/contrib/webview/test/browser/webviewElement.test.ts'];
   const original = files.map(filename => execFileSync('git', ['show', `${config.commit}:${filename}`], { cwd: path.join(root, config.path) }));
   for (const [index, filename] of files.entries()) {
     await mkdir(path.dirname(path.join(directory, filename)), { recursive: true });
@@ -92,7 +112,8 @@ test('the integrated drag bridge patch reverses and reapplies against the pinned
       execFileSync('git', ['-c', 'core.autocrlf=false', 'apply', ...flags, ...check, '-'], { cwd: directory, input });
     }
   };
-  for (const filename of [localBridgePatch, patch]) await apply(filename, '--reverse');
-  for (const filename of [patch, localBridgePatch]) await apply(filename);
+  const series = [patch, localBridgePatch, toolsPatch];
+  for (const filename of series.toReversed()) await apply(filename, '--reverse');
+  for (const filename of series) await apply(filename);
   assert.deepEqual(await Promise.all(files.map(filename => readFile(path.join(directory, filename)))), original);
 });

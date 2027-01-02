@@ -1,0 +1,186 @@
+diff --git a/src/vs/workbench/browser/studioFolderBrowser.ts b/src/vs/workbench/browser/studioFolderBrowser.ts
+index 3d3ba7c385e0dbde642967b6afe0373757e90bf2..d99a06cdaddeafeb86ca6011c66c0e3c64e7c8ce 100644
+--- a/src/vs/workbench/browser/studioFolderBrowser.ts
++++ b/src/vs/workbench/browser/studioFolderBrowser.ts
+@@ -4,6 +4,7 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
+ import './media/studioFolder.css';
++import { DataTransfers } from '../../base/browser/dnd.js';
+ import { addDisposableListener, getWindow } from '../../base/browser/dom.js';
+ import { StandardMouseEvent } from '../../base/browser/mouseEvent.js';
+ import { IAction, Separator, SubmenuAction, toAction } from '../../base/common/actions.js';
+@@ -450,7 +451,10 @@ export class FolderBrowser extends Disposable {
+ 			if (!this.selected.has(item.name)) { this.select(item); }
+ 			this.dragging = this.selection();
+ 			event.dataTransfer.effectAllowed = 'copyMove';
+-			event.dataTransfer.setData('text/uri-list', this.dragging.map(entry => entry.resource.toString()).join('\r\n'));
++			const resources = this.dragging.map(entry => entry.resource.toString());
++			// Chromium can replace file: URLs in text/uri-list with about:blank#blocked.
++			event.dataTransfer.setData(DataTransfers.RESOURCES, JSON.stringify(resources));
++			event.dataTransfer.setData('text/uri-list', resources.join('\r\n'));
+ 		}));
+ 		this._register(addDisposableListener(this.viewport, 'dragover', event => {
+ 			if (!event.dataTransfer || !this.dragging && !event.dataTransfer.types.includes('Files')) { return; }
+diff --git a/src/vs/workbench/contrib/webview/browser/studioWebviewDrop.ts b/src/vs/workbench/contrib/webview/browser/studioWebviewDrop.ts
+index 79f781f95634ad5202bbcdb3daa2a8083afc812c..ea112ca12a57d62525561c091f4dfd6b9cae0775 100644
+--- a/src/vs/workbench/contrib/webview/browser/studioWebviewDrop.ts
++++ b/src/vs/workbench/contrib/webview/browser/studioWebviewDrop.ts
+@@ -35,13 +35,22 @@ export class StudioWebviewDrop extends Disposable {
+ 		this.send({ type: 'workflow-host', localFilePaths: { version: 1, target, requestId, paths } });
+ 	}
+ 
+-	mount(container: HTMLElement, targetWindow: Window): void {
+-		for (const type of [EventType.DRAG_OVER, EventType.DROP]) {
++	mount(container: HTMLElement, targetWindow: Window, blockIframe: () => void): void {
++		for (const type of [EventType.DRAG_START, EventType.DRAG_OVER, EventType.DROP]) {
++			// Read the drag types after the source populates them, but intercept drops before the editor.
++			const capture = type !== EventType.DRAG_START;
+ 			this._register(addDisposableListener(targetWindow, type, (event: DragEvent) => {
+ 				if (!this.target || !event.dataTransfer || !containsDragType(event, 'Files', 'CodeFiles', 'ResourceURLs', 'CodeEditors', 'text/uri-list')) {
+ 					return;
+ 				}
+-				if (container.checkVisibility?.({ checkVisibilityCSS: true, checkOpacity: true }) === false) {
++				if (container.closest('[inert]') || container.checkVisibility?.({ checkVisibilityCSS: true, checkOpacity: true }) === false) {
++					return;
++				}
++				if (type === EventType.DRAG_START) {
++					// A directly mounted Bot has no editor drag monitor. Keep the drag in the host window.
++					if (!event.defaultPrevented) {
++						blockIframe();
++					}
+ 					return;
+ 				}
+ 				const rect = container.getBoundingClientRect();
+@@ -64,7 +73,7 @@ export class StudioWebviewDrop extends Disposable {
+ 				if (paths.length) {
+ 					this.send({ type: 'workflow-host', drop: { target: this.target, paths } });
+ 				}
+-			}, true));
++			}, capture));
+ 		}
+ 	}
+ }
+diff --git a/src/vs/workbench/contrib/webview/browser/webviewElement.ts b/src/vs/workbench/contrib/webview/browser/webviewElement.ts
+index 0589a2d5a5625461c242cb5339982d262c670ca0..a6f7f8db0863c52f521c2e3b4e956a4b6fb3436b 100644
+--- a/src/vs/workbench/contrib/webview/browser/webviewElement.ts
++++ b/src/vs/workbench/contrib/webview/browser/webviewElement.ts
+@@ -82,7 +82,7 @@ const webviewIdContext = 'webviewId';
+ export class WebviewElement extends Disposable implements IWebviewElement, WebviewFindDelegate {
+ 
+ 	protected readonly id = generateUuid();
+-	private readonly _studioFileDrop = this._register(new StudioWebviewDrop(message => { void this.postMessage(message); }));
++	private readonly _studioFileDrop = this._register(new MutableDisposable<StudioWebviewDrop>());
+ 
+ 	/**
+ 	 * The provided identifier of this webview.
+@@ -229,12 +229,23 @@ export class WebviewElement extends Disposable implements IWebviewElement, Webvi
+ 
+ 		this._register(this.on('onmessage', ({ message, transfer }) => {
+ 			if (message?.type === 'workflow-drop-target' && message.version === 1 && this.extension?.id.value === 'studio.studio-workstation') {
+-				this._studioFileDrop.update(message.target);
++				// Launchpad mounts Bot frames before the view provider assigns the extension.
++				// Bind only when the trusted local conversation advertises a target.
++				const container = this._mountContainer;
++				if (this.platform === 'electron' && container && message.target) {
++					if (!this._studioFileDrop.value) {
++						const drop = this._studioFileDrop.value = new StudioWebviewDrop(message => { void this.postMessage(message); });
++						drop.mount(container, getWindow(container), () => this._startBlockingIframeDragEvents());
++					}
++					this._studioFileDrop.value.update(message.target);
++				} else {
++					this._studioFileDrop.clear();
++				}
+ 				return;
+ 			}
+ 			if (message?.type === 'workflow-resolve-local-files') {
+ 				if (this.platform === 'electron' && message.version === 1 && this.extension?.id.value === 'studio.studio-workstation') {
+-					this._studioFileDrop.resolveLocalFiles(message);
++					this._studioFileDrop.value?.resolveLocalFiles(message);
+ 				}
+ 				return;
+ 			}
+@@ -536,6 +547,7 @@ export class WebviewElement extends Disposable implements IWebviewElement, Webvi
+ 		}
+ 
+ 		this._mountDisposables.clear();
++		this._studioFileDrop.clear();
+ 		this.element.remove();
+ 		this._mountContainer = element;
+ 		this._windowId = targetWindow.vscodeWindowId;
+@@ -555,9 +567,6 @@ export class WebviewElement extends Disposable implements IWebviewElement, Webvi
+ 			}
+ 		});
+ 		this._registerMessageHandler(targetWindow);
+-		if (this.extension?.id.value === 'studio.studio-workstation') {
+-			this._studioFileDrop.mount(element, targetWindow);
+-		}
+ 
+ 		if (this._webviewFindWidget) {
+ 			this._webviewFindWidget.getDomNode().style.setProperty('-webkit-app-region', 'no-drag');
+diff --git a/src/vs/workbench/contrib/webview/test/browser/webviewElement.test.ts b/src/vs/workbench/contrib/webview/test/browser/webviewElement.test.ts
+index 017ad55275a13b9fea1e4f09e57c4d9ecb7bd5ba..ea3f8ca41d96856f77709650fe96ca8970488fd0 100644
+--- a/src/vs/workbench/contrib/webview/test/browser/webviewElement.test.ts
++++ b/src/vs/workbench/contrib/webview/test/browser/webviewElement.test.ts
+@@ -208,6 +208,61 @@ suite('WebviewElement', () => {
+ 		await sendWebviewMessage(webview, port, 'did-mouse-move', event);
+ 	}
+ 
++	test('a Studio Bot mounted before its provider resolves accepts Tools file and folder drags only for the active target', async () => {
++		const { webview, port, container, frame, remount } = await createWebview(undefined, 'electron');
++		container.style.cssText = 'position: fixed; inset: 0; width: 200px; height: 100px';
++		const post = sinon.stub(webview, 'postMessage').resolves(true);
++		const advertise = (target?: string) => sendWebviewMessage(webview, port, 'onmessage', { message: { type: 'workflow-drop-target', version: 1, target } });
++		const paths = ['file:///project/a%20%23.txt', 'file:///project/%E8%B5%84%E6%96%99'];
++		const dataTransfer = new DataTransfer();
++		dataTransfer.setData('ResourceURLs', JSON.stringify(paths));
++		dataTransfer.setData('text/uri-list', 'about:blank#blocked\r\nabout:blank#blocked');
++		const drag = (type: string) => {
++			const inTools = type === 'dragstart' || type === 'dragend';
++			const event = new DragEvent(type, { bubbles: true, cancelable: true, clientX: inTools ? 260 : 40, clientY: 40, dataTransfer });
++			(inTools ? document.body : container).dispatchEvent(event);
++			return event.defaultPrevented;
++		};
++
++		// Launchpad mounts the webview before MainThreadWebviewViews assigns its owner.
++		webview.extension = { id: new ExtensionIdentifier('studio.studio-workstation') };
++		await advertise('first');
++		container.inert = true;
++		const hidden = drag('drop');
++		container.inert = false;
++		await advertise('second');
++		drag('dragstart');
++		const blocked = frame.style.pointerEvents === 'none';
++		const over = drag('dragover');
++		const dropped = drag('drop');
++		drag('dragend');
++		const restored = frame.style.pointerEvents !== 'none';
++		await advertise();
++		const disabled = drag('drop');
++		await advertise('third');
++		await remount();
++		const stale = drag('drop');
++		assert.deepStrictEqual({ hidden, blocked, over, dropped, restored, disabled, stale, messages: post.args }, {
++			hidden: false, blocked: true, over: true, dropped: true, restored: true, disabled: false, stale: false,
++			messages: [[{ type: 'workflow-host', drop: { target: 'second', paths } }]],
++		});
++	});
++
++	test('only the Studio desktop extension can register local file drop targets', async () => {
++		const intercepted = [];
++		for (const [owner, platform] of [['studio.studio-workstation', 'browser'], ['other.extension', 'electron']]) {
++			const { webview, port, container } = await createWebview(owner, platform);
++			container.style.cssText = 'position: fixed; inset: 0';
++			await sendWebviewMessage(webview, port, 'onmessage', { message: { type: 'workflow-drop-target', version: 1, target: 'other' } });
++			const dataTransfer = new DataTransfer();
++			dataTransfer.setData('text/uri-list', 'file:///project/example');
++			const event = new DragEvent('drop', { bubbles: true, cancelable: true, clientX: 20, clientY: 20, dataTransfer });
++			container.dispatchEvent(event);
++			intercepted.push(event.defaultPrevented);
++		}
++		assert.deepStrictEqual(intercepted, [false, false]);
++	});
++
+ 	test('adds host-owned context actions only to the opted-in webview and retains the standard menu', async () => {
+ 		const action = store.add(new Action('test.preview', 'Preview'));
+ 		const customized = await createWebview(undefined, 'browser', true, mainWindow, undefined, { getContextMenuActions: () => [action] });
