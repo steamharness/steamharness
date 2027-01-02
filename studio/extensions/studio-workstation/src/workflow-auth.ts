@@ -344,8 +344,9 @@ export class AccountController implements vscode.Disposable {
     this.runtimeVersions = runtimeVersions;
     if (this.launchpad) {
       this.disposables.push(vscode.window.registerWebviewViewProvider(LAUNCHPAD_SETTINGS_VIEW, {
-        resolveWebviewView: (view, _context, token) => {
-          if (!token.isCancellationRequested) this.attachPanel(view);
+        resolveWebviewView: (view, context, token) => {
+          const state = context.state as { workbenchTool?: unknown } | undefined;
+          if (!token.isCancellationRequested) this.attachPanel(view, state?.workbenchTool === true);
         },
       }));
     }
@@ -852,7 +853,10 @@ export class AccountController implements vscode.Disposable {
     if (this.panel?.visible) { this.settingsTimer = setTimeout(() => this.publishSettings(), 100); }
   }
 
-  private attachPanel(panel: SettingsSurface): void {
+  private attachPanel(panel: SettingsSurface, workbenchTool = false): void {
+    // A parked Tools tab can outlive other entries and the full Launchpad settings page.
+    let toolState = workbenchTool ? settingsViewState(undefined) : undefined;
+    if (toolState) this.viewState = toolState;
     this.panel = panel;
     panel.title = t('Settings');
     if ('reveal' in panel) panel.iconPath = new vscode.ThemeIcon('settings-gear');
@@ -863,6 +867,10 @@ export class AccountController implements vscode.Disposable {
     let dependencyBusy = false;
     let dependencyView = 0;
     let pageGeneration = 0;
+    // Only the active view starts requests. Replies for an already started operation
+    // still belong to its retained document, even if another tab has taken focus.
+    const canReply = (generation: number) => generation === pageGeneration && !this.lifetime.signal.aborted
+      && (this.panel === panel || workbenchTool && !panel.visible);
     let modelsAbort = new AbortController();
     let wantsUpdates = false;
     let watchingUpdates = false;
@@ -873,14 +881,44 @@ export class AccountController implements vscode.Disposable {
       void vscode.commands.executeCommand('studio.internalWatchUpdateState', watch).then(undefined, () => undefined);
     };
     const listeners: vscode.Disposable[] = [];
+    let initialized = false;
+    const publishAccount = async () => {
+      await panel.webview.postMessage({ type: 'account-sections', states: this.sections.getStates() });
+      await panel.webview.postMessage(this.accountMessage());
+      await panel.webview.postMessage({ type: 'welcome-pack', banner: this.welcomePack.banner() });
+    };
+    const initialize = async () => {
+      initialized = false;
+      modelsAbort.abort(); modelsAbort = new AbortController();
+      const generation = ++pageGeneration;
+      await this.readLanguagePreference();
+      if (this.panel !== panel || pageGeneration !== generation) return;
+      this.loadSettingsAi();
+      this.publishSettings();
+      await publishAccount();
+      if (this.panel !== panel || pageGeneration !== generation) return;
+      initialized = true;
+      await panel.webview.postMessage({ type: 'settings-navigate', state: this.viewState });
+    };
     const onVisible = (): void => {
+      if (toolState) {
+        if (panel.visible) {
+          this.panel = panel;
+          this.viewState = toolState;
+        } else if (this.panel === panel) {
+          this.panel = undefined;
+        }
+      }
       watchUpdates();
       if (!panel.visible) dependencyView++;
-      if (!panel.visible) return;
+      if (!panel.visible || this.panel !== panel) return;
+      if (toolState && !initialized) { void initialize(); return; }
       this.loadSettingsAi(); this.publishSettings();
+      if (toolState) void publishAccount();
     };
     listeners.push('reveal' in panel ? panel.onDidChangeViewState(onVisible) : panel.onDidChangeVisibility(onVisible));
     listeners.push(panel.onDidDispose(() => {
+      pageGeneration++;
       modelsAbort.abort();
       wantsUpdates = false;
       watchUpdates();
@@ -888,19 +926,7 @@ export class AccountController implements vscode.Disposable {
       for (const listener of listeners) { listener.dispose(); }
     }), panel.webview.onDidReceiveMessage(async (message) => {
       if (this.panel !== panel || !message || typeof message !== 'object') { return; }
-      if (message.type === 'ready') {
-        modelsAbort.abort(); modelsAbort = new AbortController();
-        const generation = ++pageGeneration;
-        await this.readLanguagePreference();
-        if (this.panel !== panel || pageGeneration !== generation) { return; }
-        this.loadSettingsAi();
-        this.publishSettings();
-        await panel.webview.postMessage({ type: 'account-sections', states: this.sections.getStates() });
-        await panel.webview.postMessage(this.accountMessage());
-        await panel.webview.postMessage({ type: 'welcome-pack', banner: this.welcomePack.banner() });
-        await panel.webview.postMessage({ type: 'settings-navigate', state: this.viewState });
-        return;
-      }
+      if (message.type === 'ready') return initialize();
       if (message.type === 'welcome-pack-claim') {
         if (this.platform && panel.visible && (this.viewState.section === 'account' || this.viewState.section === 'models')) {
           await this.welcomePack.claim(message.scope, message.revision);
@@ -915,7 +941,7 @@ export class AccountController implements vscode.Disposable {
           const update = message.action !== 'list' && panel.visible && await Promise.resolve(vscode.commands.executeCommand('studio.internalStoreExtension', {
             action: message.action, extensionId: message.extensionId, entryId: message.entryId, releaseId: message.releaseId, capability: message.capability,
           }, (label: string) => {
-            if (this.panel === panel && generation === pageGeneration) {
+            if (canReply(generation)) {
               void panel.webview.postMessage({ type: 'settings-previews-progress', requestId: message.requestId, label });
             }
           })).catch(() => { failed = true; });
@@ -923,7 +949,7 @@ export class AccountController implements vscode.Disposable {
           if (failed) result.error = t('Cannot change the extension. Refresh and try again.');
           if (update === true) result.notice = t('Extension changed. Reload Studio if prompted.');
         } catch { result = { items: [], error: t('Cannot change the extension. Refresh and try again.') }; }
-        if (this.panel === panel && generation === pageGeneration) await panel.webview.postMessage({ type: 'settings-previews-result', requestId: message.requestId, result });
+        if (canReply(generation)) await panel.webview.postMessage({ type: 'settings-previews-result', requestId: message.requestId, result });
         return;
       }
       if (message.type === 'settings-update-watch') {
@@ -935,7 +961,7 @@ export class AccountController implements vscode.Disposable {
         if (!['check', 'download', 'apply', 'restart'].includes(message.action)) return;
         const generation = pageGeneration;
         const completed = watchingUpdates && await vscode.commands.executeCommand('studio.internalRunUpdateAction', message.action).then(() => true, () => false);
-        if (this.panel === panel && pageGeneration === generation) {
+        if (canReply(generation)) {
           void panel.webview.postMessage({ type: 'settings-update-action-completed', completed });
         }
         return;
@@ -943,6 +969,7 @@ export class AccountController implements vscode.Disposable {
       if (message.type === 'settings-view-state') {
         const previous = this.viewState.section;
         this.viewState = settingsViewState(message.state);
+        if (toolState) toolState = this.viewState;
         if (previous !== this.viewState.section || this.viewState.query) dependencyView++;
         if (this.platform && previous !== 'account' && this.viewState.section === 'account') void this.connect();
         if (previous !== this.viewState.section) this.loadSettingsAi();
@@ -1010,12 +1037,16 @@ export class AccountController implements vscode.Disposable {
         catch (error) { failure = error instanceof Error ? error.message : t('Unable to save setting.'); }
         finally {
           sidebarBusy = false;
-          if (this.panel === panel) await panel.webview.postMessage({ type: 'settings-sidebar-state', state: this.sidebarSnapshot(), done: true, error: generation === pageGeneration ? failure : undefined });
+          if (this.panel === panel || canReply(generation)) await panel.webview.postMessage({ type: 'settings-sidebar-state', state: this.sidebarSnapshot(), done: true, error: generation === pageGeneration ? failure : undefined });
         }
         return;
       }
       if (this.platform && message.type === 'settings-models-account') {
-        this.open({ section: 'account', target: 'user' });
+        if (toolState) {
+          toolState = this.viewState = settingsViewState({ section: 'account' });
+          void this.connect().catch(() => undefined);
+          this.navigateSettings(panel);
+        } else this.open({ section: 'account', target: 'user' });
         return;
       }
       if (message.type === 'retry-system-ai' && this.visibleSettingsProvider()) {
@@ -1058,7 +1089,7 @@ export class AccountController implements vscode.Disposable {
         } catch (failure) {
           error = failure instanceof Error ? failure.message : t('Unable to save billing settings. Refresh and try again.');
         }
-        if (this.panel === panel && generation === pageGeneration && message.scope === this.modelBilling.state().scope) {
+        if (canReply(generation) && message.scope === this.modelBilling.state().scope) {
           await panel.webview.postMessage({ type: 'settings-model-billing-result', requestId: message.requestId, error });
         }
         return;
@@ -1074,7 +1105,7 @@ export class AccountController implements vscode.Disposable {
           } catch (error) {
             result = { message: error instanceof Error ? error.message : t('Unable to import system AI settings.') };
           }
-          if (this.panel === panel && generation === pageGeneration && !signal.aborted) {
+          if (canReply(generation) && !signal.aborted) {
             await panel.webview.postMessage({ type: 'settings-model-attributes', requestId: message.requestId, ...result });
           }
           return;
@@ -1085,13 +1116,13 @@ export class AccountController implements vscode.Disposable {
             if (this.platform && !this.getAiConnection()) await this.connect();
             if (this.platform && this.viewState.section === 'models') void this.modelBilling.refresh('manual');
             const catalog = await this.userModels.refreshCatalog(true);
-            if (this.panel === panel && generation === pageGeneration && !signal.aborted) await panel.webview.postMessage({ type: 'settings-model-catalog', requestId: message.requestId, catalog });
+            if (canReply(generation) && !signal.aborted) await panel.webview.postMessage({ type: 'settings-model-catalog', requestId: message.requestId, catalog });
           } else {
             await this.userModels.update(message, signal);
-            if (this.panel === panel && generation === pageGeneration && !signal.aborted) await panel.webview.postMessage({ type: 'settings-models-result', requestId: message.requestId, state: this.userModels.state() });
+            if (canReply(generation) && !signal.aborted) await panel.webview.postMessage({ type: 'settings-models-result', requestId: message.requestId, state: this.userModels.state() });
           }
         } catch (error) {
-          if (this.panel === panel && generation === pageGeneration && !signal.aborted) await panel.webview.postMessage({ type: message.action === 'catalog' ? 'settings-model-catalog' : 'settings-models-result', requestId: message.requestId,
+          if (canReply(generation) && !signal.aborted) await panel.webview.postMessage({ type: message.action === 'catalog' ? 'settings-model-catalog' : 'settings-models-result', requestId: message.requestId,
             message: error instanceof Error ? error.message : t('Unable to save model.'), state: this.userModels.state() });
         }
         return;
@@ -1112,10 +1143,10 @@ export class AccountController implements vscode.Disposable {
         } catch (error) {
           failure = error instanceof Error ? error.message : t('Unable to save setting.');
         }
-        if (this.panel !== panel || pageGeneration !== generation) { this.publishSettings(); return; }
+        if (!canReply(generation)) { this.publishSettings(); return; }
         await panel.webview.postMessage({
           type: failure === undefined ? 'settings-saved' : 'settings-error', key: message.key, target,
-          message: failure, state: this.settingsSnapshot(),
+          message: failure, state: this.panel === panel ? this.settingsSnapshot() : undefined,
         });
         return;
       }
@@ -1134,14 +1165,14 @@ export class AccountController implements vscode.Disposable {
         } catch (error) {
           failure = error instanceof Error ? error.message : t('Unable to save display language.');
         }
-        if (this.panel !== panel || pageGeneration !== generation) { this.publishSettings(); return; }
+        if (!canReply(generation)) { this.publishSettings(); return; }
         await panel.webview.postMessage({ type: 'settings-language-result', value: this.languagePreference, message: failure });
         return;
       }
       if (message.type === 'settings-archive' && this.archiveSettings) {
         const generation = pageGeneration, workspace = this.workspace();
         const result = await this.archiveSettings(message).catch(() => ({error:t('Unable to update the archive. Try again.')}));
-        if (this.panel === panel && generation === pageGeneration && workspace === this.workspace()) {
+        if (canReply(generation) && workspace === this.workspace()) {
           await panel.webview.postMessage({type:'settings-archive-result', requestId:message.requestId, result});
         }
         return;

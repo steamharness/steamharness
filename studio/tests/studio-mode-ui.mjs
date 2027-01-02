@@ -1505,7 +1505,13 @@ export default executor;`);
     await toolsGrid.locator('.studio-steam-tool[data-tool="editor"]').waitFor();
     assert.equal(await toolsGrid.locator('.studio-steam-tool[data-tool="info"]').count(), 0);
     assert.deepEqual(await toolsGrid.locator('.studio-steam-tool').evaluateAll(nodes => nodes.map(node => node.dataset.tool)),
-      ['editor', 'settings', 'login', 'assistant', 'trace', 'terminal', 'browser', 'project']);
+      ['editor', 'settings', 'assistant', 'trace', 'terminal', 'browser', 'project']);
+    await page.locator('.studio-steam-add-tab:visible').click();
+    const toolsMenu = page.locator('.monaco-menu:visible');
+    await toolsMenu.getByText(language === 'en' ? 'Settings' : '设置', { exact: true }).waitFor();
+    assert.equal(await toolsMenu.getByText(/^(Sign In|登录)$/i).count(), 0);
+    await page.keyboard.press('Escape');
+    await toolsMenu.waitFor({ state: 'hidden' });
     assert.equal(await toggleTools.getAttribute('aria-label'), language === 'en' ? 'Hide Tools' : '隐藏工具区');
     assert.equal(await toggleTools.getAttribute('aria-expanded'), 'true');
     const trailingControl = await toggleTools.evaluate(toggle => {
@@ -1587,16 +1593,19 @@ export default executor;`);
       const bar = document.querySelector('.toolbar').getBoundingClientRect();
       const actions = document.querySelector('.toolbar-actions').getBoundingClientRect();
       const rightInset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--studio-window-chrome-right'));
-      const input = document.querySelector('#message').getBoundingClientRect();
+      const input = document.querySelector('#message'), style = getComputedStyle(input);
+      const line = parseFloat(style.lineHeight) + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
       const mirror = getComputedStyle(document.querySelector('.mention-highlights'));
-      return { rightInset, actionsGap: bar.right - actions.right, inputHeight: input.height, mirrorPosition: mirror.position, mirrorDisplay: mirror.display };
+      return { rightInset, actionsGap: bar.right - actions.right, rows: input.rows, line, inputHeight: input.getBoundingClientRect().height,
+        mirrorPosition: mirror.position, mirrorDisplay: mirror.display };
     });
     const toolsWereOpen = await toggleTools.getAttribute('aria-expanded') === 'true';
     if (toolsWereOpen) { await toggleTools.click(); }
     try {
       const projectLayout = await until(readProjectLayout, value => value.rightInset > 0, 'The collapsed tools toggle did not publish a right inset');
       assert.ok(projectLayout.actionsGap >= projectLayout.rightInset, JSON.stringify(projectLayout));
-      assert.ok(projectLayout.inputHeight >= 64 && projectLayout.inputHeight <= 80, JSON.stringify(projectLayout));
+      assert.equal(projectLayout.rows, 1);
+      assert.ok(Math.abs(projectLayout.inputHeight - projectLayout.line) <= 1, JSON.stringify(projectLayout));
       assert.equal(projectLayout.mirrorPosition, 'absolute');
       assert.equal(projectLayout.mirrorDisplay, 'none');
     } finally {

@@ -1,0 +1,310 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+index 98f63a2eb3751c0d5bda2cc5b4dc07d1b874ea13..1e105a9726c8447f8be9473721e48c98bc66e776 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
++++ b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+@@ -187,6 +187,9 @@
+ 	color: var(--lp-strong); background: var(--lp-active,var(--vscode-list-inactiveSelectionBackground));
+ }
+ .lp-tools-body { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
++.lp-tools-settings { flex: 1; min-width: 0; min-height: 0; position: relative; display: flex; }
++.lp-tools-settings > .studio-loading { margin-inline: auto; height: 100%; }
++.lp-tools-settings-view { position: absolute; inset: 0; overflow: hidden; }
+ .lp-tools-home {
+ 	flex: 1; min-height: 0; display: flex; align-items: safe center; justify-content: center;
+ 	padding: 24px 20px; overflow: auto; container-type: inline-size;
+diff --git a/src/vs/workbench/browser/parts/studioMode.ts b/src/vs/workbench/browser/parts/studioMode.ts
+index adaf4af33e3ff15526364dd570f42fadc14c8ae5..3599bffbb65b73c3945e3f2b0cc3b427cdb9e8cf 100644
+--- a/src/vs/workbench/browser/parts/studioMode.ts
++++ b/src/vs/workbench/browser/parts/studioMode.ts
+@@ -50,6 +50,9 @@ export const studioSteamToolDefinitions = [
+ 	{ id: 'project', icon: 'folder-opened', command: 'studio.openProjectInTab' },
+ ] as const;
+ 
++// An account flow may still open a login editor, but it isn't a tool to launch.
++const launcherTools = studioSteamToolDefinitions.filter(tool => tool.id !== 'login');
++
+ export interface StudioSteamTab { id: string; label: string; icon: string; dirty?: boolean }
+ const workspaceChange = new Emitter<void>();
+ const toolsHeightChange = new Emitter<void>();
+@@ -531,7 +534,7 @@ export class StudioSteamTabs extends Disposable {
+ 		this.add = append(this.element, $('button.studio-steam-add-tab.codicon.codicon-add-compact', { type: 'button', 'aria-haspopup': 'menu' })) as HTMLButtonElement;
+ 		this._register(addDisposableListener(this.add, 'click', () => this.contextMenu.showContextMenu({
+ 			getAnchor: () => this.add,
+-			getActions: () => studioSteamToolDefinitions.filter(tool => isStudioSteamToolAvailable(tool.id)).map(tool => toAction({
++			getActions: () => launcherTools.filter(tool => isStudioSteamToolAvailable(tool.id)).map(tool => toAction({
+ 				id: tool.id, label: studioModeState.state.labels[tool.id] ?? tool.id,
+ 				class: `codicon codicon-${tool.icon}`,
+ 				checked: !('command' in tool) ? studioSteamWorkspaceState.tabs.some(tab => tab.id === tool.id) : undefined,
+@@ -636,7 +639,7 @@ export class StudioSteamTools extends Disposable {
+ 		append(content, $('h2', undefined, labels.tools ?? 'Open Tools'));
+ 		append(content, $('p', undefined, labels.toolsHint ?? ''));
+ 		const grid = append(content, $('.studio-steam-tools-grid'));
+-		for (const { id, icon } of studioSteamToolDefinitions.filter(tool => isStudioSteamToolAvailable(tool.id))) {
++		for (const { id, icon } of launcherTools.filter(tool => isStudioSteamToolAvailable(tool.id))) {
+ 			const button = append(grid, $('button.studio-steam-tool', { type: 'button', 'data-tool': id, title: labels[`${id}Hint`] ?? '' }));
+ 			append(button, studioIcon(icon));
+ 			append(button, $('span.studio-steam-tool-label', undefined, labels[id] ?? id));
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts b/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
+index 686c15251d635d1939f819a469ff9e37cf20b3d1..cad6cdca7eb68bee38a5142346796bb105429a25 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
+@@ -27,6 +27,7 @@ import { IEditorGroup, IEditorGroupsService, IEmbeddedEditorPart } from '../serv
+ import { registerEditorOpenTarget } from '../services/editor/common/editorOpenTarget.js';
+ import { IEditorService, PreferredGroup } from '../services/editor/common/editorService.js';
+ import { FolderBrowser } from './studioFolderBrowser.js';
++import { StudioLaunchpadSettingsTab, type SettingsTabServices } from './studioLaunchpadSettings.js';
+ import type { StudioFolderGit } from './studioSourceControl.js';
+ import { LaunchpadFolderGitTool, LaunchpadGitTool, type GitToolConnection, type GitTurn } from './studioLaunchpadGit.js';
+ import { button, element, icon, type LaunchpadLabel } from './studioLaunchpadPicker.js';
+@@ -37,7 +38,7 @@ export interface EntryNavigation {
+ export type BotChatPreview = { kind: 'file'; uri: URI; view?: string; line?: number; column?: number; original?: URI }
+ 	| { kind: 'browser'; url: string } | { kind: 'panel' | 'project' } | { kind: 'workbench'; target: EntryNavigation };
+ 
+-export type LaunchpadToolId = 'git' | 'editor' | 'settings' | 'login' | 'assistant' | 'trace' | 'terminal' | 'browser' | 'project';
++export type LaunchpadToolId = 'git' | 'editor' | 'settings' | 'assistant' | 'trace' | 'terminal' | 'browser' | 'project';
+ 
+ export interface BotChatToolsFolder {
+ 	readonly uri: URI;
+@@ -53,7 +54,7 @@ export interface BotChatToolsContext {
+ 	readonly projectUri: string;
+ 	readonly entryId?: string;
+ 	readonly assistantEntry: string;
+-	readonly isPlatform: () => boolean;
++	readonly settingsServices: SettingsTabServices;
+ 	readonly git?: GitToolConnection;
+ 	readonly folderGit?: StudioFolderGit;
+ 	readonly gitDraftFolders?: () => readonly URI[];
+@@ -78,8 +79,7 @@ interface ToolDefinition {
+ const toolDefinitions: readonly ToolDefinition[] = [
+ 	{ id: 'editor', icon: 'code' },
+ 	{ id: 'git', icon: 'source-control' },
+-	{ id: 'settings', icon: 'settings-gear', command: true },
+-	{ id: 'login', icon: 'sign-in', command: true },
++	{ id: 'settings', icon: 'settings-gear' },
+ 	{ id: 'assistant', icon: studioBotIcon },
+ 	{ id: 'trace', icon: 'history' },
+ 	{ id: 'terminal', icon: 'terminal' },
+@@ -142,6 +142,7 @@ export class BotChatTools extends Disposable {
+ 	private folderOverride?: BotChatToolsFolder;
+ 	private lastDefaultFolderUri?: string;
+ 	private git?: LaunchpadGitTool;
++	private settings?: StudioLaunchpadSettingsTab;
+ 	private folderSCM?: LaunchpadFolderGitTool;
+ 	private active?: LaunchpadToolId;
+ 	private visible = true;
+@@ -243,6 +244,7 @@ export class BotChatTools extends Disposable {
+ 			observer.disconnect();
+ 			this.disposeFolderBrowser();
+ 			this.disposeGit();
++			this.settings?.dispose();
+ 			for (const entry of this.parts.values()) { entry.disposables.dispose(); entry.host.remove(); }
+ 			this.parts.clear();
+ 			this.anchor.remove();
+@@ -387,7 +389,6 @@ export class BotChatTools extends Disposable {
+ 			case 'editor': return t('Editor', '编辑器');
+ 			case 'git': return 'Git';
+ 			case 'settings': return t('Settings', '设置');
+-			case 'login': return t('Sign In', '登录');
+ 			case 'assistant': return t('steamharness assistant', 'steamharness 助手');
+ 			case 'trace': return t('Run Trace', '运行追踪');
+ 			case 'terminal': return t('Terminal', '终端');
+@@ -402,7 +403,6 @@ export class BotChatTools extends Disposable {
+ 			case 'editor': return t('Browse and edit current project files', '浏览并编辑当前项目文件');
+ 			case 'git': return t('Review changes and manage source control', '查看变更并管理源代码');
+ 			case 'settings': return t('Manage Studio settings', '管理 Studio 设置');
+-			case 'login': return t('Sign in to SteamHarness', '登录 SteamHarness');
+ 			case 'assistant': return t('Work with steamharness assistant', '使用 steamharness 助手协作');
+ 			case 'trace': return t('Inspect execution history and logs', '查看运行历史和日志');
+ 			case 'terminal': return t('Run commands in your project', '在当前项目中运行命令');
+@@ -419,8 +419,6 @@ export class BotChatTools extends Disposable {
+ 			case 'settings':
+ 			case 'browser':
+ 				return true;
+-			case 'login':
+-				return this.ctx.isPlatform();
+ 			case 'assistant':
+ 				return !!CommandsRegistry.getCommand('studio.createToolInstance');
+ 			case 'trace':
+@@ -481,8 +479,7 @@ export class BotChatTools extends Disposable {
+ 	private classifyEditor(editor: EditorInput | IUntypedEditorInput): LaunchpadToolId | undefined {
+ 		const viewType = editorProvidedViewType(editor);
+ 		if (viewType) {
+-			if (viewType === 'studio.settings') { return undefined; }
+-			if (viewType === 'studio.login') { return 'login'; }
++			if (viewType === 'studio.settings' || viewType === 'studio.login') { return undefined; }
+ 			if (viewType === 'studio.tool.trace') { return 'trace'; }
+ 			if (viewType === 'studio.tool.assistant') { return 'assistant'; }
+ 			if (viewType === 'studio.projectTool' || viewType === 'studio.project') { return 'project'; }
+@@ -780,13 +777,8 @@ export class BotChatTools extends Disposable {
+ 		if (this._store.isDisposed || !this.isToolAvailable(id, true)) { return; }
+ 		if (id === 'git') { this.openGit(); return; }
+ 		if (id === 'settings') {
+-			await this.ctx.commands.executeCommand('studio.openSettings');
+-			return;
+-		}
+-		if (id === 'login') {
+-			this.openingTool = 'login';
+-			try { await this.ctx.commands.executeCommand('studio.openLogin'); }
+-			finally { if (this.openingTool === 'login') { this.openingTool = undefined; } }
++			this.tools.add(id);
++			await this.selectTool(id);
+ 			return;
+ 		}
+ 		if (id === 'editor') {
+@@ -1046,6 +1038,7 @@ export class BotChatTools extends Disposable {
+ 			}
+ 		}
+ 		if (id === 'git') { this.disposeGit(); }
++		if (id === 'settings') { this.settings?.dispose(); this.settings = undefined; }
+ 		this.tools.delete(id);
+ 		this.populated.delete(id);
+ 		if (id === 'editor') { this.emptyEditor = false; }
+@@ -1112,7 +1105,11 @@ export class BotChatTools extends Disposable {
+ 		const showFiles = !hidden && active === 'editor' && this.filesOpen && this.canShowFiles();
+ 		const showEmpty = !hidden && active === 'editor' && !hasInput && !showFiles;
+ 		this.home.hidden = !showHome;
+-		this.stage.hidden = hidden || showHome || active === 'git';
++		this.stage.hidden = hidden || showHome || active === 'git' || active === 'settings';
++		if (active === 'settings') {
++			this.settings ??= new StudioLaunchpadSettingsTab(this.body, this.ctx.settingsServices, this.ctx.t);
++		}
++		this.settings?.setVisible(active === 'settings');
+ 		this.git?.setVisible(active === 'git');
+ 		this.folderSCM?.setVisible(active === 'git');
+ 		this.editorSlot.hidden = !showEmpty && !(!!active && hasInput);
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index b77447c2ef6f90315de0e9ef27c5c0db8de6e029..60da7542fb977b9b49d6c0a084d616ac3179ffe2 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -214,7 +214,6 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	private readonly workingFolderName = element('span', 'lp-chat-working-folder-name');
+ 	readonly folderBot: HTMLButtonElement;
+ 	private folderBotsAvailable = false;
+-	private platform = false;
+ 	readonly currentName = button('', '', () => this.showCurrentMenu(), 'lp-current-project');
+ 	private readonly currentLabel = element('span');
+ 	private readonly home: WorkbenchHome;
+@@ -393,14 +392,9 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		const suspended = !!(state.libraryPreview || state.libraryLoading);
+ 		if (!visible || suspended || this.contentVisible !== active) { this.order.cancel(); }
+ 		this.order.setScope(owner, state.workbenchScope);
+-		const platformChanged = this.platform !== state.platform;
+-		this.platform = state.platform;
+ 		this.addButton.disabled = suspended;
+ 		this.folderBotsAvailable = state.platform && !suspended;
+ 		this.updateFolderBot();
+-		if (platformChanged) {
+-			for (const frame of this.frames.values()) { frame.refreshTools(); }
+-		}
+ 		if ((!visible || owner !== this.owner || suspended) && this.commandCenter.isOpen) { this.commandCenter.close(); }
+ 		const scopeChanged = state.workbenchScope !== this.scope;
+ 		const completeChanged = this.incomplete !== !!state.workbenchPending;
+@@ -2568,7 +2562,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			projectUri: target.uri,
+ 			entryId,
+ 			assistantEntry,
+-			isPlatform: () => this.platform,
++			settingsServices: this.actions,
+ 			folderTarget: tool => this.toolsFolderTarget(target, tool === 'assistant'),
+ 			gitDraftFolders: () => this.gitDraftFolders(target),
+ 			owner: () => this.owner,
+diff --git a/src/vs/workbench/browser/studioLaunchpadSettings.ts b/src/vs/workbench/browser/studioLaunchpadSettings.ts
+index 965b683daeb41167c0511b47eb4c6acbf6401e1e..b60879450e60cfe51cc93e8870df742e1bd8e81f 100644
+--- a/src/vs/workbench/browser/studioLaunchpadSettings.ts
++++ b/src/vs/workbench/browser/studioLaunchpadSettings.ts
+@@ -7,15 +7,93 @@ import { addDisposableListener } from '../../base/browser/dom.js';
+ import { mainWindow } from '../../base/browser/window.js';
+ import { RunOnceScheduler } from '../../base/common/async.js';
+ import { CancellationTokenSource } from '../../base/common/cancellation.js';
+-import { Event } from '../../base/common/event.js';
++import { Emitter, Event } from '../../base/common/event.js';
+ import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '../../base/common/lifecycle.js';
++import type { BotChatActions } from './studioLaunchpadBotChatFrame.js';
+ import { IOverlayWebview, IWebviewService } from '../contrib/webview/browser/webview.js';
+ import { IWebviewViewService } from '../contrib/webviewView/browser/webviewViewService.js';
+ import { setOverlayLoading, StudioLoading } from './studioLoading.js';
+-import { LaunchpadLabel } from './studioLaunchpadPicker.js';
++import { button, element, type LaunchpadLabel } from './studioLaunchpadPicker.js';
+ 
+ const viewType = 'studio.launchpadSettings';
+ 
++export type SettingsTabServices = Pick<BotChatActions, 'webviews' | 'views' | 'keys'>;
++
++/** An inline instance of the same settings provider, scoped to one workbench entry. */
++export class StudioLaunchpadSettingsTab extends Disposable {
++	private readonly root = element('div', 'lp-tools-settings');
++	private readonly current = this._register(new MutableDisposable<DisposableStore>());
++	private readonly visibility = this._register(new Emitter<boolean>());
++	private ready = false;
++
++	constructor(parent: HTMLElement, private readonly services: SettingsTabServices, private readonly t: LaunchpadLabel) {
++		super();
++		this.root.hidden = true;
++		this.root.setAttribute('role', 'tabpanel');
++		this.root.ariaLabel = t('Settings', '设置');
++		parent.append(this.root);
++		this._register(toDisposable(() => this.root.remove()));
++	}
++
++	setVisible(visible: boolean): void {
++		if (this.root.hidden === !visible) { return; }
++		this.root.hidden = !visible;
++		if (this.ready) {
++			this.visibility.fire(visible);
++		} else if (visible) {
++			this.mount();
++		} else {
++			// Cancel an unresolved provider before another entry can request it.
++			this.current.clear();
++		}
++	}
++
++	private mount(): void {
++		if (this._store.isDisposed || this.root.hidden) { return; }
++		const { t } = this;
++		const title = t('Settings', '设置');
++		const life = this.current.value = new DisposableStore();
++		const source = new CancellationTokenSource();
++		life.add(toDisposable(() => source.dispose(true)));
++		const surface = element('div', 'lp-tools-settings-view');
++		const loading = new StudioLoading().update(title, t('Opening settings…', '正在打开设置…'), 'settings-gear');
++		setOverlayLoading(surface, true);
++		this.root.replaceChildren(loading, surface);
++		const fail = () => {
++			if (life.isDisposed) { return; }
++			this.ready = false;
++			this.current.clear();
++			const message = element('div', 'lp-tools-empty');
++			message.setAttribute('role', 'alert');
++			message.append(element('p', '', t('Could not open Studio Settings', '无法打开 Studio 设置')),
++				button(t('Retry', '重试'), '', () => this.mount(), 'lp-primary'));
++			this.root.replaceChildren(message);
++		};
++		try {
++			const { webviews, views, keys } = this.services;
++			const webview = life.add(webviews.createWebviewElement({ providedViewType: viewType, title, options: {}, contentOptions: {}, extension: undefined }));
++			webview.setContextKeyService(life.add(keys.createScoped(surface)));
++			webview.state = JSON.stringify({ workbenchTool: true });
++			const deadline = life.add(new RunOnceScheduler(fail, 15_000));
++			life.add(webview.onFatalError(fail));
++			life.add(webview.onMessage(({ message }) => {
++				if (life.isDisposed || message?.type !== 'ready' || this.ready) { return; }
++				this.ready = true;
++				deadline.cancel();
++				loading.remove();
++				setOverlayLoading(surface, false);
++			}));
++			deadline.schedule();
++			webview.mountTo(surface, mainWindow);
++			void views.resolve(viewType, { title, webview, onDidChangeVisibility: this.visibility.event, onDispose: webview.onDidDispose,
++				dispose: fail, show: preserveFocus => {
++					if (!preserveFocus && !life.isDisposed && this.ready && !this.root.hidden) { webview.focus(); }
++				},
++			}, source.token).catch(fail);
++		} catch { fail(); }
++	}
++}
++
+ /** Hosts the extension's existing settings view over the Launchpad in either renderer. */
+ export class StudioLaunchpadSettings extends Disposable {
+ 

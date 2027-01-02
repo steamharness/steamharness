@@ -27,9 +27,10 @@ class Emitter {
 }
 
 function launchpadSettingsView() {
-  const received = new Emitter(), disposed = new Emitter(), messages = [];
+  const received = new Emitter(), disposed = new Emitter(), visibility = new Emitter(), messages = [];
   return {
-    visible: true, onDidChangeVisibility: () => ({ dispose() {} }), onDidDispose: disposed.event,
+    visible: true, onDidChangeVisibility: visibility.event, onDidDispose: disposed.event,
+    setVisible(value) { this.visible = value; visibility.fire(); },
     dispose: () => disposed.fire(), messages,
     send: message => Promise.all([...received.listeners].map(listener => listener(message))),
     webview: { cspSource: 'test-source', asWebviewUri: value => value, onDidReceiveMessage: received.event,
@@ -414,6 +415,80 @@ test('desktop settings expose IM notifications when account services are availab
     assert.equal(f.executed.some(({ id }) => id === 'studio.internalOpenNotificationSettings'), enabled);
     assert.equal(f.executed.some(({ id }) => id === 'studio.internalGetDesktopNotificationStatus'), enabled);
   }
+});
+
+test('Tools settings keep their own navigation and only the visible view can change preferences', async t => {
+  const f = await fixture(t, { launchpad: true, signedIn: false });
+  const open = async tool => {
+    const view = launchpadSettingsView();
+    await f.settingsProvider.resolveWebviewView(view, { state: tool ? { workbenchTool: true } : undefined }, { isCancellationRequested: false });
+    await view.send({ type: 'ready' });
+    return view;
+  };
+  const section = view => view.messages.filter(m => m.type === 'settings-navigate').at(-1).state.section;
+  const update = value => ({ type: 'settings-update', key: 'editor.fontSize', value, target: 'user' });
+  const first = await open(true);
+  assert.equal(section(first), 'general');
+  await first.send({ type: 'settings-view-state', state: { section: 'editor', query: 'font' } });
+  await first.send(update(16));
+  first.setVisible(false);
+  await first.send(update(22));
+  assert.equal(f.user['editor.fontSize'], 16);
+  const other = await open(true);
+  assert.equal(section(other), 'general');
+  await other.send({ type: 'settings-models-account' });
+  assert.equal(section(other), 'account');
+  assert.equal(f.executed.some(command => command.id === 'studio.internalShowLaunchpadSettings'), false);
+  other.setVisible(false);
+  first.setVisible(true);
+  assert.equal(f.controller.viewState.section, 'editor');
+  assert.equal(f.controller.viewState.query, 'font');
+  const execute = f.vscode.commands.executeCommand;
+  let full;
+  f.vscode.commands.executeCommand = async (id, ...args) => {
+    if (id !== 'studio.internalShowLaunchpadSettings') return execute(id, ...args);
+    first.setVisible(false);
+    full = await open(false);
+  };
+  await f.commands.get('studio.openSettings')({ section: 'about' });
+  assert.equal(section(full), 'about');
+  full.dispose();
+  first.setVisible(true);
+  other.dispose();
+  await first.send(update(18));
+  assert.equal(f.user['editor.fontSize'], 18);
+  assert.equal(f.controller.viewState.query, 'font');
+  assert.equal(first.messages.filter(m => m.type === 'settings-navigate').length, 1);
+  assert.equal(f.panels.length, 0);
+  first.dispose();
+});
+
+test('a Tools settings save finishes in the originating tab after switching away, but not after it closes', async t => {
+  const f = await fixture(t, { launchpad: true, platform: false, signedIn: false });
+  const tab = launchpadSettingsView();
+  await f.settingsProvider.resolveWebviewView(tab, { state: { workbenchTool: true } }, { isCancellationRequested: false });
+  await tab.send({ type: 'ready' });
+  let finish;
+  f.beforeWrite = () => new Promise(resolve => { finish = resolve; });
+  const save = value => tab.send({ type: 'settings-update', key: 'editor.fontSize', value, target: 'user' });
+  const receipts = view => view.messages.filter(m => m.type === 'settings-saved');
+  const first = save(19);
+  await until(() => finish);
+  tab.setVisible(false);
+  const second = launchpadSettingsView();
+  await f.settingsProvider.resolveWebviewView(second, { state: { workbenchTool: true } }, { isCancellationRequested: false });
+  await second.send({ type: 'ready' });
+  finish(); await first;
+  assert.equal(receipts(tab).length, 1);
+  assert.equal(receipts(second).length, 0);
+  second.dispose();
+  tab.setVisible(true);
+  finish = undefined;
+  const last = save(20);
+  await until(() => finish);
+  tab.dispose();
+  finish(); await last;
+  assert.equal(receipts(tab).length, 1);
 });
 
 test('launchpad settings reuse the account page without creating an editor or login panel', async t => {

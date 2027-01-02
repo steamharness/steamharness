@@ -111,6 +111,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const contextMenu={showContextMenu(menu){window.chatMenu=menu.getActions().filter(item=>item.label);}};
   window.runChatAction=action=>window.chatMenu.find(item=>item.id==='studio.botChat.'+action).run();
   const pages = window.pages = new Map();
+  const settingsTabs = window.settingsTabs = [];
   const parts=window.previewParts=[], disposable={dispose(){}};
   const groupsService={getGroups:()=>[{},...parts.map(part=>part.activeGroup)],createEmbeddedEditorPart(host,key,label,options){
     const changed=new Emitter();
@@ -200,6 +201,12 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     openFolder:path=>folderOpens.push(path),
     keys:{createScoped(){return {dispose(){}};}},webviews:{createWebviewElement({providedViewType}){
       const emitter=new Emitter(); let id, uri, selectionRequestId;
+      if(providedViewType==='studio.launchpadSettings'){
+        const input=document.createElement('input');input.className='test-settings-search';
+        return {setContextKeyService(){},onFatalError:Event.None,onDidDispose:Event.None,onMessage:emitter.event,
+          mountTo(surface){surface.append(input);},ready(){emitter.fire({message:{type:'ready'}});},
+          dispose(){emitter.dispose();input.remove();}};
+      }
       if(providedViewType==='studio.launchpadGitReview'){
         const preview=document.createElement('div');preview.className='git-test-content';
         return {setContextKeyService(){},onFatalError:Event.None,onDidDispose:Event.None,onMessage:emitter.event,
@@ -281,6 +288,14 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
         dispose(){emitter.dispose();pages.delete(uri);events.push(['dispose',uri]);}};}},views:{async resolve(viewType,page,token){
           if(viewType==='studio.launchpadGitReview')return;
           const input=JSON.parse(page.webview.state);
+          if(viewType==='studio.launchpadSettings'){
+            if(!input.workbenchTool)throw Error('Expected a Tools settings tab');
+            const tab={token,visible:true,ready:()=>page.webview.ready()};settingsTabs.push(tab);
+            page.onDidChangeVisibility(visible=>tab.visible=visible);
+            if(window.failSettings){window.failSettings=false;throw Error('Settings unavailable');}
+            if(!window.holdSettings)tab.ready();
+            return;
+          }
           const entry=viewType==='studio.launchpadKanban'?boardPages.get(input.uri+'#'+input.entryId):(viewType==='studio.launchpadProjectRuns'?workflowPages:pages).get(input.uri);entry.token=token;entry.visible=true;
           page.onDidChangeVisibility(visible=>entry.visible=visible);
         }}};
@@ -422,7 +437,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     save('folders.joined',[JSON.stringify([files.uri,'',''])]);
     save('botChats.joined',[source,folder].map(p=>JSON.stringify([p.uri,p.projectId,'main'])));
     save('selection',{kind:'folder',uri:files.uri,entryId:'',projectId:''});
-    view.update({...state,workbenchScope:owner,account:{workspaceOwner:owner},recent:[files,source,folder],builtinProjects:[assistant]});
+    view.update({...state,platform:true,workbenchScope:owner,account:{workspaceOwner:owner},recent:[files,source,folder],builtinProjects:[assistant]});
     view.select('workbench');
   };
   window.folderReloadFixture=()=>{
@@ -606,6 +621,50 @@ async function setRecents(page, open) {
   const toggle=page.locator('.lp-chat-tree .lp-index-recent .lp-section-toggle');
   await toggle.waitFor();
   if (await toggle.getAttribute('aria-expanded') !== String(open)) await toggle.click();
+}
+
+async function checkToolsSettings(page, tools, lang) {
+  assert.equal(inventory.launchpadWorkbench.settingsTab, true);
+  const settings = tools.locator('.lp-tools-tab[data-tool=settings]');
+  const search = tools.locator('.test-settings-search');
+  const open = async () => {
+    await tools.locator('.lp-tools-add').click();
+    await page.evaluate(() => chatMenu.find(item => item.id === 'studio.launchpadTools.open.settings').run());
+  };
+  const chat = page.locator('#lp-page-workbench .lp-chat-body');
+  const bounds = await chat.boundingBox();
+  await page.evaluate(() => { window.holdSettings = true; });
+  await open();
+  await tools.locator('.lp-tools-settings .studio-loading').waitFor();
+  assert.equal(await settings.getByRole('tab').getAttribute('aria-selected'), 'true');
+  assert.equal(await settings.getByRole('tab').getAttribute('aria-label'), lang === 'zh-cn' ? '设置' : 'Settings');
+  await open();
+  assert.equal(await page.evaluate(() => settingsTabs.length), 1);
+  assert.equal(await page.evaluate(() => chatMenu.find(a => a.id === 'studio.launchpadTools.open.settings').checked), true);
+  await page.evaluate(() => { window.holdSettings = false; settingsTabs[0].ready(); });
+  await search.fill('font');
+  await tools.locator('[data-tool=editor] .lp-tools-tab-select').click();
+  assert.equal(await search.isVisible(), false);
+  assert.equal(await page.evaluate(() => settingsTabs[0].visible), false);
+  await settings.getByRole('tab').click();
+  assert.equal(await search.inputValue(), 'font');
+  assert.equal(await page.evaluate(() => settingsTabs[0].visible), true);
+  assert.deepEqual(await chat.boundingBox(), bounds);
+  assert.equal(await page.locator('.studio-launchpad-settings').count(), 0);
+  assert.equal(await page.evaluate(() => original.surface.dataset.draft), 'pending draft');
+  await settings.locator('.lp-tools-tab-close').click();
+  assert.equal(await page.evaluate(() => settingsTabs[0].token.isCancellationRequested), true);
+  assert.equal(await search.count(), 0);
+  await tools.locator('.lp-tools-tab.active[data-tool=editor]').waitFor();
+  await page.evaluate(() => { window.holdSettings = true; });
+  await open();
+  await tools.locator('.lp-tools-settings .studio-loading').waitFor();
+  await settings.locator('.lp-tools-tab-close').click();
+  await page.evaluate(() => { settingsTabs[1].ready(); window.holdSettings = false; });
+  assert.equal(await page.evaluate(() => settingsTabs[1].token.isCancellationRequested), true);
+  assert.equal(await settings.count(), 0);
+  assert.equal(await tools.locator('.lp-tools-settings').count(), 0);
+  console.log(lang, 'Settings opened in one retained Tools tab and left the Bot draft and editor intact');
 }
 
 async function checkToolsFilesResize(page, tools, lang) {
@@ -1027,6 +1086,17 @@ try {
         await page.locator('.lp-index-row[data-selected=true][data-uri="file:///'+key+'"]').waitFor();
         await toggle.click();
         const tools=page.locator('.lp-chat-tools:visible');
+        assert.equal(await tools.locator('.lp-tools-card[data-tool=login]').count(),0);
+        await tools.locator('.lp-tools-add').click();
+        assert.equal(await page.evaluate(()=>chatMenu.some(a=>a.id==='studio.launchpadTools.open.login')),false);
+        if(key==='files'){
+          await page.evaluate(()=>{window.failSettings=true;});
+          await tools.locator('.lp-tools-card[data-tool=settings]').click();
+          await tools.getByRole('button',{name:'重试',exact:true}).click();
+          await tools.locator('.test-settings-search').waitFor();
+          await tools.locator('.lp-tools-tab[data-tool=settings] .lp-tools-tab-close').click();
+          await toggle.click();
+        }
         await tools.locator('.lp-tools-card[data-tool=assistant]').click();
         await tools.locator('.lp-tools-tab.active[data-tool=assistant]').waitFor();
         const request=await page.evaluate(()=>createdTools.at(-1));
@@ -1993,6 +2063,7 @@ try {
     await page.locator('.lp-chat-tools:visible > .monaco-sash').dblclick();
     assert.equal((await tools.boundingBox()).width,initial.width);
     await checkToolsFilesResize(page, toolsPane, lang);
+    await checkToolsSettings(page, toolsPane, lang);
     await page.evaluate(() => integratedPreview(original.request));
     assert.deepEqual(await toolsPane.locator('.lp-tools-tab').evaluateAll(tabs => tabs.map(t => t.dataset.tool)), ['editor', 'browser']);
     assert.equal(await toolsPane.locator('.lp-tools-tab.active').getAttribute('data-tool'), 'browser');
