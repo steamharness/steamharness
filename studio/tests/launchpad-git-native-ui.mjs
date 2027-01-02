@@ -14,6 +14,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
   import './src/vs/workbench/browser/parts/views/media/views.css';
   import './src/vs/workbench/contrib/scm/browser/media/scm.css';
   import './src/vs/workbench/contrib/scm/browser/studioGitSCM.ts';
+  import './src/vs/workbench/contrib/scm/browser/studioGitGraphEditor.ts';
+  import { Registry } from './src/vs/platform/registry/common/platform.ts';
+  import { EditorExtensions } from './src/vs/workbench/common/editor.ts';
+  import { ServiceCollection } from './src/vs/platform/instantiation/common/serviceCollection.ts';
   import { STEAMHARNESS_ICON_DATA_URI } from './src/vs/workbench/common/studioBranding.ts';
   import { StudioGitTitle } from './src/vs/workbench/browser/studioGitTitle.ts';
   import { IQuickInputService } from './src/vs/platform/quickinput/common/quickInput.ts';
@@ -30,7 +34,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
   import { IWorkspaceTrustManagementService } from './src/vs/platform/workspace/common/workspaceTrust.ts';
   import { IViewDescriptorService, ViewContainerLocation } from './src/vs/workbench/common/views.ts';
   import { IFileService } from './src/vs/platform/files/common/files.ts';
-  import { ICommandService } from './src/vs/platform/commands/common/commands.ts';
+  import { CommandsRegistry, ICommandService } from './src/vs/platform/commands/common/commands.ts';
+  import { MenuId, MenuRegistry } from './src/vs/platform/actions/common/actions.ts';
   import { Event, Emitter } from './src/vs/base/common/event.ts';
   import { DisposableStore } from './src/vs/base/common/lifecycle.ts';
   import { constObservable, observableValue } from './src/vs/base/common/observable.ts';
@@ -65,7 +70,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
       onDidChangeResources:resources.event, onDidChangeResourceGroups:Event.None, activeRepositoryName:constObservable(name),
       contextValue:constObservable(undefined), count:constObservable(1), commitTemplate:constObservable(''),
       actionButton:constObservable({command:{id:'git.commit',title:'Commit',arguments:[]},enabled:true}),
-      statusBarCommands:observableValue('commands',commandList(name,name==='module'?'dev':'main',name==='module'?'':'2↓ 1↑')),artifactProvider:constObservable(undefined), historyProvider:constObservable(undefined)};
+      statusBarCommands:observableValue('commands',commandList(name,name==='module'?'dev':'main',name==='module'?'':'2↓ 1↑')),artifactProvider:constObservable(undefined), historyProvider:observableValue('history',undefined)};
     const repository={id:name,provider,onDidFocusRepository:Event.None};
     repository.input={repository,value:'',setValue(){}, placeholder:'Message',enabled:true,visible:true,
       onDidChange:Event.None,onDidChangePlaceholder:Event.None,onDidChangeEnablement:Event.None,onDidChangeVisibility:Event.None,
@@ -98,21 +103,73 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
   window.pinned=()=>{const active=views.activeRepository.get();return active?.pinned?active.repository.id:undefined;};
   const commands={onWillExecuteCommand:Event.None,onDidExecuteCommand:Event.None};
   services.stub(ICommandService,commands);
-  commands.executeCommand=async(id,path)=>{
+  commands.executeCommand=async(id,path,hash,reveal)=>{
+    if(id==='git.viewCommit') { calls.push([id,path.path,hash,reveal?.path]); return; }
     if(id==='git.openChange') { calls.push([id,path.resourceGroup.id,path.sourceUri.path]); return; }
     calls.push([id,path?.path ?? path]);
     if(id==='git.openRepository') {
       const repository=createRepo(path.slice(1));repositories.push(repository);added.fire(repository);
     }
   };
-  window.mount=async (trusted,matching,draft=false)=>{
+  window.mount=async (trusted,matching,draft=false,mode='scm')=>{
     window.native?.dispose(); window.trusted=trusted;
     const folder=URI.file('/current'),bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(matching?folder.fsPath:'/unrelated'));
     const repository=Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
     window.native=createStudioSourceControl(document.querySelector('#source'),{
       folder:draft?undefined:folder, draftFolders:draft?[URI.file('/other'),folder]:[], repository,t:en=>en,changed:()=>calls.push('refresh')
     },services);
-    window.native.setVisible(true);
+    window.native.setVisible(true,mode);
+  };
+  window.graphCalls=[];
+  window.installHistory=(name,data)=>{
+    const provider=repositories.find(repo=>repo.id===name).provider;
+    const head={name:'main',id:'refs/heads/main',revision:'c0'};
+    const feature={name:'feature/preview',id:'refs/heads/feature/preview',revision:'c3'};
+    const remote={name:'origin/main',id:'refs/remotes/origin/main',revision:'c0'};
+    const tag={name:'v1.0.0',id:'refs/tags/v1.0.0',revision:'c4'};
+    const refs=data?.refs ?? [head,feature,remote,tag];
+    const rows=data?.items ?? Array.from({length:103},(_,n)=>{
+      const id='c'+n, subject=['Show changes for the selected folder','Merge preview controls','Keep editor scroll position','Add document preview','Publish the first version'][n] ?? 'Update workspace notes '+n;
+      return {id,subject,displayId:(n+1).toString(16).padStart(7,'0'),author:'Alex Chen',timestamp:1700000000000-n*3600000,
+        message:subject+'\\n\\n<em>message as text</em>',references:refs.filter(ref=>ref.revision===id),
+        parentIds:n===1?['c2','c3']:n===2?['c4']:n===102?[]:['c'+(n+1)],statistics:{files:1,insertions:5,deletions:2}};
+    });
+    const history={
+      historyItemRef:constObservable(data?.head ?? head),historyItemRemoteRef:constObservable(remote),historyItemBaseRef:constObservable(undefined),
+      historyItemRefChanges:observableValue('refs',{added:[],removed:[],modified:[],silent:false}),
+      async provideHistoryItemRefs(){return refs;},
+      async provideHistoryItems({skip,limit,historyItemRefs},token){
+        window.graphCalls.push({name,skip,limit,historyItemRefs});
+        if(window.pauseGraph) await new Promise(resolve=>{window.resumeGraph=()=>{window.graphCancelled=token.isCancellationRequested; resolve();};});
+        if(window.failGraph){window.failGraph=false;throw new Error('history unavailable');}
+        if(window.emptyGraph)return [];
+        const filtered=historyItemRefs.length===1&&historyItemRefs[0]==='c3'?rows.slice(3):rows;
+        return filtered.slice(skip,skip+limit);
+      },
+      async provideHistoryItemChanges(id,parent,token){
+        window.changedCommit=[id,parent];
+        if(window.pauseDetails) await new Promise(resolve=>{window.resumeDetails=()=>{window.detailCancelled=token.isCancellationRequested;resolve();};});
+        return [{uri:URI.joinPath(provider.rootUri,'src/'+id+'.ts').with({query:'ref='+id}),modifiedUri:URI.file('/version')}];
+      }
+    };
+    provider.historyProvider.set(history,undefined);
+    window.notifyRefs=()=>history.historyItemRefChanges.set({added:[tag],removed:[],modified:[],silent:false},undefined);
+  };
+  window.openGraphEditor=async()=>{
+    const command=CommandsRegistry.getCommand('studio.openGitGraph');
+    if(!MenuRegistry.getMenuItems(MenuId.SCMTitle).some(item=>item.command?.id===command.id))throw Error('Missing Source Control title action');
+    const folder={uri:URI.file('/current'),name:'current',index:0};
+    const workspace={getWorkspace:()=>({folders:[folder]}),onDidChangeWorkspaceFolders:Event.None,
+      getWorkspaceFolder:uri=>uri.path==='/current'?folder:undefined};
+    const child=store.add(services.createChild(new ServiceCollection([IWorkspaceContextService,workspace])));
+    let input;
+    await command.handler({get:id=>id===IEditorService?{openEditor:opened=>{input=store.add(opened);}}:services.get(id)});
+    const descriptor=Registry.as(EditorExtensions.EditorPane).getEditorPane(input);
+    const pane=window.editorGraph=store.add(descriptor.instantiate(child,{}));
+    pane.create(document.querySelector('#scm'));
+    pane.setVisible(true);
+    pane.layout({width:440,height:500});
+    return input.getName();
   };
   window.showTitle=async (match=true,draft=false,changed=0)=>{
     const repo=match?'/current':'/unregistered';
@@ -242,7 +299,7 @@ try {
   await page.addScriptTag({type:'module',content:bundle.outputFiles.find(f=>f.path.endsWith('.js')).text});
   await page.waitForFunction(()=>typeof window.mount==='function');
   for(const [trust,match] of [[false,true],[true,false]]) {
-    await page.evaluate(([t,m])=>window.mount(t,m),[trust,match]);
+    await page.evaluate(([t,m])=>window.mount(t,m,false,'graph'),[trust,match]);
     await page.getByText('Retry').waitFor();
     assert.deepEqual(await page.evaluate(()=>window.gitCalls),[]);
   }
@@ -279,6 +336,78 @@ try {
   assert.equal(await page.getByText('sibling.ts').count(),0);
   assert.equal(await page.getByText('external.ts').count(),0);
   if(process.env.STUDIO_GIT_NATIVE_SCREENSHOT) await page.screenshot({path:process.env.STUDIO_GIT_NATIVE_SCREENSHOT});
+  await page.setViewportSize({width:1320,height:730});
+  const colors=await page.addStyleTag({content:settingsThemeCss('dark')+
+    ':root{--vscode-scmGraph-historyItemRefColor:#1498e5;--vscode-scmGraph-foreground1:#dc267f;--vscode-scmGraph-foreground2:#40b0a6;--vscode-scmGraph-foreground3:#ffb000;--vscode-scmGraph-foreground4:#b66dff;--vscode-scmGraph-foreground5:#39c56a}'});
+  await page.evaluate(()=>{
+    window.scmBeforeGraph=document.querySelector('.lp-native-scm .scm-input');
+    window.installHistory('current');window.installHistory('module');
+    window.native.setVisible(true,'graph');
+  });
+  const graph=page.locator('#source .studio-git-graph'), rows=graph.locator('.sg-row');
+  await rows.first().waitFor();
+  assert.deepEqual(await graph.locator('.sg-repositories option').allTextContents(),['current','module']);
+  assert.equal(await rows.count(),100);
+  assert.deepEqual(await page.evaluate(()=>window.graphCalls[0].historyItemRefs),['c0','c3','c4']);
+  assert.deepEqual(await rows.first().locator('.sg-ref-name,.sg-remote').allTextContents(),['main','origin']);
+  assert.equal(await rows.nth(4).locator('.sg-ref-name').textContent(),'v1.0.0');
+  assert.equal(await rows.first().locator('circle').count(),2);
+  assert.ok(await rows.nth(1).locator('path[d*="A"]').count()>0,'merge draws a second lane');
+  assert.ok(await rows.nth(4).locator('path[d*="A"]').count()>0,'the lanes meet again at the common parent');
+  assert.ok(await rows.nth(2).locator('svg').evaluate(svg=>new Set([...svg.querySelectorAll('path')].map(p=>getComputedStyle(p).stroke)).size>1));
+  if(process.env.STEAMHARNESS_GRAPH_PREVIEW)await graph.screenshot({path:process.env.STEAMHARNESS_GRAPH_PREVIEW});
+  await page.evaluate(()=>window.pauseDetails=true);
+  await rows.nth(1).click();
+  assert.deepEqual(await page.evaluate(()=>window.changedCommit),['c1','c2']);
+  await page.evaluate(()=>window.pauseDetails=false);
+  await rows.nth(3).click();
+  await page.evaluate(()=>window.resumeDetails());
+  assert.ok(await page.evaluate(()=>window.detailCancelled));
+  assert.equal(await graph.locator('.sg-file').textContent(),'src/c3.ts');
+  assert.equal(await graph.locator('.sg-details em').count(),0);
+  await graph.locator('.sg-file').click();
+  assert.deepEqual(await page.evaluate(()=>window.gitCalls.at(-1)),['git.viewCommit','/current','c3','/current/src/c3.ts']);
+  await page.keyboard.press('Escape');
+  await graph.locator('.sg-details').waitFor({state:'hidden'});
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await page.evaluate(()=>document.activeElement.dataset.commit),'c2');
+  await graph.locator('.sg-more').click();
+  await rows.nth(102).waitFor({state:'attached'});
+  assert.equal(await page.evaluate(()=>window.graphCalls.at(-1).skip),100);
+  const filter=graph.locator('.sg-branches'), repo=graph.locator('.sg-repositories');
+  await filter.selectOption('refs/heads/feature/preview');
+  await rows.first().waitFor();
+  assert.equal(await rows.first().getAttribute('data-commit'),'c3');
+  assert.deepEqual(await page.evaluate(()=>window.graphCalls.at(-1).historyItemRefs),['c3']);
+  await page.evaluate(()=>window.pauseGraph=true);
+  await filter.selectOption('refs/tags/v1.0.0');
+  await page.waitForFunction(()=>window.resumeGraph);
+  assert.equal(await rows.count(),0,'old results are unavailable during filter changes');
+  await page.evaluate(()=>window.pauseGraph=false);
+  await repo.selectOption('module');
+  await rows.first().waitFor();
+  await page.evaluate(()=>window.resumeGraph());
+  assert.equal(await repo.inputValue(),'module');
+  assert.equal(await filter.inputValue(),'');
+  assert.equal(await page.evaluate(()=>window.graphCancelled),true);
+  await page.evaluate(()=>{window.failGraph=true;});
+  await graph.locator('.sg-refresh').click();
+  await graph.getByText('Retry').click();
+  await graph.locator('.sg-status').waitFor({state:'hidden'});
+  assert.equal(await rows.count(),100);
+  await page.evaluate(()=>{window.emptyGraph=true;window.notifyRefs();window.notifyRefs();});
+  await graph.getByText('No commits yet.').waitFor();
+  await page.evaluate(()=>{window.emptyGraph=false;window.notifyRefs();});
+  await rows.first().waitFor();
+  await page.evaluate(()=>{window.native.setVisible(true,'scm');});
+  assert.ok(await page.evaluate(()=>window.scmBeforeGraph===document.querySelector('.lp-native-scm .scm-input')));
+  assert.ok(await graph.isHidden());
+  assert.equal(await page.evaluate(()=>window.openGraphEditor()),'Git Graph');
+  await page.locator('#scm .sg-row').first().waitFor();
+  assert.deepEqual(await page.locator('#scm .sg-repositories option').allTextContents(),['current']);
+  await page.evaluate(()=>{window.editorGraph.setVisible(false);window.editorGraph.dispose();});
+  await colors.evaluate(el=>el.remove());
+  await page.setViewportSize({width:650,height:700});
   assert.equal((await page.evaluate(()=>window.folderCheck('current',true))).changed,2,
     'Count the current root and registered submodule, excluding worktrees and unrelated paths');
   // Use the same status entries and picker as VS Code. The unrelated
@@ -486,6 +615,14 @@ try {
   await page.locator('.lp-native-scm .scm-input').waitFor();
   await page.locator('.lp-native-scm').getByText('new.ts').first().waitFor();
   assert.equal(await page.locator('.lp-native-scm').getByText('other.ts').count(),0);
+  await page.evaluate(()=>{
+    window.installHistory('example',{head:{name:'detached',id:'c0',revision:'c0'},refs:[]});
+    window.native.setVisible(true,'graph');
+  });
+  await page.locator('#scm .sg-head').waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.graphCalls.at(-1).historyItemRefs),['c0']);
+  assert.equal(await page.locator('#scm .sg-head .sg-ref-name').textContent(),'HEAD');
+  await page.evaluate(()=>{window.native.setVisible(true,'scm');});
   if(process.env.STUDIO_FOLDER_GIT_SCREENSHOT) await page.screenshot({path:process.env.STUDIO_FOLDER_GIT_SCREENSHOT});
   await page.evaluate(()=>document.querySelector('#source').style.width='375px');
   await page.locator('.sf-folderOptions').waitFor();

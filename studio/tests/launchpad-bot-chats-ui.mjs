@@ -185,7 +185,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       hasChange:uri=>uri.path==='/docs/plans.txt',openChange:uri=>commands.executeCommand('git.openChange',uri),
       createPane(parent){
         const pane=document.createElement('div');pane.textContent=folder.path;pane.className='native-folder-scm';parent.append(pane);
-        return {setVisible:v=>pane.hidden=!v,dispose:()=>pane.remove()};
+        return {setVisible(v,mode){pane.hidden=!v;pane.dataset.active=mode;},dispose:()=>pane.remove()};
       }
     };
     return git;
@@ -193,7 +193,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const folderOpens=window.folderOpens=[];
   registerStudioSourceControl((parent, target)=>{
     const panel=document.createElement('div');panel.className='native-scm';panel.textContent=target.folder.fsPath;parent.append(panel);
-    return {setVisible:visible=>panel.hidden=!visible,dispose:()=>panel.remove()};
+    return {setVisible(visible,mode){panel.hidden=!visible;panel.dataset.active=mode;},dispose:()=>panel.remove()};
   });
   const botChats={storage,instantiation,localUri:p=>p.uri.replace('vscode-remote://host','file://'), workspace:(p,entry,id)=>events.push(['workspace',p.uri,entry,id]),
     openFolder:path=>folderOpens.push(path),
@@ -2252,6 +2252,10 @@ try {
     assert.equal(await page.evaluate(()=>window.gitDisplay.index),2);
     await dock.locator('[data-mode=scm]').click();
     assert.equal(await dock.locator('.native-scm').textContent(),'/Documents/Selected folder');
+    await dock.locator('[data-mode=graph]').click();
+    assert.equal(await dock.locator('.native-scm').getAttribute('data-active'),'graph');
+    assert.equal(await dock.locator('.git-test-content').isVisible(),false);
+    assert.equal(await dock.locator('[data-mode=graph]').getAttribute('aria-label'),lang==='zh-cn'?'提交图':'Git Graph');
     await gitTitle.locator('.studio-git-preview').click();
     await dock.getByText('bot-git-workspace-result').waitFor();
     await page.evaluate(()=>{previousGitReply(); original.turn('stale',1,crypto.randomUUID());});
@@ -2885,6 +2889,10 @@ try {
     await gitTitle.locator('.studio-git-preview').click();
     await toolsPane.locator('.native-folder-scm').waitFor();
     assert.equal(await toolsPane.locator('.native-folder-scm').textContent(),'/docs');
+    await toolsPane.locator('[data-mode=graph]').click();
+    assert.equal(await toolsPane.locator('.native-folder-scm').getAttribute('data-active'),'graph');
+    await toolsPane.locator('[data-mode=scm]').click();
+    assert.equal(await toolsPane.locator('.native-folder-scm').getAttribute('data-active'),'scm');
     await toolsPane.locator('.lp-tools-tab[data-tool=git] .lp-tools-tab-close').click();
     await toolsPane.waitFor({state:'hidden'});
     await plans.click({button:'right'});

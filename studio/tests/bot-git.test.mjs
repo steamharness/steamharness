@@ -62,7 +62,7 @@ test('the Git review webview loads only local scripts and styles, without direct
   viewProvider.resolveWebviewView({ webview });
   assert.ok(capabilities.conversationGit.firstRunContextOnly && capabilities.conversationGit.nativeSourceControl);
   assert.deepEqual(capabilities.conversationGit.nativeTitlebar, ['repository', 'auto', 'checkout', 'sync', 'publish']);
-  assert.deepEqual(capabilities.conversationGit.rightTool, ['workspace', 'turn', 'scm']);
+  assert.deepEqual(capabilities.conversationGit.rightTool, ['workspace', 'turn', 'scm', 'graph']);
   assert.match(webview.html, /lang="zh-cn"/);
   assert.match(webview.html, /default-src 'none'/);
   assert.match(webview.html, /git-review-ui\.js/);

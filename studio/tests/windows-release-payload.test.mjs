@@ -198,7 +198,10 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
   const preview = ['studio.internalInstallFilePreview', 'studio.internalControlPreviewTransfer', 'studio.previewTransfers.'];
   assert.ok(capabilities.launchpadDownloads.operations.includes('preview'));
   assert.deepEqual(capabilities.kanbanLaunch.surfaces, ['workbench', 'editor']);
-  const complete = [center, library, welcome, assistant, ...folders, ...kanban, ...preview, 'lp-chat-git workflow-bot-git git-preview studio.launchpadGitReview lp-git-tool lp-native-scm studio-git-repository studio-git-command lp-worktree-folder sh-history-worktree sf-git sf-decoration git.openChange'].join(' ');
+  const graph = ['studio-git-graph', 'studio.openGitGraph', 'sg-branches', 'git.viewCommit'];
+  assert.deepEqual(capabilities.gitGraph.surfaces, ['conversation', 'folder', 'editor']);
+  assert.equal(capabilities.gitGraph.command, 'studio.openGitGraph');
+  const complete = [center, library, welcome, assistant, ...folders, ...kanban, ...preview, ...graph, 'lp-chat-git workflow-bot-git git-preview studio.launchpadGitReview lp-git-tool lp-native-scm studio-git-repository studio-git-command lp-worktree-folder sh-history-worktree sf-git sf-decoration git.openChange'].join(' ');
   assert.equal(capabilities.conversationGit.switchInPlace, true);
   assert.equal(capabilities.conversationGit.worktreeOptIn, true);
   assert.equal(capabilities.conversationGit.worktreeStart, 'detached');
@@ -218,7 +221,7 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
     await assert.rejects(verifyLaunchpadPayload(root), /missing Open in Studio/);
     await write(root, renderer, center + ' ' + library);
     await assert.rejects(verifyLaunchpadPayload(root), /missing lp-home-gift/);
-    for (const marker of ['studio-git-repository', 'studio-git-command', 'lp-worktree-folder', 'sh-history-worktree', 'sf-git', 'sf-decoration', 'git.openChange']) {
+    for (const marker of [...graph, 'studio-git-repository', 'studio-git-command', 'lp-worktree-folder', 'sh-history-worktree', 'sf-git', 'sf-decoration', 'git.openChange']) {
       await write(root, renderer, complete.replace(marker, ''));
       await assert.rejects(verifyLaunchpadPayload(root), new RegExp('missing ' + marker));
     }

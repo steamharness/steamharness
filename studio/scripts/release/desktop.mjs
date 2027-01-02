@@ -143,6 +143,7 @@ export async function verifyLaunchpadPayload(app) {
     'studio.internalGetSignInFolder', 'studio.internalResumeSignInFolder', 'workflow-kanban', 'studio.kanban.stop',
     'studio.internalInstallFilePreview', 'studio.internalControlPreviewTransfer', 'studio.previewTransfers.',
     'lp-chat-git', 'workflow-bot-git', 'git-preview', 'studio.launchpadGitReview', 'lp-git-tool', 'lp-native-scm',
+    'studio-git-graph', 'studio.openGitGraph', 'sg-branches', 'git.viewCommit',
     'studio-git-repository', 'studio-git-command', 'lp-worktree-folder', 'sh-history-worktree', 'sf-git', 'sf-decoration', 'git.openChange'];
   for (const [name, required] of [
     [`${tray}/studioTrayPreview.html`, ['Content-Security-Policy', "default-src 'none'", 'img-src data:', '#open-center']],

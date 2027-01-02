@@ -1,0 +1,1073 @@
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts b/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
+index 0a4f45cf52eeb8ae0760de620c549cb2c8ef108a..27418b34791f8703a564ed880de3b6e2fd9eda21 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
+@@ -26,8 +26,8 @@ import { IEditorGroup, IEditorGroupsService, IEmbeddedEditorPart } from '../serv
+ import { registerEditorOpenTarget } from '../services/editor/common/editorOpenTarget.js';
+ import { IEditorService, PreferredGroup } from '../services/editor/common/editorService.js';
+ import { FolderBrowser } from './studioFolderBrowser.js';
+-import type { StudioFolderGit, StudioSourceControl } from './studioSourceControl.js';
+-import { LaunchpadGitTool, type GitToolConnection, type GitTurn } from './studioLaunchpadGit.js';
++import type { StudioFolderGit } from './studioSourceControl.js';
++import { LaunchpadFolderGitTool, LaunchpadGitTool, type GitToolConnection, type GitTurn } from './studioLaunchpadGit.js';
+ import { button, element, icon, type LaunchpadLabel } from './studioLaunchpadPicker.js';
+ 
+ export interface EntryNavigation {
+@@ -136,7 +136,7 @@ export class BotChatTools extends Disposable {
+ 	private folderOverride?: BotChatToolsFolder;
+ 	private lastDefaultFolderUri?: string;
+ 	private git?: LaunchpadGitTool;
+-	private folderSCM?: { host: HTMLElement; pane: StudioSourceControl };
++	private folderSCM?: LaunchpadFolderGitTool;
+ 	private active?: LaunchpadToolId;
+ 	private visible = true;
+ 	private paneOpen = false;
+@@ -691,18 +691,13 @@ export class BotChatTools extends Disposable {
+ 
+ 	private disposeGit(): void {
+ 		this.git?.dispose(); this.git = undefined;
+-		this.folderSCM?.pane.dispose();
+-		this.folderSCM?.host.remove(); this.folderSCM = undefined;
++		this.folderSCM?.dispose(); this.folderSCM = undefined;
+ 	}
+ 
+ 	openGit(turn?: GitTurn): void {
+ 		if (!this.visible || this._store.isDisposed) { return; }
+ 		if (this.ctx.folderGit?.status) {
+-			if (!this.folderSCM) {
+-				const host = element('div', 'lp-git-scm');
+-				this.body.append(host);
+-				this.folderSCM = { host, pane: this.ctx.folderGit.createPane(host, this.ctx.t) };
+-			}
++			this.folderSCM ??= new LaunchpadFolderGitTool(this.body, this.ctx.folderGit, this.ctx.t);
+ 		} else if (this.ctx.git?.current()?.repository) {
+ 			if (this.git && !this.git.matches()) { this.disposeGit(); }
+ 			this.git ??= new LaunchpadGitTool(this.body, this.ctx, this.ctx.git);
+@@ -1063,10 +1058,7 @@ export class BotChatTools extends Disposable {
+ 		this.home.hidden = !showHome;
+ 		this.stage.hidden = hidden || showHome || active === 'git';
+ 		this.git?.setVisible(active === 'git');
+-		if (this.folderSCM) {
+-			this.folderSCM.host.hidden = active !== 'git';
+-			this.folderSCM.pane.setVisible(active === 'git');
+-		}
++		this.folderSCM?.setVisible(active === 'git');
+ 		this.editorSlot.hidden = !showEmpty && !(!!active && hasInput);
+ 		this.empty.hidden = !showEmpty;
+ 		if (showEmpty && this.empty.parentElement !== this.editorSlot) {
+diff --git a/src/vs/workbench/browser/studioLaunchpadGit.ts b/src/vs/workbench/browser/studioLaunchpadGit.ts
+index 759fc3aa1d6b6ceef2b8c28fec6877d6f4217151..beb635bcf3550120c9ed4bf6e4102f9a9e6f07fd 100644
+--- a/src/vs/workbench/browser/studioLaunchpadGit.ts
++++ b/src/vs/workbench/browser/studioLaunchpadGit.ts
+@@ -12,7 +12,7 @@ import { mainWindow } from '../../base/browser/window.js';
+ import type { BotChatActions } from './studioLaunchpadBotChatFrame.js';
+ import type { BotChatToolsContext } from './studioLaunchpadBotChatTools.js';
+ import { button, element } from './studioLaunchpadPicker.js';
+-import { createStudioSourceControl, type StudioSourceControl } from './studioSourceControl.js';
++import { createStudioSourceControl, type StudioFolderGit, type StudioGitMode, type StudioSourceControl } from './studioSourceControl.js';
+ 
+ export interface GitStatus {
+ 	id: string; repository?: string; branch: string; changed: number; ahead: number; behind: number;
+@@ -34,7 +34,64 @@ export interface GitToolConnection {
+ 	send(request: GitToolRequest): void;
+ }
+ 
+-type Mode = 'workspace' | 'turn' | 'scm';
++type Mode = 'workspace' | 'turn' | StudioGitMode;
++
++function gitModes(t: BotChatToolsContext['t'], select: (id: Mode) => void, review: boolean) {
++	const bar = element('div', 'lp-git-modes');
++	bar.setAttribute('role', 'group');
++	bar.ariaLabel = t('Git views', 'Git 视图');
++	const buttons: HTMLButtonElement[] = [];
++	const mode = (id: Mode, label: string, glyph: string) => {
++		const item = button(label, glyph, () => select(id), 'lp-git-mode');
++		item.dataset.mode = id;
++		item.title = item.ariaLabel = label;
++		bar.append(item);
++		buttons.push(item);
++		return item;
++	};
++	if (review) { mode('workspace', t('Working Tree', '工作区'), 'diff'); }
++	const turn = review ? mode('turn', t('Turn Changes', '本轮变更'), 'comment-discussion') : undefined;
++	mode('scm', t('Source Control', '源代码管理'), 'source-control');
++	mode('graph', t('Git Graph', '提交图'), 'git-merge');
++	return {
++		bar, turn,
++		update(active: Mode) {
++			for (const item of buttons) {
++				item.setAttribute('aria-pressed', String(item.dataset.mode === active));
++			}
++		},
++	};
++}
++
++/** Saved folders have native Git, even when there is no conversation review. */
++export class LaunchpadFolderGitTool extends Disposable {
++	private readonly root = element('div', 'lp-git-tool');
++	private readonly pane: StudioSourceControl;
++	private mode: StudioGitMode = 'scm';
++
++	constructor(parent: HTMLElement, git: StudioFolderGit, t: BotChatToolsContext['t']) {
++		super();
++		const modes = gitModes(t, id => {
++			if (id === 'scm' || id === 'graph') {
++				this.mode = id;
++				modes.update(id);
++				this.pane.setVisible(!this.root.hidden, id);
++			}
++		}, false);
++		const host = element('div', 'lp-git-scm');
++		this.root.hidden = true;
++		this.root.append(modes.bar, host);
++		parent.append(this.root);
++		this._register(toDisposable(() => this.root.remove()));
++		this.pane = this._register(git.createPane(host, t));
++		modes.update(this.mode);
++	}
++
++	setVisible(visible: boolean): void {
++		this.root.hidden = !visible;
++		this.pane.setVisible(visible, this.mode);
++	}
++}
+ 
+ /** A conversation owns its review surface, requests and native SCM pane. Never
+  * use project-supplied paths, commands or markup to create a workbench view. */
+@@ -43,7 +100,7 @@ export class LaunchpadGitTool extends Disposable {
+ 	private readonly review = element('div', 'lp-git-review');
+ 	private readonly scm = element('div', 'lp-git-scm');
+ 	private readonly notice = element('div', 'lp-git-loading');
+-	private readonly modes: Record<Mode, HTMLButtonElement>;
++	private readonly modes: ReturnType<typeof gitModes>;
+ 	private readonly view: ReturnType<BotChatActions['webviews']['createWebviewElement']>;
+ 	private readonly visibility = this._register(new Emitter<boolean>());
+ 	private readonly native = this._register(new MutableDisposable<StudioSourceControl>());
+@@ -68,29 +125,15 @@ export class LaunchpadGitTool extends Disposable {
+ 		const current = connection.current()!;
+ 		this.id = current.id;
+ 		this.repository = current.repository!;
+-		const bar = element('div', 'lp-git-modes');
+-		bar.setAttribute('role', 'group');
+-		bar.ariaLabel = t('Git views', 'Git 视图');
+-		const mode = (id: Mode, label: string, glyph: string) => {
+-			const item = button(label, glyph, () => this.select(id), 'lp-git-mode');
+-			item.dataset.mode = id;
+-			item.title = item.ariaLabel = label;
+-			bar.append(item);
+-			return item;
+-		};
+-		this.modes = {
+-			workspace: mode('workspace', t('Working Tree', '工作区'), 'diff'),
+-			turn: mode('turn', t('Turn Changes', '本轮变更'), 'comment-discussion'),
+-			scm: mode('scm', t('Source Control', '源代码管理'), 'source-control'),
+-		};
++		this.modes = gitModes(t, id => this.select(id), true);
+ 		const latest = this.connection.latestTurn();
+ 		if (latest) { this.turn = { messageId: latest, index: 0 }; }
+-		this.modes.turn.hidden = !this.turn;
++		this.modes.turn!.hidden = !this.turn;
+ 		this.notice.setAttribute('role', 'status');
+ 		this.notice.textContent = t('Opening Git changes…', '正在打开 Git 变更…');
+ 		this.root.hidden = true;
+ 		this.review.hidden = this.scm.hidden = true;
+-		this.root.append(bar, this.notice, this.review, this.scm);
++		this.root.append(this.modes.bar, this.notice, this.review, this.scm);
+ 		parent.append(this.root);
+ 		this._register(toDisposable(() => this.root.remove()));
+ 		const { keys, webviews, views } = connection.services;
+@@ -135,7 +178,7 @@ export class LaunchpadGitTool extends Disposable {
+ 	}
+ 
+ 	show(turn?: GitTurn): void {
+-		if (turn) { this.turn = turn; this.modes.turn.hidden = false; }
++		if (turn) { this.turn = turn; this.modes.turn!.hidden = false; }
+ 		this.select(turn ? 'turn' : 'workspace', true);
+ 	}
+ 
+@@ -144,7 +187,7 @@ export class LaunchpadGitTool extends Disposable {
+ 		// Never replace a historical comparison while the user is reading it.
+ 		if (latest && this.mode !== 'turn') {
+ 			this.turn = { messageId: latest, index: 0 };
+-			this.modes.turn.hidden = false;
++			this.modes.turn!.hidden = false;
+ 		}
+ 		if (this.mode === 'workspace' && this.reviewing && !this.actionRequest) {
+ 			void this.view.postMessage({ type: 'git-reload' });
+@@ -178,11 +221,11 @@ export class LaunchpadGitTool extends Disposable {
+ 
+ 	private layout(): void {
+ 		const visible = this.visible && this.matches();
+-		const managing = visible && this.mode === 'scm';
++		const managing = visible && (this.mode === 'scm' || this.mode === 'graph');
+ 		this.root.hidden = !visible;
+ 		this.scm.hidden = !managing;
+ 		this.notice.hidden = !visible || managing || this.ready;
+-		for (const [id, item] of Object.entries(this.modes)) { item.setAttribute('aria-pressed', String(id === this.mode)); }
++		this.modes.update(this.mode);
+ 		const reviewing = visible && !managing && this.ready;
+ 		if (reviewing !== this.reviewing) {
+ 			this.reviewing = reviewing;
+@@ -213,6 +256,6 @@ export class LaunchpadGitTool extends Disposable {
+ 				}
+ 			}
+ 		}
+-		this.native.value?.setVisible(managing);
++		this.native.value?.setVisible(managing, this.mode === 'graph' ? 'graph' : 'scm');
+ 	}
+ }
+diff --git a/src/vs/workbench/browser/studioSourceControl.ts b/src/vs/workbench/browser/studioSourceControl.ts
+index e7a374eba92acc18e6c8cafc9592ede4d6ffb79e..f20aa236c014b6c8382d557c61cdfe37305169b1 100644
+--- a/src/vs/workbench/browser/studioSourceControl.ts
++++ b/src/vs/workbench/browser/studioSourceControl.ts
+@@ -8,8 +8,10 @@ import type { IDisposable } from '../../base/common/lifecycle.js';
+ import type { URI } from '../../base/common/uri.js';
+ import type { IInstantiationService } from '../../platform/instantiation/common/instantiation.js';
+ 
++export type StudioGitMode = 'scm' | 'graph';
++
+ export interface StudioSourceControl extends IDisposable {
+-	setVisible(visible: boolean): void;
++	setVisible(visible: boolean, mode?: StudioGitMode): void;
+ }
+ 
+ export interface StudioSourceControlTarget {
+diff --git a/src/vs/workbench/contrib/scm/browser/media/scm.css b/src/vs/workbench/contrib/scm/browser/media/scm.css
+index 61b54cb7fcf8b85138758a7d6613b762d7896845..f726d03f6356c9efe5b6141eb756287edd2ee99e 100644
+--- a/src/vs/workbench/contrib/scm/browser/media/scm.css
++++ b/src/vs/workbench/contrib/scm/browser/media/scm.css
+@@ -973,3 +973,135 @@
+ 	border-radius: 2px;
+ 	opacity: 0.5;
+ }
++
++/* Studio Git Graph in the workbench tool and the full-width editor. */
++.monaco-workbench .studio-git-graph.lp-native-surface {
++	--sg-border: var(--vscode-contrastBorder, var(--vscode-panel-border, color-mix(in srgb, var(--vscode-foreground) 16%, transparent)));
++	--sg-muted: var(--vscode-descriptionForeground);
++	display: flex;
++	flex: 1;
++	flex-direction: column;
++	container: git-graph / inline-size;
++	width: 100%;
++	height: 100%;
++	min-width: 0;
++	min-height: 0;
++	overflow: hidden;
++	color: var(--vscode-foreground);
++	background: var(--vscode-editor-background);
++	font: var(--vscode-fontSize-body1, 13px)/1.4 var(--vscode-font-family, system-ui);
++	user-select: text;
++	-webkit-user-select: text;
++}
++
++.studio-git-graph *,
++.studio-git-graph { box-sizing: border-box; }
++.monaco-workbench .studio-git-graph[hidden],
++.studio-git-graph [hidden],
++.studio-git-graph :is(.sg-status, .sg-labels, .sg-detail-refs):empty { display: none !important; }
++.studio-git-graph button {
++	display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 6px;
++	border: 0; border-radius: var(--vscode-cornerRadius-small, 4px); background: transparent;
++	color: inherit; font: inherit; cursor: pointer; text-align: start; user-select: text; -webkit-user-select: text;
++}
++.studio-git-graph button:disabled { opacity: .6; cursor: default; }
++.studio-git-graph button:hover:not(:disabled) { background: var(--vscode-list-hoverBackground); }
++.monaco-workbench .studio-git-graph :is(button, select):focus-visible {
++	outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px;
++}
++.studio-git-graph .sg-toolbar {
++	display: flex; flex: none; align-items: center; gap: 16px; padding: 8px 12px;
++	background: var(--vscode-sideBar-background); border-bottom: 1px solid var(--sg-border);
++}
++.studio-git-graph .sg-filter { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; max-width: 360px; }
++.studio-git-graph .sg-filter > span { font-weight: var(--vscode-fontWeight-semiBold, 600); flex: none; }
++.studio-git-graph select {
++	min-width: 0; flex: 1; width: 100%; height: 26px; padding: 0 6px; text-overflow: ellipsis;
++	font: inherit; color: var(--vscode-dropdown-foreground, var(--vscode-foreground));
++	background: var(--vscode-dropdown-background, var(--vscode-editor-background));
++	border: 1px solid var(--vscode-dropdown-border, var(--sg-border)); border-radius: var(--vscode-cornerRadius-small, 4px);
++}
++.studio-git-graph .sg-refresh { flex: none; margin-inline-start: auto; }
++.studio-git-graph .sg-status { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px; color: var(--sg-muted); }
++.studio-git-graph .sg-status button, .studio-git-graph .sg-diff { color: var(--vscode-textLink-foreground); }
++.studio-git-graph .sg-table, .studio-git-graph .sg-list, .studio-git-graph .sg-details {
++	min-height: 0; overflow: auto; overscroll-behavior: contain;
++	scrollbar-width: thin; scrollbar-color: transparent transparent;
++}
++.studio-git-graph :is(.sg-table, .sg-list, .sg-details):hover { scrollbar-color: var(--vscode-scrollbarSlider-background) transparent; }
++.studio-git-graph .sg-table { flex: 1; display: flex; flex-direction: column; }
++.studio-git-graph .sg-table > * { min-width: calc(var(--sg-width, 0px) + 200px); }
++.studio-git-graph .sg-list { flex: 1; overflow-x: hidden; }
++.studio-git-graph .sg-list:has(.studio-loading) { display: grid; place-items: center; }
++.studio-git-graph .sg-header, .studio-git-graph .sg-row {
++	display: grid; grid-template-columns: max(72px, var(--sg-width)) minmax(0, 1fr) 116px 128px 88px;
++	align-items: center; gap: 0; width: 100%; height: 26px; padding: 0; border-radius: 0;
++}
++.studio-git-graph .sg-header {
++	flex: none; height: 32px; font-weight: var(--vscode-fontWeight-semiBold, 600);
++	border-bottom: 1px solid var(--sg-border); background: var(--vscode-sideBar-background);
++}
++.studio-git-graph .sg-header > span { text-align: center; border-inline-end: 1px solid var(--sg-border); }
++.studio-git-graph .sg-header > span:last-child { border: 0; }
++.studio-git-graph .sg-row[aria-expanded=true] { color: var(--vscode-list-inactiveSelectionForeground, inherit); background: var(--vscode-list-inactiveSelectionBackground); }
++.studio-git-graph .sg-row > span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; padding-inline: 8px; }
++.studio-git-graph .sg-row .sg-lanes { height: 100%; display: flex; align-items: center; }
++.studio-git-graph .sg-lanes .graph { overflow: visible; flex: none; transform: scaleY(calc(26 / 22)); }
++.studio-git-graph .sg-lanes path { stroke-width: 1.8px; }
++.studio-git-graph .sg-lanes circle { stroke: var(--vscode-editor-background); }
++.studio-git-graph .sg-lanes circle:only-of-type { stroke-width: 1px !important; }
++.studio-git-graph .sg-head .graph circle:last-child { fill: var(--vscode-editor-background); }
++.studio-git-graph .sg-head .sg-summary { font-weight: var(--vscode-fontWeight-semiBold, 600); }
++.studio-git-graph .sg-row .sg-summary, .studio-git-graph .sg-labels, .studio-git-graph .sg-detail-refs {
++	display: flex; min-width: 0; align-items: center; gap: 6px;
++}
++.studio-git-graph .sg-labels { max-width: 58%; flex: none; overflow: hidden; }
++.studio-git-graph .sg-ref {
++	min-width: 0; display: inline-flex; align-items: center; gap: 4px; padding-inline-end: 5px;
++	border: 1px solid var(--ref-color); border-radius: var(--vscode-cornerRadius-small, 4px);
++	background: color-mix(in srgb, var(--ref-color) 9%, transparent);
++	font-size: var(--vscode-fontSize-label2, 12px); line-height: 18px;
++}
++.studio-git-graph .sg-current { background: color-mix(in srgb, var(--ref-color) 18%, transparent); }
++.studio-git-graph .sg-remote {
++	padding-inline-start: 4px; border-inline-start: 1px solid var(--ref-color); font-weight: normal;
++	min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
++}
++.studio-git-graph .sg-extra { display: none; flex: none; color: var(--sg-muted); }
++.studio-git-graph .sg-ref > .codicon {
++	flex: none; display: grid; place-items: center; width: 18px; height: 18px; font-size: 13px;
++	color: var(--vscode-editor-background); background: var(--ref-color);
++}
++.studio-git-graph .sg-ref-name, .studio-git-graph .sg-subject { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++.studio-git-graph .sg-row :is(.sg-hash, .sg-date, .sg-author), .studio-git-graph .sg-meta { color: var(--sg-muted); font-size: var(--vscode-fontSize-label2, 12px); }
++.studio-git-graph .sg-row .sg-hash, .studio-git-graph .sg-copy { font-family: var(--vscode-editor-font-family, monospace); }
++.studio-git-graph .sg-more { display: flex; margin: 8px auto; }
++.studio-git-graph .sg-details {
++	max-height: 45%; flex: none; border-top: 1px solid var(--sg-border); padding: 8px 12px;
++	background: var(--vscode-sideBar-background); overflow-wrap: anywhere;
++}
++.studio-git-graph .sg-detail-title { display: flex; align-items: start; justify-content: space-between; }
++.studio-git-graph .sg-detail-refs { flex-wrap: wrap; margin-top: 8px; }
++.studio-git-graph .sg-detail-refs .sg-ref-name { white-space: normal; overflow-wrap: anywhere; }
++.studio-git-graph .sg-message { white-space: pre-wrap; margin-block: 8px; }
++.studio-git-graph .sg-files { display: flex; flex-direction: column; align-items: start; }
++.studio-git-graph :is(.sg-copy, .sg-diff, .sg-file) { max-width: 100%; overflow-wrap: anywhere; }
++.studio-git-graph .sg-add, .studio-git-graph .codicon-diff-added { color: var(--vscode-scmGraph-historyItemHoverAdditionsForeground); }
++.studio-git-graph .sg-delete, .studio-git-graph .codicon-diff-removed { color: var(--vscode-scmGraph-historyItemHoverDeletionsForeground); }
++@container git-graph (width < 850px) {
++	.studio-git-graph :is(.sg-header, .sg-row) { grid-template-columns: max(64px, var(--sg-width)) minmax(0, 1fr) 112px 80px; }
++	.studio-git-graph .sg-date { display: none; }
++}
++@container git-graph (width < 1150px) {
++	.studio-git-graph .sg-labels:has(.sg-extra) .sg-ref:not(:first-child) { display: none; }
++	.studio-git-graph .sg-extra { display: inline; }
++}
++@container git-graph (width < 680px) {
++	.studio-git-graph :is(.sg-header, .sg-row) { grid-template-columns: max(56px, var(--sg-width)) minmax(0, 1fr); }
++	.studio-git-graph :is(.sg-author, .sg-hash) { display: none; }
++	.studio-git-graph .sg-toolbar { gap: 8px; padding: 8px; }
++}
++@container git-graph (width < 400px) {
++	.studio-git-graph .sg-filter > span { display: none; }
++	.studio-git-graph .sg-row > span { padding-inline: 4px; }
++}
+diff --git a/src/vs/workbench/contrib/scm/browser/scm.contribution.ts b/src/vs/workbench/contrib/scm/browser/scm.contribution.ts
+index cf000dd654f2085de3019bcdd648ecccf3f045b1..c2188d72564f7d76d449db832aa10ffc8db1d245 100644
+--- a/src/vs/workbench/contrib/scm/browser/scm.contribution.ts
++++ b/src/vs/workbench/contrib/scm/browser/scm.contribution.ts
+@@ -17,6 +17,7 @@ import { KeybindingsRegistry, KeybindingWeight } from '../../../../platform/keyb
+ import { IViewContainersRegistry, ViewContainerLocation, Extensions as ViewContainerExtensions, IViewsRegistry } from '../../../common/views.js';
+ import { SCMViewPaneContainer } from './scmViewPaneContainer.js';
+ import './studioGitSCM.js';
++import './studioGitGraphEditor.js';
+ import { SyncDescriptor } from '../../../../platform/instantiation/common/descriptors.js';
+ import { ModesRegistry } from '../../../../editor/common/languages/modesRegistry.js';
+ import { Codicon } from '../../../../base/common/codicons.js';
+diff --git a/src/vs/workbench/contrib/scm/browser/studioGitGraph.ts b/src/vs/workbench/contrib/scm/browser/studioGitGraph.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..083bbf5edbef54c550353dbb5e210fff4ad93059
+--- /dev/null
++++ b/src/vs/workbench/contrib/scm/browser/studioGitGraph.ts
+@@ -0,0 +1,448 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import './media/scm.css';
++import { isHTMLElement } from '../../../../base/browser/dom.js';
++import { RunOnceScheduler } from '../../../../base/common/async.js';
++import { cancelOnDispose } from '../../../../base/common/cancellation.js';
++import { safeIntl } from '../../../../base/common/date.js';
++import { Event } from '../../../../base/common/event.js';
++import { Disposable, DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
++import { autorun } from '../../../../base/common/observable.js';
++import { basename, relativePath } from '../../../../base/common/resources.js';
++import { IClipboardService } from '../../../../platform/clipboard/common/clipboardService.js';
++import { ICommandService } from '../../../../platform/commands/common/commands.js';
++import { asCssVariable } from '../../../../platform/theme/common/colorUtils.js';
++import { IWorkspaceTrustManagementService } from '../../../../platform/workspace/common/workspaceTrust.js';
++import { loadingStatus, setActionLoading, StudioLoading } from '../../../browser/studioLoading.js';
++import { button, element, icon, type StudioLabel } from '../../../browser/studioUiElements.js';
++import { ISCMHistoryItem, ISCMHistoryItemRef, ISCMHistoryProvider } from '../common/history.js';
++import { ISCMRepository } from '../common/scm.js';
++import { historyItemRefColor, renderSCMHistoryItemGraph, SWIMLANE_WIDTH, toISCMHistoryItemViewModelArray } from './scmHistory.js';
++
++interface GitGraphSource {
++	readonly repositories: () => readonly ISCMRepository[];
++	readonly onDidChange: Event<void>;
++}
++
++const pageSize = 100;
++
++function option(value: string, label: string): HTMLOptionElement {
++	const item = element('option', '', label);
++	item.value = value;
++	return item;
++}
++
++function referenceLabel(ref: ISCMHistoryItemRef, current: boolean): HTMLElement {
++	const tag = ref.id.startsWith('refs/tags/');
++	const remote = ref.id.startsWith('refs/remotes/');
++	const label = element('span', 'sg-ref');
++	label.classList.toggle('sg-current', current);
++	label.style.setProperty('--ref-color', asCssVariable(ref.color ?? historyItemRefColor));
++	label.append(icon(tag ? 'tag' : remote ? 'cloud' : 'git-branch'), element('span', 'sg-ref-name', ref.name));
++	return label;
++}
++
++/** Group local and remote names only when both decorate this exact commit. */
++function rowLabels(item: ISCMHistoryItem, head: ISCMHistoryItemRef | undefined): HTMLElement {
++	const labels = element('span', 'sg-labels');
++	const refs = item.references ?? [];
++	const local = new Map<string, HTMLElement>();
++	for (const ref of refs) {
++		if (ref.id.startsWith('refs/heads/')) {
++			local.set(ref.name, referenceLabel(ref, ref.id === head?.id));
++		}
++	}
++	if (item.id === head?.revision && !refs.some(ref => ref.id === head.id)) {
++		labels.append(referenceLabel({ id: 'HEAD', name: 'HEAD' }, true));
++	}
++	for (const ref of refs) {
++		const slash = ref.name.indexOf('/');
++		const branch = ref.id.startsWith('refs/remotes/') && slash > 0 ? local.get(ref.name.slice(slash + 1)) : undefined;
++		if (branch) {
++			branch.append(element('em', 'sg-remote', ref.name.slice(0, slash)));
++		} else {
++			const label = ref.id.startsWith('refs/heads/') ? local.get(ref.name) : undefined;
++			labels.append(label ?? referenceLabel(ref, ref.id === head?.id));
++		}
++	}
++	if (labels.childElementCount > 2) {
++		labels.append(element('span', 'sg-extra', '+' + (labels.childElementCount - 1)));
++	}
++	return labels;
++}
++
++/** A read-only graph backed exclusively by the Git repositories supplied by its host. */
++export class StudioGitGraph extends Disposable {
++	private readonly root = element('div', 'studio-git-graph lp-native-surface');
++	private readonly repositories = element('select', 'sg-repositories');
++	private readonly branches = element('select', 'sg-branches');
++	private readonly refresh = button('', 'refresh', () => void this.load(), 'sg-refresh');
++	private readonly status = element('div', 'sg-status');
++	private readonly table = element('div', 'sg-table');
++	private readonly header = element('div', 'sg-header');
++	private readonly list = element('div', 'sg-list');
++	private readonly details = element('section', 'sg-details');
++	private readonly binding = this._register(new DisposableStore());
++	private readonly request = this._register(new DisposableStore());
++	private readonly selection = this._register(new DisposableStore());
++	private readonly schedule = this._register(new RunOnceScheduler(() => void this.load(), 200));
++	private readonly date: Intl.DateTimeFormat;
++	private readonly dateTime: Intl.DateTimeFormat;
++	private repository?: ISCMRepository;
++	private history?: ISCMHistoryProvider;
++	private references: ISCMHistoryItemRef[] = [];
++	private items: ISCMHistoryItem[] = [];
++	private selected?: string;
++	private expanded?: HTMLButtonElement;
++	private tabStop?: HTMLButtonElement;
++	private more?: HTMLButtonElement;
++	private dirty = true;
++
++	constructor(
++		parent: HTMLElement,
++		private readonly source: GitGraphSource,
++		private readonly t: StudioLabel,
++		@ICommandService private readonly commands: ICommandService,
++		@IClipboardService private readonly clipboard: IClipboardService,
++		@IWorkspaceTrustManagementService private readonly trust: IWorkspaceTrustManagementService,
++	) {
++		super();
++		const locale = t('en', 'zh-CN');
++		this.date = safeIntl.DateTimeFormat(locale, { dateStyle: 'medium' }).value;
++		this.dateTime = safeIntl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).value;
++		const toolbar = element('div', 'sg-toolbar');
++		const filter = (name: string, select: HTMLSelectElement) => {
++			const label = element('label', 'sg-filter');
++			select.ariaLabel = name;
++			label.append(element('span', '', name), select);
++			toolbar.append(label);
++		};
++		filter(t('Repo', '仓库'), this.repositories);
++		filter(t('Branches', '分支'), this.branches);
++		this.refresh.ariaLabel = t('Refresh Git Graph', '刷新提交图');
++		toolbar.append(this.refresh);
++		this.repositories.onchange = () => this.bind(this.repositories.value);
++		this.branches.onchange = () => {
++			this.reset();
++			void this.load();
++		};
++		this.status.setAttribute('role', 'status');
++		this.header.append(element('span', 'sg-lanes', t('Graph', '提交图')), element('span', 'sg-summary', t('Description', '提交说明')),
++			element('span', 'sg-date', t('Date', '日期')), element('span', 'sg-author', t('Author', '作者')), element('span', 'sg-hash', t('Commit', '提交')));
++		this.list.setAttribute('role', 'group');
++		this.list.ariaLabel = t('Commit history', '提交历史');
++		this.details.ariaLabel = t('Commit details', '提交详情');
++		this.list.onkeydown = event => this.navigate(event);
++		this.root.onkeydown = event => {
++			if (event.key === 'Escape' && this.selected) {
++				event.stopPropagation();
++				this.closeDetails();
++				this.focus();
++			}
++		};
++		this.root.hidden = this.details.hidden = this.header.hidden = true;
++		this.table.append(this.header, this.list);
++		this.root.append(toolbar, this.status, this.table, this.details);
++		parent.append(this.root);
++		this._register(toDisposable(() => this.root.remove()));
++		this._register(source.onDidChange(() => this.bind()));
++		this._register(trust.onDidChangeTrust(() => this.bind()));
++	}
++
++	setVisible(visible: boolean): void {
++		if (visible === !this.root.hidden) { return; }
++		this.root.hidden = !visible;
++		if (visible) {
++			this.bind();
++			if (this.dirty) { void this.load(); }
++		} else {
++			this.schedule.cancel();
++			this.request.clear();
++		}
++	}
++
++	focus(): void {
++		(this.tabStop ?? this.branches).focus();
++	}
++
++	private bind(id?: string): void {
++		const repos = this.trust.isWorkspaceTrusted() ? this.source.repositories() : [];
++		const repo = repos.find(item => id ? item.id === id : item === this.repository) ?? repos[0];
++		const names = new Map<string, number>();
++		for (const { provider } of repos) { names.set(provider.name, (names.get(provider.name) ?? 0) + 1); }
++		this.repositories.replaceChildren(...repos.map(({ id, provider }) => {
++			const name = provider.name;
++			return option(id, names.get(name) === 1 ? name : provider.rootUri?.fsPath ?? name);
++		}));
++		this.repositories.value = repo?.id ?? '';
++		this.repositories.disabled = !repo;
++		if (repo && this.repository === repo) { return; }
++		this.binding.clear();
++		this.repository = repo;
++		this.history = undefined;
++		this.references = [];
++		this.branches.replaceChildren(option('', this.t('Show All', '全部分支')));
++		this.reset();
++		this.refresh.disabled = !repo;
++		if (!repo) {
++			this.branches.disabled = true;
++			this.status.textContent = this.t('No trusted Git repository is open.', '没有已打开且受信任的 Git 仓库。');
++			return;
++		}
++		let head: string | undefined;
++		this.binding.add(autorun(reader => {
++			const history = repo.provider.historyProvider.read(reader);
++			const ref = history?.historyItemRef.read(reader);
++			const changes = history?.historyItemRefChanges.read(reader);
++			const next = ref ? ref.id + ':' + ref.revision : '';
++			if (history === this.history && head === next && !changes?.added.length && !changes?.removed.length && !changes?.modified.length) { return; }
++			head = next;
++			if (this.history !== history) { this.reset(); }
++			this.history = history;
++			this.dirty = true;
++			this.request.clear();
++			if (!this.root.hidden) { this.schedule.schedule(this.items.length ? 200 : 0); }
++		}));
++	}
++
++	private reset(): void {
++		this.schedule.cancel();
++		this.request.clear();
++		this.closeDetails();
++		this.more = this.tabStop = undefined;
++		this.items = [];
++		this.list.replaceChildren();
++		this.list.scrollTop = 0;
++		this.table.scrollLeft = 0;
++		this.header.hidden = true;
++		this.status.replaceChildren();
++		this.dirty = true;
++	}
++
++	private async load(append = false): Promise<void> {
++		this.schedule.cancel();
++		this.request.clear();
++		const history = this.history;
++		const repo = this.repository;
++		if (this.root.hidden || !repo || this._store.isDisposed) { return; }
++		if (!history) {
++			this.status.textContent = this.t('Git history is unavailable. Try refreshing the graph.', '暂时无法读取 Git 历史，请刷新提交图。');
++			this.branches.disabled = true;
++			return;
++		}
++		const token = cancelOnDispose(this.request);
++		const selected = this.branches.value;
++		const loading = this.t('Loading commits…', '正在加载提交…');
++		this.dirty = true;
++		this.refresh.disabled = true;
++		this.root.setAttribute('aria-busy', 'true');
++		const more = this.more;
++		if (more) { more.disabled = true; }
++		if (!this.items.length) {
++			this.status.replaceChildren();
++			this.list.replaceChildren(new StudioLoading().update(repo.provider.name, loading, 'git-merge'));
++		} else {
++			this.status.replaceChildren(loadingStatus(loading));
++		}
++		this.request.add(toDisposable(() => {
++			this.refresh.disabled = false;
++			this.root.removeAttribute('aria-busy');
++			if (more) { more.disabled = false; }
++		}));
++		try {
++			const head = history.historyItemRef.get();
++			if (!append) {
++				const refs = await history.provideHistoryItemRefs(undefined, token);
++				if (token.isCancellationRequested) { return; }
++				if (!refs) { throw new Error(); }
++				// A detached worktree's HEAD may not be reachable from any branch.
++				this.references = head?.revision && !refs.some(ref => ref.id === head.id) ? [head, ...refs] : refs;
++				this.renderFilters(selected, head);
++			}
++			const filter = this.branches.value;
++			const refs = filter ? this.references.filter(ref => ref.id === filter) : this.references;
++			const tips = [...new Set(refs.map(ref => ref.revision ?? ref.id))];
++			const skip = append ? this.items.length : 0;
++			const limit = append ? pageSize : Math.max(pageSize, this.items.length);
++			const page = tips.length ? await history.provideHistoryItems({ historyItemRefs: tips, skip, limit: limit + 1 }, token) : [];
++			if (token.isCancellationRequested) { return; }
++			if (!page) { throw new Error(); }
++			this.items = [...this.items.slice(0, skip), ...page.slice(0, limit)];
++			this.renderRows(head, page.length > limit);
++			this.status.textContent = this.items.length ? '' : this.t('No commits yet.', '暂无提交。');
++		} catch {
++			if (token.isCancellationRequested) { return; }
++			if (!this.items.length) { this.list.replaceChildren(); }
++			this.status.replaceChildren(element('span', '', this.t('Could not load commits.', '无法读取提交。')),
++				button(this.t('Retry', '重试'), 'refresh', () => void this.load(append)));
++		} finally {
++			if (!token.isCancellationRequested) {
++				this.dirty = false;
++				this.request.clear();
++			}
++		}
++	}
++
++	private renderFilters(selected: string, head: ISCMHistoryItemRef | undefined): void {
++		const { t } = this;
++		this.branches.replaceChildren(option('', t('Show All', '全部分支')));
++		const groups = [element('optgroup'), element('optgroup'), element('optgroup')];
++		groups[0].label = t('Local branches', '本地分支');
++		groups[1].label = t('Remote branches', '远程分支');
++		groups[2].label = t('Tags', '标签');
++		for (const ref of this.references) {
++			const group = ref.id.startsWith('refs/tags/') ? 2 : ref.id.startsWith('refs/remotes/') ? 1 : 0;
++			groups[group].append(option(ref.id, ref.id === head?.id ? ref.name + ' (HEAD)' : ref.name));
++		}
++		this.branches.append(...groups.filter(group => group.childElementCount));
++		this.branches.disabled = !this.references.length;
++		if (this.references.some(ref => ref.id === selected)) { this.branches.value = selected; }
++	}
++
++	private renderRows(head: ISCMHistoryItemRef | undefined, more: boolean): void {
++		const colors = new Map<string, string | undefined>(this.references.map(ref => [ref.id, undefined]));
++		if (head) { colors.set(head.id, historyItemRefColor); }
++		const models = toISCMHistoryItemViewModelArray(this.items, colors, head);
++		const scroll = this.list.scrollTop;
++		const focused = this.list.matches(':focus-within');
++		const active = this.tabStop?.dataset.commit;
++		const rows = document.createDocumentFragment();
++		let width = 0;
++		let tabStop: HTMLButtonElement | undefined;
++		let first: HTMLButtonElement | undefined;
++		for (const model of models) {
++			const item = model.historyItem;
++			const current = model.kind === 'HEAD';
++			const row = button('', '', () => this.toggleDetails(item, row), 'sg-row');
++			row.dataset.commit = item.id;
++			row.classList.toggle('sg-head', current);
++			row.setAttribute('aria-expanded', String(this.selected === item.id));
++			row.tabIndex = -1;
++			first ??= row;
++			if (this.selected === item.id) { this.expanded = row; }
++			if (active === item.id) { tabStop = row; }
++			const lanes = element('span', 'sg-lanes');
++			const svg = renderSCMHistoryItemGraph(model);
++			svg.setAttribute('aria-hidden', 'true');
++			width = Math.max(width, (Math.max(model.inputSwimlanes.length, model.outputSwimlanes.length, 1) + 1) * SWIMLANE_WIDTH);
++			lanes.append(svg);
++			const summary = element('span', 'sg-summary');
++			summary.append(rowLabels(item, head), element('span', 'sg-subject', item.subject));
++			row.append(lanes, summary, element('span', 'sg-date', item.timestamp === undefined ? '' : this.date.format(item.timestamp)),
++				element('span', 'sg-author', item.author), element('span', 'sg-hash', item.displayId ?? item.id.slice(0, 8)));
++			rows.append(row);
++		}
++		if (this.selected && !this.items.some(item => item.id === this.selected)) { this.closeDetails(); }
++		this.root.style.setProperty('--sg-width', (width + 16) + 'px');
++		this.header.hidden = !this.items.length;
++		this.more = more ? button(this.t('Load more', '加载更多'), 'chevron-down', () => void this.load(true), 'sg-more') : undefined;
++		if (this.more) { rows.append(this.more); }
++		this.list.replaceChildren(rows);
++		this.tabStop = tabStop ?? first;
++		if (this.tabStop) {
++			this.tabStop.tabIndex = 0;
++			if (focused) { this.tabStop.focus({ preventScroll: true }); }
++		}
++		this.list.scrollTop = scroll;
++	}
++
++	private navigate(event: KeyboardEvent): void {
++		const row = event.target as HTMLElement;
++		if (!row.classList.contains('sg-row')) { return; }
++		const target = event.key === 'ArrowDown' ? row.nextElementSibling : event.key === 'ArrowUp' ? row.previousElementSibling :
++			event.key === 'Home' ? this.list.firstElementChild : event.key === 'End' ? this.list.lastElementChild : undefined;
++		if (!isHTMLElement(target)) { return; }
++		event.preventDefault();
++		if (target.classList.contains('sg-row')) {
++			row.tabIndex = -1;
++			target.tabIndex = 0;
++			this.tabStop = target as HTMLButtonElement;
++		}
++		target.focus();
++	}
++
++	private closeDetails(): void {
++		this.selection.clear();
++		this.selected = undefined;
++		this.details.hidden = true;
++		this.details.replaceChildren();
++		this.expanded?.setAttribute('aria-expanded', 'false');
++		this.expanded = undefined;
++	}
++
++	private async toggleDetails(item: ISCMHistoryItem, row: HTMLButtonElement): Promise<void> {
++		const { t, repository, history } = this;
++		const close = this.selected === item.id;
++		this.closeDetails();
++		const root = repository?.provider.rootUri;
++		if (close || !history || !root || !this.trust.isWorkspaceTrusted()) { return; }
++		const token = cancelOnDispose(this.selection);
++		this.selected = item.id;
++		row.setAttribute('aria-expanded', 'true');
++		if (this.tabStop) { this.tabStop.tabIndex = -1; }
++		this.tabStop = this.expanded = row;
++		row.tabIndex = 0;
++		const line = element('div', 'sg-detail-title');
++		const copy = button(item.id, 'copy', async () => {
++			try {
++				await this.clipboard.writeText(item.id);
++				copy.firstElementChild?.classList.replace('codicon-copy', 'codicon-check');
++			} catch {
++				copy.textContent = t('Copy failed', '复制失败');
++			}
++		}, 'sg-copy');
++		copy.ariaLabel = t('Copy commit hash', '复制提交哈希') + ' ' + item.id;
++		const dismiss = button('', 'close', () => { this.closeDetails(); this.focus(); });
++		dismiss.ariaLabel = t('Close details', '关闭详情');
++		line.append(copy, dismiss);
++		const info = [item.author, item.authorEmail, item.timestamp === undefined ? undefined : this.dateTime.format(item.timestamp)];
++		const metadata = element('div', 'sg-meta', info.filter(Boolean).join(' · '));
++		const refs = element('div', 'sg-detail-refs');
++		for (const ref of item.references ?? []) { refs.append(referenceLabel(ref, ref.id === history.historyItemRef.get()?.id)); }
++		const changes = element('div', 'sg-files');
++		const progress = loadingStatus(t('Loading changes…', '正在加载变更…'));
++		progress.setAttribute('role', 'status');
++		changes.append(progress);
++		this.details.replaceChildren(line, metadata, refs, element('div', 'sg-message', item.message || item.subject), changes);
++		this.details.hidden = false;
++		this.details.scrollTop = 0;
++		row.scrollIntoView({ block: 'nearest' });
++		try {
++			const files = await history.provideHistoryItemChanges(item.id, item.parentIds[0], token);
++			if (token.isCancellationRequested) { return; }
++			if (!files) { throw new Error(); }
++			const open = async (action: HTMLButtonElement, index?: number) => {
++				if (token.isCancellationRequested || !this.trust.isWorkspaceTrusted() || !this.source.repositories().includes(repository)) { return; }
++				action.disabled = true;
++				setActionLoading(action, true);
++				try {
++					await this.commands.executeCommand('git.viewCommit', root, item.id, index === undefined ? undefined : files[index].uri.with({ query: '' }));
++				} catch {
++					if (!token.isCancellationRequested) { changes.prepend(element('span', '', t('Could not open changes.', '无法打开变更。'))); }
++				} finally {
++					setActionLoading(action, false);
++					action.disabled = false;
++				}
++			};
++			if (!files.length) { changes.textContent = t('No file changes.', '没有文件变更。'); return; }
++			const all = button(t('View changes', '查看变更') + ' (' + files.length + ')', 'diff', () => void open(all), 'sg-diff');
++			if (item.statistics) {
++				all.append(element('span', 'sg-add', '+' + item.statistics.insertions), element('span', 'sg-delete', '−' + item.statistics.deletions));
++			}
++			changes.replaceChildren(all);
++			for (const [index, file] of files.entries()) {
++				const name = relativePath(root, file.uri) ?? basename(file.uri);
++				const glyph = !file.originalUri ? 'diff-added' : !file.modifiedUri ? 'diff-removed' : 'diff-modified';
++				const action = button(name, glyph, () => void open(action, index), 'sg-file');
++				changes.append(action);
++			}
++		} catch {
++			if (!token.isCancellationRequested) {
++				changes.replaceChildren(element('span', '', t('Could not load file changes.', '无法加载文件变更。')));
++			}
++		}
++	}
++}
+diff --git a/src/vs/workbench/contrib/scm/browser/studioGitGraphEditor.ts b/src/vs/workbench/contrib/scm/browser/studioGitGraphEditor.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..4cc01a584f1017688f0301c7a5132c0e900b9864
+--- /dev/null
++++ b/src/vs/workbench/contrib/scm/browser/studioGitGraphEditor.ts
+@@ -0,0 +1,106 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import { Dimension } from '../../../../base/browser/dom.js';
++import { Codicon } from '../../../../base/common/codicons.js';
++import { Event } from '../../../../base/common/event.js';
++import { getNLSLanguage } from '../../../../nls.js';
++import { Action2, MenuId, registerAction2 } from '../../../../platform/actions/common/actions.js';
++import { ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
++import { SyncDescriptor } from '../../../../platform/instantiation/common/descriptors.js';
++import { IInstantiationService, ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
++import { Registry } from '../../../../platform/registry/common/platform.js';
++import { IStorageService } from '../../../../platform/storage/common/storage.js';
++import { ITelemetryService } from '../../../../platform/telemetry/common/telemetry.js';
++import { IThemeService } from '../../../../platform/theme/common/themeService.js';
++import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
++import { EditorPaneDescriptor, IEditorPaneRegistry } from '../../../browser/editor.js';
++import { EditorPane } from '../../../browser/parts/editor/editorPane.js';
++import { WorkspaceFolderCountContext } from '../../../common/contextkeys.js';
++import { EditorExtensions, EditorInputCapabilities, IUntypedEditorInput } from '../../../common/editor.js';
++import { EditorInput } from '../../../common/editor/editorInput.js';
++import { IEditorGroup } from '../../../services/editor/common/editorGroupsService.js';
++import { IEditorService } from '../../../services/editor/common/editorService.js';
++import { WorkspaceTrustContext } from '../../workspace/common/workspace.js';
++import { ISCMService, ISCMViewService, VIEW_PANE_ID } from '../common/scm.js';
++import { StudioGitGraph } from './studioGitGraph.js';
++
++const t = (english: string, chinese: string) => getNLSLanguage()?.startsWith('zh') ? chinese : english;
++
++class GitGraphInput extends EditorInput {
++	override get typeId(): string { return 'studio.gitGraphInput'; }
++	readonly resource = undefined;
++	override get capabilities(): EditorInputCapabilities { return EditorInputCapabilities.Readonly | EditorInputCapabilities.Singleton; }
++	override getName(): string { return t('Git Graph', 'Git 提交图'); }
++	override getIcon() { return Codicon.gitMerge; }
++	override matches(other: EditorInput | IUntypedEditorInput): boolean { return other instanceof GitGraphInput; }
++}
++
++/** The full-width editor follows workspace membership, never other launchpad sessions. */
++class GitGraphEditor extends EditorPane {
++	static readonly ID = 'studio.gitGraphEditor';
++	private graph?: StudioGitGraph;
++	private host?: HTMLElement;
++
++	constructor(group: IEditorGroup,
++		@ITelemetryService telemetry: ITelemetryService,
++		@IThemeService theme: IThemeService,
++		@IStorageService storage: IStorageService,
++		@IInstantiationService private readonly services: IInstantiationService,
++		@ISCMService private readonly scm: ISCMService,
++		@ISCMViewService private readonly views: ISCMViewService,
++		@IWorkspaceContextService private readonly workspace: IWorkspaceContextService,
++	) {
++		super(GitGraphEditor.ID, group, telemetry, theme, storage);
++	}
++
++	protected createEditor(parent: HTMLElement): void {
++		this.host = parent;
++		this.graph = this._register(this.services.createInstance(StudioGitGraph, parent, {
++			repositories: () => {
++				const folders = this.workspace.getWorkspace().folders;
++				const repos = Array.from(this.scm.repositories).filter(({ provider }) =>
++					provider.providerId === 'git' && provider.rootUri && (this.workspace.getWorkspaceFolder(provider.rootUri)
++						|| folders.some(folder => this.scm.getRepository(folder.uri)?.provider === provider)));
++				const active = this.views.activeRepository.get()?.repository;
++				return active && repos.includes(active) ? [active, ...repos.filter(repo => repo !== active)] : repos;
++			},
++			onDidChange: Event.any(Event.signal(this.scm.onDidAddRepository), Event.signal(this.scm.onDidRemoveRepository),
++				Event.signal(this.workspace.onDidChangeWorkspaceFolders)),
++		}, t));
++	}
++
++	override setVisible(visible: boolean): void {
++		super.setVisible(visible);
++		this.graph?.setVisible(visible);
++	}
++
++	layout(size: Dimension): void {
++		if (this.host) { this.host.style.height = size.height + 'px'; }
++	}
++
++	override focus(): void { this.graph?.focus(); }
++}
++
++Registry.as<IEditorPaneRegistry>(EditorExtensions.EditorPane).registerEditorPane(
++	EditorPaneDescriptor.create(GitGraphEditor, GitGraphEditor.ID, 'Git Graph'), [new SyncDescriptor(GitGraphInput)]);
++
++registerAction2(class extends Action2 {
++	constructor() {
++		const available = ContextKeyExpr.and(WorkspaceFolderCountContext.greater(0), WorkspaceTrustContext.IsTrusted, ContextKeyExpr.greater('scm.historyProviderCount', 0));
++		super({
++			id: 'studio.openGitGraph',
++			title: { value: t('Open Git Graph', '打开 Git 提交图'), original: 'Open Git Graph' },
++			icon: Codicon.gitMerge,
++			f1: true,
++			precondition: available,
++			menu: { id: MenuId.SCMTitle, when: ContextKeyExpr.and(ContextKeyExpr.equals('view', VIEW_PANE_ID), available), group: 'navigation', order: 5 },
++		});
++	}
++
++	override async run(accessor: ServicesAccessor): Promise<void> {
++		await accessor.get(IEditorService).openEditor(new GitGraphInput(), { pinned: true });
++	}
++});
+diff --git a/src/vs/workbench/contrib/scm/browser/studioGitSCM.ts b/src/vs/workbench/contrib/scm/browser/studioGitSCM.ts
+index 34af564b7b1cf4f9532646eebab1705a46ad19ce..d08d9991b19ad4ecdfaef15fd9f2e1020d09f97d 100644
+--- a/src/vs/workbench/contrib/scm/browser/studioGitSCM.ts
++++ b/src/vs/workbench/contrib/scm/browser/studioGitSCM.ts
+@@ -21,9 +21,10 @@ import { ServiceCollection } from '../../../../platform/instantiation/common/ser
+ import { IUriIdentityService } from '../../../../platform/uriIdentity/common/uriIdentity.js';
+ import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
+ import { IWorkspaceTrustManagementService } from '../../../../platform/workspace/common/workspaceTrust.js';
+-import { registerStudioSourceControl, registerStudioFolderGit, registerStudioGitStatusBar, type StudioGitLocation, type FolderGitStatus, type StudioFolderGit, type StudioSourceControlTarget } from '../../../browser/studioSourceControl.js';
++import { registerStudioSourceControl, registerStudioFolderGit, registerStudioGitStatusBar, type StudioGitLocation, type StudioGitMode, type FolderGitStatus, type StudioFolderGit, type StudioSourceControlTarget } from '../../../browser/studioSourceControl.js';
+ import { ISCMRepository, ISCMResource, ISCMService, ISCMViewService, ISCMViewVisibleRepositoryChangeEvent, VIEW_PANE_ID } from '../common/scm.js';
+ import { SCMViewPane } from './scmViewPane.js';
++import { StudioGitGraph } from './studioGitGraph.js';
+ import { StudioGitStatusBar } from './studioGitStatusBar.js';
+ 
+ function isIndependentRepository({ provider }: ISCMRepository): boolean {
+@@ -197,6 +198,9 @@ class StudioGitSCM extends Disposable {
+ 	private readonly status = document.createElement('div');
+ 	private pane?: SCMViewPane;
+ 	private host?: HTMLElement;
++	private scope?: ISCMViewService;
++	private graph?: StudioGitGraph;
++	private mode: StudioGitMode = 'scm';
+ 	private lastSize?: { width: number; height: number };
+ 	private visible = false;
+ 	private generation = 0;
+@@ -226,7 +230,7 @@ class StudioGitSCM extends Disposable {
+ 		if (this._store.isDisposed) { return; }
+ 		this.generation++;
+ 		this.body.clear();
+-		this.host = this.pane = this.lastSize = undefined;
++		this.scope = this.graph = this.host = this.pane = this.lastSize = undefined;
+ 		this.status.hidden = false;
+ 		this.status.textContent = this.target.t('Source Control could not open this repository. Check Git and folder trust, or use the working tree preview.', '无法打开此仓库。请检查 Git 和文件夹信任设置，也可以切回工作区预览变更。');
+ 		const retry = document.createElement('button');
+@@ -236,19 +240,20 @@ class StudioGitSCM extends Disposable {
+ 		this.status.append(retry);
+ 	}
+ 
+-	setVisible(visible: boolean): void {
+-		if (visible === this.visible) { return; }
++	setVisible(visible: boolean, mode: StudioGitMode = this.mode): void {
++		if (visible === this.visible && mode === this.mode) { return; }
++		const opening = !this.visible;
++		this.mode = mode;
+ 		this.visible = visible;
+-		if (this.host) { this.host.hidden = !visible; }
+-		this.pane?.setEmbeddedSuspended(!visible);
+-		if (!visible) { this.generation++; return; }
+-		if (this.pane) { this.layout(); }
+-		else { this.load(); }
++		if (!visible) { this.generation++; }
++		if (this.scope) { this.showView(this.scope); }
++		else if (visible && (opening || this.status.childElementCount)) { this.load(); }
+ 	}
+ 
+ 	private load(): void {
+ 		this.body.clear();
+-		this.host = this.pane = this.lastSize = undefined;
++		this.scope = this.graph = this.host = this.pane = this.lastSize = undefined;
++		this.status.hidden = false;
+ 		const generation = ++this.generation;
+ 		this.status.textContent = this.target.t('Opening Source Control…', '正在打开源代码管理…');
+ 		void this.open(generation).catch(() => { if (this.current(generation)) { this.unavailable(); } });
+@@ -297,6 +302,27 @@ class StudioGitSCM extends Disposable {
+ 	}
+ 
+ 	private mount(repository: ISCMRepository): void {
++		this.scope = scopedView(this.views, repository, this.scm, this.identity, this.body, this.target.changed,
++			typeof this.target.repository === 'string' ? undefined : this.target.folder);
++		this.body.add(this.scm.onDidRemoveRepository(item => { if (item === repository) { this.unavailable(); } }));
++		this.status.hidden = true;
++		this.showView(this.scope);
++	}
++
++	private showView(scope: ISCMViewService): void {
++		const changes = this.visible && this.mode === 'scm';
++		const graph = this.visible && this.mode === 'graph';
++		if (this.host) { this.host.hidden = !changes; }
++		this.pane?.setEmbeddedSuspended(!changes);
++		if (graph && !this.graph) {
++			this.graph = this.body.add(this.services.createInstance(StudioGitGraph, this.parent, {
++				repositories: () => scope.repositories,
++				onDidChange: Event.signal(scope.onDidChangeRepositories),
++			}, this.target.t));
++		}
++		this.graph?.setVisible(graph);
++		if (!changes) { return; }
++		if (this.pane) { this.layout(); return; }
+ 		const host = this.host = document.createElement('div');
+ 		host.className = 'part sidebar lp-native-scm lp-native-surface';
+ 		this.parent.append(host);
+@@ -306,7 +332,7 @@ class StudioGitSCM extends Disposable {
+ 		host.append(container);
+ 		const keys = this.body.add(this.keys.createScoped(host));
+ 		const child = this.body.add(this.services.createChild(new ServiceCollection(
+-			[IContextKeyService, keys], [ISCMViewService, scopedView(this.views, repository, this.scm, this.identity, this.body, this.target.changed, typeof this.target.repository === 'string' ? undefined : this.target.folder)])));
++			[IContextKeyService, keys], [ISCMViewService, scope])));
+ 		const pane = this.pane = this.body.add(child.createInstance(SCMViewPane, {
+ 			id: VIEW_PANE_ID, title: this.target.t('Changes', '更改'), expanded: true, embedded: true,
+ 		}));
+@@ -314,18 +340,16 @@ class StudioGitSCM extends Disposable {
+ 		pane.collapsible = false;
+ 		container.append(pane.element);
+ 		pane.render();
+-		this.status.hidden = true;
+ 		pane.setVisible(true);
+ 		const observer = new mainWindow.ResizeObserver(() => this.layout());
+ 		observer.observe(this.parent);
+ 		this.body.add(toDisposable(() => observer.disconnect()));
+-		this.body.add(this.scm.onDidRemoveRepository(item => { if (item === repository) { this.unavailable(); } }));
+ 		this.lastSize = undefined;
+ 		this.layout();
+ 	}
+ 
+ 	private layout(): void {
+-		if (!this.visible || !this.pane || !this.parent.clientWidth || !this.parent.clientHeight) { return; }
++		if (!this.visible || this.mode !== 'scm' || !this.pane || !this.parent.clientWidth || !this.parent.clientHeight) { return; }
+ 		const width = this.parent.clientWidth;
+ 		const height = this.parent.clientHeight;
+ 		if (this.lastSize?.width === width && this.lastSize.height === height) { return; }
