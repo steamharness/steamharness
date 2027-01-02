@@ -7,6 +7,7 @@ type Stage = 'downloading' | 'verifying' | 'installing' | 'complete' | 'cancelle
 type Control = { scope?: string; current(): boolean; cancel?(): void; retry?(): Promise<boolean> };
 interface PreviewTask {
   id?: string;
+  previousVersion?: string;
   scope?: string;
   current(): boolean;
   install(progress: PreviewDownload): Promise<void>;
@@ -47,7 +48,7 @@ export class PreviewTransfers implements vscode.Disposable {
     this.controls.clear();
   }
 
-  async download(p: StorePackage, { id = randomUUID(), scope, current, install, retry, label }: PreviewTask): Promise<boolean> {
+  async download(p: StorePackage, { id = randomUUID(), scope, previousVersion, current, install, retry, label }: PreviewTask): Promise<boolean> {
     const controller = new AbortController();
     const { signal } = controller;
     const row: Control = { scope, current, cancel: () => controller.abort() };
@@ -60,7 +61,7 @@ export class PreviewTransfers implements vscode.Disposable {
       stage = next;
       if (message) label?.(message);
       // Send only presentation data. In particular the file being previewed stays in its editor.
-      const progress = { id, scope, source: 'preview', kind: 'install', title, version: p.version, releaseId: p.releaseId,
+      const progress = { id, scope, source: 'preview', kind: previousVersion ? 'update' : 'install', previousVersion, title, version: p.version, releaseId: p.releaseId,
         stage, received, total: p.size, controllable: !!(row.cancel || row.retry), message, reason };
       updates = updates.then(() => vscode.commands.executeCommand('studio.internalProjectTransfer', progress, false))
         .then(() => undefined, () => undefined);
@@ -87,19 +88,20 @@ export class PreviewTransfers implements vscode.Disposable {
           check();
           // The native VSIX installer has no cancellation boundary after this point.
           delete row.cancel;
-          report('installing', t('Installing preview...'));
+          report('installing', previousVersion ? t('Updating preview to v{0}...', p.version) : t('Installing preview...'));
         },
       });
       this.controls.delete(id);
       report('complete');
       return true;
-    } catch {
+    } catch (error) {
       delete row.cancel;
       if (scope && current() && this.controls.get(id) === row) row.retry = () => retry(id);
       else this.controls.delete(id);
       if (signal.aborted) { report('cancelled'); return false; }
       // Never put a network error, local path or credentials in the transfer history.
-      const reason = stage === 'downloading' ? t('Preview download failed. Check your connection and try again.')
+      const reason = error instanceof PreviewTransferError ? error.message
+        : stage === 'downloading' ? t('Preview download failed. Check your connection and try again.')
         : stage === 'verifying' ? t('Could not verify the preview package. Refresh and try again.')
         : t('Studio could not install the preview extension. Try again.');
       report('failed', undefined, reason);

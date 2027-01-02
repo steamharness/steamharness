@@ -97,6 +97,14 @@ test('a text preview lens shows live download progress and restores its command 
   assert.equal(f.reads, 2);
 });
 
+test('an installed preview awaiting a window reload is not offered for download again', async () => {
+  const f = fixture();
+  f.items = [{ ...item, installed: '1.1.0', version: '1.1.0', loadedVersion: '1.0.0' }];
+  assert.equal(await f.query('.dxf'), undefined);
+  assert.deepEqual(await f.provider.provideCodeLenses(f.editor.document, {}), []);
+  assert.equal(f.installs, 0);
+});
+
 test('the binary editor updates only the clicked preview, releases the listener and preserves a switched file', async t => {
   const { window } = new JSDOM('', { runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: new VirtualConsole() });
   Object.assign(window, { TextDecoder, TextEncoder, matchMedia: () => ({ matches: false, addEventListener() {} }) });

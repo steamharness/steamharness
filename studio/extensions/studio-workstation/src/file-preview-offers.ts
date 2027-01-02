@@ -57,7 +57,7 @@ export function registerFilePreviewOffers(context: vscode.ExtensionContext, sour
     if (cache !== current || source !== sourceId()) return;
     if (result.error) current.until = Math.min(current.until, Date.now() + 5000);
     return result.items.find(item => !item.blocked && item.capability && item.releaseId && item.entryId &&
-      item.formats.includes(format) && !installedView(item.extensionId, format));
+      (!item.version || item.installed !== item.version) && item.formats.includes(format) && !installedView(item.extensionId, format));
   }
 
   async function offer(format: string) {

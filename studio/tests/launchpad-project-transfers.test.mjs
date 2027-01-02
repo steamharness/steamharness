@@ -168,6 +168,17 @@ test('preview transfers connect an editor to a late launchpad and route controls
   assert.equal(primary.hidden, true);
   assert.equal(counts.at(-1), 0);
   assert.deepEqual(local, []);
+  const update = { id: randomUUID(), kind: 'update', previousVersion: '0.9.0', received: 240 };
+  emit('downloading', update);
+  await t.waitFor(() => assert.equal(counts.at(-1), 1));
+  const updating = view.element.querySelector('[data-stage=downloading]');
+  assert.match(updating.textContent, /CAD · v0.9.0 → v1.0.0.*Preview update.*Downloading 24%/);
+  emit('installing', { ...update, received: 1000, controllable: false });
+  await t.waitFor(() => assert.match(updating.textContent, /Installing update/));
+  emit('complete', { ...update, received: 1000, controllable: false });
+  await t.waitFor(() => assert.equal(counts.at(-1), 0));
+  assert.match(updating.textContent, /Reload any windows still using the previous version/);
+  assert.equal(updating.querySelector('.lp-outline').hidden, true);
   const other = randomUUID();
   emit('downloading', { id: other });
   await t.waitFor(() => assert.equal(counts.at(-1), 1));

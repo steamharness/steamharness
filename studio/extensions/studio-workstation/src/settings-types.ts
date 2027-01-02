@@ -7,6 +7,8 @@ export interface PreviewExtension {
   title: string;
   formats: string[];
   installed?: string;
+  loadedVersion?: string;
+  updateAvailable?: boolean;
   version?: string;
   releaseId?: string;
   capability?: string;

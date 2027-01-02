@@ -639,7 +639,17 @@ export async function checkDownloads(page, t, screenshot) {
   await transfer('cad', 'complete', { ...preview, controllable: false });
   await row.getByText(t('Preview installed', '预览插件已安装'), { exact: true }).waitFor();
   assert.equal(await row.getByRole('button').count(), 1);
+  const change = { ...preview, title: t('LaTeX Preview', 'LaTeX 预览'), kind: 'update', previousVersion: '0.1.0', version: '0.2.0',
+    received: 24772608, total: 66676693 };
+  assert.equal(await transfer('latex', 'downloading', change), true);
+  const updating = downloads.locator('.lp-transfer').filter({ hasText: 'v0.1.0 → v0.2.0' });
+  await updating.getByText(t('Preview update', '预览插件更新'), { exact: true }).waitFor();
+  await screenshot('preview-update-compact');
+  await transfer('latex', 'complete', { ...change, received: change.total, controllable: false });
+  await updating.getByText(t('Updated. Reload any windows still using the previous version.', '已更新。仍在使用旧版的窗口需要重新加载。')).waitFor();
+  assert.ok(await downloads.evaluate(node => node.scrollWidth <= node.clientWidth));
   await page.setViewportSize(original);
+  await screenshot('preview-updated');
   await page.evaluate(() => window.updateAccount({ status: 'signed-out', hasAccount: false, scopeKey: undefined, storeScopeKey: 'c'.repeat(64) }));
   const guest = { scope: 'c'.repeat(64) };
   assert.equal(await transfer('project', 'downloading', guest), false);

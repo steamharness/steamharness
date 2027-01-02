@@ -1,0 +1,119 @@
+diff --git a/src/vs/workbench/browser/studioLaunchpadTransfers.ts b/src/vs/workbench/browser/studioLaunchpadTransfers.ts
+index 2f03d28075829d8893d08815fb4fa2c171002e4a..378f44683705666420171f4a25eade928b84dc35 100644
+--- a/src/vs/workbench/browser/studioLaunchpadTransfers.ts
++++ b/src/vs/workbench/browser/studioLaunchpadTransfers.ts
+@@ -16,6 +16,7 @@ export interface ProjectTransfer {
+ 	scope: string;
+ 	title: string;
+ 	version: string;
++	previousVersion?: string;
+ 	kind?: 'install' | 'update' | 'package';
+ 	stage: 'downloading' | 'verifying' | 'extracting' | 'preparing' | 'ready' | 'confirming' | 'installing' | 'complete' | 'failed' | 'cancelled';
+ 	reason?: string;
+@@ -175,9 +176,11 @@ export class LaunchpadTransfers extends Disposable {
+ 
+ 		row.progress = p;
+ 		node.dataset.stage = p.stage;
+-		const label = p.version ? `${p.title} · v${p.version}` : p.title;
++		const previewUpdate = p.source === 'preview' && p.kind === 'update';
++		const label = previewUpdate && p.previousVersion ? `${p.title} · v${p.previousVersion} → v${p.version}` : p.version ? `${p.title} · v${p.version}` : p.title;
+ 		title.textContent = node.ariaLabel = bar.ariaLabel = label;
+-		kind.textContent = p.source === 'preview' ? t('Preview extension', '预览插件') : p.source === 'server' ? t('Source download', '源码下载')
++		kind.textContent = previewUpdate ? t('Preview update', '预览插件更新') : p.source === 'preview' ? t('Preview extension', '预览插件')
++			: p.source === 'server' ? t('Source download', '源码下载')
+ 			: p.kind === 'update' ? t('Project update', '项目更新')
+ 			: p.kind === 'package' ? t('Package download', '安装包下载') : t('Project download', '项目下载');
+ 		const glyph = p.stage === 'complete' ? 'pass' : p.stage === 'failed' ? 'error' : p.stage === 'cancelled' ? 'circle-slash'
+@@ -225,13 +228,14 @@ export class LaunchpadTransfers extends Disposable {
+ 			case 'extracting': return t('Extracting project', '正在解包');
+ 			case 'ready': return t('Ready to install', '待安装');
+ 			case 'confirming': return t('Waiting for confirmation', '等待确认安装');
+-			case 'installing': return p.source === 'preview' ? t('Installing preview extension', '正在安装预览插件') : t('Installing update', '正在安装更新');
++			case 'installing': return p.source === 'preview' && p.kind !== 'update' ? t('Installing preview extension', '正在安装预览插件') : t('Installing update', '正在安装更新');
+ 			case 'preparing': return t('Preparing project runtime', '正在准备运行环境');
+ 			case 'cancelled': return t('Cancelled', '已取消');
+ 			case 'failed':
+-				if (p.source === 'preview') { return p.reason || t('Preview installation failed', '预览插件安装失败'); }
++				if (p.source === 'preview') { return p.reason || (p.kind === 'update' ? t('Preview update failed', '预览插件更新失败') : t('Preview installation failed', '预览插件安装失败')); }
+ 				return [p.kind === 'update' ? t('Update failed', '更新失败') : t('Download failed', '下载失败'), p.reason].filter(Boolean).join(' · ');
+ 			case 'complete':
++				if (p.source === 'preview' && p.kind === 'update') { return t('Updated. Reload any windows still using the previous version.', '已更新。仍在使用旧版的窗口需要重新加载。'); }
+ 				if (p.source === 'preview') { return t('Preview installed', '预览插件已安装'); }
+ 				return p.kind === 'package' ? t('Package saved', '安装包已保存') : p.kind === 'update' ? t('Updated', '已更新') : t('Ready to open', '项目已就绪');
+ 		}
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index 6564390d2ed2fc9cd3502dcc74b155873bc0ae34..236eb18b0792cfebc4d9f4baf7577a5d88297463 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -790,7 +790,7 @@ export class StudioLaunchpadView extends Disposable {
+ 		const account = this.state?.account;
+ 		if (!p?.scope) { return false; }
+ 		if (p.source === 'preview') {
+-			if (p.scope !== downloadScope(account) || p.kind !== 'install') { return false; }
++			if (p.scope !== downloadScope(account) || (p.kind !== 'install' && p.kind !== 'update')) { return false; }
+ 		} else if (account?.scopeKey && p.scope !== account.scopeKey || account?.status === 'signed-out' || account?.status === 'expired' || account?.storeScopeKey) {
+ 			return false;
+ 		}
+@@ -798,7 +798,7 @@ export class StudioLaunchpadView extends Disposable {
+ 		if (['complete', 'failed', 'cancelled'].includes(p.stage) && this.actions.center?.scope === p.scope) {
+ 			void this.actions.center.request({ kind: 'transfer', id: p.id, title: p.title, version: p.version, stage: p.stage, operation: p.kind }).catch(() => undefined);
+ 		}
+-		if (p.kind === 'update' && p.stage === 'complete') { this.library.refreshStoreUpdates(); }
++		if (p.kind === 'update' && p.source !== 'preview' && p.stage === 'complete') { this.library.refreshStoreUpdates(); }
+ 		if (reveal && this.active !== 'downloads') { this.select('downloads'); }
+ 		return true;
+ 	}
+diff --git a/src/vs/workbench/browser/studioPreviewTransfers.ts b/src/vs/workbench/browser/studioPreviewTransfers.ts
+index 7f62673bf515bb43a2ef1a2bec157b844f7b5519..3e6840ddf4c8cabbda94969066d085e3d0c8836a 100644
+--- a/src/vs/workbench/browser/studioPreviewTransfers.ts
++++ b/src/vs/workbench/browser/studioPreviewTransfers.ts
+@@ -24,7 +24,8 @@ function connect(scope: string): BroadcastChannel | undefined {
+ }
+ 
+ function isPreview(p: ProjectTransfer): boolean {
+-	return p?.source === 'preview' && p.kind === 'install' && typeof p.scope === 'string' && !!p.scope
++	return p?.source === 'preview' && (p.kind === 'install' || p.kind === 'update') && typeof p.scope === 'string' && !!p.scope
++		&& (p.previousVersion === undefined || typeof p.previousVersion === 'string' && p.previousVersion.length <= 256)
+ 		&& typeof p.id === 'string' && isUUID(p.id) && typeof p.title === 'string' && p.title.length <= 200
+ 		&& typeof p.version === 'string' && p.version.length <= 256 && typeof p.controllable === 'boolean'
+ 		&& (p.reason === undefined || typeof p.reason === 'string' && p.reason.length <= 300)
+@@ -68,8 +69,8 @@ export class EditorPreviewTransfers extends Disposable {
+ 				void this.commands.executeCommand('studio.internalControlPreviewTransfer', task.id, task.scope, data.action).catch(() => undefined);
+ 			};
+ 		}
+-		const { id, scope, title, version, stage, controllable, received, total, reason } = p;
+-		const row: ProjectTransfer = { id, scope, title, version, stage, controllable, received, total, reason, source: 'preview', kind: 'install' };
++		const { id, scope, title, version, previousVersion, kind, stage, controllable, received, total, reason } = p;
++		const row: ProjectTransfer = { id, scope, title, version, previousVersion, kind, stage, controllable, received, total, reason, source: 'preview' };
+ 		if (stage === 'complete' || (stage === 'cancelled' || stage === 'failed') && !controllable) {
+ 			this.tasks.delete(id);
+ 		} else {
+diff --git a/src/vs/workbench/contrib/extensions/browser/extensions.contribution.ts b/src/vs/workbench/contrib/extensions/browser/extensions.contribution.ts
+index 318a83fa7073bca869b363bd19fd56611bfdde88..bf5e06659553965dde43700de8698e9c0c80a8a7 100644
+--- a/src/vs/workbench/contrib/extensions/browser/extensions.contribution.ts
++++ b/src/vs/workbench/contrib/extensions/browser/extensions.contribution.ts
+@@ -414,6 +414,24 @@ CommandsRegistry.registerCommand('extension.open', async (accessor: ServicesAcce
+ 	return commandService.executeCommand(MANAGE_EXTENSION_COMMAND_ID, extensionId, tab, preserveFocus, feature);
+ });
+ 
++// Activated custom editors can keep the old extension host version until the window reloads.
++CommandsRegistry.registerCommand('studio.internalInstalledPreviewVersions', async (accessor, ids: unknown) => {
++	if (!Array.isArray(ids) || !ids.length) { return {}; }
++	const requested = new Set(ids.filter(id => typeof id === 'string' && /^(?:steamharness|sh-[a-f0-9]{16})\.[a-z][a-z0-9-]{0,80}$/.test(id)));
++	// Preview extensions run in the workspace host. Reading that server's profile
++	// avoids refreshing the gallery or mixing local and remote installations.
++	const servers = accessor.get(IExtensionManagementServerService);
++	const server = servers.remoteExtensionManagementServer ?? servers.localExtensionManagementServer;
++	if (!server || !requested.size) { return {}; }
++	const installed = await server.extensionManagementService.getInstalled(ExtensionType.User);
++	const versions: Record<string, string> = {};
++	for (const extension of installed) {
++		const id = extension.identifier.id.toLowerCase();
++		if (requested.has(id)) { versions[id] = extension.manifest.version; }
++	}
++	return versions;
++});
++
+ CommandsRegistry.registerCommand({
+ 	id: 'workbench.extensions.installExtension',
+ 	metadata: {

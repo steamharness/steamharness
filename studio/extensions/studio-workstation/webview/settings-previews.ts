@@ -38,15 +38,17 @@ export class SettingsPreviews {
 
   private finish() {
     clearTimeout(this.pending?.timer);
+    this.list.after(this.status);
     this.pending = undefined;
     this.refresh.disabled = false;
     for (const button of this.list.querySelectorAll('button')) button.disabled = false;
   }
 
-  private load(action: 'list' | 'preview' | 'uninstall' = 'list', item?: PreviewExtension) {
+  private load(action: 'list' | 'preview' | 'uninstall' = 'list', item?: PreviewExtension, copy?: HTMLElement) {
     if (this.pending) return;
     const requestId = ++this.requestId;
     this.refresh.disabled = true;
+    if (action === 'preview') copy?.append(this.status);
     this.status.textContent = action === 'preview' ? t('Preparing the download...') : t('Loading...');
     for (const button of this.list.querySelectorAll('button')) button.disabled = true;
     // Allow for the host's 12s read deadline and the longer confirmed installation flow.
@@ -82,12 +84,15 @@ export class SettingsPreviews {
         item.version && t('Store version: {0}',item.version), item.size && (item.size < 1024 ** 2
           ? `${Math.ceil(item.size / 1024)} KB` : `${(item.size / 1024 ** 2).toFixed(1)} MB`)].filter(Boolean);
       copy.append(element('strong','setting-label',item.title),element('p','muted setting-description',details.join(' · ')));
+      if (item.loadedVersion) copy.append(element('p','muted setting-description',t('This window is using v{0}. Reload the window to use v{1}.',item.loadedVersion,item.installed)));
       if (item.blocked) copy.append(element('p','muted setting-description',item.blocked));
       const action = (text: string, name: 'preview' | 'uninstall') => {
         const button = element('button','secondary',text); button.type = 'button';
-        button.onclick = () => this.load(name,item); actions.append(button);
+        button.onclick = () => this.load(name,item,copy); actions.append(button);
       };
-      if (item.version && item.installed !== item.version && !item.blocked) action(item.installed ? t('Switch to {0}',item.version) : t('Install'),'preview');
+      if (item.version && item.installed !== item.version && !item.blocked) {
+        action(item.updateAvailable ? t('Update to {0}',item.version) : item.installed ? t('Switch to {0}',item.version) : t('Install'),'preview');
+      }
       if (item.installed) action(t('Uninstall'),'uninstall');
       row.append(copy,actions); this.list.append(row);
     }

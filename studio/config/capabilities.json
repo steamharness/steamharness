@@ -172,6 +172,7 @@
     "studio.internalProjectTransfer",
     "studio.internalControlProjectTransfer",
     "studio.internalControlPreviewTransfer",
+    "studio.internalInstalledPreviewVersions",
     "studio.store.update",
     "studio.store.publish",
     "remote-projects",

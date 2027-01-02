@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { gt, valid } from 'semver';
 import { accountRequest } from './service-request.mts';
 import type { AccountController } from './workflow-auth';
 import { locale, t } from './localization';
@@ -19,7 +20,11 @@ export function registerStoreExtensions(context: vscode.ExtensionContext, getSer
     const local = developmentExtensionSource(server);
     return { server, base: `${local?.server ?? server}/api/store/extensions`, key: local?.key ?? pinnedKey };
   };
-  const installed = (id: string): string | undefined => vscode.extensions.getExtension(id)?.packageJSON.version;
+  const loaded = (id: string): string | undefined => vscode.extensions.getExtension(id)?.packageJSON.version;
+  // The extension host can still be using a previous version after a VSIX update.
+  const versions = (ids: string[]) => vscode.commands.executeCommand<Record<string, string>>('studio.internalInstalledPreviewVersions', ids)
+    .then(result => result, () => undefined);
+  const previewVersion = async (id: string) => (await versions([id]))?.[id] ?? loaded(id);
   const active = new Set<string>();
   const transfers = new PreviewTransfers();
   const json = async (url: string, signal?: AbortSignal) => {
@@ -45,7 +50,7 @@ export function registerStoreExtensions(context: vscode.ExtensionContext, getSer
         const reason = blocked(p, key);
         items.set(p.extensionId, { extensionId: p.extensionId, entryId: p.entryId, releaseId: p.releaseId,
           title: locale() === 'zh-CN' && p.titleZh || p.title, formats: p.formats, size: p.size,
-          version: p.version, capability: p.capability, installed: installed(p.extensionId), blocked: reason });
+          version: p.version, capability: p.capability, blocked: reason });
       }
     } catch { error = t('Unable to refresh Store previews. Installed extensions are still available.'); }
     for (const extension of vscode.extensions.all) {
@@ -61,13 +66,20 @@ export function registerStoreExtensions(context: vscode.ExtensionContext, getSer
       }
       items.set(extension.id,{ extensionId: extension.id, title: manifest.displayName || extension.id, formats, installed: manifest.version });
     }
+    const installed = items.size ? await versions([...items.keys()]) : undefined;
+    for (const item of items.values()) {
+      const runtime = loaded(item.extensionId);
+      item.installed = installed?.[item.extensionId] ?? runtime ?? item.installed;
+      if (runtime && runtime !== item.installed) item.loadedVersion = runtime;
+      if (item.installed && valid(item.installed) && item.version) item.updateAvailable = gt(item.version, item.installed);
+    }
     return { items: [...items.values()], error };
   }
   async function run(input: { action: string; entryId?: string; releaseId?: string; extensionId?: string; capability?: string; format?: string },
     label?: (message: string) => void, retryId?: string): Promise<boolean> {
     if (input.action === 'uninstall') {
       const id = input.extensionId;
-      if (typeof id !== 'string' || !officialId.test(id) || !installed(id)) throw new Error();
+      if (typeof id !== 'string' || !officialId.test(id) || !await previewVersion(id)) throw new Error();
       if (!id.endsWith('-preview')) {
         if (typeof input.entryId !== 'string' || !packageId.test(input.entryId) || typeof input.releaseId !== 'string' || !packageId.test(input.releaseId)) throw new Error();
         const { base, key } = source();
@@ -98,8 +110,19 @@ export function registerStoreExtensions(context: vscode.ExtensionContext, getSer
     // verification. Built-in previews and alternate dev feeds remain anonymous.
     const auth = p.priceCents ? accountRequest(account) : undefined;
     if (auth && (auth.origin !== server || new URL(url).origin !== auth.origin)) throw new Error();
-    const confirm = t('Install');
-    if (await vscode.window.showWarningMessage(t('Install {0} v{1}?', p.extensionId, p.version), {
+    const installed = p.category === 'preview' ? await previewVersion(p.extensionId) : undefined;
+    if (!current()) return false;
+    if (installed === p.version && (input.action === 'preview' || retryId)) {
+      if (loaded(p.extensionId) !== installed) void vscode.window.showInformationMessage(t('Preview installed. Reload Studio to open the preview.'));
+      return false;
+    }
+    const previousVersion = installed !== p.version ? installed : undefined;
+    const upgrade = previousVersion && valid(previousVersion) && gt(p.version, previousVersion);
+    const confirm = upgrade ? t('Update') : previousVersion ? t('Switch to {0}', p.version) : t('Install');
+    const prompt = upgrade ? t('Update {0} from v{1} to v{2}?', p.extensionId, previousVersion, p.version)
+      : previousVersion ? t('Switch {0} from v{1} to v{2}?', p.extensionId, previousVersion, p.version)
+      : t('Install {0} v{1}?', p.extensionId, p.version);
+    if (await vscode.window.showWarningMessage(prompt, {
       modal: true, detail: t('Source: {0}. Extensions can access local files and run code.',origin),
     },confirm) !== confirm || !current()) return false;
     const download = async (progress?: PreviewDownload) => {
@@ -120,9 +143,12 @@ export function registerStoreExtensions(context: vscode.ExtensionContext, getSer
         progress?.installing();
         return vscode.commands.executeCommand('workbench.extensions.installExtension',vscode.Uri.file(file));
       });
+      if (previousVersion && await previewVersion(p.extensionId) !== p.version) {
+        throw new PreviewTransferError(t('Could not confirm the update to v{0}. Refresh File Previews to check the installed version.', p.version));
+      }
     };
     if (p.category === 'preview') {
-      return transfers.download(p, { id: retryId, scope, current, install: download, retry: id => change(input, undefined, id), label });
+      return transfers.download(p, { id: retryId, scope, previousVersion, current, install: download, retry: id => change(input, undefined, id), label });
     }
     await download();
     return true;

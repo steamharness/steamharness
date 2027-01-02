@@ -250,7 +250,28 @@ try {
         await panel.locator('.setting-controls button').click();
         assert.equal((await last('settings-previews')).action, 'uninstall');
         assert.equal((await last('settings-previews')).extensionId, installed.extensionId);
-        await reply({ items: [] });
+        const latex = { ...vsix, title: language === 'en' ? 'LaTeX Preview' : 'LaTeX 预览', extensionId: 'steamharness.latex-preview',
+          formats: ['.tex', '.latex'], size: 66676693, installed: '0.1.0', version: '0.2.0', updateAvailable: true };
+        await reply({ items: [latex, installed] });
+        const previewRow = panel.locator('.setting-row').filter({ hasText: latex.title });
+        await previewRow.getByRole('button', { name: language === 'en' ? 'Update to 0.2.0' : '更新至 0.2.0' }).click();
+        const requestId = (await last('settings-previews')).requestId;
+        const label = language === 'en' ? 'Downloading preview 61%' : '正在下载预览插件 61%';
+        await send('settings-previews-progress', { requestId, label });
+        await send('settings-previews-progress', { requestId: requestId - 1, label: 'stale' });
+        assert.equal(await previewRow.getByRole('status').innerText(), label);
+        assert.ok(await previewRow.getByRole('button').first().isDisabled());
+        await fits();
+        if (width === 1440 && theme !== 'contrast') {
+          await panel.screenshot({ path: path.join(output, `preview-updating-${language}-${theme}.png`) });
+        }
+        await reply({ items: [{ ...latex, installed: latex.version, loadedVersion: latex.installed, updateAvailable: false }, installed] });
+        assert.equal(await previewRow.getByRole('button').count(), 1);
+        assert.match(await previewRow.innerText(), /v0\.1\.0.*v0\.2\.0/);
+        await fits();
+        if (width === 1440 && theme !== 'contrast') {
+          await panel.screenshot({ path: path.join(output, `preview-reload-${language}-${theme}.png`) });
+        }
         assert.equal(await category('notifications').textContent(), language === 'en' ? 'Notifications' : '通知');
         await category('notifications').click();
         assert.equal(await page.locator('#settings-notification-status').textContent(), language === 'en' ? 'Check permission in system settings' : '授权状态需在系统设置中确认');

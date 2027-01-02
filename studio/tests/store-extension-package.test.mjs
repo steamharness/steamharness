@@ -62,11 +62,13 @@ async function extensionHost(t) {
     version: '1.140.0', env: { uiKind: 1 }, UIKind: { Web: 2 }, Uri: { file: path => path },
     EventEmitter: class { fire() {} },
     languages: { registerCodeLensProvider() {} },
-    extensions: { all: [installed], getExtension: id => id === installed.id ? installed : undefined, onDidChange() {} },
-    window: { showWarningMessage: async (_message, _options, confirm) => { host.confirmations++; return host.confirm ? confirm : undefined; },
+    extensions: { all: [installed], getExtension: id => id === installed.id ? installed : id === p.extensionId && host.runtime ? { packageJSON: { version: host.runtime } } : undefined, onDidChange() {} },
+    window: { showWarningMessage: async (message, _options, confirm) => { host.prompt = { message, confirm }; host.confirmations++; return host.confirm ? confirm : undefined; },
+      showInformationMessage(message) { host.info = message; },
       showErrorMessage(message) { host.errors.push(message); } },
     commands: { registerCommand: (id, handler) => { commands.set(id, handler); return { dispose: () => commands.delete(id) }; },
       async executeCommand(name, value, reveal) {
+      if (name === 'studio.internalInstalledPreviewVersions') return host.registered ? { [p.extensionId]: host.registered } : {};
       if (name === 'studio.internalProjectTransfer') {
         transfers.push({ ...value, reveal });
         return host.onTransfer?.(value);
@@ -142,6 +144,47 @@ test('host rechecks a preview binding after download and preserves local preview
 const binding = { ...p, capability: 'preview.cad' };
 const request = { action: 'preview', extensionId: p.extensionId, entryId: p.entryId, releaseId: p.releaseId, capability: binding.capability, format: '.dxf' };
 
+test('preview updates track both versions, confirm the installed VSIX and distinguish the loaded version until reload', async t => {
+  const f = await extensionHost(t);
+  f.runtime = f.registered = '0.9.0';
+  let downloads = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('/download')) { downloads++; return new Response(bytes); }
+    return Response.json({ data: url.endsWith('/bindings') ? { items: [binding] } : binding });
+  });
+  const first = async () => (await f.run({ action: 'list' })).items[0];
+  assert.equal((await first()).updateAvailable, true);
+  f.confirm = false;
+  assert.equal(await f.run(request), false);
+  assert.deepEqual(f.prompt, { message: 'Update steamharness.cad-preview from v0.9.0 to v1.0.0?', confirm: 'Update' });
+  assert.equal(downloads, 0);
+  f.confirm = true;
+  await assert.rejects(f.run(request), /Could not confirm the update/);
+  assert.equal(f.transfers.at(-1).stage, 'failed');
+  assert.equal((await first()).installed, '0.9.0');
+  f.install = () => { f.registered = p.version; };
+  const { id, scope } = f.transfers.at(-1);
+  assert.equal(await f.control(id, scope, 'retry'), true);
+  assert.ok(f.transfers.every(row => row.id === id && row.source === 'preview' && row.kind === 'update' &&
+    row.previousVersion === '0.9.0' && row.version === '1.0.0'));
+  assert.equal(f.transfers.at(-2).message, 'Updating preview to v1.0.0...');
+  assert.equal(f.transfers.at(-1).stage, 'complete');
+  const pendingReload = await first();
+  assert.equal(pendingReload.installed, p.version);
+  assert.equal(pendingReload.loadedVersion, '0.9.0');
+  assert.equal(pendingReload.updateAvailable, false);
+  assert.equal(await f.run(request), false);
+  assert.equal(downloads, 2, 'a stale window does not download the installed version again');
+  assert.match(f.info, /Reload Studio/);
+  f.runtime = p.version;
+  assert.equal((await first()).loadedVersion, undefined);
+  f.runtime = f.registered = '1.1.0';
+  assert.equal((await first()).updateAvailable, false, 'switching back is not an upgrade');
+  f.confirm = false;
+  await f.run(request);
+  assert.equal(f.prompt.confirm, 'Switch to 1.0.0');
+});
+
 test('file and Store installs report actual streamed bytes, then verification and native installation without revealing Downloads', async t => {
   const f = await extensionHost(t);
   const { transfers } = f;
@@ -195,6 +238,8 @@ test('file and Store installs report actual streamed bytes, then verification an
 
 test('cancelling aborts the stream, retries revalidate in place and account changes revoke live controls', async t => {
   const f = await extensionHost(t);
+  f.runtime = f.registered = '0.9.0';
+  f.install = () => { f.registered = p.version; };
   let mode = 'wait', entered = Promise.withResolvers(), downloads = 0;
   t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
     if (!url.endsWith('/download')) return Response.json({ data: binding });
@@ -215,20 +260,25 @@ test('cancelling aborts the stream, retries revalidate in place and account chan
   assert.equal(signal.aborted, true);
   assert.equal(await pending, false);
   assert.equal(f.transfers.at(-1).stage, 'cancelled');
+  assert.equal(f.registered, '0.9.0');
+  assert.equal(f.transfers.at(-1).kind, 'update');
   assert.deepEqual(f.errors, []);
   mode = 'invalid';
   assert.equal(await f.control(id, scope, 'retry'), false);
   assert.equal(f.transfers.at(-1).stage, 'failed');
   assert.deepEqual(f.calls, []);
+  assert.equal(f.registered, '0.9.0');
   mode = 'valid';
   assert.equal(await f.control(id, scope, 'retry'), true);
   assert.equal(f.transfers.at(-1).stage, 'complete');
   assert.ok(f.transfers.every(p => p.id === id));
   assert.equal(f.confirmations, 3);
   assert.equal(f.calls.length, 1);
+  assert.equal(f.registered, p.version);
   await f.control(id, scope, 'retry');
   assert.equal(downloads, 3);
   mode = 'wait';
+  f.registered = f.runtime = '0.9.0';
   entered = Promise.withResolvers();
   const stale = f.run(request);
   await entered.promise;

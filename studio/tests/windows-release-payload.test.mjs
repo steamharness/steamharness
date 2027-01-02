@@ -62,7 +62,7 @@ test('Windows packaging requires the complete command inventory in addition to e
   await write(extension, 'package.json', await readFile(new URL('../extensions/studio-workstation/package.json', import.meta.url)));
   const names = [...capabilities.commands, ...capabilities.settings, ...capabilities.services, capabilities.accountAndModels.desktopProfileEnv, 'studioKanban', 'workflow-kanban'];
   for (const missing of ['/api/ai/preferences', '/api/ai/welcome-pack', 'studio.internalClaimWelcomePack', 'studio.internalGetAccountBilling',
-    'studio.internalGetSignInFolder', 'studio.internalResumeSignInFolder', 'studio.internalControlPreviewTransfer', 'studioKanban', 'workflow-kanban',
+    'studio.internalGetSignInFolder', 'studio.internalResumeSignInFolder', 'studio.internalControlPreviewTransfer', 'studio.internalInstalledPreviewVersions', 'studioKanban', 'workflow-kanban',
     '/api/store/publisher/developer', 'studio.internalReadListingAppearance', 'STEAMHARNESS_STUDIO_PROFILE']) {
     assert.ok(names.includes(missing));
     await write(extension, 'dist/extension.js', names.filter(name => name !== missing).join('\n'));
@@ -195,7 +195,7 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
   const folders = ['studio.internalGetSignInFolder', 'studio.internalResumeSignInFolder'];
   assert.equal(capabilities.accountAndModels.continueActiveGuestFolder, true);
   const kanban = ['workflow-kanban', 'studio.kanban.stop'];
-  const preview = ['studio.internalInstallFilePreview', 'studio.internalControlPreviewTransfer', 'studio.previewTransfers.'];
+  const preview = ['studio.internalInstallFilePreview', 'studio.internalControlPreviewTransfer', 'studio.internalInstalledPreviewVersions', 'studio.previewTransfers.'];
   assert.ok(capabilities.launchpadDownloads.operations.includes('preview'));
   assert.deepEqual(capabilities.kanbanLaunch.surfaces, ['workbench', 'editor']);
   const graph = ['studio-git-graph', 'studio.openGitGraph', 'sg-branches', 'git.viewCommit'];
