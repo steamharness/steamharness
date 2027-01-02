@@ -43,14 +43,14 @@ export function compatible(p: StorePackage, engine: string, web: boolean): boole
     && (p.platform === 'universal' || (web && p.platform === 'web') || p.platform === `${process.platform}-${process.arch}`);
 }
 
-export async function fetchStoreBytes(url: string, limit: number, signal: AbortSignal): Promise<Buffer> {
+export async function fetchStoreBytes(url: string, limit: number, signal: AbortSignal, progress?: (received: number) => void): Promise<Buffer> {
   const origin = new URL(url);
   if (origin.protocol !== 'https:' && !(origin.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(origin.hostname))) throw new Error('Invalid Store origin');
   const response = await fetch(url, { credentials: 'omit', redirect: 'error', signal });
-  return readStoreBytes(response, limit);
+  return readStoreBytes(response, limit, progress);
 }
 
-export async function readStoreBytes(response: Response, limit: number): Promise<Buffer> {
+export async function readStoreBytes(response: Response, limit: number, progress?: (received: number) => void): Promise<Buffer> {
   if (!response.ok || !response.body || Number(response.headers.get('content-length')) > limit) {
     await response.body?.cancel(); throw new Error('Store request failed');
   }
@@ -64,6 +64,7 @@ export async function readStoreBytes(response: Response, limit: number): Promise
       size += value.length;
       if (size > limit) throw new Error('Package too large');
       chunks.push(value);
+      progress?.(size);
     }
   } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
   return Buffer.concat(chunks, size);

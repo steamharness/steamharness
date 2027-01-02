@@ -189,3 +189,5 @@
 `0340-studio-workbench-title-priority.patch` 根据窗口控制按钮之间的可用宽度调整工作台顶栏。空间不足时先收起「SteamHarness Studio」和「用 Bot 打开文件夹」的文字，保留两处图标，避免 Git 同步数与变更文件数重叠。
 
 `0341-studio-git-sync-encoding.patch` 在 Git 同步计数的正则表达式中用 Unicode 转义匹配上下箭头。桌面启动脚本保持单字节编码，顶栏仍显示拉取和推送数量。
+
+`0342-studio-preview-downloads.patch` 在编辑器和启动台的「下载管理」中同步显示预览插件的下载进度。下载或校验时可在「下载管理」中取消任务。取消或失败后，可在原记录上重试。

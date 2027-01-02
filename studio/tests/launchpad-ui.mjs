@@ -5,7 +5,7 @@ import { build } from 'esbuild';
 import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
 import { settingsFixture, settingsThemeCss } from './settings-ui-fixture.mjs';
 import { checkLibraryPalette } from './launchpad-artwork-ui.mjs';
-import { browseImportedFolder, checkFolderBotBranches, checkFolderBotStartup, checkLaunchpadResources, checkLaunchpadSearch, checkLibraryExperience, primaryFolderBotName } from './launchpad-library-ui.mjs';
+import { browseImportedFolder, checkDownloads, checkFolderBotBranches, checkFolderBotStartup, checkLaunchpadResources, checkLaunchpadSearch, checkLibraryExperience, primaryFolderBotName } from './launchpad-library-ui.mjs';
 import { checkProfileAccountConnection, checkProfileRowInteractions } from './launchpad-profile-ui.mjs';
 import { checkStoreExperience, storeFixture } from './launchpad-store-ui.mjs';
 import { checkUsageCard, usageFixture } from './account-usage-fixture.mjs';
@@ -1453,6 +1453,7 @@ const accountProjectLoadingOnly = process.argv.includes('--account-project-loadi
 const previewOnly = process.argv.includes('--library-preview-only');
 const reloadOnly = process.argv.includes('--library-reload-only');
 const storeOnly = process.argv.includes('--store-only');
+const downloadsOnly = process.argv.includes('--downloads-only');
 const resourcesOnly = process.argv.includes('--resources-only');
 const homeOnly = process.argv.includes('--home-only');
 const projectDropOnly = process.argv.includes('--project-drop-only');
@@ -1477,7 +1478,7 @@ try {
   console.log('launchpad import rejection, initialization rejection and stalled startup recovery passed');
 
   for (const [language, hasAccountService, light] of [['zh-cn',true,true],['en',true,false],['en',false,true]]) {
-    if (reloadOnly && !hasAccountService) continue;
+    if ((reloadOnly || downloadsOnly) && !hasAccountService) continue;
     const page = await browser.newPage({viewport:{width:1120,height:680}, reducedMotion:language==='zh-cn'?'reduce':'no-preference'});
     const stem = `${language}-${hasAccountService?'connected':'local'}-${light?'light':'dark'}`;
     const errors=[]; page.on('pageerror', e=>errors.push(e.message));
@@ -2206,6 +2207,18 @@ try {
       assert.deepEqual(errors, []);
       await page.close();
       console.log(`${stem}: persistent sidebar, drawer and About resources passed`);
+      continue;
+    }
+    if (downloadsOnly) {
+      page.setDefaultTimeout(6000);
+      await page.evaluate(() => window.activateProjects());
+      await page.locator('#lp-tab-library').click();
+      await checkDownloads(page, (en, zh) => language === 'zh-cn' ? zh : en,
+        name => page.screenshot({ path: fileURLToPath(new URL(`${stem}-${name}.png`, proof)) }));
+      await page.evaluate(() => window.cleanup());
+      assert.deepEqual(errors, []);
+      await page.close();
+      console.log(`${stem}: Downloads and preview extensions passed`);
       continue;
     }
     if (storeOnly) {

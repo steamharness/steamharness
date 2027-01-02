@@ -5,13 +5,15 @@ import { locale, t } from './localization';
 import { normalizeProjectServerUrl } from './workflow-auth-client';
 import { developmentExtensionSource } from './store-source.mts';
 import { registerFilePreviewOffers } from './file-preview-offers';
+import { PreviewTransferError, PreviewTransfers, type PreviewDownload } from './preview-transfers';
 import { compatible, fetchStoreBytes, readStoreBytes, installVerified, isBoundPreview, isStorePackage, isTrustedPackage, officialId, packageId, type StorePackage } from './store-extension-package';
 import type { PreviewExtension, PreviewExtensionState } from './settings-types';
 
 declare const __STEAMHARNESS_STORE_VERIFY_KEY__: string;
 const pinnedKey = (typeof __STEAMHARNESS_STORE_VERIFY_KEY__ !== 'undefined' && __STEAMHARNESS_STORE_VERIFY_KEY__) || process.env.STEAMHARNESS_STORE_VERIFY_KEY || '';
 
-export function registerStoreExtensions(context: vscode.ExtensionContext, getServer: () => string, account?: Pick<AccountController, 'getConnection'>): void {
+export function registerStoreExtensions(context: vscode.ExtensionContext, getServer: () => string,
+  account: Pick<AccountController, 'getConnection' | 'getStoreScopeKey' | 'onDidChange'>): void {
   const source = () => {
     const server = normalizeProjectServerUrl(getServer());
     const local = developmentExtensionSource(server);
@@ -19,7 +21,11 @@ export function registerStoreExtensions(context: vscode.ExtensionContext, getSer
   };
   const installed = (id: string): string | undefined => vscode.extensions.getExtension(id)?.packageJSON.version;
   const active = new Set<string>();
-  const json = async (url: string) => JSON.parse((await fetchStoreBytes(url, 2 * 1024 * 1024, AbortSignal.timeout(12_000))).toString()).data;
+  const transfers = new PreviewTransfers();
+  const json = async (url: string, signal?: AbortSignal) => {
+    const timeout = AbortSignal.timeout(12_000);
+    return JSON.parse((await fetchStoreBytes(url, 2 * 1024 * 1024, signal ? AbortSignal.any([signal, timeout]) : timeout)).toString()).data;
+  };
   function blocked(p: StorePackage, key: string): string | undefined {
     if (!isTrustedPackage(p,key)) return t('The extension signature is not trusted.');
     if (!compatible(p, vscode.version, vscode.env.uiKind === vscode.UIKind.Web)) return t('Not compatible with this Studio version or platform.');
@@ -57,7 +63,8 @@ export function registerStoreExtensions(context: vscode.ExtensionContext, getSer
     }
     return { items: [...items.values()], error };
   }
-  async function run(input: { action: string; entryId?: string; releaseId?: string; extensionId?: string; capability?: string; format?: string }): Promise<boolean> {
+  async function run(input: { action: string; entryId?: string; releaseId?: string; extensionId?: string; capability?: string; format?: string },
+    label?: (message: string) => void, retryId?: string): Promise<boolean> {
     if (input.action === 'uninstall') {
       const id = input.extensionId;
       if (typeof id !== 'string' || !officialId.test(id) || !installed(id)) throw new Error();
@@ -74,12 +81,15 @@ export function registerStoreExtensions(context: vscode.ExtensionContext, getSer
     const { entryId, releaseId } = input;
     if (typeof entryId !== 'string' || typeof releaseId !== 'string' || !packageId.test(entryId) || !packageId.test(releaseId)) throw new Error();
     const { server, base: origin, key } = source(), url = `${origin}/${entryId}/releases/${releaseId}`;
+    const scope = account.getStoreScopeKey();
     const changed = () => {
       const next = source();
       return server !== next.server || origin !== next.base || key !== next.key;
     };
     const p: StorePackage = await json(url);
     if (changed() || !isStorePackage(p) || p.entryId !== entryId || p.releaseId !== releaseId) throw new Error();
+    const current = () => !changed() && (p.category !== 'preview' || scope === account.getStoreScopeKey());
+    if (!current() || retryId && p.category !== 'preview') return false;
     if (input.action === 'preview' && (!isBoundPreview(p) || p.capability !== input.capability || input.extensionId !== p.extensionId
       || input.format !== undefined && !p.formats.includes(input.format))) throw new Error();
     const reason = blocked(p, key);
@@ -91,41 +101,52 @@ export function registerStoreExtensions(context: vscode.ExtensionContext, getSer
     const confirm = t('Install');
     if (await vscode.window.showWarningMessage(t('Install {0} v{1}?', p.extensionId, p.version), {
       modal: true, detail: t('Source: {0}. Extensions can access local files and run code.',origin),
-    },confirm) !== confirm || changed()) return false;
-    const signal = AbortSignal.timeout(120_000);
-    const bytes = auth
-      ? await readStoreBytes(await auth.fetch(new URL(url).pathname + '/download', { signal }), p.size)
-      : await fetchStoreBytes(url + '/download', p.size, signal);
-    auth?.check();
-    const current: StorePackage = await json(url);
-    auth?.check();
-    if (changed() || !isTrustedPackage(current,key) || current.signature !== p.signature
-      || input.action === 'preview' && (!isBoundPreview(current) || current.capability !== p.capability)) throw new Error();
-    await installVerified(p,key,bytes, file => {
+    },confirm) !== confirm || !current()) return false;
+    const download = async (progress?: PreviewDownload) => {
+      const timeout = AbortSignal.timeout(120_000);
+      const signal = progress ? AbortSignal.any([progress.signal, timeout]) : timeout;
+      const bytes = auth
+        ? await readStoreBytes(await auth.fetch(new URL(url).pathname + '/download', { signal }), p.size, progress?.received)
+        : await fetchStoreBytes(url + '/download', p.size, signal, progress?.received);
       auth?.check();
-      if (changed()) throw new Error();
-      return vscode.commands.executeCommand('workbench.extensions.installExtension',vscode.Uri.file(file));
-    });
+      progress?.verifying();
+      const latest: StorePackage = await json(url, progress?.signal);
+      auth?.check();
+      if (!current() || !isTrustedPackage(latest,key) || latest.signature !== p.signature
+        || input.action === 'preview' && (!isBoundPreview(latest) || latest.capability !== p.capability)) throw new Error();
+      await installVerified(p,key,bytes, file => {
+        auth?.check();
+        if (!current()) throw new Error();
+        progress?.installing();
+        return vscode.commands.executeCommand('workbench.extensions.installExtension',vscode.Uri.file(file));
+      });
+    };
+    if (p.category === 'preview') {
+      return transfers.download(p, { id: retryId, scope, current, install: download, retry: id => change(input, undefined, id), label });
+    }
+    await download();
     return true;
   }
-  async function change(input: Parameters<typeof run>[0]): Promise<boolean> {
+  async function change(input: Parameters<typeof run>[0], label?: (message: string) => void, retryId?: string): Promise<boolean> {
     if (!['install','preview','uninstall'].includes(input?.action)) return false;
     const id = input.entryId ?? input.extensionId;
     if (typeof id !== 'string' || active.has(id)) return false;
     active.add(id);
-    try { return await run(input); }
+    try { return await run(input, label, retryId); }
     catch (error) {
-      const reason = error instanceof Error && [t('The extension signature is not trusted.'), t('Not compatible with this Studio version or platform.')].includes(error.message)
+      const reason = error instanceof PreviewTransferError || error instanceof Error && [t('The extension signature is not trusted.'), t('Not compatible with this Studio version or platform.')].includes(error.message)
         ? error.message : t('Cannot change the extension. Refresh and try again.');
       void vscode.window.showErrorMessage(reason);
       throw new Error(reason);
     }
     finally { active.delete(id); }
   }
-  context.subscriptions.push(vscode.commands.registerCommand('studio.internalStoreExtension', input =>
-    input?.action === 'list' ? list() : change(input)));
+  context.subscriptions.push(vscode.commands.registerCommand('studio.internalStoreExtension', (input, label) =>
+    input?.action === 'list' ? list() : change(input, typeof label === 'function' ? label : undefined)),
+    transfers, account.onDidChange(() => transfers.refresh()),
+    vscode.commands.registerCommand('studio.internalControlPreviewTransfer', transfers.control));
   registerFilePreviewOffers(context, () => {
     const { base, key } = source();
     return key ? `${base}\n${key}` : '';
-  }, list, item => change({ ...item, action: 'preview' }));
+  }, list, (item, label) => change({ ...item, action: 'preview' }, label));
 }

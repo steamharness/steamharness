@@ -657,6 +657,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     if (message.type === 'settings-archive-result') { archive.receive(message.requestId, message.result); return; }
     if (models.handle(message)) { return; }
     if (remoteAccess.handle(message)) { return; }
+    if (message.type === 'settings-previews-progress') { previews?.progress(message.requestId, message.label); return; }
     if (message.type === 'settings-previews-result') { previews?.receive(message.requestId, message.result); return; }
     if (message.type === 'welcome-pack') {
       welcomeOffer = platform && account?.user && account.status === 'authenticated' ? message.banner : undefined;

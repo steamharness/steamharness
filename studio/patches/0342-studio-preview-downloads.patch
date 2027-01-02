@@ -1,0 +1,373 @@
+diff --git a/src/vs/workbench/browser/parts/editor/editorPlaceholder.ts b/src/vs/workbench/browser/parts/editor/editorPlaceholder.ts
+index 98b23b5f93324e12484bc518497ab3fdfb0d3a5f..c4e61b1da43a54feedc6dfb44f480585a5e98b98 100644
+--- a/src/vs/workbench/browser/parts/editor/editorPlaceholder.ts
++++ b/src/vs/workbench/browser/parts/editor/editorPlaceholder.ts
+@@ -43,7 +43,7 @@ export interface IEditorPlaceholderContents {
+ export interface IEditorPlaceholderContentsAction {
+ 	label: string;
+ 	runningLabel?: string;
+-	run: () => unknown;
++	run: (report?: (label: string) => void) => unknown;
+ }
+ 
+ export interface IErrorEditorPlaceholderOptions extends IEditorOptions {
+@@ -163,10 +163,16 @@ export abstract class EditorPlaceholder extends EditorPane {
+ 					}
+ 					button.enabled = false;
+ 					button.label = action.runningLabel;
++					button.element.setAttribute('aria-busy', 'true');
+ 					try {
+-						await action.run();
++						await action.run(label => {
++							if (button.element.isConnected && !disposables.isDisposed) {
++								button.label = label;
++							}
++						});
+ 					} finally {
+ 						if (button.element.isConnected) {
++							button.element.removeAttribute('aria-busy');
+ 							button.label = action.label;
+ 							button.enabled = true;
+ 						}
+diff --git a/src/vs/workbench/browser/studioLaunchpadTransfers.ts b/src/vs/workbench/browser/studioLaunchpadTransfers.ts
+index 043ae9a8c5a9c609b4e00eb1cf0fc8064772a335..2f03d28075829d8893d08815fb4fa2c171002e4a 100644
+--- a/src/vs/workbench/browser/studioLaunchpadTransfers.ts
++++ b/src/vs/workbench/browser/studioLaunchpadTransfers.ts
+@@ -9,7 +9,7 @@ import { setActionLoading } from './studioLoading.js';
+ import { button, element, icon, type StudioLabel } from './studioUiElements.js';
+ 
+ export type TransferAction = 'retry' | 'cancel' | 'install' | 'open' | 'dismiss';
+-export type ControlTransfer = (id: string, scope: string, action: TransferAction, source?: 'server') => Promise<unknown> | void;
++export type ControlTransfer = (id: string, scope: string, action: TransferAction, source?: ProjectTransfer['source']) => Promise<unknown> | void;
+ 
+ export interface ProjectTransfer {
+ 	id: string;
+@@ -19,7 +19,7 @@ export interface ProjectTransfer {
+ 	kind?: 'install' | 'update' | 'package';
+ 	stage: 'downloading' | 'verifying' | 'extracting' | 'preparing' | 'ready' | 'confirming' | 'installing' | 'complete' | 'failed' | 'cancelled';
+ 	reason?: string;
+-	source?: 'server';
++	source?: 'server' | 'preview';
+ 	controllable?: boolean;
+ 	received: number;
+ 	total: number;
+@@ -85,7 +85,7 @@ export class LaunchpadTransfers extends Disposable {
+ 		}, 'lp-clear-downloads');
+ 		this.history.heading.append(this.clear);
+ 		this.empty.append(icon('cloud-download'), element('h2', '', t('No downloads yet', '暂无下载任务')),
+-			element('p', '', t('Project downloads and updates will appear here.', '下载项目或更新已安装的项目时，可以在这里查看进度。')));
++			element('p', '', t('Track project downloads, updates and preview extensions here.', '在这里查看项目下载、更新和预览插件的安装进度。')));
+ 		if (openStore) { this.empty.append(button(t('Browse Store', '浏览商店'), 'extensions', openStore, 'lp-outline')); }
+ 		this.element.append(this.heading, this.active.section, this.history.section, this.empty);
+ 	}
+@@ -146,7 +146,8 @@ export class LaunchpadTransfers extends Disposable {
+ 		if (!p?.scope || !p.id || (this.scope && p.scope !== this.scope) || typeof p.title !== 'string' || !Number.isSafeInteger(p.total) || p.total < 0 || !Number.isSafeInteger(p.received)) { return false; }
+ 		let row = this.rows.get(p.id);
+ 		if (!row) {
+-			if (p.stage !== 'downloading') { return false; }
++			// A project window can already be verifying or installing when the launchpad connects.
++			if (p.stage !== 'downloading' && p.source !== 'preview') { return false; }
+ 			row = { progress: p, view: transferRow() };
+ 			this.rows.set(p.id, row);
+ 		}
+@@ -176,13 +177,14 @@ export class LaunchpadTransfers extends Disposable {
+ 		node.dataset.stage = p.stage;
+ 		const label = p.version ? `${p.title} · v${p.version}` : p.title;
+ 		title.textContent = node.ariaLabel = bar.ariaLabel = label;
+-		kind.textContent = p.source === 'server' ? t('Source download', '源码下载') : p.kind === 'update' ? t('Project update', '项目更新')
++		kind.textContent = p.source === 'preview' ? t('Preview extension', '预览插件') : p.source === 'server' ? t('Source download', '源码下载')
++			: p.kind === 'update' ? t('Project update', '项目更新')
+ 			: p.kind === 'package' ? t('Package download', '安装包下载') : t('Project download', '项目下载');
+ 		const glyph = p.stage === 'complete' ? 'pass' : p.stage === 'failed' ? 'error' : p.stage === 'cancelled' ? 'circle-slash'
+ 			: p.stage === 'ready' ? 'package' : p.kind === 'update' ? 'sync' : 'cloud-download';
+ 		mark.className = 'codicon codicon-' + glyph;
+ 		const action = p.stage === 'ready' ? 'install' : p.stage === 'complete' ? 'open' : ended ? 'retry' : 'cancel';
+-		primary.hidden = !p.controllable || !this.control || p.stage === 'confirming' || p.stage === 'installing';
++		primary.hidden = !p.controllable || !this.control || p.stage === 'confirming' || p.stage === 'installing' || (p.source === 'preview' && p.stage === 'complete');
+ 		primary.disabled = false;
+ 		setActionLoading(primary, false);
+ 		primary.textContent = action === 'cancel' ? t('Cancel', '取消') : action === 'install' ? t('Install', '安装') : action === 'open' ? t('Open project', '打开项目') : t('Retry', '重试');
+@@ -223,11 +225,15 @@ export class LaunchpadTransfers extends Disposable {
+ 			case 'extracting': return t('Extracting project', '正在解包');
+ 			case 'ready': return t('Ready to install', '待安装');
+ 			case 'confirming': return t('Waiting for confirmation', '等待确认安装');
+-			case 'installing': return t('Installing update', '正在安装更新');
++			case 'installing': return p.source === 'preview' ? t('Installing preview extension', '正在安装预览插件') : t('Installing update', '正在安装更新');
+ 			case 'preparing': return t('Preparing project runtime', '正在准备运行环境');
+ 			case 'cancelled': return t('Cancelled', '已取消');
+-			case 'failed': return [p.kind === 'update' ? t('Update failed', '更新失败') : t('Download failed', '下载失败'), p.reason].filter(Boolean).join(' · ');
+-			case 'complete': return p.kind === 'package' ? t('Package saved', '安装包已保存') : p.kind === 'update' ? t('Updated', '已更新') : t('Ready to open', '项目已就绪');
++			case 'failed':
++				if (p.source === 'preview') { return p.reason || t('Preview installation failed', '预览插件安装失败'); }
++				return [p.kind === 'update' ? t('Update failed', '更新失败') : t('Download failed', '下载失败'), p.reason].filter(Boolean).join(' · ');
++			case 'complete':
++				if (p.source === 'preview') { return t('Preview installed', '预览插件已安装'); }
++				return p.kind === 'package' ? t('Package saved', '安装包已保存') : p.kind === 'update' ? t('Updated', '已更新') : t('Ready to open', '项目已就绪');
+ 		}
+ 	}
+ 
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index db2c0aa1edd9bba0f29d8a8f15c5568768649292..6564390d2ed2fc9cd3502dcc74b155873bc0ae34 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -4,6 +4,7 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
+ import { LaunchpadTransfers, type ControlTransfer, type ProjectTransfer } from './studioLaunchpadTransfers.js';
++import { downloadScope, LaunchpadPreviewTransfers } from './studioPreviewTransfers.js';
+ import { addDisposableListener } from '../../base/browser/dom.js';
+ import { mainWindow } from '../../base/browser/window.js';
+ import { generateUuid } from '../../base/common/uuid.js';
+@@ -129,6 +130,7 @@ export class StudioLaunchpadView extends Disposable {
+ 	private readonly storePage = element('div', 'lp-store-page');
+ 	private readonly library: LaunchpadLibrary;
+ 	private readonly downloads: LaunchpadTransfers;
++	private readonly previewTransfers: LaunchpadPreviewTransfers;
+ 	private readonly home: LaunchpadHome;
+ 	private readonly brand: HTMLButtonElement;
+ 	private readonly workbench?: LaunchpadEntryWorkbench;
+@@ -303,7 +305,10 @@ export class StudioLaunchpadView extends Disposable {
+ 			this.select('library');
+ 			this.library.showUpdates();
+ 		});
+-		this.downloads = this._register(new LaunchpadTransfers(t, actions.controlTransfer, showDownloads, () => this.select('store')));
++		this.previewTransfers = this._register(new LaunchpadPreviewTransfers(p => this.projectTransfer(p, false), commands));
++		this.downloads = this._register(new LaunchpadTransfers(t, (id, scope, action, source) => source === 'preview'
++			? this.previewTransfers.control(id, scope, action)?.catch(error => notifications.error(error))
++			: actions.controlTransfer?.(id, scope, action, source), showDownloads, () => this.select('store')));
+ 		const navigation = [...this.tabButtons.values()];
+ 		if (this.workbench) { navigation.unshift(this.workbench.homeButton); }
+ 		this.sidebar.addEventListener('keydown', e => {
+@@ -783,7 +788,12 @@ export class StudioLaunchpadView extends Disposable {
+ 	closeBotModal(): void { this.library.closeBotModal(); }
+ 	projectTransfer(p: ProjectTransfer, reveal: boolean): boolean {
+ 		const account = this.state?.account;
+-		if (!p?.scope || account?.scopeKey && p.scope !== account.scopeKey || account?.status === 'signed-out' || account?.status === 'expired') { return false; }
++		if (!p?.scope) { return false; }
++		if (p.source === 'preview') {
++			if (p.scope !== downloadScope(account) || p.kind !== 'install') { return false; }
++		} else if (account?.scopeKey && p.scope !== account.scopeKey || account?.status === 'signed-out' || account?.status === 'expired' || account?.storeScopeKey) {
++			return false;
++		}
+ 		if (!this.downloads.update(p)) { return false; }
+ 		if (['complete', 'failed', 'cancelled'].includes(p.stage) && this.actions.center?.scope === p.scope) {
+ 			void this.actions.center.request({ kind: 'transfer', id: p.id, title: p.title, version: p.version, stage: p.stage, operation: p.kind }).catch(() => undefined);
+@@ -885,7 +895,9 @@ export class StudioLaunchpadView extends Disposable {
+ 			this.remotePending = !!this.remoteOwner();
+ 			if (this.remotePending) { this.remoteRefresh.schedule(0); } else { this.remoteRefresh.cancel(); }
+ 		}
+-		this.downloads.setScope(state.account?.signedIn ? state.account.scopeKey : undefined);
++		const scope = downloadScope(state.account);
++		this.downloads.setScope(scope);
++		this.previewTransfers.setScope(scope);
+ 		if (this.active === 'home') {
+ 			const ready = !state.libraryLoading && !state.libraryPreview;
+ 			this.home.update(!!this.assistant(), !ready || !!state.workbenchPending, ready, state.account?.welcomePack);
+diff --git a/src/vs/workbench/browser/studioPreviewTransfers.ts b/src/vs/workbench/browser/studioPreviewTransfers.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..7f62673bf515bb43a2ef1a2bec157b844f7b5519
+--- /dev/null
++++ b/src/vs/workbench/browser/studioPreviewTransfers.ts
+@@ -0,0 +1,134 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import { Disposable } from '../../base/common/lifecycle.js';
++import { isUUID } from '../../base/common/uuid.js';
++import { CommandsRegistry, ICommandService } from '../../platform/commands/common/commands.js';
++import type { ProjectTransfer, TransferAction } from './studioLaunchpadTransfers.js';
++import type { LaunchpadAccount, LaunchpadMenuAccount } from './studioLaunchpadProfile.js';
++
++export function downloadScope(account: LaunchpadAccount | undefined): string | undefined {
++	return account?.signedIn ? account.scopeKey : !account?.hasAccount ? account?.storeScopeKey : undefined;
++}
++
++function connect(scope: string): BroadcastChannel | undefined {
++	// The originating editor owns the VSIX and authorization. Share only live
++	// display data with the launchpad on the same origin and Store scope.
++	try {
++		return new BroadcastChannel('studio.previewTransfers.' + scope);
++	} catch {
++		return undefined;
++	}
++}
++
++function isPreview(p: ProjectTransfer): boolean {
++	return p?.source === 'preview' && p.kind === 'install' && typeof p.scope === 'string' && !!p.scope
++		&& typeof p.id === 'string' && isUUID(p.id) && typeof p.title === 'string' && p.title.length <= 200
++		&& typeof p.version === 'string' && p.version.length <= 256 && typeof p.controllable === 'boolean'
++		&& (p.reason === undefined || typeof p.reason === 'string' && p.reason.length <= 300)
++		&& Number.isSafeInteger(p.total) && p.total > 0 && Number.isSafeInteger(p.received) && p.received >= 0 && p.received <= p.total
++		&& ['downloading', 'verifying', 'installing', 'cancelled', 'failed', 'complete'].includes(p.stage);
++}
++
++/** Project windows have no launchpad of their own. Keep controls in the original extension host. */
++export class EditorPreviewTransfers extends Disposable {
++	private channel?: BroadcastChannel;
++	private scope?: string;
++	private readonly tasks = new Map<string, ProjectTransfer>();
++
++	constructor(@ICommandService private readonly commands: ICommandService) {
++		super();
++		this._register(CommandsRegistry.registerCommand('studio.internalProjectTransfer', (_accessor, progress: ProjectTransfer) => this.publish(progress)));
++		this._register(commands.onDidExecuteCommand(({ commandId, args }) => {
++			if (!this.scope || commandId !== 'studio.internalUpdateAccountMenuState') { return; }
++			const account = args[0] as LaunchpadMenuAccount | undefined;
++			if (account?.scopeKey !== this.scope && account?.storeScopeKey !== this.scope) { this.disconnect(); }
++		}));
++	}
++
++	private publish(p: ProjectTransfer): boolean {
++		if (!isPreview(p)) { return false; }
++		if (this.scope !== p.scope) {
++			if (p.stage !== 'downloading') { return false; }
++			this.disconnect();
++			const channel = this.channel = connect(p.scope);
++			if (!channel) { return false; }
++			this.scope = p.scope;
++			channel.onmessage = ({ data }) => {
++				if (this.channel !== channel) { return; }
++				if (data?.action === 'sync') {
++					for (const progress of this.tasks.values()) { channel.postMessage(progress); }
++					return;
++				}
++				const task = this.tasks.get(data?.id);
++				if (!task || !['cancel', 'retry', 'dismiss'].includes(data.action)) { return; }
++				if (data.action === 'dismiss' && (task.stage === 'failed' || task.stage === 'cancelled')) { this.tasks.delete(task.id); }
++				void this.commands.executeCommand('studio.internalControlPreviewTransfer', task.id, task.scope, data.action).catch(() => undefined);
++			};
++		}
++		const { id, scope, title, version, stage, controllable, received, total, reason } = p;
++		const row: ProjectTransfer = { id, scope, title, version, stage, controllable, received, total, reason, source: 'preview', kind: 'install' };
++		if (stage === 'complete' || (stage === 'cancelled' || stage === 'failed') && !controllable) {
++			this.tasks.delete(id);
++		} else {
++			this.tasks.set(id, row);
++		}
++		this.channel?.postMessage(row);
++		return true;
++	}
++
++	private disconnect(): void {
++		for (const task of this.tasks.values()) {
++			this.channel?.postMessage({ ...task, stage: task.stage === 'failed' ? 'failed' : 'cancelled', controllable: false });
++		}
++		this.tasks.clear();
++		this.channel?.close();
++		this.channel = undefined;
++		this.scope = undefined;
++	}
++
++	override dispose(): void {
++		this.disconnect();
++		super.dispose();
++	}
++}
++
++/** Launchpad-originated Store and Settings installs use the local command directly. */
++export class LaunchpadPreviewTransfers extends Disposable {
++	private channel?: BroadcastChannel;
++	private scope?: string;
++	private readonly remote = new Set<string>();
++
++	constructor(private readonly update: (p: ProjectTransfer) => boolean, private readonly commands: ICommandService) {
++		super();
++	}
++
++	setScope(scope: string | undefined): void {
++		if (scope === this.scope) { return; }
++		this.channel?.close();
++		this.remote.clear();
++		this.scope = scope;
++		const channel = this.channel = scope ? connect(scope) : undefined;
++		if (!channel) { return; }
++		channel.onmessage = ({ data }) => {
++			if (this.channel !== channel || !isPreview(data) || data.scope !== scope || !this.update(data)) { return; }
++			if (data.stage === 'complete') { this.remote.delete(data.id); }
++			else { this.remote.add(data.id); }
++		};
++		channel.postMessage({ action: 'sync' });
++	}
++
++	control(id: string, scope: string, action: TransferAction): Promise<unknown> | void {
++		if (scope !== this.scope || !['cancel', 'retry', 'dismiss'].includes(action)) { return; }
++		if (!this.remote.has(id)) { return this.commands.executeCommand('studio.internalControlPreviewTransfer', id, scope, action); }
++		this.channel?.postMessage({ id, action });
++		if (action === 'dismiss') { this.remote.delete(id); }
++	}
++
++	override dispose(): void {
++		this.setScope(undefined);
++		super.dispose();
++	}
++}
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index 38eeccde4c89c683fbaa341a9d014396d7296fe3..ff578be58651ee76b73a78c4246080d6858a20a3 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -4,6 +4,7 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
+ import type { ProjectTransfer } from './studioLaunchpadTransfers.js';
++import { EditorPreviewTransfers } from './studioPreviewTransfers.js';
+ import { addDisposableListener } from '../../base/browser/dom.js';
+ import { mainWindow } from '../../base/browser/window.js';
+ import { mountStudioBotManagement } from './studioBotManagementView.js';
+@@ -62,6 +63,7 @@ export class StudioWebLaunchpadNavigation extends Disposable {
+ 	constructor(@IStatusbarService statusbar: IStatusbarService, @INotificationService notifications: INotificationService,
+ 		@IWorkspaceContextService workspace: IWorkspaceContextService, @IStudioStartService start: IStudioStartService, @ICommandService commands: ICommandService) {
+ 		super();
++		this._register(new EditorPreviewTransfers(commands));
+ 		// Only the same-origin launchpad that opened this tab may reuse it. Check
+ 		// both the live account and the current root, including after a reload.
+ 		try {
+diff --git a/src/vs/workbench/contrib/files/browser/editors/binaryFileEditor.ts b/src/vs/workbench/contrib/files/browser/editors/binaryFileEditor.ts
+index d976858db01ea9e60da0ef96fe40435bb642bdac..93220c039d590d75f38cccf31872a1c1acc1f29c 100644
+--- a/src/vs/workbench/contrib/files/browser/editors/binaryFileEditor.ts
++++ b/src/vs/workbench/contrib/files/browser/editors/binaryFileEditor.ts
+@@ -83,8 +83,20 @@ export class BinaryFileEditor extends BaseBinaryResourceEditor {
+ 			icon: '$(extensions)', label: offer.message,
+ 			actions: [{
+ 				label: offer.label, runningLabel: offer.runningLabel,
+-				run: async () => {
+-					const view = await this.commandService.executeCommand<string | undefined>('studio.internalInstallFilePreview', offer);
++				run: async report => {
++					const progress = this.commandService.onDidExecuteCommand(({ commandId, args }) => {
++						if (commandId !== 'studio.internalProjectTransfer') { return; }
++						const update = args[0] as { source?: string; releaseId?: string; message?: string } | undefined;
++						if (update?.source === 'preview' && update.releaseId === offer.releaseId && typeof update.message === 'string' && this.input === input) {
++							report?.(update.message);
++						}
++					});
++					let view: string | undefined;
++					try {
++						view = await this.commandService.executeCommand<string | undefined>('studio.internalInstallFilePreview', offer);
++					} finally {
++						progress.dispose();
++					}
+ 					if (!view || this.input !== input || this.group.activeEditor !== input || this.editorService.activeEditor !== input) {
+ 						return;
+ 					}
+diff --git a/src/vs/workbench/electron-browser/desktop.main.ts b/src/vs/workbench/electron-browser/desktop.main.ts
+index 618ddc3621e40007e5bfe3261e22e6f6687aef8e..e9819be2fe5cd4dbcdbf0b6b4645b241eb541dc3 100644
+--- a/src/vs/workbench/electron-browser/desktop.main.ts
++++ b/src/vs/workbench/electron-browser/desktop.main.ts
+@@ -13,6 +13,7 @@ import { downloadedStudioProject, hasStudioDownloadRecord, parseStudioReleasePro
+ import { joinPath } from '../../base/common/resources.js';
+ import { CommandsRegistry } from '../../platform/commands/common/commands.js';
+ import { StudioLaunchpad } from './studioLaunchpad.js';
++import { EditorPreviewTransfers } from '../browser/studioPreviewTransfers.js';
+ import { StudioDesktopBotCredentials } from './studioDesktopBotCredentials.js';
+ import { StudioNotificationInbox } from '../browser/studioNotificationInbox.js';
+ import { INativeHostService } from '../../platform/native/common/native.js';
+@@ -194,6 +195,8 @@ export class DesktopMain extends Disposable {
+ 		if (this.configuration.isStudioLaunchpad) {
+ 			const inbox = this._register(instantiationService.createInstance(StudioNotificationInbox));
+ 			this._register(instantiationService.createInstance(StudioLaunchpad, inbox));
++		} else {
++			this._register(instantiationService.createInstance(EditorPreviewTransfers));
+ 		}
+ 	}
+ 

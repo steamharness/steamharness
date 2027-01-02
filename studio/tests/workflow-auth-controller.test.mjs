@@ -1228,6 +1228,31 @@ test('deserialization restores navigation only and publishes the existing accoun
   assert.ok(!JSON.stringify(f.messages).includes('do-not-restore'));
 });
 
+test('preview progress in Settings stays with the requesting page', async t => {
+  const f = await fixture(t);
+  f.commands.get('studio.openSettings')({ section: 'editor' });
+  await f.message({ type: 'ready' });
+  const execute = f.vscode.commands.executeCommand, pending = Promise.withResolvers();
+  let report;
+  f.vscode.commands.executeCommand = async (id, ...args) => {
+    if (id !== 'studio.internalStoreExtension') return execute(id, ...args);
+    if (args[0].action === 'list') return { items: [] };
+    report = args[1];
+    return pending.promise;
+  };
+  const result = f.message({ type: 'settings-previews', requestId: 8, action: 'preview' });
+  await until(() => report);
+  report('Downloading preview 27%');
+  await f.message({ type: 'ready' });
+  report('Installing preview...');
+  pending.resolve(true);
+  await result;
+  const updates = f.messages.filter(message => message.type.startsWith('settings-previews-'));
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].requestId, 8);
+  assert.equal(updates[0].label, 'Downloading preview 27%');
+});
+
 test('settings save acknowledgements contain the persisted snapshot for the current scope', async t => {
   const f = await fixture(t);
   f.commands.get('studio.openSettings')({ section: 'editor' });
@@ -1734,6 +1759,7 @@ test('the avatar menu exposes only public profile data and refreshes both the me
   assert.equal(local.requests, 0, 'reading local notification scope must not connect to the Server');
   assert.equal(initial.name, 'User');
   assert.match(initial.scopeKey, /^[a-f\d]{64}$/);
+  assert.equal(f.controller.getStoreScopeKey(), initial.scopeKey);
   const other = await fixture(t, {serverUrl: 'https://second.example.test'});
   assert.notEqual(other.commands.get('studio.internalGetAccountMenuState')().scopeKey, initial.scopeKey);
   assert.equal(initial.labels.profile, 'Personal Information');
@@ -1752,6 +1778,7 @@ test('the avatar menu exposes only public profile data and refreshes both the me
   assert.equal(read().hasAccount, false);
   assert.equal(read().scopeKey, undefined);
   assert.match(read().storeScopeKey, /^[a-f\d]{64}$/);
+  assert.equal(f.controller.getStoreScopeKey(), read().storeScopeKey);
   await other.commands.get('studio.logout')();
   assert.notEqual(other.commands.get('studio.internalGetAccountMenuState')().storeScopeKey, read().storeScopeKey);
   assert.equal(local.commands.get('studio.internalGetAccountMenuState')().storeScopeKey, undefined);

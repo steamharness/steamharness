@@ -83,7 +83,7 @@ export async function verifyDesktopWorkbench(app) {
   // let an old settings webview ship alongside a new account service.
   const account = await readFile(path.join(extension, 'dist/account-ui.js'), 'utf8');
   for (const id of ['billing-sections', 'settings-priced-models', 'settings-plan-limits', 'settings-model-billing', 'settings-balance-switch',
-    'settings-welcome-pack', 'welcome-pack-claim',
+    'settings-welcome-pack', 'welcome-pack-claim', 'settings-previews-progress',
     'thinking-persistent', 'Codex compatible', ...inventory.botReasoning.persistentProtocols]) {
     if (!account.includes(id)) throw new Error(`Missing Studio account or model UI: ${id}`);
   }
@@ -141,6 +141,7 @@ export async function verifyLaunchpadPayload(app) {
     'lp-filter-types', 'lp-filter-copies', 'lp-filter-statuses', 'studio.library.filter.reset',
     'lp-home-gift', 'studio.internalClaimWelcomePack', 'studio.createToolInstance', 'studio.tool.assistant',
     'studio.internalGetSignInFolder', 'studio.internalResumeSignInFolder', 'workflow-kanban', 'studio.kanban.stop',
+    'studio.internalInstallFilePreview', 'studio.internalControlPreviewTransfer', 'studio.previewTransfers.',
     'lp-chat-git', 'workflow-bot-git', 'git-preview', 'studio.launchpadGitReview', 'lp-git-tool', 'lp-native-scm',
     'studio-git-repository', 'studio-git-command', 'lp-worktree-folder', 'sh-history-worktree', 'sf-git', 'sf-decoration', 'git.openChange'];
   for (const [name, required] of [

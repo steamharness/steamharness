@@ -451,6 +451,9 @@ export class AccountController implements vscode.Disposable {
     const state = this.account.getState();
     return this.platform && state.status === 'authenticated' ? accountScopeKey(state, this.digest) : undefined;
   }
+  getStoreScopeKey(): string | undefined {
+    return this.getAccountScopeKey() ?? accountMenuState(this.account.getState(), this.platform, this.digest).storeScopeKey;
+  }
   getUserAgentModels() { return this.userModels.models(); }
   getUserAgentModelAttributes() { return this.userModels.attributes(); }
   getUserAgentUnavailableSystemModels() { return this.userModels.unavailableSystemModels(); }
@@ -911,6 +914,10 @@ export class AccountController implements vscode.Disposable {
           let failed = false;
           const update = message.action !== 'list' && panel.visible && await Promise.resolve(vscode.commands.executeCommand('studio.internalStoreExtension', {
             action: message.action, extensionId: message.extensionId, entryId: message.entryId, releaseId: message.releaseId, capability: message.capability,
+          }, (label: string) => {
+            if (this.panel === panel && generation === pageGeneration) {
+              void panel.webview.postMessage({ type: 'settings-previews-progress', requestId: message.requestId, label });
+            }
           })).catch(() => { failed = true; });
           result = await vscode.commands.executeCommand<import('./settings-types').PreviewExtensionState>('studio.internalStoreExtension', { action: 'list' });
           if (failed) result.error = t('Cannot change the extension. Refresh and try again.');

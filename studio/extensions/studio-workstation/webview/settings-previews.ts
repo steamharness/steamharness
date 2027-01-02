@@ -47,7 +47,7 @@ export class SettingsPreviews {
     if (this.pending) return;
     const requestId = ++this.requestId;
     this.refresh.disabled = true;
-    this.status.textContent = t('Loading...');
+    this.status.textContent = action === 'preview' ? t('Preparing the download...') : t('Loading...');
     for (const button of this.list.querySelectorAll('button')) button.disabled = true;
     // Allow for the host's 12s read deadline and the longer confirmed installation flow.
     this.pending = { action, timer: setTimeout(() => {
@@ -60,6 +60,10 @@ export class SettingsPreviews {
       this.send({ type: 'settings-previews', action, requestId, entryId: item?.entryId,
         releaseId: item?.releaseId, extensionId: item?.extensionId, capability: item?.capability });
     } catch { this.receive(requestId, undefined); }
+  }
+
+  progress(id: number, label: string) {
+    if (this.pending?.action === 'preview' && id === this.requestId) this.status.textContent = label;
   }
 
   receive(id: number, result: PreviewExtensionState | undefined) {

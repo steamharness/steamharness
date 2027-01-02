@@ -39,9 +39,10 @@ async function waitForView(id: string, format: string): Promise<string | undefin
 }
 
 export function registerFilePreviewOffers(context: vscode.ExtensionContext, sourceId: () => string,
-  list: () => Promise<PreviewExtensionState>, install: (item: PreviewExtension & { format: string }) => Promise<boolean>) {
+  list: () => Promise<PreviewExtensionState>,
+  install: (item: PreviewExtension & { format: string }, progress: (message: string) => void) => Promise<boolean>) {
   const changed = new vscode.EventEmitter<void>();
-  const pending = new Set<string>();
+  const pending = new Map<string, string>();
   let cache: { source: string; until: number; result: Promise<PreviewExtensionState> } | undefined;
   const invalidate = () => { cache = undefined; changed.fire(); };
   async function lookup(format: string, refresh = false) {
@@ -64,7 +65,7 @@ export function registerFilePreviewOffers(context: vscode.ExtensionContext, sour
     if (!item?.releaseId) return;
     return { format, extensionId: item.extensionId, releaseId: item.releaseId, title: item.title,
       message: t('Install {0} to preview {1} files.', item.title, format),
-      label: t('Install and Preview'), openLabel: t('Open Anyway'), runningLabel: t('Installing preview...') };
+      label: t('Install and Preview'), openLabel: t('Open Anyway'), runningLabel: t('Preparing the download...') };
   }
 
   async function installForFile(request: Offer, uri?: vscode.Uri): Promise<string | undefined> {
@@ -80,7 +81,11 @@ export function registerFilePreviewOffers(context: vscode.ExtensionContext, sour
         return;
       }
       // Store reports download, compatibility and verification failures itself.
-      if (!await install({ ...item, format }).catch(() => false)) return;
+      if (!await install({ ...item, format }, message => {
+        if (pending.get(extensionId) === message) return;
+        pending.set(extensionId, message);
+        changed.fire();
+      }).catch(() => false)) return;
       view = await waitForView(extensionId, format);
       invalidate();
       if (!view) {
@@ -103,12 +108,13 @@ export function registerFilePreviewOffers(context: vscode.ExtensionContext, sour
     vscode.commands.registerCommand('studio.internalPreviewForFile', offer),
     vscode.commands.registerCommand(installCommand, async (request: Offer, uri?: vscode.Uri) => {
       if (!request || pending.has(request.extensionId)) return;
-      pending.add(request.extensionId);
+      pending.set(request.extensionId, t('Preparing the download...'));
+      changed.fire();
       try { return await installForFile(request, uri); }
       catch {
         void vscode.window.showErrorMessage(t('Cannot change the extension. Refresh and try again.'));
         return undefined;
-      } finally { pending.delete(request.extensionId); }
+      } finally { pending.delete(request.extensionId); changed.fire(); }
     }),
     vscode.languages.registerCodeLensProvider(selectors, {
       onDidChangeCodeLenses: changed.event,
@@ -116,6 +122,8 @@ export function registerFilePreviewOffers(context: vscode.ExtensionContext, sour
         if (document.isUntitled || document.languageId === 'code-text-binary' || token.isCancellationRequested) return [];
         const hint = await offer(extname(document.uri.path).toLowerCase());
         if (!hint || token.isCancellationRequested || document.isClosed) return [];
+        const progress = pending.get(hint.extensionId);
+        if (progress) return [new vscode.CodeLens(new vscode.Range(0, 0, 0, 0), { command: '', title: progress })];
         return [new vscode.CodeLens(new vscode.Range(0, 0, 0, 0), {
           command: installCommand, title: t('Install {0} and preview', hint.title), tooltip: hint.message, arguments: [hint, document.uri],
         })];

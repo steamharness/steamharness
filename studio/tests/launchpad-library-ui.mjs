@@ -509,7 +509,7 @@ export async function checkLaunchpadResources({ page, language, hasAccountServic
   await sidebar.waitFor();
 }
 
-async function checkDownloads(page, t, screenshot) {
+export async function checkDownloads(page, t, screenshot) {
   const library = page.locator('#lp-page-library'), tab = page.locator('#lp-tab-downloads');
   const downloads = page.locator('#lp-page-downloads'), count = page.locator('button.lp-tab-status[aria-controls="lp-page-downloads"]');
   const countLabel = value => t(value === 1 ? '1 download' : `${value} downloads`, `${value} 个下载任务`);
@@ -618,6 +618,36 @@ async function checkDownloads(page, t, screenshot) {
   await page.evaluate(() => window.updateAccount({ scopeKey: 'b'.repeat(64) }));
   await downloads.locator('.lp-downloads-empty').waitFor();
   await page.evaluate(() => window.updateAccount({ scopeKey: 'a'.repeat(64) }));
+  const preview = { source: 'preview', title: t('CAD Preview', 'CAD 预览插件'), received: 3145728, total: 8388608 };
+  assert.equal(await transfer('cad', 'downloading', preview), true);
+  const row = downloads.locator('.lp-transfer');
+  await row.getByText(t('Preview extension', '预览插件'), { exact: true }).waitFor();
+  assert.equal(await row.locator('progress').getAttribute('aria-valuetext'), t('Downloading 37%', '下载中 37%'));
+  await screenshot('preview-download');
+  await page.setViewportSize({ width: 360, height: 640 });
+  assert.ok(await downloads.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await screenshot('preview-download-compact');
+  await row.getByRole('button', { name: t('Cancel', '取消'), exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => window.actions.findLast(([id]) => id === 'studio.internalControlPreviewTransfer')),
+    ['studio.internalControlPreviewTransfer', 'cad', scope, 'cancel']);
+  await transfer('cad', 'cancelled', preview);
+  await row.getByRole('button', { name: t('Retry', '重试'), exact: true }).click();
+  await transfer('cad', 'downloading', preview);
+  await transfer('cad', 'installing', { ...preview, controllable: false });
+  await row.getByText(t('Installing preview extension', '正在安装预览插件'), { exact: true }).waitFor();
+  assert.equal(await row.getByRole('button').count(), 0);
+  await transfer('cad', 'complete', { ...preview, controllable: false });
+  await row.getByText(t('Preview installed', '预览插件已安装'), { exact: true }).waitFor();
+  assert.equal(await row.getByRole('button').count(), 1);
+  await page.setViewportSize(original);
+  await page.evaluate(() => window.updateAccount({ status: 'signed-out', hasAccount: false, scopeKey: undefined, storeScopeKey: 'c'.repeat(64) }));
+  const guest = { scope: 'c'.repeat(64) };
+  assert.equal(await transfer('project', 'downloading', guest), false);
+  assert.equal(await transfer('cad', 'downloading', preview), false);
+  assert.equal(await transfer('guest', 'downloading', { ...preview, ...guest }), true);
+  await row.getByText(t('Preview extension', '预览插件'), { exact: true }).waitFor();
+  await page.evaluate(() => window.updateAccount({ status: 'authenticated', hasAccount: true, scopeKey: 'a'.repeat(64), storeScopeKey: undefined }));
+  await downloads.locator('.lp-downloads-empty').waitFor();
   await page.locator('#lp-tab-library').click();
   await search.fill('');
 }

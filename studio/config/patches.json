@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "a6118790ec57225ceb83fe3663a73610a0286429",
+  "commit": "04b48b67cd7229da1c834c67648980f531b8281d",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -337,6 +337,7 @@
     "0338-studio-native-git-title.patch": "9629b565165c2ebe754538bc45ab334d0af3197234ce8b698e0e32b687ca8de7",
     "0339-studio-worktree-folders.patch": "f64d3045fedb335f192d79cea7f763af8e912c885434576bc5917095cf02f9fd",
     "0340-studio-workbench-title-priority.patch": "1cf62d88d1f7ba1d686987559bc417e8770ef70c1cf8405d2d55b1a4b6fb4b99",
-    "0341-studio-git-sync-encoding.patch": "6bc9f5c7ed1be25537a7e8e6083782a1a612992553507fe07298672c6faf3d99"
+    "0341-studio-git-sync-encoding.patch": "6bc9f5c7ed1be25537a7e8e6083782a1a612992553507fe07298672c6faf3d99",
+    "0342-studio-preview-downloads.patch": "377e93cc1303cea25fcd65a6bfc0132ecaa049df72e197e09ed6478081abecd4"
   }
 }

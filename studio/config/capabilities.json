@@ -25,7 +25,7 @@
     "layouts": ["cards", "list"], "fullPathsInList": true, "groupJoinedOnce": true, "sidebarUpdateAction": true, "updateFilter": true, "updateAll": true,
     "filters": { "types": ["bot", "workflow", "kanban", "folder"], "copies": ["source", "installed", "instances"], "statuses": ["updates", "running", "product"], "updateMatchingOnly": true }
   },
-  "launchpadDownloads": { "sidebarActiveCount": true, "sidebarDownloadAction": true, "operations": ["install", "update", "package", "source"], "actions": ["cancel", "install", "retry", "open", "dismiss"] },
+  "launchpadDownloads": { "sidebarActiveCount": true, "sidebarDownloadAction": true, "operations": ["install", "update", "package", "source", "preview"], "actions": ["cancel", "install", "retry", "open", "dismiss"] },
   "windowsUpdate": { "backgroundStaging": true, "restartProgress": true, "relaunchAfterSuccess": true },
   "launchpadWorkbench": { "types": ["bot", "workflow", "kanban", "folder"], "manualMembership": true, "entryRows": { "joinedOnly": true, "layout": "flat", "icons": ["project", "entry"] }, "autoJoinOnImport": true, "libraryWorkbenchActions": true, "folderBotChat": true, "folderBotRows": { "independentMembership": true, "layout": "flat", "icons": ["folder", "bot"] }, "identityTrail": { "row": "endpoints", "hover": "all", "deduplicateWorkingSource": true }, "manualOrder": ["projects", "pinned", "pinned-chats"], "interactiveHover": true, "folderBotFirstOpenPrompt": true, "workbenchProjectPins": true, "inlinePicker": true, "commandCenterPicker": true, "workbenchSearch": ["projects", "chats", "messages", "runs"], "includeBuiltinsByDefault": true, "multiProjectExpansion": true, "conversationArchive": { "keepRecent": 30, "permanentCleanup": false }, "workflowRunArchive": { "keepRecent": 30, "permanentCleanup": false }, "visibleConversations": 5, "visibleRuns": 5, "historyPageSize": 5, "workflowNewRun": true, "exclusivePinnedHistory": true, "singleHistorySelection": true, "defaultHome": true, "firstRunHome": true, "workbenchHome": true, "workbenchHomeContextMenu": true, "workbenchStoreUpdates": true, "workbenchBreadcrumbs": true, "titlebarDetailNavigation": true, "newTaskProjectPicker": true, "workbenchImport": true, "brandOpensHome": true, "persistentSidebar": true, "restorePage": true, "restoreSelection": true, "cachedStartup": true, "projectSwitchTransition": true, "standbyLimit": 2, "idlePageLimit": 3, "recentHistory": 10, "importReview": true, "steamFolderBrowser": true, "folderFileOperations": true, "folderExplorerMenu": true, "filePreview": true },
   "folderGit": {
@@ -166,6 +166,7 @@
     "studio.internalGetStoreProjectUpdate",
     "studio.internalProjectTransfer",
     "studio.internalControlProjectTransfer",
+    "studio.internalControlPreviewTransfer",
     "studio.store.update",
     "studio.store.publish",
     "remote-projects",

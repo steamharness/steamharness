@@ -62,7 +62,7 @@ test('Windows packaging requires the complete command inventory in addition to e
   await write(extension, 'package.json', await readFile(new URL('../extensions/studio-workstation/package.json', import.meta.url)));
   const names = [...capabilities.commands, ...capabilities.settings, ...capabilities.services, capabilities.accountAndModels.desktopProfileEnv, 'studioKanban', 'workflow-kanban'];
   for (const missing of ['/api/ai/preferences', '/api/ai/welcome-pack', 'studio.internalClaimWelcomePack', 'studio.internalGetAccountBilling',
-    'studio.internalGetSignInFolder', 'studio.internalResumeSignInFolder', 'studioKanban', 'workflow-kanban',
+    'studio.internalGetSignInFolder', 'studio.internalResumeSignInFolder', 'studio.internalControlPreviewTransfer', 'studioKanban', 'workflow-kanban',
     '/api/store/publisher/developer', 'studio.internalReadListingAppearance', 'STEAMHARNESS_STUDIO_PROFILE']) {
     assert.ok(names.includes(missing));
     await write(extension, 'dist/extension.js', names.filter(name => name !== missing).join('\n'));
@@ -74,7 +74,9 @@ test('Windows packaging requires the complete command inventory in addition to e
   await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio account or model UI: settings-welcome-pack/);
   await write(extension, 'dist/account-ui.js', existingSettings + ' settings-welcome-pack');
   await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio account or model UI: welcome-pack-claim/);
-  const currentSettings = existingSettings + ' settings-welcome-pack welcome-pack-claim thinking-persistent Codex compatible persistent codex';
+  await write(extension, 'dist/account-ui.js', existingSettings + ' settings-welcome-pack welcome-pack-claim');
+  await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio account or model UI: settings-previews-progress/);
+  const currentSettings = existingSettings + ' settings-welcome-pack welcome-pack-claim settings-previews-progress thinking-persistent Codex compatible persistent codex';
   await write(extension, 'dist/account-ui.js', currentSettings);
   assert.deepEqual(capabilities.accountAndModels.browserSignIn, ['account', 'login']);
   for (const entry of capabilities.accountAndModels.browserSignIn) {
@@ -193,8 +195,10 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
   const folders = ['studio.internalGetSignInFolder', 'studio.internalResumeSignInFolder'];
   assert.equal(capabilities.accountAndModels.continueActiveGuestFolder, true);
   const kanban = ['workflow-kanban', 'studio.kanban.stop'];
+  const preview = ['studio.internalInstallFilePreview', 'studio.internalControlPreviewTransfer', 'studio.previewTransfers.'];
+  assert.ok(capabilities.launchpadDownloads.operations.includes('preview'));
   assert.deepEqual(capabilities.kanbanLaunch.surfaces, ['workbench', 'editor']);
-  const complete = [center, library, welcome, assistant, ...folders, ...kanban, 'lp-chat-git workflow-bot-git git-preview studio.launchpadGitReview lp-git-tool lp-native-scm studio-git-repository studio-git-command lp-worktree-folder sh-history-worktree sf-git sf-decoration git.openChange'].join(' ');
+  const complete = [center, library, welcome, assistant, ...folders, ...kanban, ...preview, 'lp-chat-git workflow-bot-git git-preview studio.launchpadGitReview lp-git-tool lp-native-scm studio-git-repository studio-git-command lp-worktree-folder sh-history-worktree sf-git sf-decoration git.openChange'].join(' ');
   assert.equal(capabilities.conversationGit.switchInPlace, true);
   assert.equal(capabilities.conversationGit.worktreeOptIn, true);
   assert.equal(capabilities.conversationGit.worktreeStart, 'detached');
@@ -222,7 +226,7 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
     await assert.rejects(verifyLaunchpadPayload(root), /missing lp-native-scm/);
     await write(root, renderer, complete.replace('studio.tool.assistant', ''));
     await assert.rejects(verifyLaunchpadPayload(root), /missing studio.tool.assistant/);
-    for (const marker of [...folders, ...kanban]) {
+    for (const marker of [...folders, ...kanban, ...preview]) {
       await write(root, renderer, complete.replace(marker, ''));
       await assert.rejects(verifyLaunchpadPayload(root), error => error.message.includes(`missing ${marker}`));
     }
