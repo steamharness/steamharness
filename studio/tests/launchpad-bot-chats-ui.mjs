@@ -118,7 +118,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     const group={editors:[],get isEmpty(){return !this.editors.length;},onDidActiveEditorChange:changed.event,onDidCloseEditor:changed.event,
       open(input){this.editors.push({...input,isDirty:()=>false});changed.fire();},close(){this.editors=[];changed.fire();}};
     const part={host,options,activeGroup:group,whenReady:Promise.resolve(),enforceSingleGroup:()=>disposable,enforcePartOptions:()=>disposable,
-      layout(w,h){this.size=[w,h];},setVisible(visible){this.visible=visible;},dispose(){changed.dispose();parts.splice(parts.indexOf(part),1);}};
+      layouts:0,layout(w,h){this.layouts++;this.size=[w,h];},setVisible(visible){this.visible=visible;},dispose(){changed.dispose();parts.splice(parts.indexOf(part),1);}};
     parts.push(part);return part;
   }};
   const services=new Map([[IEditorGroupsService,groupsService],[IEditorService,{async openEditor(input,group){group.open(input);return {group};}}],
@@ -621,6 +621,62 @@ async function setRecents(page, open) {
   const toggle=page.locator('.lp-chat-tree .lp-index-recent .lp-section-toggle');
   await toggle.waitFor();
   if (await toggle.getAttribute('aria-expanded') !== String(open)) await toggle.click();
+}
+
+async function checkOuterToolsResize(page, tools, body, lang) {
+  const guide = page.locator('.lp-tools-resize-preview');
+  const frames = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  const layouts = () => page.evaluate(() => previewParts[0].layouts);
+  const guideX = () => guide.evaluate(layer =>
+    layer.getBoundingClientRect().right + new DOMMatrix(getComputedStyle(layer, '::before').transform).m41);
+  await frames();
+  const initial = await tools.boundingBox(), chat = await body.boundingBox(), before = await layouts();
+  assert.ok(initial.width > 300 && initial.x >= chat.x + chat.width);
+  const start = async () => {
+    await page.mouse.move(initial.x - 2, initial.y + 40);
+    await page.mouse.down();
+  };
+  await start();
+  for (const delta of [36, 122, 80]) {
+    await page.mouse.move(initial.x - 2 - delta, initial.y + 40, { steps: 5 });
+    await frames();
+    assert.ok(Math.abs(await guideX() - (initial.x - delta)) < 2, 'The guide follows the pointer');
+    assert.deepEqual(await body.boundingBox(), chat);
+    assert.deepEqual(await tools.boundingBox(), initial);
+    assert.equal(await layouts(), before, 'Dragging must not repeatedly lay out the embedded editor');
+  }
+  await page.mouse.up();
+  await frames();
+  assert.equal(await guide.count(), 0);
+  assert.ok(Math.abs((await tools.boundingBox()).width - initial.width - 80) <= 1);
+  assert.equal(await layouts(), before + 1);
+  assert.equal(await page.evaluate(() => original.surface.dataset.draft), 'pending draft');
+  await page.locator('.lp-chat-tools:visible > .monaco-sash').dblclick();
+  await frames();
+  assert.deepEqual(await tools.boundingBox(), initial);
+  const reset = await layouts();
+  await start();
+  await page.mouse.move(chat.x + 10, initial.y + 40);
+  await frames();
+  assert.ok(Math.abs(await guideX() - (chat.x + 360)) < 2, 'The preview respects the minimum conversation width');
+  await page.mouse.move(initial.x + initial.width - 20, initial.y + 40);
+  await frames();
+  assert.ok(Math.abs(await guideX() - (initial.x + initial.width - 320)) < 2, 'The preview respects the minimum Tools width');
+  await page.keyboard.press('Escape');
+  assert.equal(await guide.count(), 0);
+  await page.mouse.up();
+  await start();
+  await page.mouse.move(initial.x - 60, initial.y + 40);
+  await guide.waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await page.mouse.move(initial.x - 100, initial.y + 40);
+  await page.mouse.up();
+  await frames();
+  assert.equal(await guide.count(), 0);
+  assert.deepEqual(await tools.boundingBox(), initial);
+  assert.equal(await layouts(), reset);
+  console.log(lang, 'Outer Tools divider previews without reflow, applies one layout, resets and cancels');
+  return chat;
 }
 
 async function checkToolsSettings(page, tools, lang) {
@@ -2052,16 +2108,9 @@ try {
     assert.equal(await tools.getAttribute('aria-label'), lang === 'zh-cn' ? '对话预览' : 'Chat preview');
     assert.deepEqual(await page.evaluate(() => [previewParts[0].options.persist,previewParts[0].activeGroup.editors[0].options.selection]),
       [false,{startLineNumber:12,startColumn:3}]);
-    const initial = await tools.boundingBox();
     const body = botPanel.locator('.lp-chat-body');
-    const chatRect = await body.boundingBox();
-    assert.ok(initial.width > 300 && initial.x >= chatRect.x + chatRect.width);
-    await page.mouse.move(initial.x-2,initial.y+40); await page.mouse.down();
-    await page.mouse.move(initial.x-82,initial.y+40,{steps:5}); await page.mouse.up();
-    assert.ok((await tools.boundingBox()).width > initial.width+70);
+    const chatRect = await checkOuterToolsResize(page, tools, body, lang);
     assert.deepEqual(await railLayout(),libraryLayout);
-    await page.locator('.lp-chat-tools:visible > .monaco-sash').dblclick();
-    assert.equal((await tools.boundingBox()).width,initial.width);
     await checkToolsFilesResize(page, toolsPane, lang);
     await checkToolsSettings(page, toolsPane, lang);
     await page.evaluate(() => integratedPreview(original.request));

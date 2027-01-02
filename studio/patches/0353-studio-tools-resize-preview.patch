@@ -1,0 +1,153 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+index 1e105a9726c8447f8be9473721e48c98bc66e776..5653cb4c2a017575f955363a3e732cfc54e373d0 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
++++ b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+@@ -142,13 +142,26 @@
+ }
+ .lp-chat-body .studio-folder > .sf-toolbar { min-height: 52px; }
+ .lp-chat-body:has(> .lp-chat-tools-dock:not([hidden])) .studio-folder > .sf-toolbar { padding-inline-end: 46px; }
++.lp-chat-tools, .lp-tools-resize-preview {
++	--lp-tools-width: clamp(320px, var(--preview-width, 46%), 100% - 360px);
++}
+ .lp-chat-tools {
+ 	position: relative; display: flex; flex-direction: column;
+-	width: clamp(320px,var(--preview-width,46%),100% - 360px); min-width: 0; min-height: 0;
++	width: var(--lp-tools-width); min-width: 0; min-height: 0;
+ 	margin-inline-start: 1px; background: var(--lp-bg); box-shadow: -1px 0 var(--lp-line);
+ }
+ /* Keep the entire hit area on the chat side of the fixed editor, including in floating-panel mode. */
+ .lp-chat-tools > .monaco-sash.vertical { transform: none !important; z-index: 4; }
++.lp-chat-tools > .monaco-sash.vertical.active::before { background: transparent; }
++.lp-tools-resize-preview {
++	position: absolute; inset: 0; z-index: 40; contain: strict; overflow: clip;
++	cursor: col-resize; user-select: none; pointer-events: auto;
++}
++.lp-tools-resize-preview::before {
++	content: ''; position: absolute; inset: 0; box-sizing: border-box;
++	border-right: 3px solid var(--vscode-sash-hoverBorder, var(--lp-accent));
++	transform: translateX(calc(1px - var(--lp-tools-width))); will-change: transform;
++}
+ .lp-tools-header {
+ 	display: flex; align-items: center; gap: 6px; flex: none; height: 52px; padding: 0 8px 0 12px;
+ 	background: var(--lp-side); border-bottom: 1px solid var(--lp-line);
+@@ -252,7 +265,7 @@
+ @container lp-chat-area (width < 720px) {
+ 	.lp-chat-area:has(> .lp-chat-tools:not([hidden])) > .lp-chat-body { margin-bottom: 45cqh; }
+ 	.lp-chat-tools { position: absolute; inset: auto 0 0; width: 100%; height: 45%; margin: 0; box-shadow: 0 -1px var(--lp-line); }
+-	.lp-chat-tools > .monaco-sash { display: none; }
++	.lp-chat-tools > .monaco-sash, .lp-tools-resize-preview { display: none; }
+ 	.lp-tools-header { height: auto; min-height: 40px; padding: 5px 8px; }
+ }
+ .lp-chat-surface,.lp-chat-placeholder { grid-area: 1 / 1; position: relative; min-width: 0; min-height: 0; }
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts b/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
+index cad6cdca7eb68bee38a5142346796bb105429a25..15b1634ae5f9f3c5d84f2cebbba59e72bfbf4930 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
+@@ -3,6 +3,7 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
++import { addDisposableListener, EventType } from '../../base/browser/dom.js';
+ import { StandardMouseEvent } from '../../base/browser/mouseEvent.js';
+ import { Orientation, Sash } from '../../base/browser/ui/sash/sash.js';
+ import { mainWindow } from '../../base/browser/window.js';
+@@ -136,6 +137,7 @@ export class BotChatTools extends Disposable {
+ 	private readonly tools = new Set<LaunchpadToolId>();
+ 	private readonly populated = new Set<LaunchpadToolId>();
+ 	private readonly tabListeners = this._register(new DisposableStore());
++	private readonly resizeDrag = this._register(new DisposableStore());
+ 	private readonly homeListeners = this._register(new DisposableStore());
+ 	private readonly sync = this._register(new RunOnceScheduler(() => this.syncParts(), 0));
+ 	private folderBrowser?: { uri: string; instance: FolderBrowser; resize: ResizeObserver; visible: boolean };
+@@ -258,42 +260,50 @@ export class BotChatTools extends Disposable {
+ 
+ 	private bindWidthSash(sash: Sash, pane: HTMLElement, property: string, save?: () => void): void {
+ 		this._register(sash);
+-		let width = 0;
+-		let moved = false;
+-		let pendingWidth: number | undefined;
+-		let sashFrame: number | undefined;
+-		const applyWidth = () => {
+-			sashFrame = undefined;
+-			if (pendingWidth !== undefined) {
+-				pane.style.setProperty(property, `${pendingWidth}px`);
+-				pendingWidth = undefined;
+-			}
+-		};
+-		const cancelSashFrame = () => {
+-			if (sashFrame !== undefined) {
+-				mainWindow.cancelAnimationFrame(sashFrame);
+-				sashFrame = undefined;
+-			}
+-		};
+-		this._register(toDisposable(cancelSashFrame));
++		const drag = this.resizeDrag;
+ 		this._register(sash.onDidStart(() => {
+-			width = pane.offsetWidth;
+-			moved = false;
+-		}));
+-		this._register(sash.onDidChange(({ startX, currentX }) => {
+-			if (!moved && startX === currentX) { return; }
+-			moved = true;
+-			pendingWidth = width + startX - currentX;
+-			if (sashFrame === undefined) { sashFrame = mainWindow.requestAnimationFrame(applyWidth); }
+-		}));
+-		this._register(sash.onDidEnd(() => {
+-			cancelSashFrame();
+-			applyWidth();
+-			if (moved) { save?.(); }
++			drag.clear();
++			const width = pane.offsetWidth;
++			// The outer split resizes both the project iframe and the embedded editor.
++			// Move only the guide until release. The inner file list still resizes live.
++			const preview = pane === this.anchor ? element('div', 'lp-tools-resize-preview') : undefined;
++			if (preview) {
++				preview.setAttribute('aria-hidden', 'true');
++				drag.add(toDisposable(() => preview.remove()));
++				drag.add(addDisposableListener(mainWindow, EventType.BLUR, () => drag.clear()));
++				drag.add(addDisposableListener(mainWindow, EventType.KEY_DOWN, event => {
++					if (event.key === 'Escape') {
++						event.preventDefault();
++						event.stopPropagation();
++						drag.clear();
++					}
++				}, true));
++			}
++			let pendingWidth: number | undefined;
++			let frame: number | undefined;
++			const paint = () => {
++				frame = undefined;
++				if (pendingWidth === undefined) { return; }
++				(preview ?? pane).style.setProperty(property, `${pendingWidth}px`);
++				if (preview && !preview.parentElement) { pane.parentElement?.append(preview); }
++			};
++			drag.add(toDisposable(() => {
++				if (frame !== undefined) { mainWindow.cancelAnimationFrame(frame); }
++			}));
++			drag.add(sash.onDidChange(({ startX, currentX }) => {
++				if (pendingWidth === undefined && startX === currentX) { return; }
++				pendingWidth = width + startX - currentX;
++				if (frame === undefined) { frame = mainWindow.requestAnimationFrame(paint); }
++			}));
++			drag.add(sash.onDidEnd(() => {
++				drag.clear();
++				if (pendingWidth === undefined || (preview && pendingWidth === width)) { return; }
++				pane.style.setProperty(property, `${pendingWidth}px`);
++				save?.();
++			}));
+ 		}));
+ 		this._register(sash.onDidReset(() => {
+-			cancelSashFrame();
+-			pendingWidth = undefined;
++			drag.clear();
+ 			pane.style.removeProperty(property);
+ 			save?.();
+ 		}));
+@@ -1096,6 +1106,7 @@ export class BotChatTools extends Disposable {
+ 	private layout(): void {
+ 		const hidden = !this.visible || !this.paneOpen;
+ 		if (this.anchor.hidden !== hidden) {
++			if (hidden) { this.resizeDrag.clear(); }
+ 			this.anchor.hidden = hidden;
+ 		}
+ 		const active = !hidden && this.active && this.tools.has(this.active) ? this.active : undefined;
