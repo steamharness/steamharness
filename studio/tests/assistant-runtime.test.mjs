@@ -13,6 +13,67 @@ import { createAssistantDependencyFixture } from './assistant-dependency-fixture
 const compiled = await build({ entryPoints: ['extensions/studio-workstation/src/workflow-runtime-node.ts'], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 const require = createRequire(import.meta.url);
 
+test('a packaged host recovers all built-ins after the shared runtime is temporarily unavailable', async t => {
+  const source = await createAssistantDependencyFixture();
+  let runtime;
+  t.after(async () => { runtime?.dispose(); await source.dispose(); });
+  const app = path.join(source.root, 'installed', 'resources', 'app');
+  const extension = path.join(app, 'extensions', 'studio-workstation');
+  const storage = path.join(source.root, 'account');
+  const holder = { owner: 'local', runs: storage, prepare() {} };
+  const im = path.join(extension, 'dist/builtin-im');
+  const ids = ['a3aca697-b086-459b-84e4-d357ad2d9fb2', '6cbe3c24-2707-4f31-a553-94edbe866eb1', '0eb4ee58-ca05-40ba-9442-e6cc25afaf71'];
+  const bundle = await build({ stdin: { contents: `
+    export { createProjectRuntime } from './extensions/studio-workstation/src/workflow-runtime-node';
+    export { sealProjectRelease } from '../shared/project-manifest/release-node';`, resolveDir: process.cwd() },
+    define: { __STEAMHARNESS_STUDIO_PACKAGED__: 'true' }, bundle: true, format: 'cjs', external: ['vscode'], write: false });
+  let registered = true;
+  const disposable = { dispose() {} }, module = { exports: {} };
+  const vscode = {
+    env: { language: 'en', uiKind: 1 }, UIKind: { Desktop: 1 },
+    Uri: { joinPath: (base, part) => ({ fsPath: path.join(base.fsPath, part) }) },
+    workspace: { onDidChangeConfiguration: () => disposable, isTrusted: true, getConfiguration: () => ({ get: () => '' }) },
+    commands: { registerCommand: () => disposable, async executeCommand(id) {
+      if (id !== 'studio.internalListAdditionalBuiltinProjects') return;
+      if (!registered) throw new Error('Still activating');
+      return [{ directory: im, projectId: ids[2] }];
+    } },
+    window: { registerWebviewViewProvider: () => disposable },
+  };
+  runInNewContext(bundle.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name),
+    process: { ...process, env: { ...process.env, STUDIO_STEAMHARNESS_SOURCE: source.root } },
+    structuredClone, fetch, AbortController, AbortSignal, URL, Buffer, TextDecoder, setTimeout, clearTimeout, queueMicrotask });
+  const entry = { entryId: 'main', root: 'entries/main', entry: 'index.mjs', structure: 'entries/main/structure.json' };
+  for (const [i, folder] of ['developer-assistant/project', 'analysis', 'builtin-im'].entries()) {
+    const dir = path.join(extension, 'dist', folder), id = ids[i];
+    await mkdir(path.join(dir, entry.root), { recursive: true });
+    for (const [file, value] of Object.entries({
+      'steamharness.json': { id, name: 'Builtin', version: '1.0.0', defaultEntry: 'main', entries: [{ entryId: 'main', root: entry.root }] },
+      'package.json': { name: 'builtin', devDependencies: { steamharness: '2.3.4', '@steamharness/cli': '1.2.3' } },
+      'entries/main/steamharness.json': { name: 'Main', type: 'workflow', entry: entry.entry },
+      [entry.structure]: { version: 1, report: { projectId: id, entryId: 'main', entryName: 'Main', projectType: 'workflow', diagnostics: { violations: [] } }, scripts: { definedNodes: [], violations: [] } },
+    })) await writeFile(path.join(dir, file), JSON.stringify(value));
+    await writeFile(path.join(dir, entry.root, entry.entry), 'export {};');
+    module.exports.sealProjectRelease(dir, { kind: 'steamharness.project.release', version: 1, projectId: id, projectVersion: '1.0.0',
+      buildId: '1'.repeat(64), inputHash: '2'.repeat(64), entries: [entry] });
+  }
+  runtime = module.exports.createProjectRuntime({ extensionUri: { fsPath: extension }, globalStorageUri: { fsPath: storage }, subscriptions: [] },
+    { platform: true, workspace: () => holder, getConnection: () => undefined, onDidChange: () => disposable });
+  const first = await runtime.listBuiltinProjectDirectories();
+  assert.equal(first.directories.length, 0, 'the packaged app must not borrow source dependencies');
+  assert.equal(first.incomplete, true);
+  await cp(source.projectDir, path.join(app, 'vendor/developer-assistant'), { recursive: true });
+  registered = false;
+  const partial = await runtime.listBuiltinProjectDirectories();
+  assert.equal(partial.directories.length, 2);
+  assert.equal(partial.incomplete, true, 'the additional provider is not registered yet');
+  registered = true;
+  const ready = await runtime.listBuiltinProjectDirectories();
+  assert.equal(ready.incomplete, false);
+  assert.equal(ready.pending, false);
+  assert.deepEqual(await Promise.all(ready.directories.map(async dir => JSON.parse(await readFile(path.join(dir, 'steamharness.json'))).id)), ids);
+});
+
 test('new projects are local with or without a platform account', async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'studio-allocation-account-')); t.after(() => rm(directory, { recursive: true, force: true }));
   const allocationRuntime = await build({ entryPoints: ['extensions/studio-workstation/src/workflow-runtime-node.ts'], bundle: true,

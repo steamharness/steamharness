@@ -128,7 +128,7 @@ export interface Launcher {
   inspectAssistant(target: AssistantWorkspaceFolder | undefined, folders: AssistantWorkspaceFolder[], signal?: AbortSignal, origin?: 'workbench'): Promise<{ projects: Project[]; errors: string[] }>;
   recheckWorkbenchAssistants?(): void;
   localAssistantDirectory?(): Promise<string>;
-  listBuiltinProjectDirectories?(): Promise<{ directories: string[]; pending?: boolean }>;
+  listBuiltinProjectDirectories?(): Promise<{ directories: string[]; pending?: boolean; incomplete?: boolean }>;
   isBuiltinProjectDirectory?(directory: string): boolean;
   inspectAnalysis?(): Promise<Project>;
   updateAnalysisProjects?(projects: Project[]): void;

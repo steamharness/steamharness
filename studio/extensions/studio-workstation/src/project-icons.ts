@@ -99,6 +99,22 @@ export class ProjectIcons implements vscode.Disposable {
     return results;
   }
 
+  async resolveBuiltinProjects(directories: string[]) {
+    const uris = directories.map(directory => vscode.Uri.file(directory));
+    const metadata = new Map((await this.resolveMany(uris.map(uri => uri.toString()))).map(project => [project.uri, project]));
+    return uris.flatMap(uri => {
+      const key = uri.toString(), project = metadata.get(key);
+      if (project?.distribution === 'release' && project.projectName) {
+        return [{ ...project, kind: 'folder' as const, path: uri.fsPath, name: project.projectName }];
+      }
+      // A release or child declaration can still be locked on first launch.
+      // Retry just this card on the next scan, not after the normal 15s TTL.
+      const entry = this.cache.get(key);
+      if (entry) entry.checked = 0;
+      return [];
+    });
+  }
+
   private resolve(uri: string): Promise<ProjectType | undefined> {
     if (this.disposed) { return Promise.resolve(undefined); }
     let root: vscode.Uri;

@@ -332,15 +332,17 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     const scope = await captureScope();
     const data = scope.data;
     const additional = account.platform ? await vscode.commands.executeCommand<{ directory: string; projectId: string; pending?: boolean }[]>(
-      'studio.internalListAdditionalBuiltinProjects').then(rows => rows ?? [], () => []) : [];
-    const applications = additional.filter(row => path.isAbsolute(row.directory) && !row.pending).map(({ directory, projectId }) => {
+      'studio.internalListAdditionalBuiltinProjects').then(rows => rows ?? [], () => undefined) : [];
+    const applications = (additional ?? []).filter(row => path.isAbsolute(row.directory) && !row.pending).map(({ directory, projectId }) => {
       return cached(data, directory, async () => prepareBuiltinApplication({ templateDir: directory,
         storageDir: data, dependencySources: [await assistantDirectory(data)] }, projectId));
     });
     const results = await Promise.allSettled([assistantDirectory(data), analysisDirectory(data), ...applications]);
     scope.lifetime.signal.throwIfAborted();
-    return { directories: results.flatMap(result => result.status === 'fulfilled' && isBuiltinProjectDirectory(result.value) ? [result.value] : []),
-      pending: additional.some(row => row.pending) };
+    // All bundled projects share the assistant runtime. A single failed read
+    // after an update must not turn into a confirmed empty library.
+    const directories = results.flatMap(result => result.status === 'fulfilled' && isBuiltinProjectDirectory(result.value) ? [result.value] : []);
+    return { directories, pending: additional?.some(row => row.pending), incomplete: !additional || directories.length !== results.length };
   };
   let analysisProjects: Project[] = [];
   const analysisReads = new WeakMap<RuntimeScope, Promise<unknown>>();

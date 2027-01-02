@@ -286,7 +286,7 @@ export async function activate(
       const library = await listBuiltinProjectDirectories?.();
       if (account.workspace() !== holder || !library) return;
       return library.directories.some(directory => vscode.Uri.file(directory).toString() === raw)
-        ? { uri: raw, path: uri.fsPath, kind: 'folder', name: '', builtin: true } : library.pending ? undefined : null;
+        ? { uri: raw, path: uri.fsPath, kind: 'folder', name: '', builtin: true } : library.pending || library.incomplete ? undefined : null;
     }
     const member = () => {
       const history = holder.readHistory();
@@ -310,16 +310,24 @@ export async function activate(
       return member() ? project : null; // Let the normal open flow offer Locate.
     }
   });
-  if (listBuiltinProjectDirectories) context.subscriptions.push(vscode.commands.registerCommand('studio.internalListBuiltinProjects', async () => {
-    const { directories, pending } = await listBuiltinProjectDirectories();
-    const uris = directories.map(directory => vscode.Uri.file(directory));
-    const metadata = new Map((await icons.resolveMany(uris.map(uri => uri.toString()))).map(project => [project.uri, project]));
-    const projects = uris.flatMap(uri => {
-      const project = metadata.get(uri.toString());
-      return project?.distribution === 'release' && project.projectName ? [{ ...project, kind: 'folder', path: uri.fsPath, name: project.projectName }] : [];
-    });
-    return { projects, pending };
-  }));
+  if (listBuiltinProjectDirectories) {
+    let recovery: { workspace: ReturnType<typeof account.workspace>; until: number } | undefined;
+    context.subscriptions.push(vscode.commands.registerCommand('studio.internalListBuiltinProjects', async () => {
+      await account.waitForWorkspaceAccount();
+      const workspace = account.workspace();
+      const { directories, pending, incomplete } = await listBuiltinProjectDirectories().catch(() => ({ directories: [], pending: false, incomplete: true }));
+      const projects = await icons.resolveBuiltinProjects(directories);
+      if (workspace !== account.workspace()) return { projects: [], pending: true };
+      // Both launchpads keep previews and rescan pending libraries. Bound
+      // recovery so a damaged installation cannot keep startup pending forever.
+      if (!incomplete && projects.length === directories.length) recovery = undefined;
+      else if (!recovery || recovery.workspace !== workspace) {
+        recovery = { workspace, until: Date.now() + 30_000 };
+        output.appendLine('Built-in project scan incomplete; retrying.');
+      }
+      return { projects, pending: !!pending || !!recovery && Date.now() < recovery.until };
+    }));
+  }
   const readLibraryActivity = launcher.readLibraryActivity;
   if (readLibraryActivity) {
     context.subscriptions.push(vscode.commands.registerCommand('studio.internalReadLibraryActivity', readLibraryActivity));

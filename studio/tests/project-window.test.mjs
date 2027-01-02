@@ -8,9 +8,9 @@ import { runInNewContext } from 'node:vm';
 const require = createRequire(import.meta.url);
 const mocks = {
   'localization-host': '',
-  'project-icons': 'import * as vscode from "vscode"; export class ProjectIcons { inspect(uri) { return vscode.workspace.testMetadata(uri); } onDidChange() { return { dispose() {} }; } get() {} getAvatarUrl() {} getVersion() {} dispose() {} }',
+  'project-icons': 'import * as vscode from "vscode"; export class ProjectIcons { inspect(uri) { return vscode.workspace.testMetadata(uri); } resolveBuiltinProjects(dirs) { return vscode.workspace.testBuiltins(dirs); } onDidChange() { return { dispose() {} }; } get() {} getAvatarUrl() {} getVersion() {} dispose() {} }',
   workflow: 'export async function activateProject() { return {}; }',
-  'workflow-auth': 'export async function activateProjectAccount() { return { setProjectSidebar() {}, workspace() {}, getConnection() {}, waitForWorkspaceAccount() {}, onDidChange() { return { dispose() {} }; } }; }',
+  'workflow-auth': 'import * as vscode from "vscode"; export async function activateProjectAccount() { return { setProjectSidebar() {}, workspace: vscode.workspace.testAccount, getConnection() {}, waitForWorkspaceAccount() {}, onDidChange() { return { dispose() {} }; } }; }',
   'document-preview': 'export function activateDocumentPreviews() {}',
   'start-page': 'export class StudioStartController { dispose() {} }',
   'studio-services': 'export async function activateStudioServices() {}',
@@ -30,14 +30,14 @@ const compiled = await build({ stdin: { contents: `
 const chinese = JSON.parse(await readFile(new URL('../extensions/studio-workstation/l10n/bundle.l10n.zh-cn.json', import.meta.url), 'utf8'));
 const uri = value => ({ scheme: new URL(value).protocol.slice(0, -1), path: new URL(value).pathname, fsPath: new URL(value).pathname, toString: () => value });
 
-async function fixture(t, language = 'en', browser = false) {
+async function fixture(t, language = 'en', browser = false, launcher = {}) {
   const callbacks = new Map(), storage = new Map(), disposable = { dispose() {} };
   const f = { choice: 'new', dialogs: [], opens: [], warnings: [], warningDialogs: [], errors: [], storage, folders: [uri('file:///projects/demo')] };
   const vscode = {
     env: { uiKind: browser ? 2 : 1 }, FileType: { Directory: 2 }, UIKind: { Desktop: 1, Web: 2 },
     EventEmitter: class { event = () => disposable; fire() {} dispose() {} },
     Uri: { parse: uri },
-    workspace: { workspaceFolders: [], testMetadata: () => f.metadata, getConfiguration: () => ({ get: (_key, fallback) => fallback }),
+    workspace: { workspaceFolders: [], testAccount: () => f.account, testMetadata: () => f.metadata, testBuiltins: dirs => f.builtins?.(dirs) ?? dirs, getConfiguration: () => ({ get: (_key, fallback) => fallback }),
       onDidChangeWorkspaceFolders: () => disposable, onDidChangeConfiguration: () => disposable,
       fs: { stat: async () => { if (f.statError) { throw f.statError; } if (f.missing) { throw { code: 'FileNotFound' }; } return { type: 2 }; } } },
     window: { onDidChangeWindowState: () => disposable, createOutputChannel: () => ({ appendLine() {}, dispose() {} }), showOpenDialog: async () => f.folders,
@@ -53,14 +53,60 @@ async function fixture(t, language = 'en', browser = false) {
       executeCommand: async (name, ...args) => name === 'studio.internalIsLaunchpad' ? f.launchpad === true : name === 'vscode.openFolder' ? f.opens.push({ uri: args[0].toString(), options: { ...args[1] } }) : callbacks.get(name)?.(...args) },
   };
   const module = { exports: {} };
-  runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name), URL, AbortController, clearTimeout });
+  runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name), URL, AbortController, clearTimeout, Date });
   module.exports.configureLocalization(language === 'zh-cn' ? chinese : {}, language);
   const context = { extension: { packageJSON: { version: '0.1.0' } }, subscriptions: [],
     globalState: { get: key => storage.get(key), update: async (key, value) => storage.set(key, value) } };
-  await module.exports.activate(context, {});
+  await module.exports.activate(context, launcher);
   t.after(() => context.subscriptions.forEach(item => item.dispose()));
   return Object.assign(f, { execute: vscode.commands.executeCommand, open: module.exports.openProjectFolder });
 }
+
+test('a partial first launch keeps requesting scans until all built-ins are ready, with bounded failure recovery', async t => {
+  let listing;
+  const f = await fixture(t, 'en', false, { async listBuiltinProjectDirectories() {
+    if (!listing) throw new Error('Temporarily unavailable');
+    return listing;
+  } });
+  const read = () => f.execute('studio.internalListBuiltinProjects');
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  assert.equal((await read()).pending, true);
+  listing = { directories: ['assistant'], incomplete: true };
+  const partial = await read();
+  assert.equal(partial.pending, true);
+  assert.deepEqual(partial.projects, ['assistant']);
+  listing = { directories: ['assistant', 'analysis'] };
+  f.builtins = () => ['analysis'];
+  assert.equal((await read()).pending, true, 'a metadata miss is not a confirmed removal');
+  f.builtins = undefined;
+  assert.equal((await read()).pending, false);
+  listing = { directories: [], incomplete: true };
+  assert.equal((await read()).pending, true);
+  now += 31_000;
+  assert.equal((await read()).pending, false, 'a broken installation must not trap the workbench in startup');
+  listing = { directories: [], pending: true };
+  assert.equal((await read()).pending, true, 'explicit staging is independent of error recovery');
+  listing = { directories: [] };
+  assert.equal((await read()).pending, false);
+});
+
+test('a built-in scan cannot publish cards from a previous account or forget a preview during recovery', async t => {
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  const f = await fixture(t, 'en', false, { async listBuiltinProjectDirectories() {
+    return { directories: [], incomplete: true };
+  } });
+  f.account = { owner: 'A' };
+  assert.equal(await f.execute('studio.internalResolveLibraryPreviewProject', 'A', 'file:///assistant', true), undefined);
+  f.builtins = () => { started.resolve(); return release.promise; };
+  const read = f.execute('studio.internalListBuiltinProjects');
+  await started.promise;
+  f.account = { owner: 'B' };
+  release.resolve(['assistant-A']);
+  const result = await read;
+  assert.equal(result.pending, true);
+  assert.equal(result.projects.length, 0);
+});
 
 for (const language of ['en', 'zh-cn']) {
   test(`${language}: removing a recent project waits for confirmation and preserves other records and the workspace`, async t => {

@@ -28,7 +28,7 @@ function fixture(t, history = [], imports = []) {
     env: { language: 'en' },
     EventEmitter: Emitter, FileType: { File: 1, Directory: 2 },
     RelativePattern: class { constructor(base, pattern) { this.base = base; this.pattern = pattern; } },
-    Uri: { parse: uri, joinPath: (root, ...names) => uri(`${root.toString()}/${names.join('/')}`) },
+    Uri: { parse: uri, file: fsPath => ({ ...uri(`file://${fsPath}`), fsPath }), joinPath: (root, ...names) => uri(`${root.toString()}/${names.join('/')}`) },
     workspace: {
       createFileSystemWatcher: () => ({ onDidChange: changed.event, onDidCreate: changed.event, onDidDelete: changed.event, dispose() {} }),
       fs: {
@@ -361,6 +361,23 @@ test('project avatars refresh when only projectCard colors change and ignore ima
   assert.notEqual(first, second);
   assert.match(decodeURIComponent(second), /stroke="#334455"/);
   assert.equal(f.icons.getAvatarUrl(root), second);
+});
+
+test('an incomplete built-in release is retried immediately without rescanning ready cards', async t => {
+  const f = fixture(t), paths = ['/assistant', '/analysis'];
+  for (const directory of paths) {
+    const root = `file://${directory}`;
+    f.files.set(`${root}/steamharness.json`, JSON.stringify({ ...declaration('bot'), distribution: { kind: 'release', version: 1 } }));
+    f.files.set(`${root}/steamharness.release.json`, JSON.stringify({ kind: 'steamharness.project.release', version: 1,
+      projectId: id, projectVersion: '0.1.0', entries: [{ entryId: 'main' }] }));
+  }
+  f.failures.set('file:///assistant/steamharness.release.json', new Error('File in use'));
+  const scan = async () => Array.from(await f.icons.resolveBuiltinProjects(paths), row => row.path);
+  assert.deepEqual(await scan(), ['/analysis']);
+  f.failures.clear();
+  assert.deepEqual(await scan(), paths);
+  assert.equal(f.reads.filter(file => file === 'file:///analysis/steamharness.json').length, 1);
+  assert.equal(f.reads.filter(file => file === 'file:///assistant/steamharness.json').length, 2);
 });
 
 test('parallel requests share reads; refresh preserves the last icon on transient failure and clears removed declarations', async t => {
