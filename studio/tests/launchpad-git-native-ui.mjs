@@ -21,6 +21,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
   import { STEAMHARNESS_ICON_DATA_URI } from './src/vs/workbench/common/studioBranding.ts';
   import { StudioGitTitle } from './src/vs/workbench/browser/studioGitTitle.ts';
   import { IQuickInputService } from './src/vs/platform/quickinput/common/quickInput.ts';
+  import { ActionWidgetService, IActionWidgetService } from './src/vs/platform/actionWidget/browser/actionWidget.ts';
   import { IEditorService } from './src/vs/workbench/services/editor/common/editorService.ts';
   import { FolderBrowser } from './src/vs/workbench/browser/studioFolderBrowser.ts';
   import { DecorationsService } from './src/vs/workbench/services/decorations/browser/decorationsService.ts';
@@ -49,6 +50,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
     'scm.defaultViewMode':'list','scm.defaultViewSortKey':'path', 'scm.inputMinLineCount': 1, 'scm.inputMaxLineCount': 6,
   }) }, store);
   services.stub(IUserInteractionService, new MockUserInteractionService());
+  services.stub(IActionWidgetService,store.add(services.createInstance(ActionWidgetService)));
   const container = { id: 'workbench.view.scm' };
   services.stub(IViewDescriptorService, {
     getViewLocationById:()=>ViewContainerLocation.Sidebar, onDidChangeLocation:Event.None,
@@ -127,7 +129,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
     const feature={name:'feature/preview',id:'refs/heads/feature/preview',revision:'c3'};
     const remote={name:'origin/main',id:'refs/remotes/origin/main',revision:'c0'};
     const tag={name:'v1.0.0',id:'refs/tags/v1.0.0',revision:'c4'};
-    const refs=data?.refs ?? [head,feature,remote,tag];
+    const refs=data?.refs ?? [head,feature,remote,tag,
+      ...['v1.1.0','v1.2.0','v1.3.0'].map(name=>({id:'refs/tags/'+name,name,revision:tag.revision}))];
     const rows=data?.items ?? Array.from({length:103},(_,n)=>{
       const id='c'+n, subject=['Show changes for the selected folder','Merge preview controls','Keep editor scroll position','Add document preview','Publish the first version'][n] ?? 'Update workspace notes '+n;
       return {id,subject,displayId:(n+1).toString(16).padStart(7,'0'),author:'Alex Chen',timestamp:1700000000000-n*3600000,
@@ -346,11 +349,22 @@ try {
   });
   const graph=page.locator('#source .studio-git-graph'), rows=graph.locator('.sg-row');
   await rows.first().waitFor();
-  assert.deepEqual(await graph.locator('.sg-repositories option').allTextContents(),['current','module']);
+  const filter=graph.locator('.sg-branches'), repo=graph.locator('.sg-repositories');
+  const popup=page.locator('.sg-filter-menu'), search=popup.getByRole('combobox');
+  assert.equal(await graph.locator('select').count(),0);
+  assert.equal(await repo.textContent(),'current');
+  assert.equal(await filter.textContent(),'All branches');
+  assert.ok(await filter.evaluate(el=>el.clientWidth<180),'short labels keep a compact toolbar on wide screens');
+  await repo.click();
+  await popup.getByText('module',{exact:true}).waitFor();
+  assert.deepEqual(await popup.locator('.monaco-list-row.action .title').allTextContents(),['current','module']);
+  await page.keyboard.press('Escape');
+  await popup.waitFor({state:'hidden'});
+  assert.ok(await repo.evaluate(el=>el===document.activeElement));
   assert.equal(await rows.count(),100);
   assert.deepEqual(await page.evaluate(()=>window.graphCalls[0].historyItemRefs),['c0','c3','c4']);
   assert.deepEqual(await rows.first().locator('.sg-ref-name,.sg-remote').allTextContents(),['main','origin']);
-  assert.equal(await rows.nth(4).locator('.sg-ref-name').textContent(),'v1.0.0');
+  assert.equal(await rows.nth(4).locator('.sg-ref-name').first().textContent(),'v1.0.0');
   assert.equal(await rows.first().locator('circle').count(),2);
   assert.ok(await rows.nth(1).locator('path[d*="A"]').count()>0,'merge draws a second lane');
   assert.ok(await rows.nth(4).locator('path[d*="A"]').count()>0,'the lanes meet again at the common parent');
@@ -374,21 +388,35 @@ try {
   await graph.locator('.sg-more').click();
   await rows.nth(102).waitFor({state:'attached'});
   assert.equal(await page.evaluate(()=>window.graphCalls.at(-1).skip),100);
-  const filter=graph.locator('.sg-branches'), repo=graph.locator('.sg-repositories');
-  await filter.selectOption('refs/heads/feature/preview');
+  await filter.press('ArrowDown');
+  await search.waitFor();
+  assert.equal(await filter.getAttribute('aria-expanded'),'true');
+  assert.equal(await search.getAttribute('placeholder'),'Search branches and tags');
+  assert.equal(await popup.locator('.monaco-list-row.action .title').nth(1).textContent(),'main');
+  assert.equal(await popup.locator('.codicon-check').count(),1);
+  await search.fill('preview');
+  await popup.getByText('feature/preview',{exact:true}).waitFor();
+  await search.press('Enter');
   await rows.first().waitFor();
+  assert.equal(await filter.textContent(),'feature/preview');
+  await page.evaluate(()=>document.querySelector('#source').style.width='250px');
+  assert.ok(await filter.evaluate(el=>el.parentElement.scrollWidth<=el.parentElement.clientWidth));
+  assert.equal(await filter.getAttribute('aria-label'),'Branches · feature/preview');
+  await page.evaluate(()=>document.querySelector('#source').style.width='860px');
   assert.equal(await rows.first().getAttribute('data-commit'),'c3');
   assert.deepEqual(await page.evaluate(()=>window.graphCalls.at(-1).historyItemRefs),['c3']);
   await page.evaluate(()=>window.pauseGraph=true);
-  await filter.selectOption('refs/tags/v1.0.0');
+  await filter.click();
+  await popup.getByText('v1.0.0',{exact:true}).click();
   await page.waitForFunction(()=>window.resumeGraph);
   assert.equal(await rows.count(),0,'old results are unavailable during filter changes');
   await page.evaluate(()=>window.pauseGraph=false);
-  await repo.selectOption('module');
+  await repo.click();
+  await popup.getByText('module',{exact:true}).click();
   await rows.first().waitFor();
   await page.evaluate(()=>window.resumeGraph());
-  assert.equal(await repo.inputValue(),'module');
-  assert.equal(await filter.inputValue(),'');
+  assert.equal(await repo.textContent(),'module');
+  assert.equal(await filter.textContent(),'All branches');
   assert.equal(await page.evaluate(()=>window.graphCancelled),true);
   await page.evaluate(()=>{window.failGraph=true;});
   await graph.locator('.sg-refresh').click();
@@ -404,8 +432,11 @@ try {
   assert.ok(await graph.isHidden());
   assert.equal(await page.evaluate(()=>window.openGraphEditor()),'Git Graph');
   await page.locator('#scm .sg-row').first().waitFor();
-  assert.deepEqual(await page.locator('#scm .sg-repositories option').allTextContents(),['current']);
+  await page.locator('#scm .sg-repositories').click();
+  await popup.getByText('current',{exact:true}).waitFor();
+  assert.equal(await popup.getByText('module',{exact:true}).count(),0);
   await page.evaluate(()=>{window.editorGraph.setVisible(false);window.editorGraph.dispose();});
+  await popup.waitFor({state:'hidden'});
   await colors.evaluate(el=>el.remove());
   await page.setViewportSize({width:650,height:700});
   assert.equal((await page.evaluate(()=>window.folderCheck('current',true))).changed,2,
