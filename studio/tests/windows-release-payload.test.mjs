@@ -200,7 +200,10 @@ test('desktop packages include library filters, inboxes, welcome packs and assis
   assert.equal(capabilities.launchpadDownloads.history.storage, 'local');
   assert.ok(capabilities.launchpadDownloads.operations.includes('preview'));
   assert.deepEqual(capabilities.kanbanLaunch.surfaces, ['workbench', 'editor']);
-  const graph = ['studio-git-graph', 'studio.openGitGraph', 'sg-branches', 'git.viewCommit'];
+  const graph = ['studio-git-graph', 'studio.openGitGraph', 'sg-branches', 'sg-remotes', 'sg-working', 'sg-directory', 'git._studioGraphDetails', 'git.viewCommit'];
+  for (const key of ['showRemoteBranches', 'uncommittedChanges', 'inlineDetails', 'parentNavigation', 'fileTree', 'fileLineCounts', 'singleFileDiff']) {
+    assert.equal(capabilities.gitGraph[key],true);
+  }
   assert.deepEqual(capabilities.gitGraph.surfaces, ['conversation', 'folder', 'editor']);
   assert.equal(capabilities.gitGraph.command, 'studio.openGitGraph');
   const complete = [center, library, welcome, assistant, ...folders, ...kanban, ...preview, ...downloads, ...graph, 'lp-chat-git workflow-bot-git git-preview studio.launchpadGitReview lp-git-tool lp-native-scm studio-git-repository studio-git-command lp-worktree-folder sh-history-worktree sf-git sf-decoration git.openChange'].join(' ');

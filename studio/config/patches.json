@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "fa44a1999fcf81d62b53fcd92c511e642c8574aa",
+  "commit": "8a9f5a2cd531cd8caab55111e9b9ef0c95bc7b7a",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -346,6 +346,7 @@
     "0347-studio-preview-updates.patch": "cdcc1eefd81a0862f220b9b93d8da705494d85a847cc48dbb7c2eae40868d38b",
     "0348-studio-download-history.patch": "f7b7d9da7eae61e094512632e30f46433c14400686aebf5b4f7e4615d06afc1b",
     "0349-studio-git-graph-filters.patch": "2253cb7e94eee9ed0bf8f95c3f38a3b7bd9dd0c8dd8bb8197ef1c2232aff1b4e",
-    "0350-studio-tools-files-width.patch": "57bb9561427043a7ad897e9dc35fe33c8d522a6af90fb317b2331343a12ca5df"
+    "0350-studio-tools-files-width.patch": "57bb9561427043a7ad897e9dc35fe33c8d522a6af90fb317b2331343a12ca5df",
+    "0351-studio-git-graph-details.patch": "2d4a72c59b84ee7a4f1a720f9c00a1f31030f26928201b01db9121ea56c546d2"
   }
 }

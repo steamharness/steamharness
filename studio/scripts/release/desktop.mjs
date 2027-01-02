@@ -144,7 +144,7 @@ export async function verifyLaunchpadPayload(app) {
     'studio.internalInstallFilePreview', 'studio.internalControlPreviewTransfer', 'studio.internalInstalledPreviewVersions', 'studio.previewTransfers.',
     'lp-transfer-tabs', 'lp-history-filters', 'studio.launchpad.downloadHistory.v1.',
     'lp-chat-git', 'workflow-bot-git', 'git-preview', 'studio.launchpadGitReview', 'lp-git-tool', 'lp-native-scm',
-    'studio-git-graph', 'studio.openGitGraph', 'sg-branches', 'git.viewCommit',
+    'studio-git-graph', 'studio.openGitGraph', 'sg-branches', 'sg-remotes', 'sg-working', 'sg-directory', 'git._studioGraphDetails', 'git.viewCommit',
     'studio-git-repository', 'studio-git-command', 'lp-worktree-folder', 'sh-history-worktree', 'sf-git', 'sf-decoration', 'git.openChange'];
   for (const [name, required] of [
     [`${tray}/studioTrayPreview.html`, ['Content-Security-Policy', "default-src 'none'", 'img-src data:', '#open-center']],

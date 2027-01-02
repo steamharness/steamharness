@@ -48,7 +48,9 @@
   },
   "gitGraph": {
     "surfaces": ["conversation", "folder", "editor"], "command": "studio.openGitGraph",
-    "filters": ["repository", "branch", "remoteBranch", "tag"], "commitDetails": true, "openChanges": true
+    "filters": ["repository", "branch", "remoteBranch", "tag"], "commitDetails": true, "openChanges": true,
+    "showRemoteBranches": true, "uncommittedChanges": true, "inlineDetails": true, "parentNavigation": true,
+    "fileTree": true, "fileLineCounts": true, "singleFileDiff": true
   },
   "conversationWorkingFolders": { "transcriptNotice": true, "historyButton": true, "recentProjectIcon": true, "workbenchTitlebar": true },
   "workbenchAssistant": { "besideAssistant": true, "automaticFolder": ["folder", "source", "folderBot"], "resumeLastConversation": true },

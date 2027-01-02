@@ -90,6 +90,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
   const editorChange=store.add(new Emitter());
   let active;
   Object.defineProperties(services.get(IEditorService),{
+    openEditor:{value:async input=>{window.openedGraphDiff=input;}},
     onDidActiveEditorChange:{value:editorChange.event},activeEditor:{get:()=>active}
   });
   window.focusFile=path=>{active={resource:URI.file(path)};editorChange.fire();};
@@ -106,6 +107,13 @@ const bundle = await build({ stdin: { resolveDir: kernel, loader: 'ts', contents
   const commands={onWillExecuteCommand:Event.None,onDidExecuteCommand:Event.None};
   services.stub(ICommandService,commands);
   commands.executeCommand=async(id,path,hash,reveal)=>{
+    if(id==='git._studioGraphDetails'){
+      if(!hash||window.pauseDetails)return;
+      const uri=URI.joinPath(path,'src/'+hash+'.ts');
+      return {committer:'Casey',email:'casey@example.test',timestamp:1700000010000,
+        files:[{uri,originalUri:uri.with({scheme:'git',query:'parent'}),modifiedUri:uri.with({scheme:'git',query:hash}),
+          kind:'modified',insertions:5,deletions:2}]};
+    }
     if(id==='git.viewCommit') { calls.push([id,path.path,hash,reveal?.path]); return; }
     if(id==='git.openChange') { calls.push([id,path.resourceGroup.id,path.sourceUri.path]); return; }
     calls.push([id,path?.path ?? path]);
@@ -347,7 +355,7 @@ try {
     window.installHistory('current');window.installHistory('module');
     window.native.setVisible(true,'graph');
   });
-  const graph=page.locator('#source .studio-git-graph'), rows=graph.locator('.sg-row');
+  const graph=page.locator('#source .studio-git-graph'), rows=graph.locator('.sg-row:not(.sg-working)');
   await rows.first().waitFor();
   const filter=graph.locator('.sg-branches'), repo=graph.locator('.sg-repositories');
   const popup=page.locator('.sg-filter-menu'), search=popup.getByRole('combobox');
@@ -370,6 +378,17 @@ try {
   assert.ok(await rows.nth(4).locator('path[d*="A"]').count()>0,'the lanes meet again at the common parent');
   assert.ok(await rows.nth(2).locator('svg').evaluate(svg=>new Set([...svg.querySelectorAll('path')].map(p=>getComputedStyle(p).stroke)).size>1));
   if(process.env.STEAMHARNESS_GRAPH_PREVIEW)await graph.screenshot({path:process.env.STEAMHARNESS_GRAPH_PREVIEW});
+  await graph.locator('.sg-remotes').uncheck();
+  await rows.first().waitFor();
+  assert.equal(await graph.locator('.sg-remote').count(),0);
+  await filter.click();
+  assert.equal(await popup.getByText('Remote branches',{exact:true}).count(),0);
+  await page.keyboard.press('Escape');
+  await graph.locator('.sg-remotes').check();
+  await graph.locator('.sg-remote').first().waitFor();
+  await graph.getByText('Uncommitted changes (1)').click();
+  await graph.locator('.sg-file').click();
+  assert.deepEqual(await page.evaluate(()=>window.gitCalls.at(-1)),['git.openChange','workingTree','/current/current.ts']);
   await page.evaluate(()=>window.pauseDetails=true);
   await rows.nth(1).click();
   assert.deepEqual(await page.evaluate(()=>window.changedCommit),['c1','c2']);
@@ -377,10 +396,23 @@ try {
   await rows.nth(3).click();
   await page.evaluate(()=>window.resumeDetails());
   assert.ok(await page.evaluate(()=>window.detailCancelled));
-  assert.equal(await graph.locator('.sg-file').textContent(),'src/c3.ts');
+  await graph.locator('[data-commit=c3] + .sg-details').waitFor();
+  await graph.locator('.sg-meta').getByText('Committer',{exact:true}).waitFor();
+  assert.equal(await graph.locator('.sg-file-name').textContent(),'c3.ts');
+  assert.equal(await graph.locator('.sg-file .sg-add').textContent(),'+5');
+  assert.equal(await graph.locator('.sg-file .sg-delete').textContent(),'−2');
+  await graph.locator('summary').click();
+  assert.ok(await graph.locator('.sg-file').isHidden());
+  await graph.locator('summary').click();
   assert.equal(await graph.locator('.sg-details em').count(),0);
   await graph.locator('.sg-file').click();
-  assert.deepEqual(await page.evaluate(()=>window.gitCalls.at(-1)),['git.viewCommit','/current','c3','/current/src/c3.ts']);
+  assert.deepEqual(await page.evaluate(()=>{const input=window.openedGraphDiff;return [input.original.resource.query,input.modified.resource.query,input.label];}),
+    ['parent','c3','c3.ts (0000004^ ↔ 0000004)']);
+  await graph.locator('.sg-diff').click();
+  assert.deepEqual(await page.evaluate(()=>window.gitCalls.at(-1)),['git.viewCommit','/current','c3',undefined]);
+  await graph.locator('.sg-parent').click();
+  await graph.locator('[data-commit=c4] + .sg-details').waitFor();
+  await rows.nth(3).click();
   await page.keyboard.press('Escape');
   await graph.locator('.sg-details').waitFor({state:'hidden'});
   await page.keyboard.press('ArrowUp');
@@ -399,6 +431,7 @@ try {
   await search.press('Enter');
   await rows.first().waitFor();
   assert.equal(await filter.textContent(),'feature/preview');
+  assert.equal(await graph.locator('.sg-working').count(),0);
   await page.evaluate(()=>document.querySelector('#source').style.width='250px');
   assert.ok(await filter.evaluate(el=>el.parentElement.scrollWidth<=el.parentElement.clientWidth));
   assert.equal(await filter.getAttribute('aria-label'),'Branches · feature/preview');
@@ -424,14 +457,16 @@ try {
   await graph.locator('.sg-status').waitFor({state:'hidden'});
   assert.equal(await rows.count(),100);
   await page.evaluate(()=>{window.emptyGraph=true;window.notifyRefs();window.notifyRefs();});
-  await graph.getByText('No commits yet.').waitFor();
+  await rows.first().waitFor({state:'detached'});
+  await graph.getByText('Uncommitted changes (1)').waitFor();
+  assert.equal(await rows.count(),0);
   await page.evaluate(()=>{window.emptyGraph=false;window.notifyRefs();});
   await rows.first().waitFor();
   await page.evaluate(()=>{window.native.setVisible(true,'scm');});
   assert.ok(await page.evaluate(()=>window.scmBeforeGraph===document.querySelector('.lp-native-scm .scm-input')));
   assert.ok(await graph.isHidden());
   assert.equal(await page.evaluate(()=>window.openGraphEditor()),'Git Graph');
-  await page.locator('#scm .sg-row').first().waitFor();
+  await page.locator('#scm .sg-head').first().waitFor();
   await page.locator('#scm .sg-repositories').click();
   await popup.getByText('current',{exact:true}).waitFor();
   assert.equal(await popup.getByText('module',{exact:true}).count(),0);
