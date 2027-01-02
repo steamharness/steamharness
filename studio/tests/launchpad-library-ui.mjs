@@ -520,6 +520,12 @@ export async function checkDownloads(page, t, screenshot) {
     [{ id, scope, stage, kind: 'install', title: 'Notes', version: '1.0.1', received: 40, total: 120, controllable: true, ...fields }, reveal]);
   await page.locator('#lp-tab-library').press('ArrowDown');
   await downloads.getByText(t('No downloads yet', '暂无下载任务')).waitFor();
+  const history = downloads.getByRole('button', { name: t('Download history', '历史下载'), exact: true });
+  const active = downloads.getByRole('button', { name: t('In progress', '进行中'), exact: true });
+  const records = downloads.locator('#lp-downloads-history .lp-transfer:visible');
+  await history.click();
+  await downloads.getByText(t('No download history yet', '暂无历史下载')).waitFor();
+  await active.click();
   await tab.press('ArrowUp');
   const search = library.getByRole('searchbox');
   await search.fill('Project 8');
@@ -605,6 +611,12 @@ export async function checkDownloads(page, t, screenshot) {
     ['studio.internalControlProjectTransfer', 'update', scope, 'install']);
   await transfer('new', 'complete');
   assert.equal(await count.innerText(), countLabel(1));
+  await history.click();
+  assert.equal(await records.count(), 1);
+  assert.ok(await records.locator('time').getAttribute('datetime'));
+  assert.equal(await count.innerText(), countLabel(1));
+  await count.click();
+  await install.waitFor();
   await screenshot('downloads');
   const original = page.viewportSize();
   await page.setViewportSize({ width: 360, height: 640 });
@@ -618,6 +630,9 @@ export async function checkDownloads(page, t, screenshot) {
   await page.evaluate(() => window.updateAccount({ scopeKey: 'b'.repeat(64) }));
   await downloads.locator('.lp-downloads-empty').waitFor();
   await page.evaluate(() => window.updateAccount({ scopeKey: 'a'.repeat(64) }));
+  assert.equal(await records.count(), 1, 'switching back restores this account’s failed download');
+  assert.equal(await records.getByRole('button', { name: t('Retry', '重试') }).count(), 0);
+  await records.getByRole('button', { name: t('Remove from history', '移除记录') }).click();
   const preview = { source: 'preview', title: t('CAD Preview', 'CAD 预览插件'), received: 3145728, total: 8388608 };
   assert.equal(await transfer('cad', 'downloading', preview), true);
   const row = downloads.locator('.lp-transfer');
@@ -650,6 +665,34 @@ export async function checkDownloads(page, t, screenshot) {
   assert.ok(await downloads.evaluate(node => node.scrollWidth <= node.clientWidth));
   await page.setViewportSize(original);
   await screenshot('preview-updated');
+  const data = [
+    ['source', 'cancelled', { source: 'server', title: t('Project notes', '项目笔记'), total: 0, received: 0 }],
+    ['package', 'failed', { kind: 'package', title: t('Release checklist', '发布清单') }],
+    ['install', 'complete', { title: t('Reading list', '阅读清单'), total: 5242880, received: 5242880 }],
+  ];
+  for (const [id, result, fields] of data) {
+    await transfer(id, 'downloading', fields);
+    await transfer(id, result, fields);
+  }
+  await history.click();
+  assert.equal(await records.count(), 5);
+  assert.equal(await records.locator('time').count(), 5);
+  await screenshot('download-history');
+  const query = downloads.getByRole('searchbox');
+  const status = downloads.getByRole('combobox', { name: t('Download status', '下载状态') });
+  await query.fill('latex');
+  await query.press('Enter');
+  assert.equal(await records.count(), 1);
+  await status.selectOption('failed');
+  await downloads.getByText(t('No matching downloads', '没有匹配的下载记录')).waitFor();
+  await downloads.getByRole('button', { name: t('Reset filters', '重置筛选') }).click();
+  await status.selectOption('cancelled');
+  assert.equal(await records.count(), 1);
+  await status.selectOption('');
+  await page.setViewportSize({ width: 360, height: 640 });
+  await screenshot('download-history-compact');
+  assert.ok(await downloads.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await page.setViewportSize(original);
   await page.evaluate(() => window.updateAccount({ status: 'signed-out', hasAccount: false, scopeKey: undefined, storeScopeKey: 'c'.repeat(64) }));
   const guest = { scope: 'c'.repeat(64) };
   assert.equal(await transfer('project', 'downloading', guest), false);
@@ -657,7 +700,11 @@ export async function checkDownloads(page, t, screenshot) {
   assert.equal(await transfer('guest', 'downloading', { ...preview, ...guest }), true);
   await row.getByText(t('Preview extension', '预览插件'), { exact: true }).waitFor();
   await page.evaluate(() => window.updateAccount({ status: 'authenticated', hasAccount: true, scopeKey: 'a'.repeat(64), storeScopeKey: undefined }));
-  await downloads.locator('.lp-downloads-empty').waitFor();
+  await history.click();
+  assert.equal(await records.count(), 5, 'existing downloads survive a guest session');
+  assert.equal(await records.getByRole('button', { name: t('Open project', '打开项目') }).count(), 0);
+  await downloads.getByRole('button', { name: t('Clear completed', '清除已完成') }).click();
+  assert.equal(await records.count(), 2, 'clearing completed downloads keeps failures and cancellations');
   await page.locator('#lp-tab-library').click();
   await search.fill('');
 }

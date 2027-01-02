@@ -142,6 +142,7 @@ export async function verifyLaunchpadPayload(app) {
     'lp-home-gift', 'studio.internalClaimWelcomePack', 'studio.createToolInstance', 'studio.tool.assistant',
     'studio.internalGetSignInFolder', 'studio.internalResumeSignInFolder', 'workflow-kanban', 'studio.kanban.stop',
     'studio.internalInstallFilePreview', 'studio.internalControlPreviewTransfer', 'studio.internalInstalledPreviewVersions', 'studio.previewTransfers.',
+    'lp-transfer-tabs', 'lp-history-filters', 'studio.launchpad.downloadHistory.v1.',
     'lp-chat-git', 'workflow-bot-git', 'git-preview', 'studio.launchpadGitReview', 'lp-git-tool', 'lp-native-scm',
     'studio-git-graph', 'studio.openGitGraph', 'sg-branches', 'git.viewCommit',
     'studio-git-repository', 'studio-git-command', 'lp-worktree-folder', 'sh-history-worktree', 'sf-git', 'sf-decoration', 'git.openChange'];
