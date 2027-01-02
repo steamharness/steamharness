@@ -1,9 +1,10 @@
 import * as vscode from 'vscode';
 import { DocumentPreviewProvider } from '../../studio-workstation/src/document-preview';
 import { LATEX_PREVIEW_VIEW, latexPreviewKind } from '../../studio-workstation/src/document-preview-types';
+import { packageResources } from './packages';
 
 export function activate(context: vscode.ExtensionContext): void {
-  const provider = new DocumentPreviewProvider(context, { kind: latexPreviewKind });
+  const provider = new DocumentPreviewProvider(context, { kind: latexPreviewKind, resources: packageResources(context) });
   context.subscriptions.push(provider,
     vscode.window.registerCustomEditorProvider(LATEX_PREVIEW_VIEW, provider, {
       webviewOptions: { retainContextWhenHidden: true }, supportsMultipleEditorsPerDocument: true,

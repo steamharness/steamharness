@@ -20,6 +20,7 @@ const content = element('main', 'preview-content'); content.id = 'preview-conten
 toolbar.append(format, tools, readonly, refresh); app.append(toolbar, status, content);
 let generation = 0, controller: AbortController | undefined, view: PreviewView | undefined, bytes: Uint8Array | undefined;
 let failed = false, queue = Promise.resolve();
+let nextRequest = 0;
 installContextMenu(vscode, () => [{ id: 'refresh', run: () => refresh.click() }], () => generation);
 const showError = (error: unknown): void => {
   failed = true; refresh.classList.remove('busy'); status.hidden = false; status.setAttribute('role', 'alert');
@@ -31,6 +32,33 @@ const context: PreviewContext = { state, width: () => content.clientWidth, save:
   error: showError };
 
 type RendererLoader = () => Promise<{ default: PreviewRenderer }>;
+
+// Only an extension that registered a resource provider can answer these requests.
+export async function previewResource(id: string, label: string, signal: AbortSignal): Promise<ArrayBuffer> {
+  signal.throwIfAborted();
+  const request = ++nextRequest, revision = generation;
+  const lifetime = new AbortController();
+  status.hidden = false; status.textContent = label;
+  try {
+    return await new Promise<ArrayBuffer>((resolve, reject) => {
+      signal.addEventListener('abort', () => {
+        vscode.postMessage({ type: 'cancel-resources', generation: revision });
+        reject(signal.reason);
+      }, { once: true, signal: lifetime.signal });
+      window.addEventListener('message', ({ data }: MessageEvent<PreviewMessage<string>>) => {
+        if (data?.type !== 'resource' || data.request !== request || data.generation !== revision) return;
+        if (data.bytes) resolve(new Uint8Array(data.bytes).buffer);
+        else reject(new Error(data.error || t('Unable to load preview resources.')));
+      }, { signal: lifetime.signal });
+      vscode.postMessage({ type: 'resource', generation: revision, request, id });
+    });
+  } finally {
+    lifetime.abort();
+    if (!signal.aborted && generation === revision) {
+      status.hidden = !!view; status.textContent = t('Loading preview...');
+    }
+  }
+}
 
 export function startPreview<Kind extends string>(loaders: Record<Kind, RendererLoader>): void {
   window.addEventListener('message', (event: MessageEvent<PreviewMessage<Kind>>) => receive(event.data, loaders));
@@ -50,7 +78,10 @@ function receive<Kind extends string>(message: PreviewMessage<Kind>, loaders: Re
   const next = new Uint8Array(message.bytes);
   if (!failed && samePreviewBytes(bytes, next)) { app.dataset.generation = String(generation); refresh.classList.remove('busy'); status.hidden = true; return; }
   controller?.abort(); const current = controller = new AbortController();
-  const timeout = setTimeout(() => { if (!current.signal.aborted) { current.abort(); showError(t('Preview timed out.')); } }, 30_000);
+  // One deadline covers all package transfers and XeTeX passes, including retries.
+  const timeout = setTimeout(() => {
+    if (!current.signal.aborted) { current.abort(); showError(t('Preview timed out.')); }
+  }, message.kind === 'latex' ? 120_000 : 30_000);
   queue = queue.catch(() => undefined).then(async () => {
     let result: PreviewView | undefined;
     try {

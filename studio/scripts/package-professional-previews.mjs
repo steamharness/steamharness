@@ -33,6 +33,11 @@ for (const [id, entry] of Object.entries(catalog)) {
       selector: entry.formats.map(format => ({ filenamePattern: `*.${format}` })) }] },
   };
   if (latex) {
+    manifest.contributes.configuration = {
+      title: '%editor%', properties: {
+        'steamharness.latexPreview.downloadPackages': { type: 'boolean', default: true, scope: 'application', description: '%downloadPackages%' },
+      },
+    };
     const [editor] = manifest.contributes.customEditors;
     const open = `${editor.viewType}.open`, refresh = `${editor.viewType}.refresh`;
     const tex = 'resourceExtname =~ /\\.(tex|latex)$/i';
@@ -64,6 +69,8 @@ for (const [id, entry] of Object.entries(catalog)) {
     '.zh-cn': { displayName: `SteamHarness ${entry.zh}`, description: entry.descriptionZh, editor: entry.zh },
   };
   if (latex) {
+    labels[''].downloadPackages = 'In trusted workspaces, download and cache missing packages from TeX Live mirrors. Requests contain only the package name, never document text or paths.';
+    labels['.zh-cn'].downloadPackages = '在受信任的工作区，从 TeX Live 镜像下载并缓存缺少的宏包。请求只包含包名，不发送文档内容或路径。';
     Object.assign(labels[''], { open: 'Open LaTeX Preview', refresh: 'Refresh LaTeX Preview' });
     Object.assign(labels['.zh-cn'], { open: '打开 LaTeX 预览', refresh: '刷新 LaTeX 预览' });
   } else if (matlab) {
@@ -75,8 +82,12 @@ for (const [id, entry] of Object.entries(catalog)) {
       for (const dep of licenses[id]) await notice(path.join(dependencies, dep, 'LICENSE'), `${dep.replace('/', '-')}.txt`);
       if (latex) {
         const output = path.join(dist, 'document-preview');
+        const { buildTexLive } = await import('../extensions/professional-preview/latex/build-texlive.mjs');
         await copyPdfAssets(output);
         await cp(path.dirname(require.resolve('glyphtex-engine/wasm')), path.join(output, 'tex'), { recursive: true });
+        await buildTexLive(path.join(output, 'tex/texlive'), path.join(directory, 'texlive'));
+        const mit = await readFile(path.join(ROOT, '../LICENSE'), 'utf8');
+        await writeFile(path.join(directory, 'xz-decompress.txt'), mit.replace('2026 SteamHarness', 'Tim Perry, Steven Sanderson and Igalia, S.L.'));
         await notice('node_modules/pdfjs-dist/LICENSE', 'pdfjs-dist.txt');
         await notice('docs/document-preview-licenses.md', 'README.md');
       } else if (id === 'visio') {

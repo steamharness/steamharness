@@ -137,6 +137,7 @@
   "workflowBot": { "actions": ["ask", "list", "open", "send", "reconnect", "subscribe", "wait", "stop"], "presentation": "ui.present" },
   "workflowKanban": { "actions": ["call", "instances", "invoke"], "presentation": "ui.present" },
   "storePurchases": { "checkout": "external", "items": ["project", "extension"], "verifiedExtensionDownloads": true, "anonymousBuiltinPreviews": true },
+  "latexPreview": { "engine": "XeTeX", "singleFile": true, "offlinePackages": true, "verifiedTeXLiveDownloads": true, "packageCache": true },
   "services": [
     "studio.steamAvailable",
     "studio.project.create",

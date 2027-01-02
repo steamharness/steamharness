@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createVSIX } from '../upstream/vscode/build/node_modules/@vscode/vsce/out/api.js';
 import { ROOT } from './distribution.mjs';
@@ -39,6 +39,7 @@ export async function packagePreview({ source, manifest, labels, main = 'main.ts
     await prepare({ cwd, dist, licenses, notice });
     const packagePath = path.join(output, `${manifest.publisher}.${manifest.name}-${manifest.version}.vsix`);
     await createVSIX({ cwd, packagePath, dependencies: false });
+    if ((await stat(packagePath)).size > 64 * 1024 * 1024) throw new Error(`${manifest.name} exceeds the 64 MiB Store limit`);
     console.log(packagePath);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 }

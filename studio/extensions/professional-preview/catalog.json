@@ -1,11 +1,11 @@
 {
   "latex": {
     "formats": ["tex", "latex"],
-    "version": "0.1.0",
+    "version": "0.2.0",
     "label": "LaTeX Preview",
     "zh": "LaTeX 预览",
-    "description": "Compile single-file LaTeX documents to PDF offline with XeTeX and preview math snippets with KaTeX.",
-    "descriptionZh": "用 XeTeX 在本地将单文件 LaTeX 文档编译为 PDF，用 KaTeX 预览公式片段。"
+    "description": "Compile single-file documents locally with XeTeX. Use bundled and cached packages offline, download missing TeX Live packages on demand, and preview formulas with KaTeX.",
+    "descriptionZh": "用 XeTeX 在本地编译单文件文档。内置和已缓存的宏包可离线使用，缺少的 TeX Live 宏包按需下载。公式片段由 KaTeX 显示。"
   },
   "visio": {
     "formats": ["vsdx"],

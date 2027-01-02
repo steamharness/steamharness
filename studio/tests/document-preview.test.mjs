@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { build } from 'esbuild';
 import { runInNewContext } from 'node:vm';
@@ -33,7 +34,7 @@ class Uri {
 class FileSystemError extends Error { constructor(code) { super(code); this.code = code; } }
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture(t, language = 'en', mode = 'document') {
+function fixture(t, language = 'en', mode = 'document', fetch) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const latex = mode === true || mode === 'latex';
   const html = mode === 'html';
@@ -54,8 +55,8 @@ function fixture(t, language = 'en', mode = 'document') {
     commands: { registerCommand: (id, fn) => { commands.set(id, fn); return { dispose() {} }; }, executeCommand: async (...args) => { executed.push(args); } } };
   const module = { exports: {} };
   runInNewContext((latex ? latexHost : compiled).outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name),
-    crypto: globalThis.crypto, setTimeout, clearTimeout });
-  const context = { extensionUri: new Uri('/extension'), subscriptions: [] };
+    crypto: globalThis.crypto, setTimeout, clearTimeout, AbortController, AbortSignal, TextDecoder, fetch });
+  const context = { extensionUri: new Uri('/extension'), globalStorageUri: new Uri('/cache'), subscriptions: [] };
   if (latex) module.exports.activate(context);
   else module.exports.activateDocumentPreviews(context);
   assert.deepEqual([...providers.keys()], latex ? ['steamharness.latexPreview'] : ['studio.documentPreview', 'studio.htmlPreview']);
@@ -82,7 +83,7 @@ function fixture(t, language = 'en', mode = 'document') {
     t.mock.timers.tick(150); await tick();
     t.mock.timers.tick(150); await tick();
   };
-  return { open, attach, watchers, copied, executed, panels, commands, provider, debounce,
+  return { open, attach, watchers, copied, executed, panels, commands, provider, debounce, workspace: vscode.workspace,
     update: next => { bytes = next; }, size: value => { size = value; }, failure: value => { failure = value; }, pending: fn => { pending = fn; },
     reads: () => reads, latest: panel => panel.messages.at(-1) };
 }
@@ -133,6 +134,86 @@ test('the standalone LaTeX provider accepts both file extensions and refreshes i
     assert.equal(f.latest(panel).generation, 3);
   }
   await assert.rejects(f.open('file.pdf'));
+});
+
+test('only the LaTeX host serves indexed packages, verifies cached bytes and respects trust and offline settings', async t => {
+  const archive = Buffer.from('example archive'), sha512 = createHash('sha512').update(archive).digest('hex');
+  const requests = [], cache = new Map();
+  const f = fixture(t, 'en', 'latex', async (url, options) => {
+    requests.push(url);
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.credentials, 'omit');
+    return new Response(archive);
+  });
+  let enabled = true;
+  f.workspace.isTrusted = true;
+  f.workspace.getConfiguration = () => ({ get: () => enabled });
+  const { panel } = await f.open('/private/example.tex');
+  const fs = f.workspace.fs, read = fs.readFile, stat = fs.stat;
+  const entry = { id: 'example', size: archive.length, sha512 };
+  fs.readFile = async uri => uri.path === '/extension/dist/document-preview/tex/texlive/index.json'
+    ? Buffer.from(JSON.stringify([entry, { ...entry, id: 'local', bundled: true }])) : cache.get(uri.path) ?? read(uri);
+  fs.stat = async uri => cache.has(uri.path) ? { size: cache.get(uri.path).length } : stat(uri);
+  fs.createDirectory = async uri => assert.equal(uri.path, '/cache/texlive');
+  fs.writeFile = async (uri, data) => { cache.set(uri.path, Buffer.from(data)); };
+  let request = 0;
+  const load = async id => {
+    await panel.send({ type: 'resource', request: ++request, generation: f.latest(panel).generation, id });
+    assert.equal(f.latest(panel).request, request);
+    return f.latest(panel);
+  };
+  for (const id of ['../private.tex', 'unknown', 'https://example.org/file', 'local', 'constructor']) assert.ok((await load(id)).error);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(Buffer.from((await load('example')).bytes), archive);
+  assert.equal(requests.length, 1);
+  assert.ok(requests[0].endsWith('/archive/example.tar.xz'));
+  assert.equal(cache.size, 1);
+  await panel.send({ type: 'refresh' });
+  enabled = false;
+  const cached = await load('example');
+  assert.equal(cached.bytes.constructor.name, 'Uint8Array', 'the webview codec must preserve cached Node buffers as bytes');
+  assert.deepEqual(Buffer.from(cached.bytes), archive);
+  cache.get('/cache/texlive/' + sha512 + '.tar.xz')[0] ^= 1;
+  await panel.send({ type: 'refresh' });
+  assert.match((await load('example')).error, /Enable package downloads/);
+  await panel.send({ type: 'refresh' });
+  enabled = true; f.workspace.isTrusted = false;
+  assert.match((await load('example')).error, /Restricted Mode/);
+  assert.equal(requests.length, 1);
+  await panel.send({ type: 'refresh' });
+  f.workspace.isTrusted = true;
+  assert.deepEqual(Buffer.from((await load('example')).bytes), archive);
+  assert.equal(requests.length, 2);
+  const count = panel.messages.length;
+  await panel.send({ type: 'resource', generation: 2, request: 100, id: 'example' });
+  assert.equal(panel.messages.length, count, 'ignore requests from previous documents');
+});
+
+test('refresh, cancellation and closing the preview abort outstanding package downloads', async t => {
+  const signals = [];
+  const f = fixture(t, 'zh-cn', 'latex', async (_url, { signal }) => {
+    signals.push(signal);
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  });
+  f.workspace.isTrusted = true;
+  f.workspace.getConfiguration = () => ({ get: () => true });
+  const { panel } = await f.open('/file.tex');
+  const read = f.workspace.fs.readFile;
+  f.workspace.fs.readFile = async uri => uri.path.endsWith('/texlive/index.json')
+    ? Buffer.from(JSON.stringify([{ id: 'sample', size: 10, sha512: '0'.repeat(128) }])) : read(uri);
+  for (const action of ['refresh', 'cancel-resources', 'close']) {
+    const generation = f.latest(panel).generation;
+    const loading = panel.send({ type: 'resource', id: 'sample', generation, request: 1 });
+    await tick();
+    assert.equal(signals.at(-1)?.aborted, false);
+    if (action === 'close') panel.closed.fire();
+    else await panel.send({ type: action, generation });
+    await loading;
+    assert.equal(signals.at(-1).aborted, true);
+    if (action === 'cancel-resources') await panel.send({ type: 'refresh' });
+    assert.equal(f.latest(panel).type, 'document');
+  }
+  assert.equal(signals.length, 3, 'aborting a download must not try the second mirror');
 });
 
 test('the host reads only its document URI through workspace.fs and watches atomic saves in the parent', async t => {

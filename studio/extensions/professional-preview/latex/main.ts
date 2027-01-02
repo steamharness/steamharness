@@ -1,5 +1,5 @@
 import { t } from '../../studio-workstation/webview/localization';
-import { startPreview } from '../../studio-workstation/webview/document-preview/preview';
+import { previewResource, startPreview } from '../../studio-workstation/webview/document-preview/preview';
 import { element, previewWorker, rememberScroll, type PreviewRenderer } from '../../studio-workstation/webview/document-preview/view';
 import { isLatexDocument } from './source';
 import type { LatexResult } from './latex-compiler';
@@ -7,13 +7,18 @@ import type { LatexWorkerMessage } from './latex-worker';
 import 'katex/dist/katex.min.css';
 
 // Only the Webview frame has the id the VS Code service worker needs to route resource requests.
-async function sendAsset(asset: string, port: MessagePort, signal: AbortSignal): Promise<void> {
+async function sendAsset({ asset, remote, port }: Extract<LatexWorkerMessage, { asset: string }>, signal: AbortSignal): Promise<void> {
   try {
-    if (!/^(?:tectonic_wasm\.wasm|tectonic-bundle\.tar\.gz|packs\/(?:packs-index\.json|pack-[\w-]+\.tar\.gz))$/.test(asset)) {
-      throw new Error('Invalid TeX asset');
+    if (remote) {
+      const bytes = await previewResource(asset, t('Loading TeX Live package {0}...', asset), signal);
+      port.postMessage(bytes, [bytes]);
+      return;
+    }
+    if (!/^(?:tectonic_wasm\.wasm|tectonic-bundle\.tar\.gz|packs\/(?:packs-index\.json|pack-[\w-]+\.tar\.gz)|texlive\/(?:index\.json|[\w][\w.+-]*\.tar\.xz))$/.test(asset)) {
+      throw new Error(t('Unable to load preview resources.'));
     }
     const response = await fetch(new URL(`./tex/${asset}`, import.meta.url), { signal });
-    if (!response.ok) throw new Error('Missing TeX asset');
+    if (!response.ok) throw new Error(t('Unable to load preview resources.'));
     const bytes = await response.arrayBuffer();
     port.postMessage(bytes, [bytes]);
   } finally { port.close(); }
@@ -28,15 +33,20 @@ async function compile(source: string, signal: AbortSignal): Promise<Extract<Lat
       const unavailable = () => resolve({ unavailable: true });
       signal.addEventListener('abort', () => reject(signal.reason), { once: true, signal: lifetime.signal });
       resource.worker.onmessage = ({ data }: MessageEvent<LatexWorkerMessage>) => {
-        if ('asset' in data) { void sendAsset(data.asset, data.port, lifetime.signal).catch(unavailable); }
+        if ('asset' in data) { void sendAsset(data, lifetime.signal).catch(data.remote ? reject : unavailable); }
         else { resolve(data); }
       };
       resource.worker.onerror = resource.worker.onmessageerror = unavailable;
       resource.worker.postMessage({ source });
     });
     if ('unavailable' in result) throw new Error(t('Unable to load preview resources.'));
+    if ('packageLimit' in result) throw new Error(t('This document needs more TeX Live resources than the preview allows.'));
     if ('tooLarge' in result) throw new Error(t('Preview is limited to {0}.', '50 MB'));
-    if ('error' in result) throw new Error(result.line ? t('LaTeX error on line {0}: {1}', result.line, result.error) : t('LaTeX compilation failed: {0}', result.error));
+    if ('error' in result) {
+      if (result.file) throw new Error(result.line ? t('LaTeX error in {0} on line {1}: {2}', result.file, result.line, result.error)
+        : t('LaTeX error in {0}: {1}', result.file, result.error));
+      throw new Error(result.line ? t('LaTeX error on line {0}: {1}', result.line, result.error) : t('LaTeX compilation failed: {0}', result.error));
+    }
     return result;
   } finally { lifetime.abort(); resource.dispose(); }
 }

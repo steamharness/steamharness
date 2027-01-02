@@ -49,6 +49,7 @@ export class DocumentPreviewProvider implements vscode.CustomReadonlyEditorProvi
   constructor(private readonly context: vscode.ExtensionContext, private readonly editor: {
     kind(path: string): string | undefined;
     menu?: typeof webviewContextMenu;
+    resources?(signal: AbortSignal): (id: string) => Promise<Uint8Array>;
   } = { kind: documentPreviewKind, menu: webviewContextMenu }) {}
 
   async openCustomDocument(uri: vscode.Uri, _context: vscode.CustomDocumentOpenContext, token: vscode.CancellationToken): Promise<PreviewDocument> {
@@ -79,6 +80,7 @@ export class DocumentPreviewProvider implements vscode.CustomReadonlyEditorProvi
       </head><body><div id="preview-app"></div>${localizationHtml(nonce)}<script type="module" nonce="${nonce}" src="${asset('document-preview/main.js')}"></script></body></html>`;
 
     let ready = false, disposed = false, generation = 0;
+    let resources: { controller: AbortController; get(id: string): Promise<Uint8Array> } | undefined;
     let renderedRevision: number | undefined, loadingRevision: number | undefined;
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     const listeners: vscode.Disposable[] = [];
@@ -88,6 +90,7 @@ export class DocumentPreviewProvider implements vscode.CustomReadonlyEditorProvi
       if (!ready || disposed || !panel.visible) { return; }
       if (!force && (renderedRevision === document.revision || loadingRevision === document.revision)) { return; }
       const current = ++generation, revision = document.revision;
+      resources?.controller.abort(); resources = undefined;
       loadingRevision = revision;
       void send({ type: 'loading', generation: current });
       try {
@@ -119,6 +122,7 @@ export class DocumentPreviewProvider implements vscode.CustomReadonlyEditorProvi
     const session: PreviewSession = { document, panel, refresh, dispose: () => {
       if (disposed) { return; }
       disposed = true; ++generation;
+      resources?.controller.abort();
       clearTimeout(refreshTimer);
       for (const listener of listeners) { listener.dispose(); }
       this.sessions.delete(session);
@@ -127,13 +131,33 @@ export class DocumentPreviewProvider implements vscode.CustomReadonlyEditorProvi
     listeners.push(document.onDidChange(scheduleRefresh), panel.onDidDispose(session.dispose),
       token.onCancellationRequested(session.dispose),
       panel.onDidChangeViewState(() => { if (panel.visible && ready) { scheduleRefresh(); } }),
-      panel.webview.onDidReceiveMessage(async (message: { type?: string; text?: unknown }) => {
+      panel.webview.onDidReceiveMessage(async (message: { type?: string; text?: unknown; generation?: number; request?: number; id?: unknown }) => {
         if (disposed) { return; }
         if (message.type === 'ready') {
           ready = true; ++generation; renderedRevision = loadingRevision = undefined;
           await refresh();
         }
         else if (message.type === 'refresh') { await refresh(); }
+        else if (this.editor.resources && ready && message.generation === generation && message.type === 'resource'
+          && typeof message.id === 'string' && typeof message.request === 'number' && Number.isSafeInteger(message.request)) {
+          if (!resources) {
+            const controller = new AbortController();
+            resources = { controller, get: this.editor.resources(controller.signal) };
+          }
+          const active = resources;
+          const response = { type: 'resource' as const, generation, request: message.request };
+          try {
+            const bytes = await active.get(message.id);
+            // workspace.fs may return a Node Buffer. Its toJSON runs before the
+            // webview codec can transfer the bytes and may expose a pooled backing store.
+            if (!active.controller.signal.aborted) await send({ ...response, bytes: new Uint8Array(bytes) });
+          } catch (error) {
+            if (!active.controller.signal.aborted) await send({ ...response, error: error instanceof Error ? error.message : t('Unable to load preview resources.') });
+          }
+        }
+        else if (message.type === 'cancel-resources' && message.generation === generation) {
+          resources?.controller.abort();
+        }
         else if (message.type === 'open-source' && document.kind === 'html') {
           await vscode.commands.executeCommand('vscode.openWith', document.uri, 'default', panel.viewColumn);
         }

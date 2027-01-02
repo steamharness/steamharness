@@ -425,6 +425,19 @@ for (const language of languages) {
         }
         await frame.locator('.codicon-zoom-in').click();
         assert.equal(await frame.locator('.zoom-label').innerText(), '125%');
+        await writeFile(file, String.raw`\RequirePackage[T1]{fontenc}
+\documentclass{IEEEtran}
+\PassOptionsToPackage{no-math}{fontspec}
+\usepackage[scheme=plain,fontset=fandol]{ctex}
+\usepackage{newtxmath,balance}
+\setmainfont{texgyretermes-regular.otf}[BoldFont=texgyretermes-bold.otf]
+\begin{document}
+\textbf{Offline test} 中文排版 $\sum_{k=1}^{n} k$.
+\end{document}`);
+        await frame.locator('.textLayer').filter({ hasText: '中文排版' }).first().waitFor({ timeout: 120_000 });
+        await painted(pages.first().locator('canvas'));
+        assert.equal(await frame.locator('.preview-status[role=alert]:visible').count(), 0);
+        proof.checks.push(`${language}: IEEE T1 fonts, Chinese text and math from the bundled TeX Live archives`);
         await writeFile(file, '\\documentclass{article}\n\\usepackage{fancyhdr}\n\\begin{document}Optional package loaded.\\end{document}');
         await frame.locator('.textLayer').filter({ hasText: 'Optional package loaded.' }).first().waitFor();
         const assets = await frame.evaluate(() => performance.getEntriesByType('resource').map(entry => new URL(entry.name).pathname));

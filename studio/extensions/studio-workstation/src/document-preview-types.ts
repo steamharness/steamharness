@@ -45,6 +45,7 @@ export function documentPreviewView(path: string, extensions: { getExtension(id:
 export type PreviewMessage<Kind extends string = DocumentPreviewKind> =
   | { type: 'loading'; generation: number }
   | { type: 'document'; generation: number; kind: Kind; name: string; bytes: Uint8Array }
+  | { type: 'resource'; generation: number; request: number; bytes?: Uint8Array; error?: string }
   | { type: 'error'; generation: number; error: string };
 
 export function samePreviewBytes(previous: Uint8Array | undefined, next: Uint8Array): boolean {
